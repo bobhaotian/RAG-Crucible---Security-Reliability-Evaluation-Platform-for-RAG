@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -255,19 +257,49 @@ def test_an_absolute_judge_cache_is_not_read_at_submission(
         assert "JudgeCacheMissError" in run["error"]
 
 
+_needs_file_permissions = pytest.mark.skipif(
+    os.geteuid() == 0, reason="root ignores file permissions"
+)
+
+
+@pytest.mark.parametrize(
+    ("case", "cause"),
+    [
+        ("missing corpus directory", "content directory not found"),
+        pytest.param("unreadable QA file", "Permission denied", marks=_needs_file_permissions),
+        pytest.param("unreadable corpus file", "Permission denied", marks=_needs_file_permissions),
+    ],
+)
 def test_an_absolute_path_the_server_cannot_read_is_refused_with_422(
-    client: TestClient, tiny_corpus: Path, tmp_path: Path
+    client: TestClient, tiny_corpus: Path, tmp_path: Path, case: str, cause: str
 ) -> None:
+    """Pinning the digests reads the corpus and QA file: a missing one raises
+    ValueError and an unreadable one OSError. Both are a 422, never a 500."""
     body = _spec_body(tiny_corpus, tmp_path)
     corpus = body["corpus"]
     assert isinstance(corpus, dict)
-    corpus["documents"] = str(tmp_path / "nonexistent" / "corpus")
-
-    response = client.post("/runs", json=body)
+    locked: Path | None = None
+    if case == "missing corpus directory":
+        corpus["documents"] = str(tmp_path / "nonexistent" / "corpus")
+    elif case == "unreadable QA file":
+        locked = tmp_path / "locked-qa.jsonl"
+        shutil.copyfile(str(corpus["qa"]), locked)
+        corpus["qa"] = str(locked)
+    else:
+        shutil.copytree(tiny_corpus, tmp_path / "locked-corpus")
+        locked = tmp_path / "locked-corpus" / "handbook" / "returns.txt"
+        corpus["documents"] = str(tmp_path / "locked-corpus")
+    if locked is not None:
+        locked.chmod(0)
+    try:
+        response = client.post("/runs", json=body)
+    finally:
+        if locked is not None:
+            locked.chmod(0o644)
 
     assert response.status_code == 422, response.text
     detail = response.json()["detail"]
-    assert "not readable by the server" in detail and "content directory not found" in detail
+    assert "not readable by the server" in detail and cause in detail
     assert client.get("/runs").json() == []
 
 
