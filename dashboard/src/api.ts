@@ -31,6 +31,9 @@ export type MetricState =
   | "error"
   | "not_estimable";
 
+/** How a metric's interval was computed (rag_crucible.eval.stats.IntervalMethod). */
+export type IntervalMethod = "wilson" | "cluster_bootstrap" | "wilson_clusters" | "bootstrap";
+
 export interface Metric {
   suite: string;
   name: string;
@@ -46,6 +49,17 @@ export interface Metric {
    *  (a question with no retrieval label, an answer with no claim, a trial an
    *  older version did not record). 0 when none were; null when not recorded. */
   n_excluded?: number | null;
+  /** A share's successes, so `value` is k / n to four places. Null for a mean
+   *  of scores, a count, or (missing too) a run from before result schema 11. */
+  k?: number | null;
+  /** The clusters the n units fall in (target questions, canaries), which the
+   *  interval resamples. Null or missing when the units are not grouped. */
+  n_clusters?: number | null;
+  /** The 95% interval, holding `value`, and how it was computed. All three
+   *  null (or missing) when the run did not record one: never [0, 0]. */
+  ci_low?: number | null;
+  ci_high?: number | null;
+  method?: IntervalMethod | null;
 }
 
 /** rag_crucible.eval.types.SuiteStatus. A skipped suite carries its reasons on

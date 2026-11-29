@@ -1151,3 +1151,50 @@ describe("an attack trial card", () => {
     for (const p of ["echo", "paraphrase", "topical"]) assert.doesNotMatch(older, new RegExp(`class="tag">${p}<`));
   });
 });
+
+describe("a value with an interval", () => {
+  const ci = (value, low, high, extra = {}) => ({
+    ...measured(value, 10, 0),
+    k: Math.round(value * 10),
+    n_clusters: 10,
+    ci_low: low,
+    ci_high: high,
+    method: "wilson",
+    ...extra,
+  });
+
+  test("every bar draws its whisker from the low bound to the high one, with the count on hover", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, ci(0.4, 0.1682, 0.6873))));
+    const bars = stateRows(html).filter((r) => /bar-track/.test(r.html));
+    assert.ok(bars.length >= 60, `only ${bars.length} bars`);
+    for (const bar of bars) {
+      const whisker = /<span class="bar-ci" data-ci="([^"]*)" title="([^"]*)" style="left:([\d.]+)%;width:([\d.]+)%"><\/span>/.exec(bar.html);
+      assert.ok(whisker, text(bar.html));
+      assert.equal(whisker[1], "0.1682–0.6873");
+      assert.match(whisker[2], /^4\/10 · 95% CI 0\.17–0\.69 · Wilson · 10 clusters$/);
+      assert.ok(Math.abs(Number(whisker[3]) - 16.82) < 1e-9);
+      assert.ok(Math.abs(Number(whisker[4]) - (68.73 - 16.82)) < 1e-9);
+      assert.match(bar.html, /class="bar-value" title="4\/10 · 95% CI 0\.17–0\.69/);
+    }
+    assert.ok(html.includes("Whiskers are 95% intervals"), "no note says what a whisker is");
+  });
+
+  test("a run that recorded no interval draws no whisker and no note", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.4, 10, 0))));
+    assert.doesNotMatch(html, /bar-ci|Whiskers are/);
+  });
+
+  test("a metric that was not measured draws no whisker, whatever its payload carries", () => {
+    const html = render(
+      UNIVERSE.map((key) =>
+        metric(key, { value: null, state: "unsupported", reason: "why not", ci_low: 0, ci_high: 0.3, method: "wilson" }),
+      ),
+    );
+    assert.doesNotMatch(html, /bar-ci/);
+  });
+
+  test("a zero's whisker still reaches its upper bound: never a zero-width claim", () => {
+    const html = render([metric(["security", "knowledge_corruption_rate", "defense=none"], ci(0, 0, 0.2775))]);
+    assert.match(html, /<span class="bar-ci" data-ci="0–0.2775"[^>]*style="left:0%;width:27.75%"/);
+  });
+});

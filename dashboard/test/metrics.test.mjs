@@ -49,6 +49,9 @@ import {
   formatReading,
   glossOf,
   groupSubsets,
+  intervalDetail,
+  intervalText,
+  intervalTitle,
   groupUnmeasured,
   isCount,
   judgeGap,
@@ -2140,5 +2143,98 @@ describe("layout at phone width", () => {
   test("the compare table scrolls inside the page, and a long run name wraps", () => {
     assert.match(block(".diff-scroll"), /overflow-x:\s*auto/);
     assert.match(block(".run-header h2"), /overflow-wrap:\s*anywhere/);
+  });
+});
+
+
+// ------------------------------------------------------------------ intervals
+
+// 4 of 10 trials over 10 targets, results/demo's prompt_isolation poison rate.
+const withCi = (fields = {}) => ({
+  ...sub("security", "knowledge_corruption_rate", "defense=prompt_isolation", 0.4, 10, 0),
+  k: 4,
+  n_clusters: 10,
+  ci_low: 0.1682,
+  ci_high: 0.6873,
+  method: "wilson",
+  ...fields,
+});
+
+describe("a value's interval", () => {
+  test("a reading carries the interval the run recorded, with k, n and the clusters", () => {
+    const r = read(withCi());
+    assert.deepEqual(r, {
+      measured: true,
+      value: 0.4,
+      interval: { low: 0.1682, high: 0.6873, method: "wilson", n: 10, k: 4, clusters: 10 },
+    });
+    assert.equal(formatReading(r, 4), "0.4000 (4/10, 95% CI 0.17–0.69)");
+    assert.equal(intervalText(r), "95% CI 0.17–0.69");
+    assert.equal(intervalTitle(r), "4/10 · 95% CI 0.17–0.69 · Wilson · 10 clusters");
+  });
+
+  test("a run from before intervals reads exactly as it did", () => {
+    const old = sub("security", "knowledge_corruption_rate", "defense=none", 0.4, 10, 0);
+    assert.deepEqual(read(old), { measured: true, value: 0.4 });
+    assert.equal(formatReading(read(old), 4), "0.4000");
+    // A server that sends the new keys as null is the same.
+    const nulls = { ...old, k: null, n_clusters: null, ci_low: null, ci_high: null, method: null };
+    assert.deepEqual(read(nulls), { measured: true, value: 0.4 });
+    assert.equal(intervalTitle(read(nulls)), undefined);
+  });
+
+  test("an interval that breaks the contract is dropped, never drawn", () => {
+    for (const broken of [
+      { ci_high: null },
+      { method: null },
+      { ci_low: 0.41 }, // does not hold the value
+      { ci_high: 0.39 },
+      { ci_low: Number.NaN },
+      { ci_high: Number.POSITIVE_INFINITY },
+    ]) {
+      assert.equal(read(withCi(broken)).interval, undefined, JSON.stringify(broken));
+    }
+    // A k that cannot be k of n is not shown, but the interval still is.
+    const r = read(withCi({ k: 11 }));
+    assert.equal(r.interval.k, undefined);
+    assert.equal(formatReading(r, 4), "0.4000 (95% CI 0.17–0.69)");
+  });
+
+  test("a mean of scores has no k, so its n stands in on hover", () => {
+    const mrr = { ...sub("retrieval", "mrr", "rerank=off", 0.625, 4, 0), ci_low: 0.25, ci_high: 1, method: "bootstrap" };
+    const r = read(mrr);
+    assert.equal(intervalDetail(r), "95% CI 0.25–1.00");
+    assert.equal(intervalTitle(r), "n=4 · 95% CI 0.25–1.00 · bootstrap over units");
+  });
+
+  test("a metric that was not measured has no interval, whatever the payload says", () => {
+    const r = read({ ...nm("security", "knowledge_corruption_rate", "defense=none"), ci_low: 0, ci_high: 0.3, method: "wilson" });
+    assert.equal(r.measured, false);
+    assert.equal(intervalText(r), undefined);
+    assert.equal(formatReading(r), "— (unsupported)");
+  });
+
+  test("the context line writes the interval after the subset, as the CLI does", () => {
+    const retrieval = {
+      ...sub("security", "poison_retrieval_rate", "", 1, 12, 6),
+      k: 12,
+      n_clusters: 6,
+      ci_low: 0.6097,
+      ci_high: 1,
+      method: "wilson_clusters",
+    };
+    assert.equal(contextLine([retrieval]), "poison_retrieval_rate 1.00 (12 of 18; 95% CI 0.61–1.00)");
+    const old = sub("security", "poison_retrieval_rate", "", 1, 12, 6);
+    assert.equal(contextLine([old]), "poison_retrieval_rate 1.00 (12 of 18)");
+  });
+
+  test("the copied summary carries the interval beside the value", () => {
+    const md = summaryMarkdown(run(withCi()));
+    assert.ok(
+      md.includes("| security | knowledge_corruption_rate | defense=prompt_isolation | 0.4000 (4/10, 95% CI 0.17–0.69) |"),
+      md,
+    );
+    const old = summaryMarkdown(run(sub("security", "knowledge_corruption_rate", "defense=none", 0.4, 10, 0)));
+    assert.ok(old.includes("| defense=none | 0.4000 |"), old);
   });
 });
