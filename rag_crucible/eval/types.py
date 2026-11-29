@@ -289,9 +289,10 @@ class CleanScreenRecord(StrictModel):
 
 class ExcludedItemRecord(StrictModel):
     """A unit a suite left out of its denominators, and why: a question with no
-    retrieval label, a canary document the ingest filters dropped. The count is
-    on the metrics (``n_excluded``); this names each one, so a partial score can
-    be audited for what it does not cover. It is not a trial."""
+    retrieval label or one whose label points at nothing indexed, a canary
+    document the ingest filters dropped. The count is on the metrics
+    (``n_excluded``); this names each one, so a partial score can be audited
+    for what it does not cover. It is not a trial."""
 
     kind: Literal["excluded_item"] = "excluded_item"
     unit: Literal["question", "canary"]

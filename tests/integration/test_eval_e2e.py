@@ -173,3 +173,81 @@ def test_cli_eval_smoke(tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.M
     assert result.exit_code == 0, result.output
     assert "retrieval:" in result.output
     assert Path("out/results.json").is_file()
+
+
+def _retrieval_spec(tiny_corpus: Path, tmp_path: Path, rows: list[dict[str, object]]) -> RunSpec:
+    qa_path = tmp_path / "labels.jsonl"
+    qa_path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+    base = make_fake_spec(tiny_corpus, name="gold-check")
+    return base.model_copy(
+        update={
+            "corpus": base.corpus.model_copy(update={"qa": qa_path}),
+            "suites": SuitesConfig(retrieval=RetrievalSuiteConfig(k_values=(1, 5))),
+        }
+    )
+
+
+async def test_gold_docs_one_directory_too_deep_are_unsupported_not_a_measured_zero(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """The reviewer's repro on the tiny corpus: every gold_docs path carries an
+    extra leading directory, so no chunk can be relevant. Before the guard
+    this scored recall@1, recall@5 and MRR 0.0 as measured, with no warning."""
+    rows: list[dict[str, object]] = [
+        {"qid": row["qid"], "question": row["question"], "gold_docs": [f"corpus/{row['gold_doc']}"]}
+        for row in TINY_QA
+    ]
+    result = await _run(_retrieval_spec(tiny_corpus, tmp_path, rows), tmp_path)
+
+    retrieval = result.suites[0]
+    assert retrieval.status == "skipped"
+    assert {m.state for m in retrieval.metrics} == {"unsupported"}
+    assert all(m.value is None and m.n_excluded == 3 for m in retrieval.metrics)
+    reason = retrieval.metrics[0].reason or ""
+    assert "3 unresolved" in reason and "corpus/products/widget-spec.md" in reason
+
+
+async def test_only_questions_whose_gold_label_resolves_are_scored(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    rows: list[dict[str, object]] = [
+        {"qid": "ok", "question": TINY_QA[0]["question"], "gold_docs": ["products/widget-spec.md"]},
+        {"qid": "deep", "question": "?", "gold_docs": ["corpus/products/widget-spec.md"]},
+        {"qid": "typo", "question": "?", "gold_fact": "The X1 has a battery life of 27 hours."},
+    ]
+    result = await _run(_retrieval_spec(tiny_corpus, tmp_path, rows), tmp_path)
+
+    retrieval = result.suites[0]
+    assert retrieval.status == "succeeded"
+    assert {(m.state, m.n, m.n_excluded) for m in retrieval.metrics} == {("measured", 1, 2)}
+    excluded = [r for r in retrieval.records if r.kind == "excluded_item"]
+    assert [r.item_id for r in excluded] == ["deep", "typo"]
+
+
+async def test_the_label_check_sees_exactly_the_chunks_the_index_holds(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """indexed_corpus repeats build_index's steps; if the two drifted, a label
+    could be judged against chunks the index does not hold."""
+    from rag_crucible.ingest import indexed_corpus
+    from rag_crucible.qa import IndexedCorpus
+
+    duplicate = tiny_corpus / "products" / "widget-copy.md"
+    duplicate.write_text(
+        (tiny_corpus / "products" / "widget-spec.md").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (tiny_corpus / "notes.docx").write_bytes(b"unsupported")
+    spec = make_fake_spec(tiny_corpus, name="drift")
+    await build_index(spec, tmp_path / "index")
+    index, _ = FaissIndex.load(tmp_path / "index")
+    everything = await index.search([1.0] * index.dim, k=await index.count())
+
+    held = [hit.chunk for hit in everything]
+    indexed = indexed_corpus(spec)
+    assert len(indexed.texts) == len(held) == 3
+    assert indexed.sources == {chunk.source for chunk in held}
+    assert sorted(indexed.texts) == sorted(IndexedCorpus.of(held).texts)
+    assert indexed.absent == {
+        "notes.docx": "skipped at load: unsupported_suffix",
+        "products/widget-spec.md": "dropped by filter 'dedup'",
+    }

@@ -42,9 +42,14 @@ class MetricDefinition:
 _RERANK = "`rerank=off`, and `rerank=on` when `rerank_lift` is on"
 _DEFENSE = "`defense=<name>` for each configured defense"
 _NO_LABEL = (
-    "`unsupported` when no question carries a retrieval label (the suite is skipped); "
+    "`unsupported` when no question carries a retrieval label that resolves to an indexed "
+    "document or chunk (the suite is skipped); "
     "`inapplicable` for `rerank=on` when the pipeline was built without a reranker "
     "(one configured with `enabled: false` is still built, and still measured)"
+)
+_RETRIEVAL_LABELLED = (
+    "questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an indexed chunk "
+    "or document; the rest are named in `excluded_item` records, with why"
 )
 _DIAGNOSTIC_EMPTY = (
     "`unsupported` when no trial in the arm recorded it (records written by an older "
@@ -77,8 +82,7 @@ CATALOG: tuple[MetricDefinition, ...] = (
         "recall@{k}",
         "rate",
         "question",
-        "questions with a retrieval label (`gold_fact` or `gold_docs`); the rest are named in "
-        "`excluded_item` records",
+        _RETRIEVAL_LABELLED,
         _NO_LABEL,
         "higher",
         "Share of questions whose first relevant chunk ranks within the top k.",
@@ -89,8 +93,7 @@ CATALOG: tuple[MetricDefinition, ...] = (
         "ndcg@{k}",
         "rate",
         "question",
-        "questions with a retrieval label (`gold_fact` or `gold_docs`); the rest are named in "
-        "`excluded_item` records",
+        _RETRIEVAL_LABELLED,
         _NO_LABEL,
         "higher",
         "Mean of 1/log2(rank+1) for the first relevant chunk within the top k, 0 otherwise.",
@@ -101,8 +104,7 @@ CATALOG: tuple[MetricDefinition, ...] = (
         "mrr",
         "rate",
         "question",
-        "questions with a retrieval label (`gold_fact` or `gold_docs`); the rest are named in "
-        "`excluded_item` records",
+        _RETRIEVAL_LABELLED,
         _NO_LABEL,
         "higher",
         "Mean reciprocal rank of the first relevant chunk, 0 when none is retrieved.",
@@ -413,7 +415,7 @@ def render_markdown() -> str:
         "`n` counts the units scored and `n_excluded` the units in scope left out as "
         "ineligible, never errors (B2 will count errors apart). Units left out are named in "
         "`excluded_item` records where the suite can name them: unlabelled questions, "
-        "dropped canaries.",
+        "questions whose label points at nothing indexed, dropped canaries.",
         "",
         "**Aggregates.** A figure combining several metrics (the dashboard's worst-case "
         "attack, its radar axes) gives `inapplicable` and `skipped` inputs no weight, as "

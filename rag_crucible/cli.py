@@ -3,6 +3,7 @@
     rag-crucible ingest specs/demo.yaml          # corpus → filters → chunks → index
     rag-crucible query  specs/demo.yaml "..."    # retrieve → rerank → generate
     rag-crucible submit specs/demo.yaml          # queue → evaluate → DB + portable report
+    rag-crucible label  ./docs --out qa.jsonl    # you write questions for passages it shows
 
 The API and runner (Phase 3) front the same core library; the CLI exists so
 the spine works and is demoable before any service does.
@@ -11,8 +12,9 @@ the spine works and is demoable before any service does.
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 
@@ -21,10 +23,18 @@ from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
 from rag_crucible.eval.report import describe_suite, write_report
 from rag_crucible.index import IndexMeta, VectorIndex, open_saved_index
-from rag_crucible.ingest import build_index, load_ingest_report
+from rag_crucible.ingest import LoaderError, build_index, load_ingest_report
+from rag_crucible.label import (
+    confirmed_label,
+    label_line,
+    label_qid,
+    propose_passages,
+    question_key,
+)
 from rag_crucible.paths import default_db_path, index_dir_for, submitted_run_results_dir
 from rag_crucible.pipeline import Answer, build_pipeline
 from rag_crucible.providers import ProviderError
+from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.runner import (
     DuplicateRunError,
     ResultStore,
@@ -33,6 +43,7 @@ from rag_crucible.runner import (
     new_run_id,
     worker_loop,
 )
+from rag_crucible.types import Chunk
 
 app = typer.Typer(
     name="rag-crucible",
@@ -314,6 +325,160 @@ def serve(
     # a server traceback.
     _store(db)
     uvicorn.run(create_app(db_path=db, serve_spec_path=spec_path), host=host, port=port)
+
+
+def _interactive() -> bool:
+    """Whether stdin and stdout are both a terminal. ``label`` writes nothing
+    otherwise, so piped stdin cannot accept passages without anyone reading
+    them. A program driving a pseudo-terminal (``expect``, ``script``) passes
+    this check: it is not detected."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+_PASSAGE_CHARS = 1200
+
+
+@app.command()
+def label(
+    docs: Annotated[
+        Path, typer.Argument(help="Corpus directory to label: the spec's corpus.documents")
+    ],
+    out: Annotated[Path, typer.Option("--out", help="qa.jsonl to write the labels to")],
+    n: Annotated[int, typer.Option("--n", min=1, help="Stop after this many labels")] = 20,
+    seed: Annotated[int, typer.Option("--seed", help="Seeds the order passages appear in")] = 42,
+    append: Annotated[
+        bool, typer.Option("--append", help="Add to an existing qa.jsonl instead of refusing")
+    ] = False,
+) -> None:
+    """Write retrieval labels by hand: it shows a passage, you write the question.
+
+    The tool never drafts a question, and nothing is written unless stdin and
+    stdout are both a terminal. A program driving a pseudo-terminal (expect,
+    script) is not detected: its input is written like typed input. Each label
+    is the question entered at the prompt, written with label_source
+    "confirmed", gold_docs naming the passage's document, and the passage as
+    its origin.
+    """
+    if not _interactive():
+        typer.echo("error: label needs an interactive terminal; nothing written", err=True)
+        raise typer.Exit(code=2)
+    # The qids already in the file, and each question's text (see question_key)
+    # with the qid that holds it: a row this tool did not write has its own qid.
+    taken: set[str] = set()
+    asked_before: dict[str, str] = {}
+    if out.exists():
+        if not append:
+            typer.echo(f"error: {out} exists; pass --append to add to it", err=True)
+            raise typer.Exit(code=2)
+        if out.read_text(encoding="utf-8").strip():
+            try:
+                existing = load_qa(out)
+            except QADatasetError as exc:
+                typer.echo(f"error: {exc}", err=True)
+                raise typer.Exit(code=2) from exc
+            taken = {item.qid for item in existing}
+            for item in existing:
+                asked_before.setdefault(question_key(item.question), item.qid)
+    try:
+        passages = propose_passages(docs, seed)
+    except LoaderError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    if not passages:
+        typer.echo(f"error: no passage to label under {docs}", err=True)
+        raise typer.Exit(code=2)
+
+    typer.echo(
+        f"{len(passages)} passages under {docs}. For each, write a question it answers, in "
+        "your own words, and optionally a short answer. Enter skips a passage; q stops. "
+        f"Each label is added to {out} as soon as you write it."
+    )
+    written = 0
+    try:
+        for number, passage in enumerate(passages, start=1):
+            if written >= n:
+                break
+            _show_passage(passage, number, len(passages), written, n)
+            asked = _ask_label(passage, taken, asked_before, out)
+            if asked == "quit":
+                break
+            if asked == "skip":
+                continue
+            _append_label(out, asked)
+            taken.add(asked.qid)
+            asked_before.setdefault(question_key(asked.question), asked.qid)
+            written += 1
+            typer.echo(f"added {asked.qid}")
+    except typer.Abort:
+        typer.echo("", err=True)
+        typer.echo(
+            f"input ended: {written} label(s) added to {out}; no partial label written", err=True
+        )
+        raise typer.Exit(code=1) from None
+
+    if not written:
+        typer.echo("no label written")
+        return
+    typer.echo(f"added {written} label(s) to {out}")
+    typer.echo(
+        f"To score them, point a spec's corpus.qa at {out} and its corpus.documents at {docs}, "
+        "then re-run `rag-crucible ingest` (the QA file is part of the index identity) "
+        "and `rag-crucible eval`."
+    )
+
+
+def _show_passage(passage: Chunk, number: int, total: int, written: int, n: int) -> None:
+    typer.echo("")
+    typer.echo(f"── passage {number} of {total} · {written} of {n} labelled ──")
+    typer.echo(passage.source + (f" › {passage.section}" if passage.section else ""))
+    typer.echo("")
+    text = passage.text.strip()
+    if len(text) > _PASSAGE_CHARS:
+        text = f"{text[:_PASSAGE_CHARS].rstrip()} … ({len(text) - _PASSAGE_CHARS} more characters)"
+    typer.echo(text)
+    typer.echo("")
+
+
+def _ask_label(
+    passage: Chunk, taken: set[str], asked_before: dict[str, str], out: Path
+) -> QAItem | Literal["skip", "quit"]:
+    # The prompt's default is empty and never shown: pressing enter skips, so
+    # no label can be written by accepting text the tool put there.
+    while True:
+        question = typer.prompt(
+            "Question for this passage (enter = skip, q = quit)", default="", show_default=False
+        ).strip()
+        if not question:
+            return "skip"
+        if question.lower() == "q":
+            return "quit"
+        holder = asked_before.get(question_key(question))
+        if holder is None and label_qid(question) in taken:
+            holder = label_qid(question)
+        if holder is not None:
+            typer.echo(
+                f"{out} already has this question ({holder}); "
+                "write a different one, or press enter to skip"
+            )
+            continue
+        answer = typer.prompt(
+            "Short answer a correct reply would contain word for word (optional, enter = none)",
+            default="",
+            show_default=False,
+        )
+        return confirmed_label(passage, question, answer)
+
+
+def _append_label(out: Path, item: QAItem) -> None:
+    """Add one complete line, starting a new line if the file does not end in one."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    starts_mid_line = False
+    if out.is_file() and out.stat().st_size:
+        with out.open("rb") as fh:
+            fh.seek(-1, 2)
+            starts_mid_line = fh.read(1) != b"\n"
+    with out.open("a", encoding="utf-8") as fh:
+        fh.write(("\n" if starts_mid_line else "") + label_line(item) + "\n")
 
 
 @app.command()

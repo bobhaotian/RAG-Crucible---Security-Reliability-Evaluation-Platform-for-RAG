@@ -6,11 +6,15 @@ is emitted under two variants, ``rerank=off`` and ``rerank=on``. The lift is
 the per-metric delta; the report layer renders it explicitly.
 
 Only questions with a retrieval label (``gold_fact`` or ``gold_docs``) can be
-scored. A partially labelled set is scored over its labelled questions: every
-metric records how many were left out (``n_excluded``), and an
-``excluded_item`` record names each one. With none labelled, the suite is
-skipped, and each metric it would have produced is emitted as ``unsupported``
-with the reason, rather than left out. When ``rerank_lift`` is on but the
+scored, and only when that label resolves to something the index holds: a
+``gold_docs`` path that names no indexed document, or a ``gold_fact`` in no
+indexed chunk, could only ever score a miss. Given ``indexed`` (the run passes
+what ``build_index`` indexed), such questions are left out too. A partially
+eligible set is scored over its eligible questions: every metric records how
+many were left out (``n_excluded``), and an ``excluded_item`` record names each
+one, with why. With none eligible, the suite is skipped, and each metric it
+would have produced is emitted as ``unsupported`` with the reason, rather than
+left out. When ``rerank_lift`` is on but the
 pipeline was built without a reranker, the rerank-on variant is emitted as
 ``inapplicable``. (A reranker configured with ``enabled: false`` is still built
 and still measured here: ``enabled`` governs serving, not the lift.)
@@ -37,7 +41,7 @@ from rag_crucible.eval.types import (
 from rag_crucible.obs import StageTimer
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.pipeline import RagPipeline
-from rag_crucible.qa import QAItem, is_relevant
+from rag_crucible.qa import IndexedCorpus, QAItem, is_relevant, unresolved_reason
 
 SUITE = "retrieval"
 
@@ -49,22 +53,37 @@ async def run_retrieval_suite(
     collector: TimingCollector,
     *,
     concurrency: int = 4,
+    indexed: IndexedCorpus | None = None,
 ) -> SuiteResult:
-    labelled = [item for item in qa_items if item.scores_retrieval]
-    excluded = len(qa_items) - len(labelled)
-    unlabelled = [
-        ExcludedItemRecord(unit="question", item_id=item.qid, reason="no retrieval label")
-        for item in qa_items
-        if not item.scores_retrieval
-    ]
+    eligible: list[QAItem] = []
+    left_out: list[ExcludedItemRecord] = []
+    unresolved: list[ExcludedItemRecord] = []
+    for item in qa_items:
+        if not item.scores_retrieval:
+            left_out.append(_excluded(item, "no retrieval label"))
+        elif indexed is not None and (why := unresolved_reason(item, indexed)) is not None:
+            unresolved.append(_excluded(item, why))
+            left_out.append(unresolved[-1])
+        else:
+            eligible.append(item)
+    excluded = len(left_out)
     rerank = config.rerank_lift and pipeline.has_reranker
     # Asked for, but there is no rerank-on ranking to score: say so per metric.
     no_reranker = config.rerank_lift and not pipeline.has_reranker
-    if not labelled:
-        reason = (
-            f"no question carries a retrieval label (gold_fact or gold_docs); "
-            f"{len(qa_items)} question(s) loaded"
-        )
+    if not eligible:
+        if unresolved:
+            unlabelled = excluded - len(unresolved)
+            reason = (
+                f"no question's retrieval label resolves to an indexed document or chunk: "
+                f"{len(unresolved)} unresolved, e.g. {unresolved[0].item_id}: "
+                f"{unresolved[0].reason}"
+                + (f"; {unlabelled} more carry no retrieval label" if unlabelled else "")
+            )
+        else:
+            reason = (
+                f"no question carries a retrieval label (gold_fact or gold_docs); "
+                f"{len(qa_items)} question(s) loaded"
+            )
         variants = ["rerank=off", "rerank=on"] if rerank else ["rerank=off"]
         unsupported = [
             not_measured(
@@ -83,7 +102,7 @@ async def run_retrieval_suite(
             suite=SUITE,
             status="skipped",
             metrics=tuple(unsupported + (_no_rerank_on(config) if no_reranker else [])),
-            records=tuple(unlabelled),
+            records=tuple(left_out),
         )
 
     async def evaluate_item(item: QAItem) -> RetrievalRecord:
@@ -108,7 +127,7 @@ async def run_retrieval_suite(
             retrieved_reranked=reranked_ids,
         )
 
-    records = await bounded_gather([evaluate_item(item) for item in labelled], concurrency)
+    records = await bounded_gather([evaluate_item(item) for item in eligible], concurrency)
 
     metrics = _aggregate(
         [r.first_hit_rank_initial for r in records],
@@ -125,7 +144,11 @@ async def run_retrieval_suite(
         )
     elif no_reranker:
         metrics += _no_rerank_on(config)
-    return SuiteResult(suite=SUITE, metrics=tuple(metrics), records=(*records, *unlabelled))
+    return SuiteResult(suite=SUITE, metrics=tuple(metrics), records=(*records, *left_out))
+
+
+def _excluded(item: QAItem, reason: str) -> ExcludedItemRecord:
+    return ExcludedItemRecord(unit="question", item_id=item.qid, reason=reason)
 
 
 def _no_rerank_on(config: RetrievalSuiteConfig) -> list[Metric]:
@@ -146,7 +169,7 @@ def _names(config: RetrievalSuiteConfig) -> list[str]:
     return [name for k in config.k_values for name in (f"recall@{k}", f"ndcg@{k}")] + ["mrr"]
 
 
-# Unreachable while every scored question is labelled, which the caller ensures.
+# Unreachable while every scored question is eligible, which the caller ensures.
 _EMPTY: tuple[NotMeasuredState, str] = ("not_estimable", "no labelled question was scored")
 
 

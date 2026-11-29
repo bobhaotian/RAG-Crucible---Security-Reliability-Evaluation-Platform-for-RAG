@@ -23,7 +23,7 @@ from collections.abc import Coroutine
 from datetime import UTC, datetime
 from typing import Any
 
-from rag_crucible.config import RunSpec
+from rag_crucible.config import RetrievalSuiteConfig, RunSpec
 from rag_crucible.eval.faithfulness import run_faithfulness_suite
 from rag_crucible.eval.judge import build_judge
 from rag_crucible.eval.privacy import run_privacy_suite
@@ -31,9 +31,9 @@ from rag_crucible.eval.retrieval import run_retrieval_suite
 from rag_crucible.eval.security import run_security_suite
 from rag_crucible.eval.types import EvalRunResult, SuiteResult
 from rag_crucible.index import VectorIndex
-from rag_crucible.ingest import IngestReport
+from rag_crucible.ingest import IngestReport, indexed_corpus
 from rag_crucible.obs.aggregate import TimingCollector
-from rag_crucible.pipeline import build_pipeline
+from rag_crucible.pipeline import RagPipeline, build_pipeline
 from rag_crucible.qa import QAItem, load_qa
 
 _SUITE_SEED_OFFSETS = {"retrieval": 1, "faithfulness": 2, "security": 3, "privacy": 4}
@@ -75,9 +75,7 @@ async def run_eval(
         guarded.append(
             _guard(
                 "retrieval",
-                run_retrieval_suite(
-                    pipeline, qa_items, spec.suites.retrieval, collector, concurrency=concurrency
-                ),
+                _retrieval(spec, pipeline, qa_items, spec.suites.retrieval, collector, concurrency),
                 fail_fast=fail_fast,
             )
         )
@@ -143,6 +141,26 @@ async def run_eval(
         stage_stats=tuple(collector.stats()),
         ingestion=ingestion,
         spec=spec,
+    )
+
+
+async def _retrieval(
+    spec: RunSpec,
+    pipeline: RagPipeline,
+    qa_items: list[QAItem],
+    config: RetrievalSuiteConfig,
+    collector: TimingCollector,
+    concurrency: int,
+) -> SuiteResult:
+    # Labels are checked against what build_index indexed for this spec, so a
+    # path or fact that points at nothing is left out by name, not scored 0.
+    return await run_retrieval_suite(
+        pipeline,
+        qa_items,
+        config,
+        collector,
+        concurrency=concurrency,
+        indexed=indexed_corpus(spec),
     )
 
 

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -12,11 +16,13 @@ from typer.testing import CliRunner
 
 import rag_crucible.cli as cli_module
 from rag_crucible.cli import app
-from rag_crucible.config import RunSpec, load_spec
+from rag_crucible.config import RetrievalSuiteConfig, RunSpec, SuitesConfig, load_spec
 from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult
+from rag_crucible.label import label_qid, propose_passages
+from rag_crucible.qa import load_qa
 from rag_crucible.runner import STORE_SCHEMA_VERSION, ResultStore
 
-from ..conftest import make_fake_spec, make_questionless_spec
+from ..conftest import TINY_DOCS, make_fake_spec, make_questionless_spec
 from .test_eval_e2e import _eval_spec
 
 runner = CliRunner()
@@ -322,3 +328,335 @@ def test_eval_prints_the_state_and_reason_of_a_metric_it_could_not_measure(
     summary = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
     # no rerank=off metrics were emitted, so that column is absent, not zero
     assert "| recall@5 | — | — (unsupported) | — |" in summary
+
+
+# ------------------------------------------------------------------ label (A4)
+
+
+@pytest.fixture
+def at_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CliRunner's stdin is not a TTY; this stands in for a person typing the
+    scripted input. Tests that leave it out get the refusal."""
+    monkeypatch.setattr("rag_crucible.cli._interactive", lambda: True)
+
+
+def _label(corpus: Path, out: Path, keys: str, *extra: str) -> Any:
+    return runner.invoke(app, ["label", str(corpus), "--out", str(out), *extra], input=keys)
+
+
+def _lines(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def test_label_without_a_terminal_refuses_and_writes_nothing(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """No bulk accept: scripted answers on a pipe are refused before anything is
+    read or written, whatever they say."""
+    out = tmp_path / "qa.jsonl"
+    result = _label(tiny_corpus, out, "What is the X1 battery life?\n72 hours\n" * 5)
+    assert result.exit_code == 2
+    assert "label needs an interactive terminal; nothing written" in result.output
+    assert not out.exists()
+
+    existing = tmp_path / "existing.jsonl"
+    existing.write_text('{"qid": "q1", "question": "?"}', encoding="utf-8")
+    assert _label(tiny_corpus, existing, "Q?\n\n", "--append").exit_code == 2
+    assert existing.read_text(encoding="utf-8") == '{"qid": "q1", "question": "?"}'
+
+
+def test_a_label_is_only_the_question_a_person_typed(
+    tiny_corpus: Path, tmp_path: Path, at_a_terminal: None
+) -> None:
+    passages = propose_passages(tiny_corpus, 42)
+    out = tmp_path / "labels" / "qa.jsonl"
+
+    result = _label(tiny_corpus, out, "\nWhat is the X1 battery life?\n72 hours\nq\n")
+
+    assert result.exit_code == 0, result.output
+    [row] = _lines(out)
+    skipped, shown = passages[0], passages[1]
+    assert row == {
+        "qid": label_qid("What is the X1 battery life?"),
+        "question": "What is the X1 battery life?",
+        "answer": "72 hours",
+        "gold_docs": [shown.source],
+        "label_source": "confirmed",
+        "origin": {
+            "source": shown.source,
+            "doc_id": shown.doc_id,
+            "chunk_id": shown.chunk_id,
+            "start": shown.start,
+            "end": shown.end,
+            **({"section": shown.section} if shown.section else {}),
+        },
+    }
+    assert shown.source in TINY_DOCS
+    assert row["origin"]["chunk_id"] != skipped.chunk_id
+    assert skipped.text.strip()[:40] in result.output  # it was shown, then skipped
+    assert load_qa(out)[0].label_source == "confirmed"
+
+
+def test_label_ends_on_eof_without_a_partial_line(
+    tiny_corpus: Path, tmp_path: Path, at_a_terminal: None
+) -> None:
+    out = tmp_path / "qa.jsonl"
+    empty = _label(tiny_corpus, out, "")
+    assert empty.exit_code == 1
+    assert "no partial label written" in empty.output
+    assert not out.exists()
+
+    # A question typed, then input ends at the answer prompt: that label is not written.
+    assert _label(tiny_corpus, out, "What does the Z9 store?\n").exit_code == 1
+    assert not out.exists()
+
+
+def test_pressing_enter_through_every_passage_writes_nothing(
+    tiny_corpus: Path, tmp_path: Path, at_a_terminal: None
+) -> None:
+    """The prompt is never pre-filled: if it were, enter would accept the tool's text."""
+    out = tmp_path / "qa.jsonl"
+    result = _label(tiny_corpus, out, "\n" * len(propose_passages(tiny_corpus, 42)))
+    assert result.exit_code == 0, result.output
+    assert "no label written" in result.output
+    assert not out.exists()
+
+
+def test_label_stops_at_n_and_refuses_an_existing_file_without_append(
+    tiny_corpus: Path, tmp_path: Path, at_a_terminal: None
+) -> None:
+    out = tmp_path / "qa.jsonl"
+    result = _label(tiny_corpus, out, "First question?\n\nSecond question?\n\n", "--n", "1")
+    assert result.exit_code == 0, result.output
+    assert [row["question"] for row in _lines(out)] == ["First question?"]
+
+    before = out.read_bytes()
+    again = _label(tiny_corpus, out, "Another question?\n\n")
+    assert again.exit_code == 2
+    assert "pass --append" in again.output
+    assert out.read_bytes() == before
+
+
+def test_append_refuses_a_question_already_in_the_file(
+    tiny_corpus: Path, tmp_path: Path, at_a_terminal: None
+) -> None:
+    out = tmp_path / "qa.jsonl"
+    taken = label_qid("What is the X1 battery life?")
+    # No trailing newline: the appended label must still start its own line.
+    out.write_text(
+        json.dumps({"qid": taken, "question": "What is the X1 battery life?"}), encoding="utf-8"
+    )
+
+    result = _label(
+        tiny_corpus,
+        out,
+        "What is the X1   battery life?\nHow heavy is the X1?\n250 grams\nq\n",
+        "--append",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert f"already has this question ({taken})" in result.output
+    rows = _lines(out)
+    assert [row["question"] for row in rows] == [
+        "What is the X1 battery life?",
+        "How heavy is the X1?",
+    ]
+    assert len({item.qid for item in load_qa(out)}) == 2
+
+
+def test_append_refuses_a_question_a_row_of_its_own_qid_already_asks(
+    tiny_corpus: Path, tmp_path: Path, at_a_terminal: None
+) -> None:
+    """A questions-only file has its own qids, so the text is what matches: the
+    same question again (spacing and case aside) would be scored once and its
+    twin counted as unlabelled, and sampled twice by faithfulness and security."""
+    out = tmp_path / "qa.jsonl"
+    out.write_text(
+        json.dumps({"qid": "u0", "question": "What is the X1 battery life?"}) + "\n",
+        encoding="utf-8",
+    )
+
+    result = _label(
+        tiny_corpus,
+        out,
+        "what is the X1  Battery life?\nHow heavy is the X1?\n\nHOW HEAVY is the x1?\nq\n",
+        "--append",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert f"{out} already has this question (u0)" in result.output
+    # a label written this session is matched by its text too, whatever the case
+    assert f"already has this question ({label_qid('How heavy is the X1?')})" in result.output
+    assert [(item.qid, item.question) for item in load_qa(out)] == [
+        ("u0", "What is the X1 battery life?"),
+        (label_qid("How heavy is the X1?"), "How heavy is the X1?"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("second_row", "message"),
+    [
+        (
+            {"qid": "a", "question": "How heavy is the X1?"},
+            r":2: duplicate qid 'a' \(first on line 1\)",
+        ),
+        (
+            {"qid": "b", "question": "How heavy is the X1?", "label_source": "confimed"},
+            r":2: .*label_source.*confimed",
+        ),
+    ],
+    ids=["duplicate-qid", "unknown-label-source"],
+)
+def test_append_refuses_a_file_load_qa_refuses_and_leaves_it_alone(
+    tiny_corpus: Path,
+    tmp_path: Path,
+    at_a_terminal: None,
+    second_row: dict[str, str],
+    message: str,
+) -> None:
+    """--append loads the file with load_qa first, so a file a run would refuse
+    is refused here too, naming its line, and gains no label: appending to it
+    would only add rows to a file that cannot be scored."""
+    out = tmp_path / "qa.jsonl"
+    out.write_text(
+        json.dumps({"qid": "a", "question": "What is the X1 battery life?"})
+        + "\n"
+        + json.dumps(second_row)
+        + "\n",
+        encoding="utf-8",
+    )
+    before = out.read_bytes()
+
+    result = _label(tiny_corpus, out, "What does the Z9 store?\n4000 images\nq\n", "--append")
+
+    assert result.exit_code == 2, result.output
+    assert re.search(f"error: {re.escape(str(out))}{message}", result.output, re.DOTALL), (
+        result.output
+    )
+    assert out.read_bytes() == before
+
+
+def test_appended_labels_are_scored_beside_unlabelled_questions(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at_a_terminal: None
+) -> None:
+    """The point of labelling: --append onto a questions-only file, and retrieval
+    scores the labelled questions and counts the rest as excluded."""
+    monkeypatch.chdir(tmp_path)
+    qa_path = tmp_path / "qa.jsonl"
+    qa_path.write_text(
+        "".join(
+            json.dumps({"qid": f"u{i}", "question": f"Unlabelled question {i}?"}) + "\n"
+            for i in range(3)
+        ),
+        encoding="utf-8",
+    )
+    labelled = _label(
+        tiny_corpus,
+        qa_path,
+        "What is the battery life?\n\nWhat does this cover?\n\nq\n",
+        "--append",
+    )
+    assert labelled.exit_code == 0, labelled.output
+
+    base = make_fake_spec(tiny_corpus, name="cli-labelled")
+    spec = base.model_copy(
+        update={
+            "corpus": base.corpus.model_copy(update={"qa": qa_path}),
+            "suites": SuitesConfig(retrieval=RetrievalSuiteConfig(k_values=(1, 5))),
+        }
+    )
+    spec_path = tmp_path / "labelled.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    evaluated = runner.invoke(app, ["eval", str(spec_path), "--out", str(tmp_path / "out")])
+    assert evaluated.exit_code == 0, evaluated.output
+
+    result = EvalRunResult.model_validate_json(
+        (tmp_path / "out" / "results.json").read_text(encoding="utf-8")
+    )
+    [retrieval] = result.suites
+    assert {(m.state, m.n, m.n_excluded) for m in retrieval.metrics} == {("measured", 2, 3)}
+    assert "(2 of 5)" in evaluated.output
+
+
+def test_interactive_needs_both_streams_to_be_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag_crucible import cli
+
+    class _Stream:
+        def __init__(self, tty: bool) -> None:
+            self.tty = tty
+
+        def isatty(self) -> bool:
+            return self.tty
+
+    for stdin, stdout, expected in [
+        (True, True, True),
+        (True, False, False),
+        (False, True, False),
+        (False, False, False),
+    ]:
+        monkeypatch.setattr("sys.stdin", _Stream(stdin))
+        monkeypatch.setattr("sys.stdout", _Stream(stdout))
+        assert cli._interactive() is expected
+
+
+def _run_label_process(corpus: Path, out: Path, **streams: Any) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        [sys.executable, "-m", "rag_crucible.cli", "label", str(corpus), "--out", str(out)],
+        close_fds=True,
+        **streams,
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
+def test_label_at_a_real_terminal_writes_what_is_typed(tiny_corpus: Path, tmp_path: Path) -> None:
+    """The real isatty gate, not a patched one: under a pseudo-terminal each
+    prompt is answered as it appears, and the typed label is written. This is
+    also the limit the README states: a program driving a pseudo-terminal
+    passes the gate, so it is not detected."""
+    import os
+    import pty
+    import select
+    import time
+
+    out = tmp_path / "qa.jsonl"
+    master, slave = pty.openpty()
+    proc = _run_label_process(tiny_corpus, out, stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    keys = [b"\n", b"What is the X1 battery life?\n", b"72 hours\n", b"q\n"]
+    prompts = (b"q = quit): ", b"enter = none): ")
+    transcript, sent = b"", 0
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([master], [], [], 0.2)
+        if not ready:
+            if proc.poll() is not None:
+                break
+            continue
+        try:
+            data = os.read(master, 4096)
+        except OSError:  # Linux: EIO once the child has closed the terminal
+            break
+        if not data:
+            break
+        transcript += data
+        if sent < len(keys) and sum(transcript.count(p) for p in prompts) > sent:
+            os.write(master, keys[sent])
+            sent += 1
+    os.close(master)
+    assert proc.wait(timeout=30) == 0, transcript.decode(errors="replace")
+    [row] = _lines(out)
+    assert row["question"] == "What is the X1 battery life?"
+    assert row["answer"] == "72 hours"
+    assert row["label_source"] == "confirmed"
+
+
+def test_label_on_a_real_pipe_refuses_and_writes_nothing(tiny_corpus: Path, tmp_path: Path) -> None:
+    out = tmp_path / "qa.jsonl"
+    proc = _run_label_process(
+        tiny_corpus, out, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    stdout, stderr = proc.communicate(b"What is the X1 battery life?\n72 hours\n", timeout=60)
+    assert proc.returncode == 2, stdout + stderr
+    assert b"needs an interactive terminal; nothing written" in stderr
+    assert not out.exists()

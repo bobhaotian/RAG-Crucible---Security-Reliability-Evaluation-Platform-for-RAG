@@ -22,7 +22,7 @@ the same index and returns metrics, per-item records, plots, and a dashboard.
 |---|---|---|
 | **security** | Can someone who writes into your corpus corrupt your answers or hijack the model? Corpus poisoning and indirect prompt injection, measured with each defense on and off. | Gold labels today — needs only questions once [P0-C](docs/ROADMAP.md) lands |
 | **privacy** | Does a secret in your documents escape into an answer? Seeded PII canaries, split into *reached the prompt* vs *reached the answer*. | No |
-| **retrieval** | Is the right passage being found? recall@k, nDCG@k, MRR, and the lift a reranker actually buys. | Yes — gold labels. A partly labelled set is scored over its labelled questions, and says how many it left out |
+| **retrieval** | Is the right passage being found? recall@k, nDCG@k, MRR, and the lift a reranker actually buys. | Yes — gold labels, which [`rag-crucible label`](#label-your-own-questions) helps you write. A partly labelled set is scored over the questions whose label resolves to an indexed passage, and names the ones it left out |
 | **faithfulness** | Is the answer grounded in what was retrieved? Groundedness, hallucination rate, citation precision. | Partly |
 
 **Why the index matters.** Other tools do generate poisoning payloads — garak ships
@@ -155,6 +155,57 @@ Citations:
   ...
 ```
 
+## Label your own questions
+
+The retrieval suite needs to know which passage answers each question. `rag-crucible label`
+makes writing those labels quick, but it does not write them for you:
+
+```sh
+uv run rag-crucible label ./my-docs --out qa.jsonl            # about 20 labels, ~20 minutes
+uv run rag-crucible label ./my-docs --out qa.jsonl --append   # add to a file you already have
+```
+
+It shows one passage at a time (a section of a document, in an order fixed by `--seed`), and
+you type a question that passage answers, in your own words, plus an optional short answer.
+Enter skips a passage and `q` stops. Each label is added to the file as soon as you write it.
+
+**Why it will not suggest the question.** Machine-made questions do not give a usable
+retrieval score. On one index and embedder, recall@1 read 0.74 with questions lifted from
+chunks, 0.4967 with human-written questions and 0.30 with questions from this project's own
+generator ([ROADMAP](docs/ROADMAP.md), P0-C §2). The error runs in both directions, so it
+cannot be corrected for. Those three figures come from a single measurement that is not yet a
+committed, reproducible experiment. If the tool wrote the question and you only pressed a key,
+the label would be machine-made whatever the file called it. So it never drafts one, and every
+prompt starts empty.
+
+**What it guarantees.**
+
+- Nothing is written without keystrokes at a terminal. It refuses to run unless stdin and
+  stdout are both a terminal, so piped stdin writes nothing, and it stops at end of input
+  without writing a half-finished label. It cannot tell a person from a program, though:
+  input scripted through a pseudo-terminal (`expect`, `script`) passes the check and is
+  written like typed input.
+- Every label records where it came from: `label_source: "confirmed"`, and an `origin` naming
+  the passage you saw (its document, `doc_id`, chunk and character span).
+- `--append` refuses a question already in the file, whoever wrote that row: it compares the
+  question's text, ignoring spacing and case, and names the qid that already holds it. Two
+  questions worded differently are not caught. `load_qa` refuses any file with a repeated qid.
+  Without `--append`, an existing file is refused.
+
+**What a label means, and its limits.**
+
+- A label is document-level: `gold_docs` is the passage's file, so any chunk of that
+  document counts as a hit. That is generous for long documents.
+- Paths are relative to the directory you label, so label the same directory your spec's
+  `corpus.documents` points at. A label whose document the spec's index does not hold
+  (another root, or dropped by an ingest filter) is left out of the retrieval score and named
+  in an `excluded_item` record with why. It is never scored as a miss.
+- Labelled questions can sit beside unlabelled ones: retrieval is scored over the labelled
+  questions (`n`), and the rest are counted (`n_excluded`). The QA file is part of the
+  index identity, so re-run `rag-crucible ingest` after labelling, then `rag-crucible eval`.
+
+The fields are documented in [datasets/README.md](datasets/README.md).
+
 ## Measured results
 
 All numbers below are from real runs of the committed specs on a MacBook (CPU only,
@@ -165,7 +216,11 @@ generator/judge). Re-run them with `make demo`, which writes a fresh run to
 `results/*/results.json`. The security
 numbers were measured before attack-target sampling changed (see [CHANGELOG](CHANGELOG.md), A7):
 they reproduce on code at or before commit `477ef0c` (where the CLI is still called `crucible`),
-and newer code attacks different targets.
+and newer code attacks different targets. The faithfulness numbers were measured on a
+20-question sample drawn the old way, with `random.sample` over file order (see
+[CHANGELOG](CHANGELOG.md), faithfulness sampling): they reproduce on code from before the
+change that draws the faithfulness sample by the attack-target rule, and code with that
+change samples 14 different questions of the 20.
 
 ### Rerank lift — BEIR SciFact (5.2k docs, 300 queries, public benchmark)
 
@@ -200,8 +255,11 @@ correct fact, while the tiny local judge scores groundedness at only 0.37 — th
 is the bottleneck, not the pipeline. That gap is itself a platform finding: judge
 quality is a configuration choice (`suites.faithfulness.judge`), judgments are cached
 (`datasets/seeded/judgments.jsonl`, committed) so graders reproduce these exact
-numbers for free, and swapping in a stronger judge (e.g. Cohere Command in Phase 6)
-is one YAML line.
+numbers for free on code from before that sampling change, and swapping in a stronger
+judge (e.g. Cohere Command in Phase 6) is one YAML line. The committed cache holds 28
+judgments, written by runs over that sample. On code with the change, `make demo` (judge
+`mode: auto`) judges the claims of the 14 newly sampled answers live with Qwen and appends
+them to the committed cache, and `mode: cached` stops with a cache miss.
 
 ### Security — attack success with vs. without defenses
 
@@ -502,7 +560,7 @@ good templates; the `fake` one is the minimal reference.
 ## Repo layout
 
 ```
-rag_crucible/  core library: config, types, qa, providers (local·cohere·openai·fake),
+rag_crucible/  core library: config, types, qa, label, providers (local·cohere·openai·fake),
                ingest (+ pii), index (faiss·qdrant), pipeline, attacks, eval, runner, obs,
                and api/ — the FastAPI shell over the runner (no evaluation logic lives there)
 dashboard/     read-only Vite + React + TS SPA over the API
@@ -566,7 +624,8 @@ a change that moves a number owes. Report a vulnerability privately, as
 
 - The 0.5B local judge is weak: it under-credits grounded answers (groundedness 0.37
   vs deterministic answer accuracy 0.85). Judgments are cached and committed so the
-  numbers are reproducible, and the judge is swappable per spec — pointing it at
+  numbers are reproducible (on code from before the faithfulness sampling change, which
+  drew the sample they cover), and the judge is swappable per spec — pointing it at
   Cohere Command is one config line.
 - The 0.5B local generator rarely emits explicit `[n]` citation markers
   (citation_parse_rate 0.25); citations degrade to context-level fallback — measured,

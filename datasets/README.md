@@ -1,5 +1,33 @@
 # Datasets
 
+## `qa.jsonl`: one question per line
+
+| field | | meaning |
+|---|---|---|
+| `qid` | required | Unique within the file. A repeated qid is refused at load, naming both lines, because sampling ranks questions by qid. |
+| `question` | required | The question put to the pipeline. |
+| `answer` | optional | A short gold answer string; `answer_accuracy` checks it appears in the generated answer. |
+| `gold_fact` | optional | A sentence that appears verbatim in one document. A chunk is relevant if it contains it. |
+| `gold_docs` | optional | Corpus paths, relative to the corpus root. A chunk is relevant if it comes from one of them. |
+| `gold_doc` | optional | Informational only; relevance uses `gold_fact`. |
+| `label_source` | optional | Where the labels came from (below). Defaults to `legacy` for a row with a label or an answer, `none` otherwise. |
+| `origin` | optional | The passage a person wrote the question against: `source`, `doc_id`, `chunk_id`, `start`, `end` and `section`. Written by `rag-crucible label`. |
+
+A row with neither `gold_fact` nor `gold_docs` is a question without a retrieval label: the
+retrieval suite leaves it out and names it in an `excluded_item` record. So does a label that
+points at nothing the index holds (a path it did not index, a fact in no indexed chunk), with
+why, rather than scoring it as a miss.
+
+`label_source` takes one of three values, and anything else (`"confimed"`, say) is refused at
+load with the file and line:
+
+- `none`: a question with no label.
+- `legacy`: labelled before this field existed, or by a script that does not set it.
+  The seeded set and `fetch_scifact.py`'s output are `legacy`.
+- `confirmed`: a person wrote the question against the passage it labels. `rag-crucible label`
+  writes only these, each with `gold_docs` set to the passage's file and an `origin`
+  (see the README, "Label your own questions").
+
 ## `seeded/` (committed)
 
 A small synthetic knowledge base for a fictional company ("Helios Robotics"):
