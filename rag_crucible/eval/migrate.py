@@ -30,7 +30,10 @@ into a run that never had them and breaks the stored ``spec_hash`` — the file
 would then assert a hash its own embedded spec does not produce. Upgrading a
 stored artifact therefore means re-running the spec under a new run id, not
 rewriting the old file. ``test_stored_spec_hash_matches_the_stored_spec``
-guards the property this relies on.
+guards the property this relies on. For the same reason, read a past run's
+settings through ``EvalRunResult.recorded_setting``, which reads the identity
+receipt and returns ``UNRECORDED`` for an option the run predates, not off
+``result.spec``, which shows today's default for it.
 """
 
 from __future__ import annotations

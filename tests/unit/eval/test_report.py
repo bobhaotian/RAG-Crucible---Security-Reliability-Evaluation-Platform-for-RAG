@@ -3,6 +3,7 @@ never as a number, a zero, or a bar."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -1278,3 +1279,67 @@ def test_a_result_without_a_manifest_renders_as_before(tmp_path: Path) -> None:
         f"- spec hash: `{result.spec_hash[:12]}` · seed: {result.seed}",
         "- started 2026-01-01T00:00:00+00:00 · finished 2026-01-01T00:00:01+00:00",
     ]
+
+
+# --- A run's filter chain is the one it recorded, not today's default ---------
+
+
+def _privacy_with_drop_count() -> SuiteResult:
+    """A privacy suite from code that routes canaries through the filters: only
+    that code emits canary_docs_dropped_by_filter."""
+    return _suite(
+        "privacy",
+        Metric(suite="privacy", name="leakage_rate", variant="defense=none", value=0.5, n=9),
+        Metric(suite="privacy", name="leakage_rate", variant="defense=pii_filter", value=0.0, n=9),
+        Metric(suite="privacy", name="leakage_rate@direct", value=0.5, n=3),
+        Metric(suite="privacy", name="canary_docs_dropped_by_filter", value=0.0, n=9),
+    )
+
+
+def _receipted(result: EvalRunResult, identity: dict[str, Any]) -> EvalRunResult:
+    """``result`` with ``identity`` as the spec it recorded, read back from JSON."""
+    receipt = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    raw = result.model_dump(mode="json")
+    raw.update(spec=identity, spec_identity_json=receipt)
+    raw["spec_hash"] = hashlib.sha256(receipt.encode()).hexdigest()
+    return load_result_json(json.dumps(raw))
+
+
+def test_a_run_that_did_not_record_its_filter_chain_says_so(tmp_path: Path) -> None:
+    """Today's default chain is not the run's. Without a recorded chain the
+    report cannot say whether `pii` redacted the canaries, so it says that,
+    and claims neither redaction nor its absence."""
+    base = _result(tmp_path, _privacy_with_drop_count())
+    identity = base.spec.model_dump(mode="json")
+    del identity["ingest"]["filters"]
+    result = _receipted(base, identity)
+    assert result.spec.ingest.filters  # today's model view fills the default in
+
+    summary = render_summary(result)
+
+    assert "The run did not record its filter chain (`ingest.filters`)" in summary
+    assert "Leakage by probe style (`none` arm, filter chain not recorded)" in summary
+    assert "(no redaction)" not in summary
+    assert "defense-free" not in summary
+
+
+@pytest.mark.parametrize("pii", [True, False])
+def test_the_redaction_note_reads_the_recorded_chain_not_the_model(
+    tmp_path: Path, pii: bool
+) -> None:
+    """The note follows the receipt even when the in-memory spec says otherwise
+    (a copy made with ``model_copy``, which skips validation)."""
+    base = _result(tmp_path, _privacy_with_drop_count())
+    recorded = ["dedup", "pii"] if pii else ["dedup"]
+    identity = base.spec.model_dump(mode="json")
+    identity["ingest"]["filters"] = recorded
+    result = _receipted(base, identity)
+    other = ["dedup"] if pii else ["dedup", "pii"]
+    ingest = result.spec.ingest.model_copy(update={"filters": other})
+    copied = result.model_copy(update={"spec": result.spec.model_copy(update={"ingest": ingest})})
+
+    summary = render_summary(copied)
+
+    assert ("`none` is not defense-free here" in summary) is pii
+    assert ("(no redaction)" in summary) is not pii
+    assert "did not record its filter chain" not in summary

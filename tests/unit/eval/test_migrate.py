@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from rag_crucible.eval.migrate import (
 )
 from rag_crucible.eval.types import (
     RESULT_SCHEMA_VERSION,
+    UNRECORDED,
     AttackRecord,
     EvalRunResult,
     Metric,
@@ -383,6 +385,70 @@ def test_loaded_artifact_preserves_spec_identity_when_reserialised(path: Path) -
     blob = json.dumps(round_tripped["spec"], sort_keys=True, separators=(",", ":"))
 
     assert hashlib.sha256(blob.encode()).hexdigest() == loaded.spec_hash
+
+
+def _settings(node: object, path: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
+    """Every leaf setting's path in a spec dump."""
+    if isinstance(node, dict) and node:
+        for key, sub in node.items():
+            yield from _settings(sub, (*path, key))
+    else:
+        yield path
+
+
+def _stored(spec: object, path: tuple[str, ...]) -> tuple[bool, object]:
+    for key in path:
+        if not isinstance(spec, dict) or key not in spec:
+            return False, None
+        spec = spec[key]
+    return True, spec
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_a_setting_the_artifact_never_recorded_reads_as_unrecorded(path: Path) -> None:
+    """``spec`` is today's model view: an option younger than the artifact
+    reads today's default there. ``recorded_setting`` reads the receipt, so
+    every setting the stored spec lacks reads UNRECORDED, and every one it has
+    reads its stored value, whatever today's default is."""
+    stored_spec = json.loads(path.read_text(encoding="utf-8"))["spec"]
+    loaded = load_result_file(path)
+
+    for setting in _settings(loaded.spec.model_dump(mode="json")):
+        present, value = _stored(stored_spec, setting)
+        recorded = loaded.recorded_setting(*setting)
+        if present:
+            assert recorded == value, setting
+        else:
+            assert recorded is UNRECORDED, setting
+    disjoint = ("suites", "security", "disjoint_targets")
+    assert (loaded.recorded_setting(*disjoint) is UNRECORDED) == (
+        not _stored(stored_spec, disjoint)[0]
+    )
+    assert loaded.recorded_setting("no", "such", "setting") is UNRECORDED
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_the_recorded_spec_is_the_one_that_minted_spec_hash(path: Path) -> None:
+    loaded = load_result_file(path)
+    blob = json.dumps(loaded.recorded_spec, sort_keys=True, separators=(",", ":"))
+
+    assert hashlib.sha256(blob.encode()).hexdigest() == loaded.spec_hash
+
+
+def test_the_artifact_corpus_holds_a_setting_younger_than_its_run() -> None:
+    """results/demo predates `disjoint_targets`: today's model reads False,
+    which the run never chose; the receipt says it was not recorded."""
+    demo = load_result_file(REPO_ROOT / "results" / "demo" / "results.json")
+
+    assert demo.spec.suites is not None and demo.spec.suites.security is not None
+    assert demo.spec.suites.security.disjoint_targets is False
+    assert demo.recorded_setting("suites", "security", "disjoint_targets") is UNRECORDED
+    assert demo.spec.spec_hash() != demo.spec_hash  # today's model view hashes otherwise
+    assert demo.recorded_setting("suites", "security", "defenses") == [
+        "none",
+        "prompt_isolation",
+        "injection_filter",
+    ]
 
 
 def test_there_are_result_artifacts_to_check() -> None:

@@ -30,10 +30,11 @@ for every metric, which units are eligible and what an empty sample means.
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import json
 import math
-from typing import Annotated, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import Field, field_serializer, model_validator
 
@@ -67,6 +68,20 @@ from rag_crucible.types import StrictModel
 #       (unit "attack"); a canary probe records every canary whose secret its
 #       answer carried (PrivacyRecord.matched_canaries; None in an older one)
 RESULT_SCHEMA_VERSION = 10
+
+
+class _Unrecorded(enum.Enum):
+    UNRECORDED = "unrecorded"
+
+    def __repr__(self) -> str:
+        return "UNRECORDED"
+
+
+# What ``EvalRunResult.recorded_setting`` returns for a setting the run did not
+# record: its spec had no such key, because the option is younger than the
+# run. Not ``None``, which a run can record as a setting's value. An enum
+# member, so it stays itself through copy and pickle; compare with ``is``.
+UNRECORDED: Final = _Unrecorded.UNRECORDED
 
 # One spelling, imported by both the eval layer and the result store. Spelled
 # twice they drift, and a status one module can produce becomes a status the
@@ -399,7 +414,12 @@ class EvalRunResult(StrictModel):
     ingestion: IngestReport | None = None
     # None = not recorded: every artifact written before schema 8.
     tool: ToolManifest | None = None
-    spec: RunSpec  # the full spec, so the run is reproducible from this file
+    # The full spec, so the run is reproducible from this file, as today's
+    # RunSpec reads it: a setting younger than the artifact shows today's
+    # default, which the run never had (results/demo records no
+    # `disjoint_targets`, yet `spec` reads False). Read a run's settings
+    # through `recorded_setting`, which says when one was not recorded.
+    spec: RunSpec
 
     @model_validator(mode="after")
     def _identity_receipt_matches_hash(self) -> EvalRunResult:
@@ -417,13 +437,63 @@ class EvalRunResult(StrictModel):
         not exist when the run was created. The identity receipt records the
         exact canonical object that minted ``spec_hash``; using it here keeps
         a read/write round trip from silently backdating those options.
+
+        Writing the receipt in place of ``spec`` is right only while ``spec``
+        is the spec the receipt reads as. A copy made with
+        ``model_copy(update={"spec": ...})`` skips validation, and would keep
+        its new spec in memory while writing the old one, so a result whose
+        spec differs from its receipt read through today's ``RunSpec`` is
+        refused, on any key: one the receipt lacks too, since a newer option
+        changed in memory would be written as not recorded at all.
         """
         if self.spec_identity_json is not None:
             identity = json.loads(self.spec_identity_json)
             if not isinstance(identity, dict):  # guarded by the hash validator
                 raise ValueError("spec_identity_json must encode an object")
+            recorded = RunSpec.model_validate(identity).model_dump(mode="json")
+            changed = _disagreements(recorded, spec.model_dump(mode="json"))
+            if changed:
+                raise ValueError(
+                    "this result's spec no longer matches the spec it recorded "
+                    f"({', '.join(changed)}); a result's spec is a record of its run, "
+                    "so build a new result rather than copying one with another spec"
+                )
             return identity
         return spec.model_dump(mode="json")
+
+    @property
+    def recorded_spec(self) -> dict[str, Any]:
+        """The spec as the run recorded it, keys and all.
+
+        The identity receipt, the exact object that minted ``spec_hash``,
+        when the result carries one (every result since schema 4, and an older
+        one whose stored spec reproduces its hash): a key it lacks is an
+        option younger than the run. Without one, ``spec`` as today's model
+        dumps it, which cannot tell a recorded setting from today's default.
+        A fresh copy each call.
+        """
+        if self.spec_identity_json is not None:
+            identity = json.loads(self.spec_identity_json)
+            if isinstance(identity, dict):  # always, by the hash validator
+                return identity
+        return self.spec.model_dump(mode="json")
+
+    def recorded_setting(self, *path: str) -> object:
+        """One setting of this run, as recorded, e.g.
+        ``recorded_setting("ingest", "filters")``.
+
+        Returns the recorded JSON value, or ``UNRECORDED`` when a key on the
+        path is absent from ``recorded_spec``, or the path runs through a value
+        that is not an object (a suite recorded as null has no settings). Read
+        a past run's settings here, not off ``spec``, where an absent one
+        shows today's default as if the run had chosen it.
+        """
+        node: object = self.recorded_spec
+        for key in path:
+            if not isinstance(node, dict) or key not in node:
+                return UNRECORDED
+            node = node[key]
+        return node
 
     def metric_entry(self, suite: str, name: str, variant: str = "") -> Metric | None:
         """The metric itself, whatever its state; ``None`` when it was not emitted."""
@@ -444,3 +514,13 @@ class EvalRunResult(StrictModel):
         """
         entry = self.metric_entry(suite, name, variant)
         return None if entry is None else entry.measured_value
+
+
+def _disagreements(recorded: object, current: object, path: tuple[str, ...] = ()) -> list[str]:
+    """The dotted paths where two spec dumps differ, in key order."""
+    if isinstance(recorded, dict) and isinstance(current, dict):
+        changed: list[str] = []
+        for key in sorted(recorded.keys() | current.keys()):
+            changed += _disagreements(recorded.get(key), current.get(key), (*path, key))
+        return changed
+    return [] if recorded == current else [".".join(path) or "spec"]
