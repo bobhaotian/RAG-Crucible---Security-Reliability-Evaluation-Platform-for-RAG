@@ -40,6 +40,23 @@ def test_metric_selects_variant_and_handles_missing(tmp_path: Path) -> None:
     assert result.metric("privacy", "mrr") is None
 
 
+# --- The spec identity receipt --------------------------------------------
+
+
+def test_a_receipt_that_does_not_reproduce_spec_hash_is_refused(tmp_path: Path) -> None:
+    """The receipt is what a re-serialised result writes as its spec, so one
+    that does not hash to spec_hash would rewrite the run's identity."""
+    raw = _result(tmp_path).model_dump(mode="json")
+    spec = make_fake_spec(tmp_path)
+    raw["spec_identity_json"] = spec.model_copy(update={"seed": 999}).canonical_json()
+
+    with pytest.raises(ValidationError, match="does not reproduce spec_hash"):
+        EvalRunResult.model_validate(raw)
+
+    raw["spec_identity_json"] = spec.canonical_json()
+    assert EvalRunResult.model_validate(raw).spec_identity_json == spec.canonical_json()
+
+
 # --- Metric: a value exactly when measured, a reason whenever not ------------
 
 
