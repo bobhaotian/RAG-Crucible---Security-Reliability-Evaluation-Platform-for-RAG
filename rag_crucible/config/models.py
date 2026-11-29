@@ -15,7 +15,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Mapping
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -365,10 +365,15 @@ def identity_json_of(raw: Mapping[str, Any]) -> str:
     ``spec_hash`` hashes absolute paths, so the same spec over the same bytes
     in a moved directory hashes differently. This identity keeps every option
     but names content by digest: a corpus or QA path is dropped when its
-    digest is pinned, and the judge cache is reduced to its file name (it is
-    a memo keyed by the judge's inputs, so its directory does not shape the
-    result). It works on raw dicts, so stored rows written under an older
-    ``RunSpec`` compare without being validated by today's model.
+    digest is pinned. It works on raw dicts, so stored rows written under an
+    older ``RunSpec`` compare without being validated by today's model.
+
+    The judge cache keeps its full path. Under ``judge.mode=cached``, and
+    under ``auto`` on a hit, its contents are the verdicts, and no digest of
+    them is pinned, so the path is all that names them: two caches with the
+    same file name in different directories are different runs. A moved
+    spec directory with a judge cache inside it is therefore a new run (a
+    missed deduplication, never a wrong result).
 
     L3/C2 will fold the tool version and commit in here; until then a code
     change alone does not change the identity.
@@ -380,11 +385,6 @@ def identity_json_of(raw: Mapping[str, Any]) -> str:
             corpus.pop("documents", None)
         if corpus.get("qa_digest") is not None:
             corpus.pop("qa", None)
-    suites = identity.get("suites")
-    faithfulness = suites.get("faithfulness") if isinstance(suites, dict) else None
-    judge = faithfulness.get("judge") if isinstance(faithfulness, dict) else None
-    if isinstance(judge, dict) and judge.get("cache") is not None:
-        judge["cache"] = PurePath(str(judge["cache"])).name
     return json.dumps(identity, sort_keys=True, separators=(",", ":"))
 
 

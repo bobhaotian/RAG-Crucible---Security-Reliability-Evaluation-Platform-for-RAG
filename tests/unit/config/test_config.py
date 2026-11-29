@@ -211,13 +211,26 @@ def _pinned_raw(root: str, cache: str, qa_digest: str = "q1") -> dict[str, objec
 
 
 def test_identity_names_pinned_content_by_digest_not_by_path() -> None:
-    raw = _pinned_raw("/a", "/a/cache/judgments.jsonl")
-    moved = _pinned_raw("/b", "/b/judgments.jsonl")
+    raw = _pinned_raw("/a", "/caches/judgments.jsonl")
+    moved = _pinned_raw("/b", "/caches/judgments.jsonl")
 
     assert identity_json_of(raw) == identity_json_of(moved)
-    assert '"cache":"judgments.jsonl"' in identity_json_of(raw)
-    assert raw == _pinned_raw("/a", "/a/cache/judgments.jsonl")  # input not mutated
-    assert identity_json_of(raw) != identity_json_of(_pinned_raw("/b", "/b/judgments.jsonl", "q2"))
+    assert "/a/" not in identity_json_of(raw)
+    assert raw == _pinned_raw("/a", "/caches/judgments.jsonl")  # input not mutated
+    assert identity_json_of(raw) != identity_json_of(
+        _pinned_raw("/b", "/caches/judgments.jsonl", "q2")
+    )
+
+
+def test_identity_keeps_the_judge_cache_path() -> None:
+    """No digest of the cache is pinned and its contents are the verdicts
+    (judge.mode=cached, or auto on a hit), so a cache of the same name in
+    another directory is other content."""
+    first = _pinned_raw("/a", "/a/caches/v1/judgments.jsonl")
+    second = _pinned_raw("/a", "/a/caches/v2/judgments.jsonl")
+
+    assert identity_json_of(first) != identity_json_of(second)
+    assert '"cache":"/a/caches/v1/judgments.jsonl"' in identity_json_of(first)
 
 
 def test_identity_keeps_a_path_whose_content_was_never_pinned() -> None:

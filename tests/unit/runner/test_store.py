@@ -105,26 +105,26 @@ def test_content_change_is_not_deduplicated_as_the_same_run(
     assert store.submit_run(spec)
 
 
-def _spec_tree(root: Path) -> Path:
-    """A spec directory as a user keeps one: spec, corpus, QA and judge cache
-    side by side, with the spec naming them by relative path."""
+def _spec_tree(root: Path, *, judge_cache: bool = False) -> Path:
+    """A spec directory as a user keeps one: spec, corpus and QA side by side,
+    with the spec naming them by relative path. With ``judge_cache``, an LLM
+    judge's cache sits beside them too; otherwise the judge is heuristic."""
     (root / "corpus").mkdir(parents=True)
     (root / "corpus" / "document.txt").write_text("queue identity fixture", encoding="utf-8")
     (root / "qa.jsonl").write_text('{"qid":"q1","question":"What?"}\n', encoding="utf-8")
-    (root / "judgments.jsonl").write_text("", encoding="utf-8")
     raw = make_fake_spec(root / "corpus", name="moved").model_dump(mode="json")
     raw["corpus"] = {"documents": "corpus", "qa": "qa.jsonl"}
-    raw["suites"] = {
-        "faithfulness": {
-            "judge": {
-                "kind": "llm",
-                "provider": "fake",
-                "model": "extractive",
-                "mode": "auto",
-                "cache": "judgments.jsonl",
-            }
+    judge: dict[str, object] = {"kind": "heuristic"}
+    if judge_cache:
+        (root / "judgments.jsonl").write_text("", encoding="utf-8")
+        judge = {
+            "kind": "llm",
+            "provider": "fake",
+            "model": "extractive",
+            "mode": "auto",
+            "cache": "judgments.jsonl",
         }
-    }
+    raw["suites"] = {"faithfulness": {"judge": judge}}
     path = root / "spec.yaml"
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     return path
@@ -161,20 +161,41 @@ def test_a_moved_spec_directory_with_one_byte_changed_is_a_new_run(
     assert store.submit_run(load_spec(tmp_path / "b" / "spec.yaml")) != existing
 
 
-def test_a_judge_cache_moved_alone_is_still_the_same_run(
+def test_a_moved_spec_directory_with_a_judge_cache_inside_is_a_new_run(
     store: ResultStore, tmp_path: Path
 ) -> None:
-    tree = _spec_tree(tmp_path / "a")
+    """The stated limit: no digest of the judge cache is pinned, so its path
+    names it, and moving it misses deduplication. A second run, never a
+    wrong one."""
+    first_tree = _spec_tree(tmp_path / "a", judge_cache=True)
+    shutil.copytree(tmp_path / "a", tmp_path / "b")
+    existing = store.submit_run(load_spec(first_tree))
+
+    assert store.submit_run(load_spec(tmp_path / "b" / "spec.yaml")) != existing
+    assert len(store.list_runs()) == 2
+
+
+def test_two_judge_caches_with_the_same_name_are_different_runs(
+    store: ResultStore, tmp_path: Path
+) -> None:
+    """Under judge.mode=cached, and under auto on a hit, the cache's contents
+    are the verdicts. Two caches named judgments.jsonl in two directories can
+    hold opposite verdicts, so a submission over one must not be answered
+    with, or attach to, a run over the other."""
+    tree = _spec_tree(tmp_path / "a", judge_cache=True)
     existing = store.submit_run(load_spec(tree))
-    (tmp_path / "elsewhere").mkdir()
-    shutil.move(tmp_path / "a" / "judgments.jsonl", tmp_path / "elsewhere" / "judgments.jsonl")
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "judgments.jsonl").write_text(
+        '{"key":"k","supported":false}\n', encoding="utf-8"
+    )
     raw = yaml.safe_load(tree.read_text(encoding="utf-8"))
-    raw["suites"]["faithfulness"]["judge"]["cache"] = "../elsewhere/judgments.jsonl"
+    raw["suites"]["faithfulness"]["judge"]["cache"] = "../other/judgments.jsonl"
     tree.write_text(yaml.safe_dump(raw), encoding="utf-8")
 
-    with pytest.raises(DuplicateRunError) as excinfo:
-        store.submit_run(load_spec(tree))
-    assert excinfo.value.existing_run_id == existing
+    other = store.submit_run(load_spec(tree))
+
+    assert other != existing
+    assert len(store.list_runs()) == 2
 
 
 def test_a_spec_needing_questions_is_never_queued(store: ResultStore, tmp_path: Path) -> None:

@@ -483,8 +483,12 @@ Inside the worker:
   re-submission: the same spec over the same content warns and requires `--force` to
   re-run. "The same" is the same `spec_hash` or the same identity
   (`config.models.identity_json_of`): every option, with the corpus and QA file named
-  by their digests rather than their paths, and the judge cache by its file name. So
-  moving an unchanged spec directory does not queue a second run.
+  by their digests rather than their paths. So moving an unchanged spec directory does
+  not queue a second run. The judge cache keeps its full path: under
+  `judge.mode=cached`, and under `auto` on a hit, its contents are the verdicts and no
+  digest of them is pinned, so a cache of the same name elsewhere is other content. A
+  spec directory moved with its judge cache inside is queued again (a missed
+  deduplication, never a wrong result).
 - A submitted spec pins the corpus and QA bytes by digest. The worker re-hashes them
   before it reuses or builds an index and again after the suites ran (security and
   privacy re-read the corpus); on a mismatch the run fails with `changed since

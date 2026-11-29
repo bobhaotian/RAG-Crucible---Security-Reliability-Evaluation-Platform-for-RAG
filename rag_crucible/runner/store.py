@@ -410,7 +410,8 @@ class ResultStore:
         Without ``force``, a spec already pending, running or succeeded is
         refused. "Already" means the same ``spec_hash``, or the same identity
         (``identity_json_of``): the same options over the same content, so a
-        spec directory moved or copied unchanged is still a duplicate.
+        spec directory moved or copied unchanged is still a duplicate, unless
+        a judge cache moved with it (the cache is named by its path).
 
         Raises ``MissingQuestionsError`` for a spec whose suites need questions
         it does not supply. That is a runnability check, not a schema rule (the

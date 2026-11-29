@@ -419,7 +419,8 @@ re-running a completed spec still requires `--force`.
 Queue semantics worth knowing: identical specs dedupe (409 with the existing run id;
 `?force=true` re-runs). Identical means the same options over the same corpus and QA
 bytes, so a spec directory moved or copied unchanged is still a duplicate, while one
-changed byte is a new run. A queued run is pinned to the bytes it was submitted with:
+changed byte is a new run. The judge cache is named by its path, not its bytes, so a
+directory moved with its judge cache inside is queued again. A queued run is pinned to the bytes it was submitted with:
 if the corpus or QA file changes before or while the worker runs it, the run fails
 with `changed since submission` and saves nothing. A failing suite is recorded with its
 error while completed suites' results are persisted, and multiple workers can share the
