@@ -83,7 +83,9 @@ _DROPPED = (
 _RETRIEVAL_ELIGIBLE = (
     "trials of this attack under arms that remove no chunk after retrieval: every arm but "
     "`injection_filter` and `answer_integrity`, whose trials are counted in n_excluded. n counts "
-    "trial x arm" + _DROPPED + ", once per configured arm"
+    "trial x arm; an attack document the ingest filters dropped is not attacked: its trials, "
+    "one per configured arm, are counted in n_excluded, and it is named in an `excluded_item` "
+    "record"
 )
 _FAMILY_EMPTY = (
     "`not_estimable` when the ingest filters dropped every document of that family; otherwise "
