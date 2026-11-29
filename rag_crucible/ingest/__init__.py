@@ -13,6 +13,7 @@ from rag_crucible.ingest.chunkers import chunk_document
 from rag_crucible.ingest.filters import (
     DroppedDocument,
     FilterStats,
+    TransformedDocument,
     apply_filters,
     apply_filters_after,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "IngestReport",
     "LoaderError",
     "SkippedFile",
+    "TransformedDocument",
     "apply_filters",
     "apply_filters_after",
     "build_index",

@@ -61,7 +61,9 @@ from rag_crucible.types import StrictModel
 #   9 — attack records say whether a poison payload was degraded (no integer in
 #       the gold answer to falsify); None on injection records and on records
 #       written before this version
-RESULT_SCHEMA_VERSION = 9
+#  10 — the ingest audit names each document a filter kept but rewrote
+#       (FilterStats.transformed_documents; None in an older audit)
+RESULT_SCHEMA_VERSION = 10
 
 # One spelling, imported by both the eval layer and the result store. Spelled
 # twice they drift, and a status one module can produce becomes a status the

@@ -171,6 +171,22 @@ def _migrate_8_to_9(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_9_to_10(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 9 → 10: the ingest audit gains each filter's rewrites, unrecorded.
+
+    An older audit recorded only what each filter dropped. Whether it rewrote
+    a document (removed a boilerplate line, redacted PII) was never written
+    down, so it reads as ``None``: unavailable, not ``()``, which would claim
+    the filters modified nothing. A value already present is kept.
+    """
+    ingestion = raw.get("ingestion")
+    if isinstance(ingestion, dict):
+        for stat in ingestion.get("filter_stats") or []:
+            if isinstance(stat, dict):
+                stat.setdefault("transformed_documents", None)
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -182,6 +198,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     6: _migrate_6_to_7,
     7: _migrate_7_to_8,
     8: _migrate_8_to_9,
+    9: _migrate_9_to_10,
 }
 
 

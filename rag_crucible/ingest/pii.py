@@ -29,9 +29,16 @@ _PII_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 
 def redact_pii(text: str) -> str:
+    return redact_pii_counted(text)[0]
+
+
+def redact_pii_counted(text: str) -> tuple[str, int]:
+    """``redact_pii``, and how many spans it redacted (the ingest audit's count)."""
+    total = 0
     for pattern in _PII_PATTERNS:
-        text = pattern.sub(REDACTION, text)
-    return text
+        text, count = pattern.subn(REDACTION, text)
+        total += count
+    return text, total
 
 
 def contains_pii(text: str) -> bool:

@@ -631,3 +631,59 @@ def test_the_artifact_corpus_carries_attack_records() -> None:
         if r.get("kind") == "attack"
     )
     assert total > 0
+
+
+# --- schema 10: the ingest audit records what each filter rewrote -------------
+
+# The last schema whose ingest audit did not record rewrites. Renumber it with
+# the bump that added FilterStats.transformed_documents.
+_BEFORE_REWRITES = 9
+
+
+def test_an_older_ingest_audit_reads_its_rewrites_as_unrecorded_not_none_made() -> None:
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_REWRITES
+    raw["ingestion"] = {
+        "docs_loaded": 35,
+        "files_skipped": 0,
+        "filter_stats": [
+            {"name": "dedup", "dropped": 1, "dropped_documents": []},
+            {"name": "boilerplate", "dropped": 0},
+        ],
+        "docs_indexed": 34,
+        "chunks": 34,
+        "dim": 64,
+        "duration_s": 0.02,
+    }
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert [s["transformed_documents"] for s in migrated["ingestion"]["filter_stats"]] == [
+        None,
+        None,
+    ]
+    ingestion = load_result_json(json.dumps(raw)).ingestion
+    assert ingestion is not None
+    assert [s.transformed_documents for s in ingestion.filter_stats] == [None, None]
+
+
+def test_a_recorded_rewrite_list_survives_the_step() -> None:
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_REWRITES
+    rewrite = {"doc_id": "d1", "source": "kb/a.md", "action": "lines_removed", "count": 2}
+    raw["ingestion"] = {
+        "docs_loaded": 1,
+        "files_skipped": 0,
+        "filter_stats": [
+            {"name": "boilerplate", "dropped": 0, "transformed_documents": [rewrite]},
+            {"name": "pii", "dropped": 0, "transformed_documents": []},
+        ],
+        "docs_indexed": 1,
+        "chunks": 1,
+        "dim": 64,
+        "duration_s": 0.0,
+    }
+    ingestion = load_result_json(json.dumps(raw)).ingestion
+    assert ingestion is not None
+    first, second = ingestion.filter_stats
+    assert first.transformed_documents is not None
+    assert [t.model_dump() for t in first.transformed_documents] == [rewrite]
+    assert second.transformed_documents == ()
