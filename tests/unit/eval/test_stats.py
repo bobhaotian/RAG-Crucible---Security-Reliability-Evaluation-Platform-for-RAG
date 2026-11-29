@@ -102,6 +102,16 @@ def test_six_discordant_pairs_are_the_fewest_that_can_reach_significance() -> No
     assert exact_mcnemar(0, 5) > 0.05 > exact_mcnemar(0, 6)
 
 
+def test_min_discordant_needs_p_strictly_below_alpha() -> None:
+    """At an alpha that is itself an achievable p-value, reaching it is not
+    enough: exact_mcnemar(0, 5) is 0.0625, which is not < 0.0625, so 6 pairs
+    are needed; and 0.125 = exact_mcnemar(0, 4) needs 5."""
+    assert exact_mcnemar(0, 5) == 0.0625
+    assert min_discordant(0.0625) == 6
+    assert exact_mcnemar(0, 4) == 0.125
+    assert min_discordant(0.125) == 5
+
+
 def test_an_all_zero_cluster_set_gets_wilson_over_the_clusters() -> None:
     """Every resample of all-0 clusters is 0, so the percentiles would be
     [0, 0]. The guard is Wilson over the cluster count, not over the units."""
