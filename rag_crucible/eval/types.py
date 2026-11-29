@@ -190,8 +190,13 @@ class Metric(StrictModel):
                 )
             return
         if self.k is not None:
-            if self.n is None or not 0 <= self.k <= self.n:
-                raise ValueError(f"k counts successes among n units: 0 <= k <= n, got {self.k}")
+            # n >= 1 before k / n below: at k = n = 0 the range holds, and a
+            # measured rate over no units is refused here, not by a division.
+            if self.n is None or self.n < 1 or not 0 <= self.k <= self.n:
+                raise ValueError(
+                    f"k counts successes among n >= 1 units: 0 <= k <= n, got k={self.k}, "
+                    f"n={self.n}"
+                )
             # value is round(k / n, 4); a k that disagrees with it is a second,
             # contradictory record of one measurement.
             if self.value is not None and abs(self.value - self.k / self.n) > K_TOLERANCE:

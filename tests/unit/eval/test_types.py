@@ -349,6 +349,13 @@ def test_a_measured_rate_carries_its_interval() -> None:
         ({"k": 11}, "0 <= k <= n"),
         ({"k": -1}, "0 <= k <= n"),
         ({"k": 4, "n": None}, "0 <= k <= n"),
+        # A measured rate over no units: 0 <= k <= n holds at k = n = 0, but
+        # there is no k / n to compare the value with.
+        (
+            {"value": 0.0, "n": 0, "k": 0, "n_clusters": None}
+            | dict.fromkeys(("ci_low", "ci_high", "method")),
+            "0 <= k <= n",
+        ),
         ({"k": 5}, "does not round to value"),
         ({"n_clusters": 0}, "1 <= n_clusters <= n"),
         ({"n_clusters": 11}, "1 <= n_clusters <= n"),
