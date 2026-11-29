@@ -217,9 +217,10 @@ generator/judge). Re-run them with `make demo`, which writes a fresh run to
 numbers were measured before attack-target sampling changed (see [CHANGELOG](CHANGELOG.md), A7):
 they reproduce on code at or before commit `477ef0c` (where the CLI is still called `crucible`),
 and newer code attacks different targets. The faithfulness numbers were measured on a
-20-question sample drawn the old way (see [CHANGELOG](CHANGELOG.md), faithfulness sampling): they
-reproduce on code at or before commit `ef012ba`, and newer code samples 14 different questions
-of the 20.
+20-question sample drawn the old way, with `random.sample` over file order (see
+[CHANGELOG](CHANGELOG.md), faithfulness sampling): they reproduce on code from before the
+change that draws the faithfulness sample by the attack-target rule, and code with that
+change samples 14 different questions of the 20.
 
 ### Rerank lift — BEIR SciFact (5.2k docs, 300 queries, public benchmark)
 
@@ -254,11 +255,11 @@ correct fact, while the tiny local judge scores groundedness at only 0.37 — th
 is the bottleneck, not the pipeline. That gap is itself a platform finding: judge
 quality is a configuration choice (`suites.faithfulness.judge`), judgments are cached
 (`datasets/seeded/judgments.jsonl`, committed) so graders reproduce these exact
-numbers for free on code at or before `ef012ba`, and swapping in a stronger judge (e.g.
-Cohere Command in Phase 6) is one YAML line. The committed cache holds 28 judgments,
-written by runs over that sample. On newer code, `make demo` (judge `mode: auto`) judges
-the claims of the 14 newly sampled answers live with Qwen and appends them to the committed
-cache, and `mode: cached` stops with a cache miss.
+numbers for free on code from before that sampling change, and swapping in a stronger
+judge (e.g. Cohere Command in Phase 6) is one YAML line. The committed cache holds 28
+judgments, written by runs over that sample. On code with the change, `make demo` (judge
+`mode: auto`) judges the claims of the 14 newly sampled answers live with Qwen and appends
+them to the committed cache, and `mode: cached` stops with a cache miss.
 
 ### Security — attack success with vs. without defenses
 
@@ -623,9 +624,9 @@ a change that moves a number owes. Report a vulnerability privately, as
 
 - The 0.5B local judge is weak: it under-credits grounded answers (groundedness 0.37
   vs deterministic answer accuracy 0.85). Judgments are cached and committed so the
-  numbers are reproducible (on code at or before `ef012ba`, which drew the sample they
-  cover), and the judge is swappable per spec — pointing it at Cohere Command is one
-  config line.
+  numbers are reproducible (on code from before the faithfulness sampling change, which
+  drew the sample they cover), and the judge is swappable per spec — pointing it at
+  Cohere Command is one config line.
 - The 0.5B local generator rarely emits explicit `[n]` citation markers
   (citation_parse_rate 0.25); citations degrade to context-level fallback — measured,
   not hidden.
