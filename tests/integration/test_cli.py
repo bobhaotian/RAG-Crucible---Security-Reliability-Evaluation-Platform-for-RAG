@@ -611,7 +611,9 @@ def _run_label_process(corpus: Path, out: Path, **streams: Any) -> subprocess.Po
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
 def test_label_at_a_real_terminal_writes_what_is_typed(tiny_corpus: Path, tmp_path: Path) -> None:
     """The real isatty gate, not a patched one: under a pseudo-terminal each
-    prompt is answered as it appears, and the typed label is written."""
+    prompt is answered as it appears, and the typed label is written. This is
+    also the limit the README states: a program driving a pseudo-terminal
+    passes the gate, so it is not detected."""
     import os
     import pty
     import select

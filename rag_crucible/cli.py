@@ -328,8 +328,10 @@ def serve(
 
 
 def _interactive() -> bool:
-    """Whether a person is at the keyboard. ``label`` writes nothing otherwise:
-    a piped or scripted stdin could accept passages without anyone reading them."""
+    """Whether stdin and stdout are both a terminal. ``label`` writes nothing
+    otherwise, so piped stdin cannot accept passages without anyone reading
+    them. A program driving a pseudo-terminal (``expect``, ``script``) passes
+    this check: it is not detected."""
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 

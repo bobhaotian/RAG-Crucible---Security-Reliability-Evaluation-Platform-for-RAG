@@ -180,9 +180,11 @@ prompt starts empty.
 
 **What it guarantees.**
 
-- Nothing is written without your keystrokes. It refuses to run without an interactive
-  terminal, so a piped or scripted stdin writes nothing, and it stops at end of input without
-  writing a half-finished label.
+- Nothing is written without keystrokes at a terminal. It refuses to run unless stdin and
+  stdout are both a terminal, so piped stdin writes nothing, and it stops at end of input
+  without writing a half-finished label. It cannot tell a person from a program, though:
+  input scripted through a pseudo-terminal (`expect`, `script`) passes the check and is
+  written like typed input.
 - Every label records where it came from: `label_source: "confirmed"`, and an `origin` naming
   the passage you saw (its document, `doc_id`, chunk and character span).
 - `--append` refuses a question already in the file, whoever wrote that row: it compares the
