@@ -375,7 +375,7 @@ describe("deltas within a run over unlike samples", () => {
     );
     assert.equal(delta("ndcg@10"), "+0.050");
     assert.match(text(html), /Largest movement: recall@5 \+0\.250 \(≠n: 53 vs 56\)\./);
-    assert.match(text(html), /≠n marks 1 delta scored over a different number of units than rerank off, so they compare unlike samples\./);
+    assert.match(text(html), /≠n marks 1 delta scored over a different number of units than rerank off, so it compares unlike samples\./);
   });
 
   test("the cost callout says when the accuracy drop it cites compares unlike samples", () => {

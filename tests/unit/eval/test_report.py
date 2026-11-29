@@ -159,20 +159,19 @@ def test_a_lift_over_different_units_is_marked(tmp_path: Path) -> None:
     assert summary.count("cannot be shown to be like-for-like") == 1
 
 
-def test_a_lift_whose_only_mark_is_unrecorded_claims_no_difference(tmp_path: Path) -> None:
-    """A side that did not record its counts (either side) is not said to
+@pytest.mark.parametrize("unrecorded", ["rerank=off", "rerank=on"])
+def test_a_lift_whose_only_mark_is_unrecorded_claims_no_difference(
+    tmp_path: Path, unrecorded: str
+) -> None:
+    """A side that did not record its counts, on either side, is not said to
     differ: only the "cannot be shown" note prints."""
 
-    def ranked(name: str, variant: str, value: float, **counts: int | None) -> Metric:
-        return Metric(suite="retrieval", name=name, variant=variant, value=value, **counts)
+    def ranked(variant: str, value: float) -> Metric:
+        counts: dict[str, int | None] = {} if variant == unrecorded else {"n": 50, "n_excluded": 6}
+        return Metric(suite="retrieval", name="mrr", variant=variant, value=value, **counts)
 
     result = _result(
-        tmp_path,
-        _suite(
-            "retrieval",
-            ranked("mrr", "rerank=off", 0.25),  # the off side unrecorded
-            ranked("mrr", "rerank=on", 0.75, n=50, n_excluded=6),
-        ),
+        tmp_path, _suite("retrieval", ranked("rerank=off", 0.25), ranked("rerank=on", 0.75))
     )
 
     summary = render_summary(result)
@@ -180,6 +179,31 @@ def test_a_lift_whose_only_mark_is_unrecorded_claims_no_difference(tmp_path: Pat
     assert _row(summary, "mrr").endswith("| +0.5000 (≠ counts not recorded) |")
     assert "not like-for-like" not in summary
     assert summary.count("cannot be shown to be like-for-like") == 1
+
+
+def test_a_lift_whose_marks_are_all_recorded_has_no_unrecorded_note(tmp_path: Path) -> None:
+    """The mirror: ≠ n and ≠ different sets marks print only the first note."""
+
+    def ranked(name: str, variant: str, value: float, n: int, n_excluded: int) -> Metric:
+        return Metric(
+            suite="retrieval", name=name, variant=variant, value=value, n=n, n_excluded=n_excluded
+        )
+
+    result = _result(
+        tmp_path,
+        _suite(
+            "retrieval",
+            ranked("mrr", "rerank=off", 0.25, 53, 3),
+            ranked("mrr", "rerank=on", 0.75, 50, 6),
+            ranked("ndcg@1", "rerank=off", 0.5, 53, 3),
+            ranked("ndcg@1", "rerank=on", 0.5, 53, 0),
+        ),
+    )
+
+    summary = render_summary(result)
+
+    assert summary.count("not like-for-like") == 1
+    assert "cannot be shown to be like-for-like" not in summary
 
 
 def test_identical_reasons_are_listed_once(tmp_path: Path) -> None:

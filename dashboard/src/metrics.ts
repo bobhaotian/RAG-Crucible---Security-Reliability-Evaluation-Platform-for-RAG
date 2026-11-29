@@ -1023,7 +1023,8 @@ export function unlikeNote(flags: (Unlike | undefined)[], against: string): stri
     byN > 0 ? `≠n marks ${deltas(byN)} scored over a different number of units than ${against}` : "",
     bySet > 0 ? `≠set marks ${deltas(bySet)} scored over a different set of units than ${against}` : "",
   ].filter(Boolean);
-  return parts.length > 0 ? `${parts.join("; ")}, so they compare unlike samples.` : undefined;
+  const one = byN + bySet === 1;
+  return parts.length > 0 ? `${parts.join("; ")}, so ${one ? "it compares" : "they compare"} unlike samples.` : undefined;
 }
 
 export type Contamination =
@@ -1180,7 +1181,10 @@ export function diffFootnote(rows: DiffRow[]): string | undefined {
     byN > 0 ? `≠n marks ${metrics(byN)} scored over a different number of units in each run` : "",
     bySet > 0 ? `≠set marks ${metrics(bySet)} scored over different sets of units` : "",
   ].filter(Boolean);
-  const known = parts.length > 0 ? `${parts.join("; ")}, so their deltas compare unlike samples.` : "";
+  const known =
+    parts.length > 0
+      ? `${parts.join("; ")}, so ${byN + bySet === 1 ? "its delta compares" : "their deltas compare"} unlike samples.`
+      : "";
   const unknown =
     byUnrecorded > 0
       ? `≠set ${bySet > 0 ? "also " : ""}marks ${metrics(byUnrecorded)} where one run did not record what it ` +

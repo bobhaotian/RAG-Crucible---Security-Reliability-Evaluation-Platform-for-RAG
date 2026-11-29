@@ -876,7 +876,7 @@ describe("compare view denominators", () => {
     );
     assert.equal(
       diffFootnote(rows),
-      "≠set marks 1 metric scored over different sets of units, so their deltas compare unlike samples. " +
+      "≠set marks 1 metric scored over different sets of units, so its delta compares unlike samples. " +
         "≠set also marks 1 metric where one run did not record what it scored over, so its delta could not be shown to cover the same units.",
     );
     assert.equal(
@@ -995,6 +995,10 @@ describe("deltas inside one run over unlike samples", () => {
       unlikeNote(["n", undefined, "n", "set"], "none"),
       "≠n marks 2 deltas scored over a different number of units than none; " +
         "≠set marks 1 delta scored over a different set of units than none, so they compare unlike samples.",
+    );
+    assert.equal(
+      unlikeNote(["set"], "none"),
+      "≠set marks 1 delta scored over a different set of units than none, so it compares unlike samples.",
     );
   });
 });
