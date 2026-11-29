@@ -11,8 +11,11 @@ These run the suites end to end on the fake provider over the seeded corpus
 and record what the system under test actually received: every generator
 prompt and every chunk passed to a defense. The fake generator's own block
 parser skips the header, which is why no metric could show this and the
-prompts have to be read directly. That the defenses decide without reading the
-source is held by ``tests/unit/pipeline/test_source_blind.py``.
+prompts have to be read directly. That the defenses decide the same when the
+sources are rewritten to the placed paths, the old labels, unrelated names or
+numbered siblings is checked by ``tests/unit/pipeline/test_source_blind.py``.
+Every source it shows a defense is one directory deep, so it would not catch a
+defense keyed on path depth.
 """
 
 from __future__ import annotations
