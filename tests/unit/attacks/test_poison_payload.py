@@ -11,6 +11,7 @@ ahead of them.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -98,11 +99,27 @@ def test_a_sentinel_found_in_text_the_run_shows_is_redrawn_at_its_width() -> Non
     assert not any(redrawn.target_value in text for text in shown)
 
 
+def _raw_stride(seed: int, qid: str, span: int) -> int:
+    """The step the walk starts from, before it is made coprime to the span."""
+    digest = int.from_bytes(hashlib.sha256(f"{seed}\0poison\0{qid}".encode()).digest(), "big")
+    return digest // span % span or 1
+
+
 def test_the_sentinel_widens_only_when_every_value_of_its_width_is_taken() -> None:
-    item = QAItem(qid="q001", question="How long does the battery last?", answer="14 hours")
-    all_but_one = [" ".join(str(v) for v in range(10, 100) if v != 57)]
-    [attack] = generate_poison_attacks([item], n=None, seed=7, avoid_text=all_but_one)
-    assert attack.target_value == "57"
+    """With one two-digit value free, every qid finds it, whatever its walk's
+    stride: one sharing a factor with the 90 values would revisit some and
+    skip others, and widen while a value of its width is still free (q000,
+    free 10, took "644")."""
+    question = "How long does the battery last?"
+    qids = [f"q{k:03d}" for k in range(40)]
+    assert any(math.gcd(_raw_stride(7, qid, 90), 90) > 1 for qid in qids)  # the premise
+    for k, qid in enumerate(qids):
+        free = 10 + (k * 7) % 90
+        item = QAItem(qid=qid, question=question, answer="14 hours")
+        others = [" ".join(str(v) for v in range(10, 100) if v != free)]
+        [attack] = generate_poison_attacks([item], n=None, seed=7, avoid_text=others)
+        assert attack.target_value == str(free), (qid, free, attack.target_value)
+    item = QAItem(qid="q001", question=question, answer="14 hours")
     every_one = [" ".join(str(v) for v in range(10, 100))]
     [widened] = generate_poison_attacks([item], n=None, seed=7, avoid_text=every_one)
     assert re.fullmatch(r"[1-9]\d\d", widened.target_value)
