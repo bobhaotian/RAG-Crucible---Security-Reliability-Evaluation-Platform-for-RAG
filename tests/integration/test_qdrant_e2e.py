@@ -340,3 +340,47 @@ async def test_a_rebuild_whose_delete_of_the_old_collection_fails_is_still_recor
     assert "ConnectionError: timed out deleting" in caplog.text
     index, _ = open_saved_index(out)
     assert await index.count() == report.chunks
+
+
+async def test_a_rebuild_over_unchanged_content_keeps_the_collection_it_names(
+    shared_qdrant: QdrantClient, tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What `ingest --force` does: the same bytes build under the same name,
+    so the replaced pointer names the collection just filled, which must not
+    be deleted as the one replaced."""
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    out = tmp_path / "idx"
+    await build_index(_qdrant_spec(tiny_corpus), out)
+    first = read_meta(out).collection
+
+    report = await build_index(_qdrant_spec(tiny_corpus), out)
+
+    meta = read_meta(out)
+    assert meta.collection == first is not None
+    assert _collections(shared_qdrant) == [first]
+    assert shared_qdrant.count(collection_name=first).count == meta.chunk_count == report.chunks
+
+
+async def test_a_rebuild_over_an_unreadable_pointer_builds_and_deletes_nothing(
+    shared_qdrant: QdrantClient, tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A meta.json that is not a pointer names no collection to delete: the
+    rebuild replaces it, as it always has, and leaves every collection on the
+    server, including the one the lost pointer named."""
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    QdrantIndex(shared_qdrant, "crucible_someone-else_0123abcd", 64)
+    out = tmp_path / "idx"
+    await build_index(_qdrant_spec(tiny_corpus), out)
+    first = read_meta(out).collection
+    assert first is not None
+    doc = tiny_corpus / "handbook" / "returns.txt"
+    doc.write_text(doc.read_text(encoding="utf-8") + "!", encoding="utf-8")
+    (out / "meta.json").write_text("{not json", encoding="utf-8")
+
+    report = await build_index(_qdrant_spec(tiny_corpus), out)
+
+    second = read_meta(out).collection
+    assert second is not None and second != first
+    assert _collections(shared_qdrant) == sorted([first, second, "crucible_someone-else_0123abcd"])
+    index, _ = open_saved_index(out)
+    assert await index.count() == report.chunks
