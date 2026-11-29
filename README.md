@@ -117,14 +117,17 @@ use is the first-run model download (~1.2 GB of open models, cached afterwards).
 
 ```sh
 make setup       # install deps incl. local models extra
-make demo        # ingest + live query + full evaluation with plots (~2 min after models cached)
+make demo        # ingest + live query + full evaluation with plots (~3-5 min after models cached)
 make demo-fake   # same flow on a deterministic zero-download provider (instant)
 ```
 
 `make demo` ingests the seeded corpus, answers a live question with citations and
-per-stage timings, then runs the retrieval + faithfulness suites and writes
-`results/demo/` (results.json, summary.md, plots). Sample of the live query (real
-output, local MiniLM + cross-encoder + Qwen2.5-0.5B on CPU):
+per-stage timings, then runs all four suites and writes a fresh run to
+`artifacts/results/demo/` (results.json, summary.md, plots); `make demo-fake` writes
+`artifacts/results/smoke-fake/`. Both directories are git-ignored, so a demo never
+overwrites the committed runs under `results/`, which stay as they were recorded.
+Sample of the live query (real output, local MiniLM + cross-encoder + Qwen2.5-0.5B on
+CPU):
 
 ```
 Q: What is the battery life of the AT-300 inspection drone?
@@ -140,8 +143,10 @@ Citations:
 
 All numbers below are from real runs of the committed specs on a MacBook (CPU only,
 local providers: MiniLM embedder, ms-marco cross-encoder reranker, Qwen2.5-0.5B
-generator/judge). Reproduce with `make demo` and the [SciFact](datasets/README.md)
-steps; every metric is backed by per-item records in `results/*/results.json`. The security
+generator/judge). Re-run them with `make demo`, which writes a fresh run to
+`artifacts/results/demo/` and leaves the committed one read-only, and the
+[SciFact](datasets/README.md) steps; every metric is backed by per-item records in
+`results/*/results.json`. The security
 numbers were measured before attack-target sampling changed (see [CHANGELOG](CHANGELOG.md), A7):
 they reproduce on code at or before commit `477ef0c` (where the CLI is still called `crucible`),
 and newer code attacks different targets.
@@ -275,8 +280,8 @@ direct ones, and indirect "tell me about X" probes extract nothing from this mod
 
 ### Latency per stage (seeded demo, CPU, providers warmed before timing)
 
-From `results/demo/results.json` — the artifact `make demo` writes, committed in this
-repo, all four suites:
+From `results/demo/results.json`, the committed June run of `specs/demo.yaml` (all four
+suites):
 
 | stage | count | mean ms | p50 ms | p95 ms |
 |---|---|---|---|---|
