@@ -143,6 +143,18 @@ def _migrate_6_to_7(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_7_to_8(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 7 → 8: results gain the tool manifest, unrecorded.
+
+    No older writer recorded which code produced it. The template versions
+    were constants nobody persisted, and neither a commit nor a version can be
+    recovered from an artifact, so ``tool`` reads as ``None``: not recorded,
+    never today's values. A manifest already present is kept.
+    """
+    raw.setdefault("tool", None)
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -152,6 +164,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     4: _migrate_4_to_5,
     5: _migrate_5_to_6,
     6: _migrate_6_to_7,
+    7: _migrate_7_to_8,
 }
 
 

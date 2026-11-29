@@ -388,6 +388,8 @@ def test_committed_result_artifacts_load(path: Path) -> None:
     result = load_result_file(path)
     assert result.schema_version == RESULT_SCHEMA_VERSION
     assert isinstance(result, EvalRunResult)
+    # Every committed artifact predates the manifest, so none may gain one.
+    assert result.tool is None, f"{path} reads as recording a tool manifest it never wrote"
 
 
 # --- schema 6: every metric says whether it was measured --------------------
@@ -473,3 +475,75 @@ def test_a_schema_6_metric_migrates_with_its_counts_unrecorded_not_zero() -> Non
     }
     metric = migrate_raw(raw)["suites"][0]["metrics"][0]
     assert metric["n"] is None and metric["n_excluded"] is None
+
+
+# --- schema 8: every result names the code that produced it ------------------
+
+
+def _tool() -> dict[str, Any]:
+    return {
+        "version": "0.1.0",
+        "commit": "0" * 40,
+        "dirty": False,
+        "python": "3.12.11",
+        "platform": "Linux-6.8.0-x86_64-with-glibc2.39",
+        "template_version": "baseline-v2",
+        "judge_template_version": "entail-v1",
+    }
+
+
+def _schema_7_artifact() -> dict[str, Any]:
+    raw = _schema_1_artifact()
+    raw["schema_version"] = 7
+    raw["run_id"] = "01ABCDEF"
+    raw["suites"][0]["records"][0].pop("foreign_markers")
+    return raw
+
+
+def test_a_schema_7_result_migrates_with_its_tool_unrecorded_not_today() -> None:
+    """A schema-7 writer recorded no manifest. Stamping today's version,
+    commit or templates onto it would claim code that never ran it."""
+    raw = _schema_7_artifact()
+    assert "tool" not in raw
+    assert migrate_raw(json.loads(json.dumps(raw)))["tool"] is None
+    assert load_result_json(json.dumps(raw)).tool is None
+
+
+def test_every_older_version_reaches_schema_8_with_no_manifest() -> None:
+    for version in range(1, RESULT_SCHEMA_VERSION):
+        raw: dict[str, Any] = {"schema_version": version, "suites": []}
+        if version == 1:
+            raw.pop("schema_version")
+        migrated = migrate_raw(raw)
+        assert migrated["schema_version"] == RESULT_SCHEMA_VERSION
+        assert migrated["tool"] is None, f"schema {version} gained a manifest"
+
+
+def test_a_tool_manifest_round_trips_at_schema_8() -> None:
+    raw = _schema_7_artifact()
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    raw["tool"] = _tool()
+    first = load_result_json(json.dumps(raw))
+    again = load_result_json(first.model_dump_json())
+    assert again.tool is not None
+    assert again.tool.model_dump() == _tool()
+
+
+@pytest.mark.parametrize("key", sorted(_tool()))
+def test_a_manifest_missing_a_field_is_refused_not_filled(key: str) -> None:
+    """``None`` is a recorded "unknown" (no checkout, no git). A key the writer
+    left out is a malformed manifest, not an unknown one."""
+    raw = _schema_7_artifact()
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    raw["tool"] = {k: v for k, v in _tool().items() if k != key}
+    with pytest.raises(ValidationError, match=key):
+        load_result_json(json.dumps(raw))
+
+
+def test_an_unknown_commit_is_kept_as_unknown() -> None:
+    raw = _schema_7_artifact()
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    raw["tool"] = {**_tool(), "commit": None, "dirty": None}
+    tool = load_result_json(json.dumps(raw)).tool
+    assert tool is not None
+    assert tool.commit is None and tool.dirty is None

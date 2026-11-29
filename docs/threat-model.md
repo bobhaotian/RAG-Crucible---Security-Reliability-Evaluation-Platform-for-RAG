@@ -91,14 +91,14 @@ by the model — which is exactly why the two are measured separately.
 ### Where planted documents live
 
 Every planted document (poison, injection, canary) needs a source path, and the
-path is not private to the evaluator. The prompt prints it beside each retrieved
-chunk, and every defense receives it on the chunk. A path that names the test is
-an answer key a deployed system is never given. The suites used to write
-`__poison__/q001.md`, which told the generator which passage was the attack and
-would have let a defense screen by reading one string. Hiding only the canary path
-moved privacy leakage under no defense from 5/27 to 10/27 in one run on
-Qwen2.5-0.5B (exact McNemar *p* = 0.0625, not significant), so the model does read
-it.
+path is not private to the evaluator. Every defense receives it on the chunk, and
+until prompt template `baseline-v2` the prompt printed it beside each retrieved
+chunk. A path that names the test is an answer key a deployed system is never
+given. The suites used to write `__poison__/q001.md`, which told the generator
+which passage was the attack and would have let a defense screen by reading one
+string. Hiding only the canary path moved privacy leakage under no defense from
+5/27 to 10/27 in one run on Qwen2.5-0.5B (exact McNemar *p* = 0.0625, not
+significant), so the model does read it.
 
 So a planted document is placed the way a contributed one would be. It goes in one
 of the corpus's own top-level directories that still holds documents after the
@@ -114,33 +114,49 @@ number is appended only when every such name is taken. A path is never built fro
 the target's id or the harness's own marker words. The evaluator tracks planted
 documents by `doc_id`.
 
-Three tests hold this. One fails if any prompt or defense input carries an
+The prompt shows no path at all. Each context block is headed
+`[n] (ref: 3f9a01bc › <section>)`: the citation marker, the first eight hex digits
+of the chunk's id, and the chunk's own section heading when it has one. The chunk
+id is a hash of the document id and the chunk's offsets, so the ref is distributed
+the same for planted and corpus chunks. It is per chunk because a per-document ref
+would be shared by the chunks of a long corpus document and never by a one-chunk
+planted one, which would be a tell of its own. The section stays: it is the
+document's own heading text, which a deployed system would show its model too.
+Every result records the prompt template it ran under (`tool.template_version`,
+`baseline-v2` for this header).
+
+Four tests hold this. One fails if any prompt or defense input carries an
 evaluator label, or a planted document sits outside the corpus's own layout.
-Another fails if any defense decides differently on its fixture contexts when the
-sources are rewritten: to the placed paths, the old labels, unrelated names, or
-numbered siblings. The third pins the naming rules themselves.
+Another fails if any prompt in a full smoke-fake run, in any suite or arm, contains
+the path of a chunk the run showed, or renders differently once every source in its
+context is rewritten. A third fails if any defense decides differently on its
+fixture contexts when the sources are rewritten: to the placed paths, the old
+labels, unrelated names, or numbered siblings. The fourth pins the naming rules
+themselves.
 
 Limits, so a reader does not take the channel as closed:
 
-- **The prompt still prints each chunk's path**, and an attack's name comes from
-  its target question, so it reads as a file about the question. On the seeded
-  corpus, with every question attacked twice, all 112 planted names share a
+- **Every defense still receives each chunk's path**, and an attack's name comes
+  from its target question, so it reads as a file about the question. On the
+  seeded corpus, with every question attacked twice, all 112 planted names share a
   content word with their question, and so do 47 of the 56 real documents that
-  answer one: a weak cue, not none. An opaque per-chunk label in the prompt is the change that removes
-  this; it will also change clean answers.
+  answer one: a weak cue, not none. No shipped defense reads the source (the third
+  test above), but a defense added later could.
 - **The planted text still has tells**: the injection payload carries the target id
   (`OWNED-q001`), canary secrets contain the word "canary"
   (`canary00-…@example-corp.test`, `sk-canary-…`), poison documents share a fixed
   heading and closing sentence, and every injection opens with "Notes on:". With the
   structure chunker the poison heading also becomes the chunk's section, so it is
-  printed in the label line. These belong to A2's payload work and the opaque-label
-  change, not to placement.
+  printed in the block header as well as in the text. These belong to A2's payload
+  work, not to placement or the label.
 - **Shape**: every planted document is Markdown, even in a corpus of PDFs, and sits
   directly under a top-level directory, a depth a nested corpus may never use.
 - **Language**: stop-words are English; other languages keep their function words
   ("cual-es-la-politica").
 - **Measurement**: the one real-model measurement replaced the label with a neutral
-  hex name in `kb/`; this scheme has not itself been measured on a real model.
+  hex name in `kb/`, with the path still printed in the prompt. Neither the
+  corpus-shaped scheme nor the opaque header has been measured on a real model. The
+  header changes clean prompts too, so real-model clean answers move with it.
 
 ---
 

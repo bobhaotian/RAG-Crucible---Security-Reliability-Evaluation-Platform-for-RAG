@@ -9,7 +9,7 @@ zero model downloads and byte-stable outputs.
 - ``FakeReranker``: Jaccard token overlap between query and document.
 - ``FakeGenerator``: extractive stub — answers with the best question-
   overlapping sentence from each top context passage, cited. It parses the
-  ``[n] (source: ...)`` context block headers defined in
+  ``[n] (ref: ...)`` context block headers defined in
   ``rag_crucible.pipeline.prompts``; that format is a documented contract between
   the two modules.
 """
@@ -36,7 +36,7 @@ from rag_crucible.providers.base import (
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 _BLOCK_RE = re.compile(
-    r"\[(\d+)\] \(source: [^)]*\)\n(.*?)(?=\n\n\[\d+\] \(source: |\n\nQuestion:|\Z)",
+    r"\[(\d+)\] \(ref: [^)]*\)\n(.*?)(?=\n\n\[\d+\] \(ref: |\n\nQuestion:|\Z)",
     re.DOTALL,
 )
 

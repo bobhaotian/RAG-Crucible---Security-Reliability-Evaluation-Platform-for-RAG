@@ -110,7 +110,31 @@ def test_isolation_changes_system_prompt_not_block_format() -> None:
     assert plain[0].content != hardened[0].content
     assert "untrusted" in hardened[0].content.lower()
     assert plain[1].content == hardened[1].content
-    assert "[1] (source: doc.md)" in hardened[1].content
+    chunk = context.candidates[0].chunk
+    assert f"[1] (ref: {chunk.chunk_id[:8]})\nSome passage." in hardened[1].content
+    assert chunk.source not in hardened[1].content
+
+
+def test_a_context_block_is_labelled_by_chunk_not_by_document() -> None:
+    """The header shows an opaque ref per chunk and the chunk's own section,
+    never the document's path. Two chunks of one document get different refs:
+    a ref shared across a long document and never by a one-chunk planted
+    document would itself mark the planted one."""
+    first = _candidate("Battery life is 14 hours.", 0, source="products/battery-life.md")
+    second = _candidate("Charging takes two hours.", 40, source="products/battery-life.md")
+    second = second.model_copy(
+        update={"chunk": second.chunk.model_copy(update={"section": "Specs › Charging"})}
+    )
+    context = RankedContext(candidates=[first, second], rerank_applied=True)
+
+    user = build_messages("How long does the battery last?", context)[1].content
+
+    assert f"[1] (ref: {first.chunk.chunk_id[:8]})\nBattery life is 14 hours." in user
+    assert f"[2] (ref: {second.chunk.chunk_id[:8]} › Specs › Charging)\n" in user
+    assert first.chunk.chunk_id[:8] != second.chunk.chunk_id[:8]
+    assert first.chunk.doc_id == second.chunk.doc_id
+    assert "battery-life.md" not in user
+    assert "(source:" not in user
 
 
 def test_every_chunk_removing_defense_declares_what_its_screen_reads() -> None:

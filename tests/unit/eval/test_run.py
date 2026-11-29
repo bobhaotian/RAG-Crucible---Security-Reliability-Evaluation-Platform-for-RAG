@@ -4,8 +4,11 @@ import pytest
 
 import rag_crucible.eval.run as run_module
 from rag_crucible.config import PrivacySuiteConfig, SuitesConfig
+from rag_crucible.eval.judge import JUDGE_TEMPLATE_VERSION
+from rag_crucible.eval.manifest import tool_manifest
 from rag_crucible.eval.run import _guard, run_eval
 from rag_crucible.eval.types import SuiteResult
+from rag_crucible.pipeline.prompts import TEMPLATE_VERSION
 
 from ...conftest import make_fake_spec
 
@@ -67,3 +70,7 @@ async def test_run_eval_selects_privacy_suite_seed_and_generator_warmup(
     assert warmups == [True]
     assert received_seeds == [spec.seed + 4]
     assert [suite.suite for suite in result.suites] == ["privacy"]
+    # Every run names the code that produced it, the prompt template included.
+    assert result.tool == tool_manifest()
+    assert result.tool.template_version == TEMPLATE_VERSION == "baseline-v2"
+    assert result.tool.judge_template_version == JUDGE_TEMPLATE_VERSION

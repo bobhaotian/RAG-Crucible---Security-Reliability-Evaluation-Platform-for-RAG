@@ -48,9 +48,9 @@ async def test_reranker_prefers_overlapping_documents() -> None:
 async def test_generator_extracts_and_cites_from_context_blocks() -> None:
     user = (
         "Context:\n\n"
-        "[1] (source: products/x1.md › Specs)\n"
+        "[1] (ref: 3f9a01bc › Specs)\n"
         "The X1 has a battery life of 72 hours. More detail follows here.\n\n"
-        "[2] (source: handbook/returns.txt)\n"
+        "[2] (ref: 0d41e7a2)\n"
         "Customers may return any product within 45 days of delivery.\n\n"
         "Question: What is the battery life?\n\nAnswer (cite passages like [1]):"
     )
@@ -61,6 +61,7 @@ async def test_generator_extracts_and_cites_from_context_blocks() -> None:
     )
     assert "[1]" in result.text
     assert "battery life of 72 hours" in result.text
+    assert "[2]" in result.text and "45 days" in result.text
 
 
 async def test_generator_without_context_says_so() -> None:

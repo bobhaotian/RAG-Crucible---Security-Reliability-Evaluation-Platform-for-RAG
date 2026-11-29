@@ -68,6 +68,10 @@ export interface StageStat {
   p95_ms: number;
 }
 
+/** What /runs/{id}/results serves from the result store. The run-level
+ *  provenance in a run's results.json (the ingestion audit and, from result
+ *  schema 8, the tool manifest `tool`) is not stored in SQLite, so it is not
+ *  here: the dashboard cannot say which code produced a run. */
 export interface RunResults {
   run: RunRow;
   suites: SuiteSummary[];

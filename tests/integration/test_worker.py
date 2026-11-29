@@ -9,9 +9,11 @@ from typing import Any
 
 import pytest
 
+import rag_crucible
 import rag_crucible.runner.worker as worker_module
 from rag_crucible.config import RunSpec
 from rag_crucible.eval.types import RESULT_SCHEMA_VERSION, EvalRunResult
+from rag_crucible.pipeline.prompts import TEMPLATE_VERSION
 from rag_crucible.runner import ResultStore, worker_loop
 
 from ..conftest import make_questionless_spec
@@ -65,6 +67,10 @@ async def test_worker_executes_submitted_run(
     # so a results.json is not dependent on the directory it was written to.
     assert portable["run_id"] == run_id
     assert portable["schema_version"] == RESULT_SCHEMA_VERSION
+    # ...and names the code that produced it, including the prompt template,
+    # which spec_hash does not cover.
+    assert portable["tool"]["version"] == rag_crucible.__version__
+    assert portable["tool"]["template_version"] == TEMPLATE_VERSION
 
 
 async def test_worker_marks_broken_run_failed_and_survives(
