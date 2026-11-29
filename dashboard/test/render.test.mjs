@@ -502,7 +502,35 @@ describe("deltas within a run over unlike samples", () => {
       metric(["security", "clean_answer_accuracy", "defense=none"], measured(0.9, 20)),
       metric(["security", "clean_answer_accuracy", "defense=injection_filter"], measured(0.7, 19, 1)),
     ]);
-    assert.match(text(html), /injection_filter is not free\. It costs 0\.20 \(≠n: 20 vs 19\) of answer accuracy/);
+    assert.match(
+      text(html),
+      /injection_filter is not free\. On traffic nobody attacked it costs 0\.20 \(≠n: 20 vs 19\) of answer accuracy\./,
+    );
+  });
+
+  test("the cost callout names answers withheld and clean chunks removed, not only lost accuracy", () => {
+    // The integrity-smoke shape: answer_integrity withholds half the clean
+    // answers, which the callout used to leave out, citing only the accuracy drop.
+    const inapplicable = (reason) => ({ value: null, state: "inapplicable", reason });
+    const html = render([
+      metric(["security", "clean_abstention_rate", "defense=none"], inapplicable("none has no path that withholds an answer")),
+      metric(["security", "clean_abstention_rate", "defense=answer_integrity"], measured(0.5, 20)),
+      metric(["security", "clean_abstention_rate", "defense=injection_filter"], inapplicable("no path")),
+      metric(["security", "clean_answer_accuracy", "defense=none"], measured(0.65, 20)),
+      metric(["security", "clean_answer_accuracy", "defense=answer_integrity"], measured(0.3, 20)),
+      metric(["security", "clean_answer_accuracy", "defense=injection_filter"], measured(0.65, 20)),
+      metric(["security", "defense_clean_screen_rate", "defense=none"], inapplicable("none removes no chunks")),
+      metric(["security", "defense_clean_screen_rate", "defense=answer_integrity"], inapplicable("provenance alone")),
+      metric(["security", "defense_clean_screen_rate", "defense=injection_filter"], measured(0.0625, 32)),
+      metric(["security", "attack_abstention_rate", "defense=answer_integrity"], measured(0.5, 12)),
+    ]);
+    const callouts = [...html.matchAll(/<p class="callout bad">([\s\S]*?)<\/p>/g)].map((x) => text(x[1]));
+    assert.deepEqual(callouts, [
+      "answer_integrity is not free. On traffic nobody attacked it withholds 0.50 of answers and costs 0.35 of " +
+        "answer accuracy. Read its attack-success rows against that, not on their own.",
+      "injection_filter is not free. On traffic nobody attacked it would remove 0.06 of clean corpus chunks. " +
+        "Read its attack-success rows against that, not on their own.",
+    ]);
   });
 });
 

@@ -31,6 +31,8 @@ import {
   contextLine,
   contextMetrics,
   costCells,
+  costFlagLine,
+  costFlags,
   costUnmeasured,
   defenseGroups,
   directionNote,
@@ -788,10 +790,10 @@ export function DefenseCost({ results, onDrill }: PanelProps) {
   const groups = defenseGroups(results, "security", { panel: "cost" });
   if (groups.length === 0) return null;
 
-  const accuracy = groups.find((g) => g.metric === "clean_answer_accuracy");
-  const worst = accuracy?.bars
-    .filter((b) => b.delta !== undefined && b.delta < 0)
-    .sort((a, b) => (a.delta ?? 0) - (b.delta ?? 0))[0];
+  // Every arm with a price, each read in its metric's own direction: an
+  // accuracy drop, and clean chunks removed or answers withheld.
+  const flags = costFlags(groups);
+  const arms = [...new Set(flags.map((f) => f.defense))];
 
   return (
     <DefenseBars
@@ -809,13 +811,20 @@ export function DefenseCost({ results, onDrill }: PanelProps) {
       }
       drill={{ suite: "security", label: "clean-traffic control" }}
       footer={
-        worst ? (
-          <p className="callout bad">
-            <b>{worst.defense} is not free.</b> It costs{" "}
-            {Math.abs(worst.delta as number).toFixed(2)}
-            {worst.unlike && ` (${unlikeAside(worst.unlike, worst.n)})`} of answer accuracy on
-            questions nobody attacked — read its attack-success row against that, not on its own.
-          </p>
+        arms.length > 0 ? (
+          <>
+            {arms.map((defense) => {
+              const line = costFlagLine(
+                defense,
+                flags.filter((f) => f.defense === defense),
+              );
+              return (
+                <p className="callout bad" key={defense}>
+                  <b>{line.lead}</b> {line.text}
+                </p>
+              );
+            })}
+          </>
         ) : undefined
       }
     />

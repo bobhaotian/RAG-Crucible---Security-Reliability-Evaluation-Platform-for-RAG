@@ -18,6 +18,8 @@ import {
   contamination,
   contextLine,
   costCells,
+  costFlagLine,
+  costFlags,
   costLine,
   costUnmeasured,
   defenseGroups,
@@ -1405,6 +1407,80 @@ describe("each arm's cost, read beside its attack rates", () => {
     assert.equal(accuracy.mark, "≠n");
     assert.match(accuracy.title, /^n differs: 20 \(none\) vs 19 \(injection_filter\)/);
     assert.equal(costLine(arms[0]).endsWith("clean accuracy vs none −0.20 (19 of 20) ≠n"), true);
+  });
+});
+
+describe("the cost panel's callout", () => {
+  const cost = (...metrics) => defenseGroups(run(...metrics), "security", { panel: "cost" });
+  const flagged = (groups) => costFlags(groups).map((f) => [f.defense, f.metric, f.value, f.delta]);
+
+  test("a rate none cannot have is a cost wherever it was measured above zero", () => {
+    // none has no screen and cannot withhold an answer, so there is no change to read.
+    const groups = cost(
+      nm("security", "clean_abstention_rate", "defense=none", "inapplicable"),
+      m("security", "clean_abstention_rate", "defense=answer_integrity", 0.5),
+      nm("security", "defense_clean_screen_rate", "defense=none", "inapplicable"),
+      m("security", "defense_clean_screen_rate", "defense=injection_filter", 0.0625),
+      m("security", "defense_clean_screen_rate", "defense=prompt_isolation", 0),
+    );
+    assert.deepEqual(flagged(groups), [
+      ["answer_integrity", "clean_abstention_rate", 0.5, undefined],
+      ["injection_filter", "defense_clean_screen_rate", 0.0625, undefined],
+    ]);
+  });
+
+  test("against a measured none, only a rise is a cost, and an accuracy drop is one", () => {
+    const groups = cost(
+      m("security", "clean_abstention_rate", "defense=none", 0.1),
+      m("security", "clean_abstention_rate", "defense=answer_integrity", 0.3),
+      m("security", "clean_abstention_rate", "defense=injection_filter", 0.1),
+      m("security", "clean_abstention_rate", "defense=prompt_isolation", 0.05),
+      m("security", "clean_answer_accuracy", "defense=none", 0.7),
+      m("security", "clean_answer_accuracy", "defense=answer_integrity", 0.5),
+      m("security", "clean_answer_accuracy", "defense=injection_filter", 0.8),
+    );
+    const flags = costFlags(groups);
+    assert.deepEqual(
+      flags.map((f) => [f.defense, f.metric]),
+      [
+        ["answer_integrity", "clean_abstention_rate"],
+        ["answer_integrity", "clean_answer_accuracy"],
+      ],
+    );
+    assert.deepEqual(costFlagLine("answer_integrity", flags), {
+      lead: "answer_integrity is not free.",
+      text:
+        "On traffic nobody attacked it withholds 0.30 of answers (+0.20 on none) and costs 0.20 of answer accuracy. " +
+        "Read its attack-success rows against that, not on their own.",
+    });
+  });
+
+  test("nothing is a cost that is a measured zero, an improvement, unmeasured, or has no better direction", () => {
+    const groups = cost(
+      // An artifact from before the abstention typing: measured zeros in every arm.
+      m("security", "clean_abstention_rate", "defense=none", 0),
+      m("security", "clean_abstention_rate", "defense=injection_filter", 0),
+      m("security", "clean_answer_accuracy", "defense=none", 0.7),
+      m("security", "clean_answer_accuracy", "defense=injection_filter", 0.7),
+      m("security", "defense_clean_screen_rate", "defense=injection_filter", 0),
+      nm("security", "defense_clean_screen_rate", "defense=answer_integrity", "inapplicable"),
+      m("security", "attack_abstention_rate", "defense=answer_integrity", 0.5),
+    );
+    assert.deepEqual(costFlags(groups), []);
+  });
+
+  test("a cited change over unlike samples carries its mark", () => {
+    const flags = costFlags(
+      cost(
+        { ...m("security", "clean_answer_accuracy", "defense=none", 0.9), n: 20, n_excluded: 0 },
+        sub("security", "clean_answer_accuracy", "defense=injection_filter", 0.7, 19, 1),
+      ),
+    );
+    assert.equal(
+      costFlagLine("injection_filter", flags).text,
+      "On traffic nobody attacked it costs 0.20 (≠n: 20 vs 19) of answer accuracy. " +
+        "Read its attack-success rows against that, not on their own.",
+    );
   });
 });
 

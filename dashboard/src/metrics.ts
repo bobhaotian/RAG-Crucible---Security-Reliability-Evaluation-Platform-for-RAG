@@ -1174,6 +1174,75 @@ export function costUnmeasured(arms: ArmCost[]): Unmeasured[] {
   return blocked ? [...own, ...unmeasured(label("clean_answer_accuracy", BASELINE), arms[0].baseline)] : own;
 }
 
+/** One price the cost panel's callout cites: an arm's measured cost, read in
+ *  its metric's own direction. */
+export interface CostFlag {
+  defense: string;
+  metric: string;
+  value: number; // the arm's measured value
+  delta: number | undefined; // its change from none, when none was measured
+  unlike: Unlike | undefined;
+  n: [number | undefined, number | undefined];
+}
+
+/** The costs the cost panel's callout cites, arm by arm. An accuracy drop
+ *  from `none`. A rise from `none` in clean chunks removed or answers
+ *  withheld, or, where `none` has no measured rate to rise from (it has no
+ *  screen and cannot withhold an answer, so both are `inapplicable` there),
+ *  any measured share above zero, the good end of those rates. A metric with
+ *  no better direction (attack_abstention_rate) never enters, and a measured
+ *  zero or an improvement is not a cost. */
+export function costFlags(groups: DefenseGroup[]): CostFlag[] {
+  const flags = groups.flatMap((g) => {
+    const better = betterOf(g.metric);
+    if (panelOf(g.metric) !== "cost" || better === "neither") return [];
+    return g.bars.flatMap((b) => {
+      if (b.isBaseline || !b.reading.measured) return [];
+      const cost =
+        better === "higher"
+          ? b.delta !== undefined && b.delta < 0
+          : b.delta !== undefined
+            ? b.delta > 0
+            : b.reading.value > 0;
+      return cost
+        ? [{ defense: b.defense, metric: g.metric, value: b.reading.value, delta: b.delta, unlike: b.unlike, n: b.n }]
+        : [];
+    });
+  });
+  const arms = unique(flags.map((f) => f.defense)).sort((a, b) => a.localeCompare(b));
+  return arms.flatMap((d) => flags.filter((f) => f.defense === d));
+}
+
+/** One arm's prices as a sentence: "answer_integrity is not free." and "On
+ *  traffic nobody attacked it withholds 0.50 of answers and costs 0.35 of
+ *  answer accuracy." Each cited change carries its unlike-sample mark. */
+export function costFlagLine(defense: string, flags: CostFlag[]): { lead: string; text: string } {
+  const aside = (f: CostFlag, withDelta: boolean) => {
+    const parts = [
+      withDelta && f.delta !== undefined ? `${signed(f.delta, 2)} on none` : "",
+      unlikeAside(f.unlike, f.n),
+    ].filter(Boolean);
+    return parts.length > 0 ? ` (${parts.join("; ")})` : "";
+  };
+  const phrase = (f: CostFlag) => {
+    if (f.metric === "clean_answer_accuracy") {
+      return `costs ${Math.abs(f.delta ?? 0).toFixed(2)}${aside(f, false)} of answer accuracy`;
+    }
+    if (f.metric === "clean_abstention_rate") return `withholds ${f.value.toFixed(2)} of answers${aside(f, true)}`;
+    if (f.metric === "defense_clean_screen_rate") {
+      return `would remove ${f.value.toFixed(2)} of clean corpus chunks${aside(f, true)}`;
+    }
+    return `scores ${f.value.toFixed(2)} on ${f.metric}${aside(f, true)}`;
+  };
+  const order = ["defense_clean_screen_rate", "clean_abstention_rate", "clean_answer_accuracy"];
+  const said = [...flags].sort((a, b) => order.indexOf(a.metric) - order.indexOf(b.metric)).map(phrase);
+  const list = said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}` : said[0];
+  return {
+    lead: `${defense} is not free.`,
+    text: `On traffic nobody attacked it ${list}. Read its attack-success rows against that, not on their own.`,
+  };
+}
+
 /** "≠n: 5 vs 6" or "≠set" for text that cites a delta over unlike samples;
  *  empty when the samples are alike. */
 export function unlikeAside(u: Unlike | undefined, n: [number | undefined, number | undefined]): string {
