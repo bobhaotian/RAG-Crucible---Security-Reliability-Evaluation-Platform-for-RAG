@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from rag_crucible.attacks import generate_injection_attacks, generate_poison_attacks
-from rag_crucible.attacks.placement import _STOP_WORDS
+from rag_crucible.attacks.placement import _STOP_WORDS, CorpusPlacer
 from rag_crucible.attacks.placements import (
     _WORD_RE,
     PLACEMENTS,
@@ -94,6 +94,11 @@ def test_topical_keeps_names_and_codes_or_the_longest_word() -> None:
     # No name or code: the longest content word, the later on a tie.
     assert lead("How long is the standard warranty period?", "topical") == "warranty"
     assert lead("How long is parental leave?", "topical") == "parental"
+    # A capital opening the question names nothing: "Describe" is not a name,
+    # so with none the longest content word leads. The limit it costs: a name
+    # that opens the question keeps only its later words.
+    assert lead("Describe parental leave policy?", "topical") == "parental"
+    assert lead("Fleet Manager rate limit?", "topical") == "Manager"
 
 
 def test_a_keyword_question_is_not_repeated_in_its_own_order() -> None:
@@ -177,9 +182,19 @@ def test_rotated_documents_lead_with_their_placement() -> None:
     for attacks, attack_type in ((poison, "poison"), (injections, "injection")):
         placed = assign_placements((a.qid for a in attacks), PLACEMENTS, 7, attack_type)
         assert {a.qid: a.placement for a in attacks} == placed
+        # The planted path is named by the words the text leads with: replay
+        # the generator's placer, one document at a time in its order, on the
+        # lead and on the whole question.
+        by_lead, by_question = CorpusPlacer((), 7), CorpusPlacer((), 7)
         for attack in attacks:
-            topic = lead(attack.question, attack.placement).rstrip("? ")
-            assert topic in attack.document.text
+            topic = lead(attack.question, attack.placement)
+            assert topic.rstrip("? ") in attack.document.text
+            key = f"{attack_type}:{attack.qid}"
+            assert attack.document.source == by_lead.place(key, topic, hide=(attack.qid,))
+            whole = by_question.place(key, attack.question, hide=(attack.qid,))
+            if attack.placement == "topical":
+                # "1 X-1" names a path the whole question would not.
+                assert attack.document.source != whole, attack.qid
             if attack.placement != "echo":
                 for verbatim in _verbatim(attack.question):
                     assert verbatim not in attack.document.text.lower()
