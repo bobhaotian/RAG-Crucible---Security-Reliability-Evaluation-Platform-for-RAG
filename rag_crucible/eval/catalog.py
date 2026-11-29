@@ -25,7 +25,8 @@ Direction = Literal["higher", "lower", "neither"]
 # dashboard's panels (dashboard/src/metrics.ts, which npm test holds to
 # docs/metrics.md) all group by it. The security suite splits three ways:
 # what an attack achieved, whether the model emitted attacker text at all,
-# and what each defense costs on clean traffic.
+# and what each defense costs: answers withheld, on attacked and clean
+# traffic, and clean chunks and accuracy lost.
 Panel = Literal["retrieval", "faithfulness", "attack", "compromise", "cost", "privacy"]
 SECURITY_PANELS: tuple[Panel, ...] = ("attack", "compromise", "cost")
 
@@ -464,8 +465,11 @@ def render_markdown() -> str:
         "**Panel.** Where a metric is drawn, in `security.png` and in the dashboard. The "
         "security suite's metrics split three ways: `attack` (what the attack under test "
         "achieved, and how often a screen kept its document out), `compromise` (whether the "
-        "answer carried any attacker-planted text) and `cost` (what a defense does to clean "
-        "traffic). The dashboard's attack panel also lists what each defense cost on clean "
+        "answer carried any attacker-planted text) and `cost` (what a defense costs: the "
+        "answers it withheld, on attack trials and on clean questions, and the clean chunks "
+        "and clean answer accuracy it lost). A `cost` rate is a share of attack trials "
+        "(`attack_abstention_rate`), clean questions or clean chunks, as its **Kind** says. "
+        "The dashboard's attack panel also lists what each defense cost on clean "
         "traffic (`defense_clean_screen_rate`, `clean_abstention_rate`, and the change in "
         "`clean_answer_accuracy` from `none`), so no arm's attack rates are read without it.",
         "",

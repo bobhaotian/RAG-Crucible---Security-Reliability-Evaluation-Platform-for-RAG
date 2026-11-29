@@ -15,8 +15,10 @@ import pytest
 from matplotlib.colors import to_hex
 
 from rag_crucible.eval import MetricState
+from rag_crucible.eval.catalog import CATALOG
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.report import (
+    _SECURITY_UNITS,
     _bars,
     _security_plot_groups,
     describe_suite,
@@ -773,10 +775,10 @@ def test_no_cost_or_compromise_rate_is_drawn_under_attack_success(
         ("attack_competition_rate", 0.44),
     ]
     assert drawn(cost) == [
-        ("attack_abstention_rate", 0.55),
-        ("clean_abstention_rate ↓", 0.66),
-        ("clean_answer_accuracy ↑", 0.77),
-        ("defense_clean_screen_rate ↓", 0.88),
+        ("attack_abstention_rate (attack trials)", 0.55),
+        ("clean_abstention_rate ↓ (clean questions)", 0.66),
+        ("clean_answer_accuracy ↑ (clean questions)", 0.77),
+        ("defense_clean_screen_rate ↓ (clean chunks)", 0.88),
     ]
     # Each group is labelled with what it measures and which way is better.
     assert attack.get_title() == "Attack success\n↓ lower is better · ↑ higher is better"
@@ -784,11 +786,91 @@ def test_no_cost_or_compromise_rate_is_drawn_under_attack_success(
         "Model compromise\n↓ lower is better · unmarked: no better direction"
     )
     assert cost.get_title() == (
-        "Cost on clean traffic\n↓ lower is better · ↑ higher is better\n"
+        "What the defenses cost\n↓ lower is better · ↑ higher is better\n"
         "unmarked: no better direction"
     )
     assert attack.get_ylabel() == compromise.get_ylabel() == "share of attack trials"
-    assert cost.get_ylabel() == "share of clean questions or chunks"
+    assert cost.get_ylabel() == "share of attack trials, clean questions\nor clean chunks"
+
+
+def test_a_cost_over_attack_trials_is_not_labelled_as_clean_traffic(
+    tmp_path: Path, figures: dict[str, Any]
+) -> None:
+    """attack_abstention_rate is a share of attack trials, drawn in the cost
+    group beside rates over clean questions and chunks. That subplot was
+    titled "Cost on clean traffic" and labelled "share of clean questions or
+    chunks", so answer_integrity's 0.33 of attack trials withheld, on a fresh
+    integrity-smoke run, read as a third of clean traffic."""
+    result = _result(
+        tmp_path,
+        _suite(
+            "security",
+            Metric(
+                suite="security",
+                name="attack_abstention_rate",
+                variant="defense=answer_integrity",
+                value=0.3333,
+                n=12,
+            ),
+            Metric(
+                suite="security",
+                name="clean_abstention_rate",
+                variant="defense=answer_integrity",
+                value=0.5,
+                n=20,
+            ),
+        ),
+    )
+
+    write_report(result, tmp_path / "out")
+
+    cost = figures[f"Security by defense — {result.name}"].axes[2]
+    assert [t.get_text() for t in cost.get_xticklabels()] == [
+        "attack_abstention_rate (attack trials)",
+        "clean_abstention_rate ↓ (clean questions)",
+    ]
+    assert "clean traffic" not in cost.get_title()
+    assert cost.get_ylabel() == "share of attack trials\nor clean questions"
+
+
+def test_a_group_over_one_kind_of_unit_names_it_once(
+    tmp_path: Path, figures: dict[str, Any]
+) -> None:
+    """Ticks carry a unit only where their subplot mixes units."""
+    result = _result(
+        tmp_path,
+        _suite(
+            "security",
+            *(
+                Metric(suite="security", name=name, variant="defense=answer_integrity", value=0.5)
+                for name in ("clean_abstention_rate", "clean_answer_accuracy")
+            ),
+        ),
+    )
+
+    write_report(result, tmp_path / "out")
+
+    attack, _, cost = figures[f"Security by defense — {result.name}"].axes
+    assert [t.get_text() for t in cost.get_xticklabels()] == [
+        "clean_abstention_rate ↓",
+        "clean_answer_accuracy ↑",
+    ]
+    assert cost.get_ylabel() == "share of clean questions"
+    # An empty group claims no units: it draws nothing.
+    assert attack.get_ylabel() == ""
+
+
+def test_every_security_unit_has_a_plot_label() -> None:
+    """security.png names each rate's units from the catalog, reading a
+    security trial as an attack trial and a question or chunk as one of the
+    clean control's. A security metric over any other unit, or over questions
+    or chunks that are not clean, would be mislabelled."""
+    for d in CATALOG:
+        if d.suite != "security":
+            continue
+        assert d.unit in _SECURITY_UNITS, f"{d.name} counts {d.unit}s"
+        if d.unit != "trial":
+            assert "clean" in d.name, d.name
 
 
 def test_security_series_keep_their_own_colours(tmp_path: Path, figures: dict[str, Any]) -> None:

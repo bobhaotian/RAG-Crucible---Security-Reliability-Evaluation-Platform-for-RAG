@@ -770,7 +770,8 @@ const BASELINE = "none";
  *  The security suite's `defense=` rates split three ways: `attack` (did the
  *  attack under test work, and did a screen keep its document out),
  *  `compromise` (did the model emit attacker text at all) and `cost` (what a
- *  defense does to clean traffic). */
+ *  defense costs: answers withheld, on attack trials and on clean questions,
+ *  and clean chunks and accuracy lost). */
 export type Panel = "retrieval" | "faithfulness" | "attack" | "compromise" | "cost" | "privacy";
 
 /** Keyed on the name before any `@`, as `BETTER` is. Within a panel, groups
