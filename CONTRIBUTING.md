@@ -52,7 +52,10 @@ breaks one will be asked to change, however useful the feature.
 2. **Never invent a zero.** `unsupported`, `inapplicable`, `skipped`, `error`,
    `not_estimable` and a true zero are different states in the schema, the report,
    the API and the dashboard. A true zero must be measured. An empty sample never
-   averages to 0.0: it gets a state and a reason (see `rag_crucible/eval/measure.py`).
+   averages to 0.0, and a rate that is 0.0 by construction, whatever the run does, is
+   not reported as measured (an abstention rate in an arm with no path that withholds
+   an answer is `inapplicable`): each gets a state and a reason (see
+   `rag_crucible/eval/measure.py`).
 3. **Report, never recommend.** The tool gives a paired, honest comparison and the
    user decides. No "recommended" badge, no leaderboard the project owns, no ranking of
    third-party defenses on a corpus it chose.
@@ -93,7 +96,7 @@ A committed `results.json` must not contain an absolute home path
 
 1. Emit it from its suite through `rag_crucible.eval.measure.rate` (or `not_measured`),
    with the state and reason an empty sample gets. Never return 0.0 for "nothing to
-   measure".
+   measure", or for a rate that could not have been anything else in that arm.
 2. Add its entry to `CATALOG` in `rag_crucible/eval/catalog.py`: what `n` counts, which
    units are eligible, what it reports when none are, and which way is better.
 3. Regenerate the metric reference:
