@@ -113,7 +113,8 @@ A committed `results.json` must not contain an absolute home path
    with the state and reason an empty sample gets. Never return 0.0 for "nothing to
    measure", or for a rate that could not have been anything else in that arm.
 2. Add its entry to `CATALOG` in `rag_crucible/eval/catalog.py`: what `n` counts, which
-   units are eligible, what it reports when none are, and which way is better.
+   units are eligible, what it reports when none are, which way is better, and the panel
+   it is drawn in.
 3. Regenerate the metric reference:
 
    ```sh

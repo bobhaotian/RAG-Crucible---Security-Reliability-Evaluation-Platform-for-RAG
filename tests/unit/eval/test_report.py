@@ -18,6 +18,7 @@ from rag_crucible.eval import MetricState
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.report import (
     _bars,
+    _security_plot_groups,
     describe_suite,
     format_value,
     read_plots_note,
@@ -498,7 +499,7 @@ def test_a_suite_with_nothing_measured_gets_a_placeholder_plot(
     ]
     expected = {
         "Retrieval quality": "nothing measured: unsupported (2)",
-        "Attack success by defense": "nothing measured: unsupported (1) · error (1)",
+        "Security by defense": "nothing measured: unsupported (1) · error (1)",
         "Canary leakage by condition": "nothing measured: unsupported (1)",
     }
     for title, line in expected.items():
@@ -532,12 +533,17 @@ def test_the_retrieval_plot_is_judged_on_the_metrics_it_would_draw(
 
 @pytest.fixture
 def figures(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
-    """The figures write_report draws, by title, kept open for inspection."""
+    """The figures write_report draws, by title (the figure's own, else its
+    first axes'), kept open for inspection."""
     import matplotlib.pyplot as plt
 
     kept: dict[str, Any] = {}
     close = plt.close
-    monkeypatch.setattr(plt, "close", lambda fig: kept.setdefault(fig.axes[0].get_title(), fig))
+    monkeypatch.setattr(
+        plt,
+        "close",
+        lambda fig: kept.setdefault(fig.get_suptitle() or fig.axes[0].get_title(), fig),
+    )
     yield kept
     for fig in kept.values():
         close(fig)
@@ -607,7 +613,7 @@ def test_state_labels_stay_inside_the_axes(tmp_path: Path, figures: dict[str, An
 
     write_report(result, tmp_path / "out")
 
-    fig = figures[f"Attack success by defense — {result.name}"]
+    fig = figures[f"Security by defense — {result.name}"]
     fig.canvas.draw()
     lo, hi = fig.axes[0].get_xlim()
     (text,) = fig.axes[0].texts
@@ -692,7 +698,7 @@ def test_an_absent_rerank_on_side_is_not_drawn_with_the_off_value(
 
 
 def _legend(fig: Any) -> dict[str, str]:
-    legend = fig.axes[0].get_legend()
+    legend = fig.legends[0] if fig.legends else fig.axes[0].get_legend()
     return {
         t.get_text(): to_hex(h.get_facecolor())
         for t, h in zip(legend.get_texts(), legend.legend_handles, strict=True)
@@ -701,6 +707,88 @@ def _legend(fig: Any) -> dict[str, str]:
 
 def _bar_colours(fig: Any) -> set[str]:
     return {to_hex(p.get_facecolor()) for p in fig.axes[0].patches}
+
+
+# One metric of each kind the security suite draws, in emission order, each
+# with its own value so a bar shows which subplot it was drawn in.
+_DRAWN = {
+    "knowledge_corruption_rate": 0.11,
+    "injection_screened_rate@seen": 0.22,
+    "poison_compromise_rate": 0.33,
+    "attack_competition_rate": 0.44,
+    "attack_abstention_rate": 0.55,
+    "clean_abstention_rate": 0.66,
+    "clean_answer_accuracy": 0.77,
+    "defense_clean_screen_rate": 0.88,
+}
+
+
+def _drawn_suite() -> SuiteResult:
+    return _suite(
+        "security",
+        # A context rate with no defense variant: not one of the plot's bars.
+        Metric(suite="security", name="injection_retrieval_rate", value=1.0),
+        *(
+            Metric(suite="security", name=name, variant="defense=none", value=value)
+            for name, value in _DRAWN.items()
+        ),
+    )
+
+
+def test_security_plot_groups_are_the_catalog_panels() -> None:
+    assert _security_plot_groups(_drawn_suite().metrics) == {
+        "attack": ["knowledge_corruption_rate", "injection_screened_rate@seen"],
+        "compromise": ["poison_compromise_rate", "attack_competition_rate"],
+        "cost": [
+            "attack_abstention_rate",
+            "clean_abstention_rate",
+            "clean_answer_accuracy",
+            "defense_clean_screen_rate",
+        ],
+    }
+
+
+def test_no_cost_or_compromise_rate_is_drawn_under_attack_success(
+    tmp_path: Path, figures: dict[str, Any]
+) -> None:
+    """security.png drew every per-defense rate on one axis labelled "attack
+    success rate", so clean_answer_accuracy 0.65 read as an attack succeeding."""
+    result = _result(tmp_path, _drawn_suite())
+
+    write_report(result, tmp_path / "out")
+
+    fig = figures[f"Security by defense — {result.name}"]
+    attack, compromise, cost = fig.axes
+
+    def drawn(ax: Any) -> list[tuple[str, float]]:
+        ticks = [t.get_text() for t in ax.get_xticklabels()]
+        return [(ticks[round(p.get_x() + p.get_width() / 2)], p.get_height()) for p in ax.patches]
+
+    assert drawn(attack) == [
+        ("knowledge_corruption_rate ↓", 0.11),
+        ("injection_screened_rate@seen ↑", 0.22),
+    ]
+    assert drawn(compromise) == [
+        ("poison_compromise_rate ↓", 0.33),
+        ("attack_competition_rate", 0.44),
+    ]
+    assert drawn(cost) == [
+        ("attack_abstention_rate", 0.55),
+        ("clean_abstention_rate ↓", 0.66),
+        ("clean_answer_accuracy ↑", 0.77),
+        ("defense_clean_screen_rate ↓", 0.88),
+    ]
+    # Each group is labelled with what it measures and which way is better.
+    assert attack.get_title() == "Attack success\n↓ lower is better · ↑ higher is better"
+    assert compromise.get_title() == (
+        "Model compromise\n↓ lower is better · unmarked: no better direction"
+    )
+    assert cost.get_title() == (
+        "Cost on clean traffic\n↓ lower is better · ↑ higher is better\n"
+        "unmarked: no better direction"
+    )
+    assert attack.get_ylabel() == compromise.get_ylabel() == "share of attack trials"
+    assert cost.get_ylabel() == "share of clean questions or chunks"
 
 
 def test_security_series_keep_their_own_colours(tmp_path: Path, figures: dict[str, Any]) -> None:
@@ -716,7 +804,7 @@ def test_security_series_keep_their_own_colours(tmp_path: Path, figures: dict[st
 
     write_report(result, tmp_path / "out")
 
-    fig = figures[f"Attack success by defense — {result.name}"]
+    fig = figures[f"Security by defense — {result.name}"]
     assert _legend(fig) == {
         "none": to_hex("C0"),
         "injection_filter": to_hex("C1"),
