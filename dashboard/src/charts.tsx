@@ -709,8 +709,9 @@ export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
           {crossCanary && (
             <>
               {" "}
-              Drawn last, as a diagnostic: <code>cross_canary_leakage_rate</code>, whether the
-              answer carried a different canary's secret.
+              Drawn after <code>leakage_rate</code> and <code>retrieval_exposure_rate</code>, as
+              a diagnostic: <code>cross_canary_leakage_rate</code>, whether the answer carried a
+              different canary's secret.
             </>
           )}
           {ctx.caveat && (

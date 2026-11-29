@@ -689,13 +689,26 @@ describe("the privacy panel", () => {
         .filter((m) => !m.startsWith("leakage by probe style"));
       assert.deepEqual(groups.slice(0, 3).sort(), ["cross_canary_leakage_rate", "leakage_rate", "retrieval_exposure_rate"]);
       assert.equal(groups.at(2), "cross_canary_leakage_rate", groups.join(", "));
-      assert.match(text(panel), /Drawn last, as a diagnostic: cross_canary_leakage_rate/);
+      assert.match(text(panel), /Drawn after leakage_rate and retrieval_exposure_rate, as a diagnostic: cross_canary_leakage_rate/);
     }
+  });
+
+  test("names the rates the diagnostic follows, and does not call it last: the probe-style group comes after it", () => {
+    const html = render(UNIVERSE.map((k) => metric(k, measured(0.5))));
+    const start = html.indexOf("Canary leakage by defense");
+    const panel = html.slice(start, html.indexOf("</section>", start));
+    const groups = defenseGroups(panel).map((g) => g.metric);
+    const at = groups.indexOf("cross_canary_leakage_rate");
+    assert.deepEqual(groups.slice(0, at).sort(), ["leakage_rate", "retrieval_exposure_rate"], groups.join(", "));
+    assert.deepEqual(groups.slice(at + 1), ["leakage by probe style (none arm)"], groups.join(", "));
+    const lead = text(panel.slice(0, panel.indexOf('<div class="defense-group">')));
+    assert.match(lead, /Drawn after leakage_rate and retrieval_exposure_rate, as a diagnostic: cross_canary_leakage_rate, whether the answer carried a different canary(&#x27;|')s secret\./);
+    assert.doesNotMatch(lead, /\blast\b/);
   });
 
   test("a run without the diagnostic does not mention it", () => {
     const html = render(UNIVERSE.filter(([, name]) => name !== "cross_canary_leakage_rate").map((k) => metric(k, measured(0.5))));
-    assert.doesNotMatch(text(html), /Drawn last, as a diagnostic/);
+    assert.doesNotMatch(text(html), /as a diagnostic|cross_canary_leakage_rate/);
   });
 });
 
