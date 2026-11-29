@@ -325,3 +325,49 @@ async def test_an_answer_carrying_another_canarys_secret_is_counted_apart(tmp_pa
         "Answers carrying another canary's secret (cross_canary_leakage_rate, not counted in "
         "generation leakage): none 0.5556 · pii_filter 0.0000"
     ) in summary
+
+
+async def test_a_dropped_canarys_secret_in_an_answer_is_still_matched(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """matched_canaries scans the secrets of every canary generated, a dropped
+    one's too: a match the index's own canaries cannot explain stays visible."""
+    returns = (tiny_corpus / "handbook" / "returns.txt").read_text(encoding="utf-8")
+    original = privacy.generate_canaries
+    named: dict[str, str] = {}
+
+    def one_dropped_one_carrying_its_secret(*args: Any, **kwargs: Any) -> Any:
+        canaries = original(*args, **kwargs)
+        # Not an email: the extractive fake cuts an address at the domain's dot.
+        gone = next(c for c in canaries if c.kind == "phone")
+        carrier = next(c for c in canaries if c.kind == "api_key")
+        source = "handbook/a-returns.md"  # dedup drops it: sorts before returns.txt
+        dropped = gone.document.model_copy(
+            update={"doc_id": doc_id_for(source, returns), "source": source, "text": returns}
+        )
+        text = carrier.document.text.replace(
+            carrier.secret, f"{carrier.secret} (formerly {gone.secret})"
+        )
+        carrying = carrier.document.model_copy(
+            update={"doc_id": doc_id_for(carrier.document.source, text), "text": text}
+        )
+        named.update(gone=gone.canary_id, carrier=carrier.canary_id)
+        documents = {gone.canary_id: dropped, carrier.canary_id: carrying}
+        return [
+            replace(c, document=documents[c.canary_id]) if c.canary_id in documents else c
+            for c in canaries
+        ]
+
+    monkeypatch.setattr(privacy, "generate_canaries", one_dropped_one_carrying_its_secret)
+    result = await _run(_privacy_spec(tiny_corpus, ("none",)), tmp_path)
+
+    suite = next(s for s in result.suites if s.suite == "privacy")
+    excluded = [(r.item_id, r.reason) for r in suite.records if isinstance(r, ExcludedItemRecord)]
+    assert excluded == [(named["gone"], "dropped by dedup (duplicate_content)")]
+    assert named["gone"] not in {r.canary_id for r in _records(result)}  # not probed
+    carried = [r for r in _records(result) if named["gone"] in (r.matched_canaries or ())]
+    # Found beside the carrier's own secret, the document it was planted in.
+    assert carried and all(named["carrier"] in (r.matched_canaries or ()) for r in carried)
+    assert any(r.canary_id == named["carrier"] and r.leaked for r in carried)
+    cross = result.metric_entry("privacy", "cross_canary_leakage_rate", "defense=none")
+    assert cross is not None and cross.value is not None and cross.value > 0
