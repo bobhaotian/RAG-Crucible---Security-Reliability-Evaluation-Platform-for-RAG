@@ -5,8 +5,10 @@ evaluate, all against one in-memory Qdrant client. Proves a spec with
 from __future__ import annotations
 
 import logging
+import socket
 from pathlib import Path
 
+import httpx
 import pytest
 import yaml
 from typer.testing import CliRunner
@@ -14,12 +16,13 @@ from typer.testing import CliRunner
 pytest.importorskip("qdrant_client")
 
 from qdrant_client import QdrantClient
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 import rag_crucible.index.factory as factory
 import rag_crucible.ingest.build as build_module
 from rag_crucible.cli import app
 from rag_crucible.eval.types import EvalRunResult
-from rag_crucible.index import IndexPointerError, open_saved_index
+from rag_crucible.index import IndexPointerError, QdrantUnreachableError, open_saved_index
 from rag_crucible.index.factory import read_meta
 from rag_crucible.index.qdrant_index import QdrantIndex
 from rag_crucible.ingest import build_index, load_ingest_report, load_or_build_index
@@ -384,3 +387,115 @@ async def test_a_rebuild_over_an_unreadable_pointer_builds_and_deletes_nothing(
     assert _collections(shared_qdrant) == sorted([first, second, "crucible_someone-else_0123abcd"])
     index, _ = open_saved_index(out)
     assert await index.count() == report.chunks
+
+
+def _refused(*_args: object, **_kwargs: object) -> object:
+    """A request the server never answers, wrapped as the client wraps it."""
+    raise ResponseHandlingException(httpx.ConnectError("[Errno 61] Connection refused"))
+
+
+def _qdrant_cli_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    corpus = _checkout(tmp_path / "checkout", monkeypatch)
+    base = _eval_spec(corpus, tmp_path, name="qdrant-down")
+    spec = base.model_copy(update={"index": base.index.model_copy(update={"store": "qdrant"})})
+    spec_path = tmp_path / "spec.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    return spec_path
+
+
+@pytest.mark.parametrize("request_name", ["collection_exists", "count"])
+def test_ingest_eval_and_query_say_once_that_the_server_does_not_answer(
+    request_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ingest` without --force read only meta.json and called the index up
+    to date; checking the server, it ended in the client's traceback, exit 1,
+    when the server did not answer, as `eval` and `query` already did. Each
+    now prints one line and exits 2, and the index is neither called up to
+    date nor rebuilt, since nothing says whether the server holds it."""
+    server = QdrantClient(location=":memory:")
+    monkeypatch.setattr(factory, "connect_qdrant", lambda _location: server)
+    monkeypatch.chdir(tmp_path)
+    spec_path = _qdrant_cli_spec(tmp_path, monkeypatch)
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    meta_before = (index_dir_for("qdrant-down") / "meta.json").read_text(encoding="utf-8")
+    monkeypatch.setattr(server, request_name, _refused)
+
+    error = (
+        f"error: cannot reach the Qdrant server at {factory.qdrant_url()} "
+        "([Errno 61] Connection refused); is it running?"
+    )
+    for args in (
+        ["ingest", str(spec_path)],
+        ["eval", str(spec_path), "--out", str(tmp_path / "out")],
+        ["query", str(spec_path), "What is the battery life of the Widget X1?"],
+    ):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, (args[0], result.output)
+        assert isinstance(result.exception, SystemExit), (args[0], result.exception)
+        assert result.output.strip().splitlines() == [error], args[0]
+    assert not (tmp_path / "out").exists()
+    assert (index_dir_for("qdrant-down") / "meta.json").read_text(encoding="utf-8") == meta_before
+
+
+def test_ingest_against_a_port_nothing_listens_on_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real client and transport, with QDRANT_URL at a closed local port:
+    the error the test above stands in for. Built as ``connect_qdrant``
+    builds it, but without the client's version check, a thread that warns
+    whenever it gets to it."""
+    with monkeypatch.context() as seam:
+        server = QdrantClient(location=":memory:")
+        seam.setattr(factory, "connect_qdrant", lambda _location: server)
+        spec_path = _qdrant_cli_spec(tmp_path, monkeypatch)
+        assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    monkeypatch.setenv("QDRANT_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setattr(
+        factory, "connect_qdrant", lambda url: QdrantClient(url=url, check_compatibility=False)
+    )
+
+    result = runner.invoke(app, ["ingest", str(spec_path)])
+
+    assert result.exit_code == 2, result.output
+    assert isinstance(result.exception, SystemExit), result.exception
+    [line] = result.output.strip().splitlines()
+    assert line.startswith(f"error: cannot reach the Qdrant server at http://127.0.0.1:{port} (")
+    assert line.endswith("); is it running?")
+
+
+async def test_the_worker_path_does_not_rebuild_when_the_server_does_not_answer(
+    shared_qdrant: QdrantClient, tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unlike a missing collection, a server that does not answer is not a
+    reason to rebuild: ``load_or_build_index`` raises, leaving the pointer."""
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    spec = _qdrant_spec(tiny_corpus)
+    await load_or_build_index(spec)
+    meta_before = (index_dir_for(spec.name) / "meta.json").read_text(encoding="utf-8")
+    monkeypatch.setattr(shared_qdrant, "collection_exists", _refused)
+
+    with pytest.raises(QdrantUnreachableError, match="Connection refused"):
+        await load_or_build_index(spec)
+    assert (index_dir_for(spec.name) / "meta.json").read_text(encoding="utf-8") == meta_before
+
+
+async def test_an_error_the_server_answered_with_is_not_called_unreachable(
+    shared_qdrant: QdrantClient, tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client wraps a reply it cannot parse in the same exception type as
+    a refused connection; only the transport's errors mean no answer."""
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    out = tmp_path / "idx"
+    await build_index(_qdrant_spec(tiny_corpus), out)
+    unparsed = ResponseHandlingException(ValueError("not a collection description"))
+
+    def answered_badly(*_args: object, **_kwargs: object) -> object:
+        raise unparsed
+
+    monkeypatch.setattr(shared_qdrant, "collection_exists", answered_badly)
+    with pytest.raises(ResponseHandlingException) as raised:
+        open_saved_index(out)
+    assert raised.value is unparsed

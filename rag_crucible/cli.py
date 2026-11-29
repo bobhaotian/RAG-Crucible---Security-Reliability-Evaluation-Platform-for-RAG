@@ -24,7 +24,13 @@ from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
 from rag_crucible.eval.report import describe_suite, read_plots_note, write_report
 from rag_crucible.extras import install_hint
-from rag_crucible.index import IndexMeta, IndexPointerError, VectorIndex, open_saved_index
+from rag_crucible.index import (
+    IndexMeta,
+    IndexPointerError,
+    QdrantUnreachableError,
+    VectorIndex,
+    open_saved_index,
+)
 from rag_crucible.index.factory import require_saved_collection
 from rag_crucible.ingest import LoaderError, build_index, load_ingest_report
 from rag_crucible.label import (
@@ -93,7 +99,7 @@ def _load_index_or_exit(spec: RunSpec) -> tuple[VectorIndex, IndexMeta]:
     directory = index_dir_for(spec.name)
     try:
         index, meta = open_saved_index(directory)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, QdrantUnreachableError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     if meta.fingerprint != spec.ingest_fingerprint():
@@ -131,6 +137,9 @@ def ingest(
                 require_saved_collection(meta, out_dir)
             except IndexPointerError as exc:
                 typer.echo(f"note: {exc.problem}; rebuilding", err=True)
+            except QdrantUnreachableError as exc:  # not known to be up to date, or gone
+                typer.echo(f"error: {exc}", err=True)
+                raise typer.Exit(code=2) from exc
             else:
                 typer.echo(
                     f"index at {out_dir} is up to date ({meta.chunk_count} chunks); "

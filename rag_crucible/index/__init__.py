@@ -3,6 +3,7 @@
 from rag_crucible.index.base import IndexItem, SearchHit, VectorIndex
 from rag_crucible.index.factory import (
     IndexPointerError,
+    QdrantUnreachableError,
     connect_qdrant,
     open_saved_index,
     qdrant_url,
@@ -15,6 +16,7 @@ __all__ = [
     "IndexMeta",
     "IndexPointerError",
     "IndexStaleError",
+    "QdrantUnreachableError",
     "SearchHit",
     "VectorIndex",
     "connect_qdrant",

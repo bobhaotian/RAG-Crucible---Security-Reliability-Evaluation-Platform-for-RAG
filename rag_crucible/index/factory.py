@@ -11,6 +11,8 @@ client, so the Qdrant build/open/query path is exercised without a server.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -65,12 +67,25 @@ class IndexPointerError(ValueError):
         super().__init__(f"{problem}; rebuild it: rag-crucible ingest --force")
 
 
+class QdrantUnreachableError(ConnectionError):
+    """The Qdrant server ``QDRANT_URL`` names did not answer while a saved
+    index's collection was being checked, so whether it holds that collection
+    is not known. Not an ``IndexPointerError``: nothing says the index is
+    gone, so it is neither called up to date nor rebuilt."""
+
+    def __init__(self, url: str, source: BaseException) -> None:
+        self.url = url
+        detail = str(source) or type(source).__name__
+        super().__init__(f"cannot reach the Qdrant server at {url} ({detail}); is it running?")
+
+
 def open_saved_index(directory: Path) -> tuple[VectorIndex, IndexMeta]:
     """Reopen an index saved at ``directory``, choosing the backend from meta.
 
     A Qdrant pointer is checked against the server first, and raises
     ``IndexPointerError`` unless its collection holds the ``chunk_count``
-    points the build wrote. Opening never creates the collection."""
+    points the build wrote, or ``QdrantUnreachableError`` when the server
+    does not answer. Opening never creates the collection."""
     meta = read_meta(directory)
     if meta.store == "qdrant":
         from rag_crucible.index.qdrant_index import QdrantIndex
@@ -84,8 +99,9 @@ def open_saved_index(directory: Path) -> tuple[VectorIndex, IndexMeta]:
 
 def require_saved_collection(meta: IndexMeta, directory: Path) -> None:
     """For a Qdrant pointer, raise ``IndexPointerError`` unless the server
-    holds the collection ``meta`` names with ``meta.chunk_count`` points. A
-    FAISS index is all on disk, and is not checked here."""
+    holds the collection ``meta`` names with ``meta.chunk_count`` points, and
+    ``QdrantUnreachableError`` when the server does not answer. A FAISS index
+    is all on disk, and is not checked here."""
     if meta.store == "qdrant":
         _client_holding_collection(meta, directory)
 
@@ -95,12 +111,31 @@ def _client_holding_collection(meta: IndexMeta, directory: Path) -> Any:
     url = qdrant_url()
     client = connect_qdrant(url)
     where = f"index at {directory} names Qdrant collection {meta.collection!r}"
-    if not client.collection_exists(meta.collection):
+    with _answering(url):
+        exists = client.collection_exists(meta.collection)
+    if not exists:
         raise IndexPointerError(f"{where}, which the server at {url} does not have")
-    held = int(client.count(collection_name=meta.collection, exact=True).count)
+    with _answering(url):
+        held = int(client.count(collection_name=meta.collection, exact=True).count)
     if held != meta.chunk_count:
         raise IndexPointerError(
             f"{where}, which holds {held} points on the server at {url}; "
             f"the build wrote {meta.chunk_count}"
         )
     return client
+
+
+@contextmanager
+def _answering(url: str) -> Iterator[None]:
+    """Raise a request that never got a response from the server at ``url``
+    (refused, unresolved, timed out) as ``QdrantUnreachableError``. Any other
+    error, such as one the server answered with, passes as it was."""
+    import httpx
+    from qdrant_client.http.exceptions import ResponseHandlingException
+
+    try:
+        yield
+    except ResponseHandlingException as exc:  # the client wraps its transport's errors
+        if isinstance(exc.source, httpx.TransportError):
+            raise QdrantUnreachableError(url, exc.source) from exc
+        raise
