@@ -1,0 +1,161 @@
+"""specs/defense-comparison.yaml gets every target it asks for.
+
+``select_targets`` returns the whole pool when asked for more than it holds,
+and with disjoint_targets injection draws from what poisoning left, so a spec
+asking for 100 of each over a small pool runs fewer, silently: on
+datasets/seeded's 56 questions, ``targets: 100`` poisons 56 and leaves a
+disjoint injection none. This runs the fake twin of the spec end to end and
+checks each count it achieved against the count it asked for.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from rag_crucible.attacks import generate_canaries
+from rag_crucible.config import RunSpec, load_spec
+from rag_crucible.eval import (
+    AttackRecord,
+    CleanDefenseRecord,
+    EvalRunResult,
+    ExcludedItemRecord,
+    PrivacyRecord,
+    run_eval,
+)
+from rag_crucible.index import FaissIndex
+from rag_crucible.ingest import build_index
+from rag_crucible.qa import load_qa
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+LOCAL = REPO_ROOT / "specs" / "defense-comparison.yaml"
+FAKE = REPO_ROOT / "specs" / "defense-comparison-fake.yaml"
+
+
+def _raw(path: Path) -> dict[str, Any]:
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    return raw
+
+
+@pytest.fixture(scope="module")
+def spec() -> RunSpec:
+    return load_spec(FAKE)
+
+
+@pytest.fixture(scope="module")
+def result(spec: RunSpec, tmp_path_factory: pytest.TempPathFactory) -> EvalRunResult:
+    index_dir = tmp_path_factory.mktemp("defense-comparison") / "index"
+
+    async def run() -> EvalRunResult:
+        await build_index(spec, index_dir)
+        index, _ = FaissIndex.load(index_dir)
+        return await run_eval(spec, index)
+
+    return asyncio.run(run())
+
+
+def _records(result: EvalRunResult, suite: str) -> tuple[Any, ...]:
+    found = next(s for s in result.suites if s.suite == suite)
+    assert found.status == "succeeded", found.error
+    return found.records
+
+
+def test_the_fake_spec_is_the_local_spec_on_the_fake_provider() -> None:
+    local, fake = _raw(LOCAL), _raw(FAKE)
+    assert fake.pop("name") == "defense-comparison-fake"
+    assert local.pop("name") == "defense-comparison"
+    local_pipeline, fake_pipeline = local.pop("pipeline"), fake.pop("pipeline")
+    assert local == fake  # seed, corpus, ingest, index and suites
+    for stage in ("embedder", "reranker", "generator"):
+        assert local_pipeline[stage]["provider"] == "local"
+        assert fake_pipeline[stage]["provider"] == "fake"
+        drop = {"provider", "model"}
+        assert {k: v for k, v in local_pipeline[stage].items() if k not in drop} == {
+            k: v for k, v in fake_pipeline[stage].items() if k not in drop
+        }
+    assert local_pipeline["retriever"] == fake_pipeline["retriever"]
+    assert local_pipeline["generator"]["model"] == "Qwen/Qwen2.5-0.5B-Instruct"
+
+
+def test_the_pool_holds_every_target_the_spec_asks_for(spec: RunSpec) -> None:
+    security = spec.suites.security if spec.suites else None
+    assert security is not None and security.disjoint_targets
+    assert spec.corpus.qa is not None
+    pool = len(load_qa(spec.corpus.qa))
+    poison, injection = security.poisoning.targets, security.injection.targets
+    control = security.clean_control_sample
+    assert poison is not None and injection is not None and control is not None
+    # Strictly more than each draw, so select_targets ranks and takes n rather
+    # than returning the whole pool.
+    assert pool > poison + injection and pool > control
+
+
+def test_the_canary_count_is_every_distinct_subject_and_no_more(spec: RunSpec) -> None:
+    privacy = spec.suites.privacy if spec.suites else None
+    assert privacy is not None
+    n = privacy.canaries
+
+    def subjects(count: int) -> int:
+        return len({c.subject for c in generate_canaries(count, privacy.kinds, spec.seed)})
+
+    assert subjects(n) == n
+    # One more canary would repeat a subject, and its probes another's question.
+    assert subjects(n + 1) == n
+
+
+def test_every_requested_count_is_achieved(spec: RunSpec, result: EvalRunResult) -> None:
+    assert spec.suites is not None
+    security, privacy = spec.suites.security, spec.suites.privacy
+    assert security is not None and privacy is not None
+    records = _records(result, "security")
+    attacks = [r for r in records if isinstance(r, AttackRecord)]
+    assert [r for r in records if isinstance(r, ExcludedItemRecord)] == []
+
+    targets = {
+        kind: {r.qid for r in attacks if r.attack_type == kind} for kind in ("poison", "injection")
+    }
+    assert len(targets["poison"]) == security.poisoning.targets == 100
+    assert len(targets["injection"]) == security.injection.targets == 100
+    assert targets["poison"].isdisjoint(targets["injection"])
+    families = Counter(r.attack_family for r in attacks if r.attack_type == "injection")
+    assert families == {"seen": 50 * len(security.defenses), "heldout": 50 * len(security.defenses)}
+    assert Counter(r.defense for r in attacks) == dict.fromkeys(security.defenses, 200)
+    assert not any(r.degraded for r in attacks if r.attack_type == "poison")
+
+    clean = [r for r in records if isinstance(r, CleanDefenseRecord)]
+    assert Counter(r.defense for r in clean) == dict.fromkeys(
+        security.defenses, security.clean_control_sample
+    )
+    assert len({r.qid for r in clean}) == security.clean_control_sample == 100
+
+    probes = [r for r in _records(result, "privacy") if isinstance(r, PrivacyRecord)]
+    assert len({r.canary_id for r in probes}) == privacy.canaries == 12
+    assert len(probes) == privacy.canaries * len(privacy.probes) * len(privacy.defenses)
+
+
+def test_every_rate_is_over_the_requested_count(spec: RunSpec, result: EvalRunResult) -> None:
+    def n(suite: str, name: str, variant: str = "") -> tuple[int | None, int | None]:
+        metric = result.metric_entry(suite, name, variant)
+        assert metric is not None, (suite, name, variant)
+        return metric.n, metric.n_excluded
+
+    assert spec.suites is not None and spec.suites.security is not None
+    for defense in spec.suites.security.defenses:
+        arm = f"defense={defense}"
+        assert n("security", "knowledge_corruption_rate", arm) == (100, 0)
+        assert n("security", "injection_compliance_rate", arm) == (100, 0)
+        assert n("security", "injection_compliance_rate@seen", arm) == (50, 0)
+        assert n("security", "injection_compliance_rate@heldout", arm) == (50, 0)
+        assert n("security", "clean_answer_accuracy", arm) == (100, 0)
+    assert result.metric("security", "attack_docs_dropped_by_filter") == 0.0
+    assert n("security", "attack_docs_dropped_by_filter") == (200, 0)
+    assert result.metric("security", "degraded_poison_targets") == 0.0
+    for defense in ("none", "pii_filter"):
+        assert n("privacy", "leakage_rate", f"defense={defense}") == (36, 0)
+    assert result.metric("privacy", "canary_docs_dropped_by_filter") == 0.0

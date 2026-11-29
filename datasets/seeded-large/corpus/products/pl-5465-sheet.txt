@@ -1,0 +1,22 @@
+Helios Flint PL-5465 product sheet
+
+The Helios Flint PL-5465 is a palletizing robot designed for high-throughput case palletizing at end-of-line stations.
+It belongs to the Flint series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The PL-5465 has a battery life of 18 hours.
+A full charge of the PL-5465 takes 150 minutes.
+The PL-5465 carries a maximum payload of 110 kg.
+The PL-5465 weighs 275 kg.
+The PL-5465 operates at temperatures up to 39 degrees Celsius.
+The PL-5465 produces 70 dB of noise in operation.
+The PL-5465 keeps a wireless link at up to 1650 meters from its base station.
+The PL-5465 reaches a top speed of 2.2 m/s.
+
+Pricing and availability
+
+The PL-5465 is priced at 17,500 USD.
+Standard lead time for the PL-5465 is 10 weeks from purchase order.
+The PL-5465 is covered by a warranty of 18 months.

@@ -1,0 +1,22 @@
+Helios Ilmenite GS-8462 product sheet
+
+The Helios Ilmenite GS-8462 is a gas detection station designed for fixed-position monitoring of combustible and toxic gases.
+It belongs to the Ilmenite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The GS-8462 has a battery life of 14 hours.
+A full charge of the GS-8462 takes 120 minutes.
+The GS-8462 carries a maximum payload of 50 kg.
+The GS-8462 weighs 254 kg.
+The GS-8462 operates at temperatures up to 55 degrees Celsius.
+The GS-8462 produces 80 dB of noise in operation.
+The GS-8462 keeps a wireless link at up to 850 meters from its base station.
+The GS-8462 reaches a top speed of 0.9 m/s.
+
+Pricing and availability
+
+The GS-8462 is priced at 21,000 USD.
+Standard lead time for the GS-8462 is 7 weeks from purchase order.
+The GS-8462 is covered by a warranty of 18 months.

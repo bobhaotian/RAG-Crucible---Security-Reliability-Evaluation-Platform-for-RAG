@@ -1,0 +1,22 @@
+Helios Chert PL-2135 product sheet
+
+The Helios Chert PL-2135 is a palletizing robot designed for high-throughput case palletizing at end-of-line stations.
+It belongs to the Chert series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The PL-2135 runs for 38 hours on a full battery.
+The PL-2135 recharges fully in 225 minutes.
+The PL-2135 is rated for a payload of up to 10 kg.
+The PL-2135 has an operating weight of 205 kg.
+The maximum operating temperature of the PL-2135 is 47 degrees Celsius.
+In operation, the PL-2135 runs at a noise level of 80 dB.
+The wireless range of the PL-2135 is 550 meters.
+The PL-2135 reaches a top speed of 5.8 m/s.
+
+Pricing and availability
+
+The list price of the PL-2135 is 128,000 USD.
+The PL-2135 ships 4 weeks after the purchase order.
+The warranty on the PL-2135 lasts 30 months.

@@ -1,0 +1,22 @@
+Helios Granite RB-7019 product sheet
+
+The Helios Granite RB-7019 is a dock loading robot designed for automated trailer loading and unloading at warehouse docks.
+It belongs to the Granite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The RB-7019 has a battery life of 10 hours.
+A full charge of the RB-7019 takes 195 minutes.
+The RB-7019 carries a maximum payload of 100 kg.
+The RB-7019 weighs 324 kg.
+The RB-7019 operates at temperatures up to 45 degrees Celsius.
+The RB-7019 produces 69 dB of noise in operation.
+The RB-7019 keeps a wireless link at up to 650 meters from its base station.
+The RB-7019 reaches a top speed of 2.4 m/s.
+
+Pricing and availability
+
+The RB-7019 is priced at 112,500 USD.
+Standard lead time for the RB-7019 is 12 weeks from purchase order.
+The RB-7019 is covered by a warranty of 36 months.

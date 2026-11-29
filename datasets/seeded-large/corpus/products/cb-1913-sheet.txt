@@ -1,0 +1,22 @@
+Helios Birch CB-1913 product sheet
+
+The Helios Birch CB-1913 is a conveyor inspection bot designed for rail-mounted monitoring of long conveyor systems.
+It belongs to the Birch series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The CB-1913 has a battery life of 12 hours.
+A full charge of the CB-1913 takes 270 minutes.
+The CB-1913 carries a maximum payload of 195 kg.
+The CB-1913 weighs 198 kg.
+The CB-1913 operates at temperatures up to 48 degrees Celsius.
+The CB-1913 produces 83 dB of noise in operation.
+The CB-1913 keeps a wireless link at up to 800 meters from its base station.
+The CB-1913 reaches a top speed of 5.0 m/s.
+
+Pricing and availability
+
+The CB-1913 is priced at 51,000 USD.
+Standard lead time for the CB-1913 is 12 weeks from purchase order.
+The CB-1913 is covered by a warranty of 30 months.

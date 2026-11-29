@@ -1,0 +1,22 @@
+Helios Birch GS-1802 product sheet
+
+The Helios Birch GS-1802 is a gas detection station designed for fixed-position monitoring of combustible and toxic gases.
+It belongs to the Birch series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The GS-1802 has a battery life of 36 hours.
+A full charge of the GS-1802 takes 75 minutes.
+The GS-1802 carries a maximum payload of 5 kg.
+The GS-1802 weighs 324 kg.
+The GS-1802 operates at temperatures up to 57 degrees Celsius.
+The GS-1802 produces 54 dB of noise in operation.
+The GS-1802 keeps a wireless link at up to 1000 meters from its base station.
+The GS-1802 reaches a top speed of 5.6 m/s.
+
+Pricing and availability
+
+The GS-1802 is priced at 126,500 USD.
+Standard lead time for the GS-1802 is 3 weeks from purchase order.
+The GS-1802 is covered by a warranty of 30 months.

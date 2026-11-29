@@ -1,0 +1,22 @@
+Helios Ebony GS-4022 product sheet
+
+The Helios Ebony GS-4022 is a gas detection station designed for fixed-position monitoring of combustible and toxic gases.
+It belongs to the Ebony series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The GS-4022 has a battery life of 16 hours.
+A full charge of the GS-4022 takes 105 minutes.
+The GS-4022 carries a maximum payload of 155 kg.
+The GS-4022 weighs 317 kg.
+The GS-4022 operates at temperatures up to 48 degrees Celsius.
+The GS-4022 produces 58 dB of noise in operation.
+The GS-4022 keeps a wireless link at up to 1500 meters from its base station.
+The GS-4022 reaches a top speed of 4.7 m/s.
+
+Pricing and availability
+
+The GS-4022 is priced at 78,500 USD.
+Standard lead time for the GS-4022 is 6 weeks from purchase order.
+The GS-4022 is covered by a warranty of 48 months.

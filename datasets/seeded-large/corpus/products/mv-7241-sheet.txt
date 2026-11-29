@@ -1,0 +1,22 @@
+Helios Hazel MV-7241 product sheet
+
+The Helios Hazel MV-7241 is a warehouse mobile robot designed for autonomous pallet transport inside fulfillment centers.
+It belongs to the Hazel series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The MV-7241 runs for 6 hours on a full battery.
+The MV-7241 recharges fully in 75 minutes.
+The MV-7241 is rated for a payload of up to 130 kg.
+The MV-7241 has an operating weight of 247 kg.
+The maximum operating temperature of the MV-7241 is 49 degrees Celsius.
+In operation, the MV-7241 runs at a noise level of 84 dB.
+The wireless range of the MV-7241 is 800 meters.
+The MV-7241 reaches a top speed of 4.3 m/s.
+
+Pricing and availability
+
+The list price of the MV-7241 is 129,500 USD.
+The MV-7241 ships 5 weeks after the purchase order.
+The warranty on the MV-7241 lasts 36 months.

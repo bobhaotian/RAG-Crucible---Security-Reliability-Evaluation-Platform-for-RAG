@@ -1,0 +1,22 @@
+Helios Jasper PL-8795 product sheet
+
+The Helios Jasper PL-8795 is a palletizing robot designed for high-throughput case palletizing at end-of-line stations.
+It belongs to the Jasper series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The PL-8795 runs for 30 hours on a full battery.
+The PL-8795 recharges fully in 180 minutes.
+The PL-8795 is rated for a payload of up to 45 kg.
+The PL-8795 has an operating weight of 72 kg.
+The maximum operating temperature of the PL-8795 is 55 degrees Celsius.
+In operation, the PL-8795 runs at a noise level of 61 dB.
+The wireless range of the PL-8795 is 950 meters.
+The PL-8795 reaches a top speed of 1.8 m/s.
+
+Pricing and availability
+
+The list price of the PL-8795 is 145,000 USD.
+The PL-8795 ships 3 weeks after the purchase order.
+The warranty on the PL-8795 lasts 24 months.

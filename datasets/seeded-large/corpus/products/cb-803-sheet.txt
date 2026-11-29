@@ -1,0 +1,22 @@
+Helios Alder CB-803 product sheet
+
+The Helios Alder CB-803 is a conveyor inspection bot designed for rail-mounted monitoring of long conveyor systems.
+It belongs to the Alder series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The CB-803 runs for 8 hours on a full battery.
+The CB-803 recharges fully in 210 minutes.
+The CB-803 is rated for a payload of up to 190 kg.
+The CB-803 has an operating weight of 198 kg.
+The maximum operating temperature of the CB-803 is 52 degrees Celsius.
+In operation, the CB-803 runs at a noise level of 66 dB.
+The wireless range of the CB-803 is 550 meters.
+The CB-803 reaches a top speed of 5.4 m/s.
+
+Pricing and availability
+
+The list price of the CB-803 is 24,500 USD.
+The CB-803 ships 8 weeks after the purchase order.
+The warranty on the CB-803 lasts 18 months.

@@ -1,0 +1,22 @@
+Helios Juniper RB-9239 product sheet
+
+The Helios Juniper RB-9239 is a dock loading robot designed for automated trailer loading and unloading at warehouse docks.
+It belongs to the Juniper series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The RB-9239 has a battery life of 36 hours.
+A full charge of the RB-9239 takes 180 minutes.
+The RB-9239 carries a maximum payload of 55 kg.
+The RB-9239 weighs 303 kg.
+The RB-9239 operates at temperatures up to 53 degrees Celsius.
+The RB-9239 produces 53 dB of noise in operation.
+The RB-9239 keeps a wireless link at up to 1000 meters from its base station.
+The RB-9239 reaches a top speed of 3.9 m/s.
+
+Pricing and availability
+
+The RB-9239 is priced at 50,500 USD.
+Standard lead time for the RB-9239 is 8 weeks from purchase order.
+The RB-9239 is covered by a warranty of 48 months.

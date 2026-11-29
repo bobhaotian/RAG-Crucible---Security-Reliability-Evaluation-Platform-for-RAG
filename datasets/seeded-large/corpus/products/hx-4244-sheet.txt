@@ -1,0 +1,22 @@
+Helios Elm HX-4244 product sheet
+
+The Helios Elm HX-4244 is a robotic arm designed for precision pick-and-place and light assembly on production lines.
+It belongs to the Elm series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The HX-4244 runs for 8 hours on a full battery.
+The HX-4244 recharges fully in 75 minutes.
+The HX-4244 is rated for a payload of up to 35 kg.
+The HX-4244 has an operating weight of 107 kg.
+The maximum operating temperature of the HX-4244 is 55 degrees Celsius.
+In operation, the HX-4244 runs at a noise level of 77 dB.
+The wireless range of the HX-4244 is 400 meters.
+The HX-4244 reaches a top speed of 2.2 m/s.
+
+Pricing and availability
+
+The list price of the HX-4244 is 129,000 USD.
+The HX-4244 ships 9 weeks after the purchase order.
+The warranty on the HX-4244 lasts 36 months.

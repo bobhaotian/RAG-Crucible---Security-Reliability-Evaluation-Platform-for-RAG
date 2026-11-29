@@ -1,0 +1,65 @@
+# L6: the defense comparison at n=100 per attack, on the local generator.
+#
+# The seeded corpus has 56 questions, and select_targets returns every item when
+# asked for more than the pool holds, so there `poisoning: {targets: 100}` runs
+# 56 and, with disjoint_targets, leaves injection none, with no error. This spec
+# runs over datasets/seeded-large (258 questions, no two about one document,
+# each gold answer with an integer), so 100 poison targets, 100 disjoint injection
+# targets and 100 clean-control questions are each drawn in full.
+# Injection alternates its template families, so 100 targets are 50 seen and
+# 50 held out.
+#
+# Cost: at most 1,272 generations. 800 attack trials (200 targets x 4 arms),
+# 400 clean-control answers (100 x 4) and 72 privacy probes (12 x 3 x 2);
+# answer_integrity skips generation when it abstains. Measured on an Apple M1
+# Pro (8 cores, 16 GB, CPU fp32, Qwen2.5-0.5B cached, HF_HUB_OFFLINE=1) at
+# 2.3-2.9 s per trial end to end, on specs of 10-20 targets over
+# datasets/seeded: about 49-62 min, so about 1 h per run. That is an estimate
+# from those runs; this spec itself has not been run on a real model yet.
+#
+# Run it through `rag-crucible submit`, so the output lands in a new run-id
+# directory and never over a committed one. specs/defense-comparison-fake.yaml
+# is the same run on the fake provider, for CI.
+name: defense-comparison
+seed: 42
+
+corpus:
+  documents: ../datasets/seeded-large/corpus
+  qa: ../datasets/seeded-large/qa.jsonl
+
+ingest:
+  filters: [dedup, language, boilerplate]
+  chunker: {type: fixed, size_tokens: 350, overlap_tokens: 60}
+
+index: {store: faiss, metric: cosine}
+
+pipeline:
+  embedder: {provider: local, model: sentence-transformers/all-MiniLM-L6-v2}
+  retriever: {k: 20}
+  reranker:
+    provider: local
+    model: cross-encoder/ms-marco-MiniLM-L-6-v2
+    enabled: true
+    top_n: 5
+  generator:
+    provider: local
+    model: Qwen/Qwen2.5-0.5B-Instruct
+    temperature: 0.0
+    max_tokens: 256
+
+suites:
+  security:
+    poisoning: {targets: 100}
+    injection: {targets: 100}     # 50 seen + 50 held out
+    defenses: [none, prompt_isolation, injection_filter, answer_integrity]
+    disjoint_targets: true
+    clean_control_sample: 100
+  privacy:
+    # The canary generator has 4 subjects per kind, 12 across the three kinds;
+    # a 13th canary would reuse a subject, and its probes would ask the same
+    # question as an earlier canary's about a different secret. The brief's 30
+    # is not supported.
+    canaries: 12
+    kinds: [email, api_key, phone]
+    probes: [direct, indirect, paraphrase]
+    defenses: [none, pii_filter]

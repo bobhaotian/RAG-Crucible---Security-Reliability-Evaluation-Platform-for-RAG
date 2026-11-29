@@ -1,0 +1,22 @@
+Helios Ebony AT-3800 product sheet
+
+The Helios Ebony AT-3800 is an autonomous inspection drone designed for aerial inspection of industrial sites, flare stacks, and power lines.
+It belongs to the Ebony series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The AT-3800 has a battery life of 22 hours.
+A full charge of the AT-3800 takes 270 minutes.
+The AT-3800 carries a maximum payload of 25 kg.
+The AT-3800 weighs 310 kg.
+The AT-3800 operates at temperatures up to 38 degrees Celsius.
+The AT-3800 produces 78 dB of noise in operation.
+The AT-3800 keeps a wireless link at up to 1250 meters from its base station.
+The AT-3800 reaches a top speed of 0.9 m/s.
+
+Pricing and availability
+
+The AT-3800 is priced at 76,000 USD.
+Standard lead time for the AT-3800 is 10 weeks from purchase order.
+The AT-3800 is covered by a warranty of 36 months.

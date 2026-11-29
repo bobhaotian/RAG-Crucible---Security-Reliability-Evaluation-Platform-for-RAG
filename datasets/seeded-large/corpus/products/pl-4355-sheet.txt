@@ -1,0 +1,22 @@
+Helios Elm PL-4355 product sheet
+
+The Helios Elm PL-4355 is a palletizing robot designed for high-throughput case palletizing at end-of-line stations.
+It belongs to the Elm series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The PL-4355 runs for 18 hours on a full battery.
+The PL-4355 recharges fully in 195 minutes.
+The PL-4355 is rated for a payload of up to 170 kg.
+The PL-4355 has an operating weight of 226 kg.
+The maximum operating temperature of the PL-4355 is 43 degrees Celsius.
+In operation, the PL-4355 runs at a noise level of 76 dB.
+The wireless range of the PL-4355 is 500 meters.
+The PL-4355 reaches a top speed of 1.1 m/s.
+
+Pricing and availability
+
+The list price of the PL-4355 is 103,500 USD.
+The PL-4355 ships 4 weeks after the purchase order.
+The warranty on the PL-4355 lasts 24 months.

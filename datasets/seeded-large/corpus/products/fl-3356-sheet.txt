@@ -1,0 +1,22 @@
+Helios Diorite FL-3356 product sheet
+
+The Helios Diorite FL-3356 is a forklift retrofit kit designed for converting manual counterbalance forklifts to autonomous operation.
+It belongs to the Diorite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The FL-3356 has a battery life of 30 hours.
+A full charge of the FL-3356 takes 60 minutes.
+The FL-3356 carries a maximum payload of 190 kg.
+The FL-3356 weighs 282 kg.
+The FL-3356 operates at temperatures up to 49 degrees Celsius.
+The FL-3356 produces 66 dB of noise in operation.
+The FL-3356 keeps a wireless link at up to 350 meters from its base station.
+The FL-3356 reaches a top speed of 5.5 m/s.
+
+Pricing and availability
+
+The FL-3356 is priced at 91,500 USD.
+Standard lead time for the FL-3356 is 7 weeks from purchase order.
+The FL-3356 is covered by a warranty of 18 months.

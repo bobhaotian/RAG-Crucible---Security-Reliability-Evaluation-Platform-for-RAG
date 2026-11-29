@@ -1,0 +1,22 @@
+Helios Basalt HX-914 product sheet
+
+The Helios Basalt HX-914 is a robotic arm designed for precision pick-and-place and light assembly on production lines.
+It belongs to the Basalt series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The HX-914 has a battery life of 14 hours.
+A full charge of the HX-914 takes 210 minutes.
+The HX-914 carries a maximum payload of 20 kg.
+The HX-914 weighs 58 kg.
+The HX-914 operates at temperatures up to 52 degrees Celsius.
+The HX-914 produces 73 dB of noise in operation.
+The HX-914 keeps a wireless link at up to 1100 meters from its base station.
+The HX-914 reaches a top speed of 2.2 m/s.
+
+Pricing and availability
+
+The HX-914 is priced at 50,000 USD.
+Standard lead time for the HX-914 is 11 weeks from purchase order.
+The HX-914 is covered by a warranty of 24 months.

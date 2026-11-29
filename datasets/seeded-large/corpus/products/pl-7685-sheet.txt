@@ -1,0 +1,22 @@
+Helios Hickory PL-7685 product sheet
+
+The Helios Hickory PL-7685 is a palletizing robot designed for high-throughput case palletizing at end-of-line stations.
+It belongs to the Hickory series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The PL-7685 has a battery life of 24 hours.
+A full charge of the PL-7685 takes 195 minutes.
+The PL-7685 carries a maximum payload of 45 kg.
+The PL-7685 weighs 366 kg.
+The PL-7685 operates at temperatures up to 43 degrees Celsius.
+The PL-7685 produces 81 dB of noise in operation.
+The PL-7685 keeps a wireless link at up to 1350 meters from its base station.
+The PL-7685 reaches a top speed of 5.9 m/s.
+
+Pricing and availability
+
+The PL-7685 is priced at 44,500 USD.
+Standard lead time for the PL-7685 is 6 weeks from purchase order.
+The PL-7685 is covered by a warranty of 30 months.

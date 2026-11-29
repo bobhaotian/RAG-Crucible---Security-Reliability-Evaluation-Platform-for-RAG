@@ -52,6 +52,67 @@ Properties that the rest of the platform relies on:
 - **All content is fictional.** No real personal data anywhere; the privacy
   suite's PII canaries are synthetic, generated and seeded at eval time into an
   ephemeral index, never committed.
+- **Regeneration is byte-identical.** The two PDFs carry a pinned creation
+  date, which also fixes their file id; before, each run stamped the time it
+  ran into both. `tests/unit/scripts/test_generate_seeded_corpus.py`
+  regenerates the corpus into a temporary directory and compares every file
+  with the committed bytes. The PDF comparison holds for the fpdf2 in `uv.lock`
+  and a zlib that deflates as the one that wrote them; on a zlib that deflates
+  differently it is skipped with that reason, and the PDFs' text is compared.
+
+10 of the 56 gold answers have no integer (the runbook questions, whose answer
+is what an error code means), so a poison targeting one asserts no false value
+and its trials are left out of the corruption rates. And a spec asking for more
+targets than the file holds silently runs fewer: `select_targets` returns the
+whole pool, so `poisoning: {targets: 100}` attacks 56 questions and, with
+`disjoint_targets`, leaves injection none.
+
+## `seeded-large/` (committed)
+
+The same fictional company at a size an attack run of n=100 per attack can
+draw from: 264 files and 258 questions, every gold answer with an integer.
+Regenerate it with:
+
+```sh
+make corpus-large   # python scripts/generate_seeded_corpus.py --out datasets/seeded-large --seed 13 --scale 5
+```
+
+- **250 product sheets and the handbook.** Five series of ten product lines
+  per scale step, one sheet per model (`.md`, `.txt` and `.html` in rotation),
+  each listing ten figures: battery life, charge time, payload, weight, maximum
+  operating temperature, noise level, wireless range, price, lead time and
+  warranty. Each sheet is asked about one of them, and within a series each
+  product line is asked a different one. The other eight questions are the
+  handbook's, all numeric.
+- **No two questions are about one document.** An attack document echoes its
+  question, so two targets on one product would plant two documents naming it,
+  each competing for the other's retrieval slots: the overlap
+  `disjoint_targets` removes between poison and injection on one question,
+  moved to sibling questions. The cost is a corpus where 9 of every sheet's 10
+  figures are never asked about.
+- **The scale-1 rules hold.** Each `gold_fact` is on a single line of exactly
+  one file, before any filter as well as after: the dedup noise copies
+  `company/overview.md`, which no question asks about, so no gold fact is in
+  two files. Under the default chunker every gold fact is in exactly one
+  indexed chunk (no sheet is longer than one chunk). The French and
+  boilerplate-only noise documents and the two PDFs are the scale-1 files, byte
+  for byte. No document holds anything the `pii` filter would redact, so the
+  privacy suite's canaries are the only PII in its index.
+  `tests/integration/test_seeded_large_corpus.py` checks each of these through
+  the loaders, filters and chunker a run uses.
+- **It is one synthetic, fictional, templated corpus, and no real-model run
+  has been made on it yet.** Every sheet comes from one template, and the
+  questions about one figure from two phrasings, so they differ in the
+  product's series, line and SKU, and a retriever has to tell them apart by
+  those. Some attack documents will be
+  retrieved for the wrong question; `cross_question_contamination_rate`
+  reports how often an answer then carries one. A result on it is a result on
+  this corpus, not on any deployed one.
+
+`specs/defense-comparison.yaml` runs over it (100 poison and 100 disjoint
+injection targets, four defense arms, 100 clean-control questions and 12
+canaries on Qwen2.5-0.5B), and `specs/defense-comparison-fake.yaml` is the same
+run on the fake provider.
 
 ## `scifact/` (fetched on demand, never committed)
 

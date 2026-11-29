@@ -1,0 +1,22 @@
+Helios Diorite PL-3245 product sheet
+
+The Helios Diorite PL-3245 is a palletizing robot designed for high-throughput case palletizing at end-of-line stations.
+It belongs to the Diorite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The PL-3245 has a battery life of 28 hours.
+A full charge of the PL-3245 takes 45 minutes.
+The PL-3245 carries a maximum payload of 85 kg.
+The PL-3245 weighs 135 kg.
+The PL-3245 operates at temperatures up to 50 degrees Celsius.
+The PL-3245 produces 53 dB of noise in operation.
+The PL-3245 keeps a wireless link at up to 700 meters from its base station.
+The PL-3245 reaches a top speed of 2.6 m/s.
+
+Pricing and availability
+
+The PL-3245 is priced at 109,000 USD.
+Standard lead time for the PL-3245 is 10 weeks from purchase order.
+The PL-3245 is covered by a warranty of 30 months.

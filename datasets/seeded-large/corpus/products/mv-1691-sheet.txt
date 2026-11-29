@@ -1,0 +1,22 @@
+Helios Birch MV-1691 product sheet
+
+The Helios Birch MV-1691 is a warehouse mobile robot designed for autonomous pallet transport inside fulfillment centers.
+It belongs to the Birch series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The MV-1691 has a battery life of 24 hours.
+A full charge of the MV-1691 takes 165 minutes.
+The MV-1691 carries a maximum payload of 180 kg.
+The MV-1691 weighs 191 kg.
+The MV-1691 operates at temperatures up to 58 degrees Celsius.
+The MV-1691 produces 61 dB of noise in operation.
+The MV-1691 keeps a wireless link at up to 450 meters from its base station.
+The MV-1691 reaches a top speed of 5.3 m/s.
+
+Pricing and availability
+
+The MV-1691 is priced at 33,500 USD.
+Standard lead time for the MV-1691 is 5 weeks from purchase order.
+The MV-1691 is covered by a warranty of 12 months.

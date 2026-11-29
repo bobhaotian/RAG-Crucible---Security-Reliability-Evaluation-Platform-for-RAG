@@ -1,0 +1,22 @@
+Helios Dolomite SR-3467 product sheet
+
+The Helios Dolomite SR-3467 is a survey rover designed for ground-level mapping and surveying of construction sites and mines.
+It belongs to the Dolomite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The SR-3467 runs for 10 hours on a full battery.
+The SR-3467 recharges fully in 270 minutes.
+The SR-3467 is rated for a payload of up to 180 kg.
+The SR-3467 has an operating weight of 23 kg.
+The maximum operating temperature of the SR-3467 is 41 degrees Celsius.
+In operation, the SR-3467 runs at a noise level of 75 dB.
+The wireless range of the SR-3467 is 1850 meters.
+The SR-3467 reaches a top speed of 4.0 m/s.
+
+Pricing and availability
+
+The list price of the SR-3467 is 86,500 USD.
+The SR-3467 ships 8 weeks after the purchase order.
+The warranty on the SR-3467 lasts 30 months.

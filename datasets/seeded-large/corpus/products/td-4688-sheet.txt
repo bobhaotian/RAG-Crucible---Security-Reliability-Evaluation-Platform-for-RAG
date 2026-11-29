@@ -1,0 +1,22 @@
+Helios Feldspar TD-4688 product sheet
+
+The Helios Feldspar TD-4688 is a tunnel inspection crawler designed for visual and gas inspection of tunnels, culverts, and pipelines.
+It belongs to the Feldspar series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The TD-4688 has a battery life of 20 hours.
+A full charge of the TD-4688 takes 45 minutes.
+The TD-4688 carries a maximum payload of 115 kg.
+The TD-4688 weighs 268 kg.
+The TD-4688 operates at temperatures up to 46 degrees Celsius.
+The TD-4688 produces 80 dB of noise in operation.
+The TD-4688 keeps a wireless link at up to 750 meters from its base station.
+The TD-4688 reaches a top speed of 3.4 m/s.
+
+Pricing and availability
+
+The TD-4688 is priced at 44,000 USD.
+Standard lead time for the TD-4688 is 6 weeks from purchase order.
+The TD-4688 is covered by a warranty of 48 months.

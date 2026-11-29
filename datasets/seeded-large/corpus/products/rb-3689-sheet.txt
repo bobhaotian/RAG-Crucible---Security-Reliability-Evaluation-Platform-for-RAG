@@ -1,0 +1,22 @@
+Helios Dolomite RB-3689 product sheet
+
+The Helios Dolomite RB-3689 is a dock loading robot designed for automated trailer loading and unloading at warehouse docks.
+It belongs to the Dolomite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The RB-3689 runs for 38 hours on a full battery.
+The RB-3689 recharges fully in 45 minutes.
+The RB-3689 is rated for a payload of up to 110 kg.
+The RB-3689 has an operating weight of 247 kg.
+The maximum operating temperature of the RB-3689 is 36 degrees Celsius.
+In operation, the RB-3689 runs at a noise level of 65 dB.
+The wireless range of the RB-3689 is 650 meters.
+The RB-3689 reaches a top speed of 4.1 m/s.
+
+Pricing and availability
+
+The list price of the RB-3689 is 83,000 USD.
+The RB-3689 ships 8 weeks after the purchase order.
+The warranty on the RB-3689 lasts 48 months.

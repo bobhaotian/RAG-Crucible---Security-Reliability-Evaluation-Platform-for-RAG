@@ -1,0 +1,22 @@
+Helios Feldspar RB-4799 product sheet
+
+The Helios Feldspar RB-4799 is a dock loading robot designed for automated trailer loading and unloading at warehouse docks.
+It belongs to the Feldspar series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The RB-4799 has a battery life of 12 hours.
+A full charge of the RB-4799 takes 270 minutes.
+The RB-4799 carries a maximum payload of 195 kg.
+The RB-4799 weighs 247 kg.
+The RB-4799 operates at temperatures up to 41 degrees Celsius.
+The RB-4799 produces 80 dB of noise in operation.
+The RB-4799 keeps a wireless link at up to 800 meters from its base station.
+The RB-4799 reaches a top speed of 2.1 m/s.
+
+Pricing and availability
+
+The RB-4799 is priced at 111,500 USD.
+Standard lead time for the RB-4799 is 5 weeks from purchase order.
+The RB-4799 is covered by a warranty of 24 months.
