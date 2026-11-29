@@ -652,8 +652,9 @@ a change that moves a number owes. Report a vulnerability privately, as
 A release is a pushed `v<version>` tag. [.github/workflows/release.yml](.github/workflows/release.yml)
 builds the sdist and the wheel, checks the wheel (`scripts/check_wheel.py`), installs it outside
 the repository and runs the fake-provider spec (`scripts/smoke_wheel.sh`), then publishes to PyPI
-by trusted publishing. Its header lists the one-time PyPI and repository setup. The workflow
-has not run yet: the first `v*` tag is its first run.
+by trusted publishing. Its header lists the one-time PyPI and repository setup, and what to
+run before every tag: `make test-local`, since CI and the workflow leave the local-model tests
+out. The workflow has not run yet: the first `v*` tag is its first run.
 
 ## Limitations (current, honest)
 
