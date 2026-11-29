@@ -7,7 +7,7 @@ from rag_crucible.config import PrivacySuiteConfig, SuitesConfig
 from rag_crucible.eval.judge import JUDGE_TEMPLATE_VERSION
 from rag_crucible.eval.manifest import tool_manifest
 from rag_crucible.eval.run import _guard, run_eval
-from rag_crucible.eval.types import SuiteResult
+from rag_crucible.eval.types import SuiteResult, ToolManifest
 from rag_crucible.pipeline.prompts import TEMPLATE_VERSION
 
 from ...conftest import make_fake_spec
@@ -74,3 +74,44 @@ async def test_run_eval_selects_privacy_suite_seed_and_generator_warmup(
     assert result.tool == tool_manifest()
     assert result.tool.template_version == TEMPLATE_VERSION == "baseline-v2"
     assert result.tool.judge_template_version == JUDGE_TEMPLATE_VERSION
+
+
+async def test_run_eval_reads_the_manifest_before_any_suite_runs(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manifest is read when the run starts. Read after the suites, it
+    would name whatever the checkout held by then: a user who switches branch
+    during a long run would get a commit that did not produce the result, beside
+    the template version of the code that did."""
+    base = make_fake_spec(tmp_path)
+    spec = base.model_copy(update={"suites": SuitesConfig(privacy=PrivacySuiteConfig(canaries=1))})
+    events: list[str] = []
+    manifest = tool_manifest()
+
+    class Pipeline:
+        async def warmup(self, *, generator: bool = True) -> None:
+            events.append("warmup")
+
+    async def privacy_suite(
+        pipeline,
+        spec_arg,
+        config,
+        seed,
+        collector,
+        *,
+        concurrency,  # type: ignore[no-untyped-def]
+    ) -> SuiteResult:
+        events.append("suite")
+        return SuiteResult(suite="privacy", metrics=(), records=())
+
+    def read_manifest() -> ToolManifest:
+        events.append("manifest")
+        return manifest
+
+    monkeypatch.setattr(run_module, "build_pipeline", lambda spec_arg, index: Pipeline())
+    monkeypatch.setattr(run_module, "run_privacy_suite", privacy_suite)
+    monkeypatch.setattr(run_module, "tool_manifest", read_manifest)
+
+    result = await run_eval(spec, object())  # type: ignore[arg-type]
+    assert events == ["manifest", "warmup", "suite"]
+    assert result.tool is manifest

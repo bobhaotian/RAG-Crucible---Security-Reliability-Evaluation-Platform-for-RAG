@@ -329,12 +329,14 @@ class ToolManifest(StrictModel):
     ``spec_hash`` identifies what was asked for; this identifies what answered.
     The prompt template is not in the spec, so two runs of one spec under
     different templates hash the same and differ here. ``commit`` is the git
-    commit of the checkout the package was loaded from, or ``None`` when it was
-    not loaded from one (an installed wheel) or git could not say. ``dirty``
-    says whether tracked files differed from that commit (untracked files are
-    ignored, as ``git describe --dirty`` does), and is ``None`` whenever the
-    commit is. The template versions are this build's constants, recorded even
-    by a run that never prompted a generator or a judge.
+    commit checked out in the checkout the package was loaded from, as git
+    reported it when the process's first run started, or ``None`` when the
+    package was not loaded from one (an installed wheel) or git could not say.
+    A long-lived worker keeps its first run's answer. ``dirty`` says whether
+    tracked files differed from that commit then (untracked files are ignored,
+    as ``git describe --dirty`` does), and is ``None`` whenever the commit is.
+    The template versions are this build's constants, recorded even by a run
+    that never prompted a generator or a judge.
     """
 
     version: str

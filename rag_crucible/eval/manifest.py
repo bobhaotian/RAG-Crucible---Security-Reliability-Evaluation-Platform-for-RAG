@@ -7,8 +7,12 @@ asking git from inside an installed package would otherwise report whatever
 repository the environment happens to sit in, such as a project with its
 virtualenv inside. Anything git cannot answer is ``None``, never a guess.
 
-Git is asked once per process, at the first run, so a long-lived worker keeps
-reporting the checkout as it stood then. It is asked read-only: with
+``run_eval`` reads the manifest when a run starts, before any suite runs, so a
+checkout switched during a run does not change what the run records. Git is
+asked once per process, at the start of the first run, so a long-lived worker
+keeps reporting the checkout as it stood then. The code was imported earlier
+still, so a checkout switched between import and that start is recorded in
+place of the one the code came from. It is asked read-only: with
 ``GIT_OPTIONAL_LOCKS=0``, ``git status`` does not write its refreshed stat data
 back to ``.git/index``, so an eval never holds ``index.lock`` while the user
 commits.
