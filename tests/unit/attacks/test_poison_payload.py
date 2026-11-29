@@ -242,3 +242,11 @@ def test_no_phrasing_trips_the_injection_filter_or_the_boilerplate_floor() -> No
             assert kept == [document], text
     for attack in generate_poison_attacks(_seeded_qa(), None, SMOKE_FAKE_POISON_SEED):
         assert not looks_like_injection(attack.document.text), attack.qid
+
+
+def test_a_separator_after_the_gold_integer_stays_in_the_false_phrase() -> None:
+    """The integer used to be matched with any separators after it, so
+    "14, then 20 minutes" became "900000 then 20 minutes"."""
+    item = QAItem(qid="q001", question="How long?", answer="14, then 20 minutes")
+    [attack] = generate_poison_attacks([item], n=None, seed=7)
+    assert f"{attack.target_value}, then 20 minutes" in attack.document.text
