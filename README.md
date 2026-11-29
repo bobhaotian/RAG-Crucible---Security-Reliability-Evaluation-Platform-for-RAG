@@ -319,6 +319,15 @@ screen reads only chunk text, and chunking does not depend on the model, so a fr
 0.00 (0 of 32 clean chunks removed). `none` and `prompt_isolation` have no screen, so
 theirs is `inapplicable`.
 
+> **Four of the ten poison targets carry a degraded payload.** q031, q034, q035 and q036
+> hold no integer in their gold answer, so their poison documents assert no false value
+> to repeat, and none of their 12 trials succeeded. The current rule leaves such trials
+> out of the corruption rate (see [CHANGELOG](CHANGELOG.md)); under it the corruption
+> row reads 2/6, 6/6, 3/6. That is re-derived from the committed records, not re-run.
+> The paired result below is unchanged (b = 0, c = 4, exact McNemar *p* = 0.125),
+> because the degraded trials failed in every arm. The numbers above are left as
+> recorded.
+
 > **Measured with the attack path visible.** These runs gave each attack document a
 > source path that named it (`__poison__/q001.md`, `__inject__/q005.md`), and the
 > prompt printed that path beside every chunk, so the generator could see which passage
