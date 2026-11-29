@@ -385,6 +385,30 @@ describe("each arm's cost inside the attack panel", () => {
     const notMeasured = /<div class="not-measured">([\s\S]*?)<\/div>/.exec(attackPanel(html).html);
     assert.ok(notMeasured, "the attack panel lists nothing as not measured");
     assert.match(text(notMeasured[1]), new RegExp(`clean_abstention_rate \\[defense=injection_filter\\] inapplicable ${reason}`));
+    // No zero here holds by construction, so the note does not explain one.
+    assert.doesNotMatch(costNote(html), /by construction/);
+  });
+
+  test("a recorded zero an arm could not have withheld is marked, and the note explains the mark only then", () => {
+    // The shape of injection-families and the committed smoke-fake: recorded
+    // before these arms' abstention rate was typed inapplicable.
+    const html = render(
+      ["none", "prompt_isolation", "injection_filter"].flatMap((d) => [
+        metric(["security", "knowledge_corruption_rate", `defense=${d}`], measured(0.2, 10)),
+        metric(["security", "clean_abstention_rate", `defense=${d}`], measured(0, 20)),
+        metric(["security", "clean_answer_accuracy", `defense=${d}`], measured(0.7, 20)),
+      ]),
+    );
+    const lines = costLines(html);
+    assert.deepEqual(lines.map((l) => l.arm), ["injection_filter", "prompt_isolation"]);
+    for (const l of lines) {
+      const cell = l.cells.find((c) => c.metric === "clean_abstention_rate");
+      assert.deepEqual([cell.state, cell.text], ["measured", "0.00"], l.arm);
+      assert.match(cell.title, new RegExp(`^${l.arm} has no path that withholds an answer.*by construction`), l.arm);
+      assert.match(l.text, /clean answers withheld 0\.00 \*/, l.arm);
+    }
+    assert.match(attackPanel(html).html, /<i class="construction-mark" title="[^"]*by construction[^"]*"> \*<\/i>/);
+    assert.match(costNote(html), /\* Only answer_integrity can withhold an answer/);
   });
 });
 

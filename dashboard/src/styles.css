@@ -1149,7 +1149,8 @@ table.diff td.ndiff {
   color: var(--warn);
 }
 
-.ndiff-mark {
+.ndiff-mark,
+.construction-mark {
   font-style: normal;
   font-size: 10px;
 }

@@ -1080,6 +1080,15 @@ export function armCosts(results: RunResults): ArmCost[] {
 /** What a cost cell says for a metric the run did not emit. */
 export const NOT_IN_RUN = "not measured in this run";
 
+/** The arms with no path that withholds an answer, as the catalog names them
+ *  under `clean_abstention_rate` (npm test holds this list to docs/metrics.md).
+ *  Current code reports their rate `inapplicable`; a run recorded by an older
+ *  version gives them a measured 0.0, which holds by construction. */
+export const CANNOT_WITHHOLD = ["none", "prompt_isolation", "injection_filter"];
+
+/** The mark on such a zero, as README marks the same zeros. */
+export const BY_CONSTRUCTION = "*";
+
 /** One entry on an arm's cost line. `state` is what it shows: a number
  *  (`measured`), the state a metric that was emitted without a value carries,
  *  or `absent` for one the run did not emit. */
@@ -1088,9 +1097,10 @@ export interface CostCell {
   metric: string;
   state: "measured" | DisplayState | "absent";
   text: string;
-  /** The hover: a state's reason, or what an unlike-sample mark compares. */
+  /** The hover: a state's reason, what an unlike-sample mark compares, or why
+   *  a zero holds by construction. */
   title: string | undefined;
-  mark: "≠n" | "≠set" | undefined;
+  mark: "≠n" | "≠set" | typeof BY_CONSTRUCTION | undefined;
   /** `bad` for a measured cost (a clean chunk removed, an answer withheld, an
    *  accuracy drop), `good` for an accuracy gain, otherwise neutral. */
   tone: Tone;
@@ -1147,9 +1157,24 @@ export function costCells(a: ArmCost): CostCell[] {
   }
   return [
     rateCell("clean chunks removed", "defense_clean_screen_rate", a.screen),
-    rateCell("clean answers withheld", "clean_abstention_rate", a.withheld),
+    withheldCell(a),
     accuracy,
   ];
+}
+
+/** Clean answers withheld. A recorded zero from an arm that cannot withhold
+ *  an answer is shown as recorded, marked as holding by construction. */
+function withheldCell(a: ArmCost): CostCell {
+  const cell = rateCell("clean answers withheld", "clean_abstention_rate", a.withheld);
+  if (!(a.withheld?.measured && a.withheld.value === 0 && CANNOT_WITHHOLD.includes(a.defense))) return cell;
+  return {
+    ...cell,
+    mark: BY_CONSTRUCTION,
+    title:
+      `${a.defense} has no path that withholds an answer, so this 0.00 holds by construction ` +
+      "and measures nothing. It was recorded by an older version; current code reports the rate " +
+      "inapplicable here.",
+  };
 }
 
 /** An arm's cost line as text: "injection_filter: clean chunks removed 0.00 ·

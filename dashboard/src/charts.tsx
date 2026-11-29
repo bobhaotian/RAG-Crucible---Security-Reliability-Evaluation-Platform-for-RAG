@@ -20,6 +20,7 @@ import type { Metric, RunResults } from "./api";
 import type { Drill } from "./Evidence";
 import type { ArmCost, DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
 import {
+  BY_CONSTRUCTION,
   METRIC_GLOSS,
   armCosts,
   barText,
@@ -535,8 +536,12 @@ function DefenseBars({
  *  emit says so; one emitted without a value shows its state, with its reason
  *  on hover and in the panel's "Not measured" list. `costPanel` says whether
  *  the page draws the panel "What the defenses cost", which the note points
- *  to only when it does. */
+ *  to only when it does. A recorded zero from an arm that cannot withhold an
+ *  answer carries the by-construction mark, explained under the list only
+ *  when one is shown. */
 function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) {
+  const lines = arms.map((a) => ({ defense: a.defense, cells: costCells(a) }));
+  const byConstruction = lines.some((l) => l.cells.some((c) => c.mark === BY_CONSTRUCTION));
   return (
     <div className="arm-costs">
       <h4>What each defense cost on clean traffic</h4>
@@ -544,17 +549,17 @@ function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) 
         <p className="hint">This run has no defense arm besides none, so there is no cost to show.</p>
       ) : (
         <ul>
-          {arms.map((a) => (
-            <li key={a.defense} data-arm={a.defense}>
-              <b className="arm">{a.defense}</b>
-              {costCells(a).map((c) => (
+          {lines.map((l) => (
+            <li key={l.defense} data-arm={l.defense}>
+              <b className="arm">{l.defense}</b>
+              {l.cells.map((c) => (
                 <span className="cost-cell" key={c.metric} data-metric={c.metric} data-state={c.state}>
                   {c.label}{" "}
                   <b className={`cost-value ${c.state === "measured" ? c.tone : "na"}`} title={c.title}>
                     {c.text}
                   </b>
                   {c.mark && (
-                    <i className="ndiff-mark" title={c.title}>
+                    <i className={c.mark === BY_CONSTRUCTION ? "construction-mark" : "ndiff-mark"} title={c.title}>
                       {" "}
                       {c.mark}
                     </i>
@@ -573,9 +578,15 @@ function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) 
           </>
         )}
         . An arm that removes or withholds enough clean traffic lowers attack success without
-        defending anything. Only answer_integrity
-        can withhold an answer: where a run recorded by an older version gives another arm a
-        zero for answers withheld, that zero holds by construction and measures nothing.
+        defending anything.
+        {byConstruction && (
+          <>
+            {" "}
+            {BY_CONSTRUCTION} Only answer_integrity can withhold an answer. This run was recorded by
+            an older version, which gives the other arms a 0.00 for answers withheld; that zero
+            holds by construction and measures nothing.
+          </>
+        )}
       </p>
     </div>
   );

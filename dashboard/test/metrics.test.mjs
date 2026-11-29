@@ -8,6 +8,8 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import {
+  BY_CONSTRUCTION,
+  CANNOT_WITHHOLD,
   METRIC_GLOSS,
   armCosts,
   barText,
@@ -1313,13 +1315,43 @@ describe("each arm's cost, read beside its attack rates", () => {
         ]),
       ),
     );
+    // Neither arm can withhold an answer: each zero is marked as holding by
+    // construction, as README marks the same zeros.
     assert.deepEqual(
       arms.map(costLine),
       [
-        "injection_filter: clean chunks removed not measured in this run · clean answers withheld 0.00 · clean accuracy vs none ±0.00",
-        "prompt_isolation: clean chunks removed not measured in this run · clean answers withheld 0.00 · clean accuracy vs none ±0.00",
+        "injection_filter: clean chunks removed not measured in this run · clean answers withheld 0.00 * · clean accuracy vs none ±0.00",
+        "prompt_isolation: clean chunks removed not measured in this run · clean answers withheld 0.00 * · clean accuracy vs none ±0.00",
       ],
     );
+  });
+
+  test("a recorded zero withheld by an arm that cannot withhold an answer is marked by construction", () => {
+    const arms = armCosts(
+      run(
+        ...attacks,
+        ...[...ARMS, "answer_integrity"].map((d) => m("security", "clean_abstention_rate", `defense=${d}`, 0)),
+      ),
+    );
+    const withheld = Object.fromEntries(arms.map((a) => [a.defense, costCells(a)[1]]));
+    for (const d of ["injection_filter", "prompt_isolation"]) {
+      assert.deepEqual([withheld[d].state, withheld[d].text, withheld[d].mark], ["measured", "0.00", BY_CONSTRUCTION], d);
+      assert.match(withheld[d].title, new RegExp(`^${d} has no path that withholds an answer.*by construction`), d);
+    }
+    // answer_integrity can withhold one, so its zero is a measurement.
+    assert.deepEqual(
+      [withheld.answer_integrity.text, withheld.answer_integrity.mark, withheld.answer_integrity.title],
+      ["0.00", undefined, undefined],
+    );
+  });
+
+  test("the arms marked are those the catalog says cannot withhold an answer", () => {
+    const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+    const entry = /^### `clean_abstention_rate`\n([\s\S]*?)^### /m.exec(doc);
+    assert.ok(entry, "no clean_abstention_rate entry");
+    const named = /no path that withholds an answer \(([^)]*)\)/.exec(entry[1]);
+    assert.ok(named, "the entry names no arm that cannot withhold an answer");
+    assert.deepEqual([...named[1].matchAll(/`(\w+)`/g)].map((x) => x[1]), CANNOT_WITHHOLD);
   });
 
   test("a state is shown as itself, with its reason: an inapplicable rate is never 0.00", () => {
