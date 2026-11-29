@@ -1,5 +1,11 @@
 # Changelog
 
+- **Dashboard: each metric is read in its own direction (B4, third step, review round).** No metric value, state or count changes; only how the dashboard reads them.
+  - **The attack panel's callout** now lists only arms that scored worse than `none` in the metric's own direction. It reads "A defense scored worse than none", and each entry says "(lower is better)" or "(higher is better)". It used to flag any rise. On every run with `injection_filter`, that meant a screen keeping attack documents out of the prompt (`injection_screened_rate@*`, where higher is better) was flagged "to investigate", beside a green bar. A fresh `smoke-fake` run no longer shows the callout. `injection-families` (01M1MG3W…) keeps its five lower-is-better entries and drops the two screened ones. A metric with no better direction never enters it. The panel's lead now says lower is safer "except in rows marked ↑ higher is better", and those groups carry the mark. A metric with no better direction is marked as such.
+  - **Which way is better** now holds for every cut of a metric (`name@family`, `name@style`), keyed on the name before the `@`, as the catalog defines it.
+  - **`0.00 ✓`** marks only a measured zero where zero is the good end. A zero `injection_screened_rate@*` (nothing kept out), a zero `clean_answer_accuracy` or a zero abstention rate now reads `0.00`, with no check mark.
+  - **The compare view** colours each delta by the metric's direction: green when the second run is better, red when it is worse. A count, no change, or a metric with no better direction gets no colour. It used to colour by sign, so a rising compromise rate showed green and a falling leakage rate red.
+
 - **Breaking: metrics that cannot be computed now say so, and every metric says what it was computed over (B4, third step).** Result schema 7; result store version 2.
   - **No more invented zeros.** `metrics.mean([])` returned 0.0, so an empty arm read as a perfect defense or a total failure. One case was live on main: a run whose answers all abstained reported groundedness and hallucination_rate 0.0 as measured. `mean([])` now raises. Every rate goes through `eval/measure.rate`, which takes the state and reason an empty sample gets from the code that knows why it is empty.
   - **Sample sizes and exclusions.** Every metric gains two fields:

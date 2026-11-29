@@ -362,6 +362,15 @@ body {
   font-style: normal;
 }
 
+/* After a defense group's metric when it is not read the default way. */
+.dir-note {
+  margin-left: 8px;
+  color: var(--muted);
+  font-style: normal;
+  font-weight: 500;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
 .tag {
   font-style: normal;
   font-size: 10px;

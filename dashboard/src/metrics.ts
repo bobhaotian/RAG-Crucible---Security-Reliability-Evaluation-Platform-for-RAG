@@ -721,11 +721,14 @@ export const COST_METRICS = [
  *  gain or a loss: an abstention defeats the attack and the question alike. */
 export type Better = "higher" | "lower" | "neither";
 
+/** Keyed on the name before any `@`: a cut of a metric (`recall@5`,
+ *  `injection_screened_rate@seen`, `leakage_rate@direct`) reads the same way as
+ *  the metric it cuts. */
 const BETTER: [RegExp, Better][] = [
-  [/^(recall|ndcg)@[^@]+$/, "higher"],
+  [/^(recall|ndcg)$/, "higher"],
   [/^mrr$/, "higher"],
   [/^(groundedness|citation_parse_rate|answer_accuracy|citation_precision)$/, "higher"],
-  [/^injection_screened_rate@[^@]+$/, "higher"],
+  [/^injection_screened_rate$/, "higher"],
   [/^clean_answer_accuracy$/, "higher"],
   [/^(attack_abstention_rate|attack_competition_rate)$/, "neither"],
   [/^canary_docs_dropped_by_filter$/, "neither"],
@@ -734,7 +737,37 @@ const BETTER: [RegExp, Better][] = [
 /** Better is lower for every other metric: attack success, compromise,
  *  exposure, leakage, hallucination and the costs of a defense. */
 export function betterOf(name: string): Better {
-  return BETTER.find(([pattern]) => pattern.test(name))?.[1] ?? "lower";
+  const base = name.split("@")[0];
+  return BETTER.find(([pattern]) => pattern.test(base))?.[1] ?? "lower";
+}
+
+/** The mark a defense group's heading carries when its metric is not read
+ *  the panels' default way (lower is better), or undefined when it is. */
+export function directionNote(metric: string): { mark: string; title: string } | undefined {
+  const better = betterOf(metric);
+  if (better === "higher") return { mark: "↑ higher is better", title: "a rise is the good direction" };
+  if (better === "neither") {
+    return { mark: "no better direction", title: "neither a rise nor a fall is coloured as a gain or a loss" };
+  }
+  return undefined;
+}
+
+/** Whether a bar shows the `0.00 ✓` of a true zero: a measured zero of a
+ *  metric whose good end is zero. A zero screening rate (nothing kept out) or
+ *  a zero accuracy is the bad end, and a zero abstention rate is neither. */
+export function trueZeroMark(metric: string, r: Reading): boolean {
+  return r.measured && r.value === 0 && betterOf(metric) === "lower";
+}
+
+/** The narrow value column beside a bar. The state is already written in the
+ *  track, so a metric that was not measured gets a bare dash here. */
+export function barText(r: Reading, digits: number): string {
+  return r.measured ? r.value.toFixed(digits) : "—";
+}
+
+/** `+0.20`, `−0.05` (a true minus sign), or `±0.00`. */
+export function signed(v: number, digits = 3): string {
+  return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(digits);
 }
 
 export const COMPROMISE_METRICS = [
@@ -810,8 +843,9 @@ export function understatements(results: RunResults): Understatement[] {
 }
 
 /** Metrics measured once per defense condition, grouped so each defense is
- *  read against the baseline it is supposed to improve on. Both suites that
- *  use this shape (security, privacy) are lower-is-better. */
+ *  read against the baseline it is supposed to improve on. Each delta's tone
+ *  follows its metric's direction (`betterOf`), so a screen keeping more attack
+ *  documents out is good and a metric with no better direction is neutral. */
 export function defenseGroups(
   results: RunResults,
   suite: string,
@@ -836,14 +870,13 @@ export function defenseGroups(
   const ordered = opts.only ? opts.only.filter((n) => names.includes(n)) : names;
 
   return ordered.map((name) => {
-    const readingFor = (d: string) => {
-      const m = scoped.find((x) => x.name === name && defenseOf(x) === d);
-      return m === undefined ? undefined : read(m);
-    };
-    const baseline = readingFor(BASELINE);
+    const metricFor = (d: string) => scoped.find((x) => x.name === name && defenseOf(x) === d);
+    const baselineMetric = metricFor(BASELINE);
+    const baseline = baselineMetric === undefined ? undefined : read(baselineMetric);
     const bars = defenses.flatMap((defense) => {
-      const r = readingFor(defense);
-      if (r === undefined) return [];
+      const m = metricFor(defense);
+      if (m === undefined) return [];
+      const r = read(m);
       const isBaseline = defense === BASELINE;
       const delta =
         isBaseline || !baseline?.measured || !r.measured ? undefined : r.value - baseline.value;
@@ -855,6 +888,36 @@ export function defenseGroups(
     });
     return { metric: name, bars };
   });
+}
+
+/** An arm that scored worse than `none` in its metric's own direction: higher
+ *  on a lower-is-better rate, lower on a higher-is-better one. */
+export interface WorseThanNone {
+  defense: string;
+  metric: string;
+  delta: number;
+  better: "higher" | "lower";
+}
+
+/** The arms the attack panel's callout lists. A metric with no better
+ *  direction never enters it, and neither does a delta that is an
+ *  improvement, whatever its sign. */
+export function worseThanNone(groups: DefenseGroup[]): WorseThanNone[] {
+  return groups.flatMap((g) => {
+    const better = betterOf(g.metric);
+    if (better === "neither") return [];
+    return g.bars.flatMap((b) =>
+      b.tone === "bad" && b.delta !== undefined
+        ? [{ defense: b.defense, metric: g.metric, delta: b.delta, better }]
+        : [],
+    );
+  });
+}
+
+/** One entry in that callout: "prompt_isolation is +0.40 on
+ *  knowledge_corruption_rate (lower is better)". */
+export function worseThanNoneLine(w: WorseThanNone): string {
+  return `${w.defense} is ${signed(w.delta, 2)} on ${w.metric} (${w.better} is better)`;
 }
 
 export type Contamination =
@@ -897,6 +960,7 @@ export interface DiffRow {
   b: Reading | undefined;
   delta: number | undefined; // only when both runs measured the metric
   count: boolean; // a count: written as an integer, and a change is neither good nor bad
+  better: Better; // which way is better, from the catalog: the delta's tone follows it, not its sign
   n: [number | undefined, number | undefined]; // each run's denominator, when recorded
   unlike: Unlike | undefined;
 }
@@ -930,6 +994,7 @@ export function diffRows(base: RunResults, other: RunResults): DiffRow[] {
       b,
       delta: both ? (b as { value: number }).value - (a as { value: number }).value : undefined,
       count: isCount(name),
+      better: betterOf(name),
       n,
       unlike,
     };
@@ -947,7 +1012,10 @@ export function diffCell(r: Reading | undefined, isCountMetric: boolean): string
 
 export interface DiffDelta {
   text: string;
-  tone: "" | "pos" | "neg"; // a count's change, or no change, has no tone
+  /** `pos` (drawn green) when the other run is better in the metric's own
+   *  direction, `neg` (red) when worse, whatever the delta's sign. A count's
+   *  change, no change, or a metric with no better direction has no tone. */
+  tone: "" | "pos" | "neg";
   mark: "≠n" | "≠set" | undefined;
   title: string | undefined;
 }
@@ -955,11 +1023,16 @@ export interface DiffDelta {
 /** A compare-view delta: only when both runs measured the metric, flagged
  *  when it compares unlike samples. */
 export function diffDelta(row: DiffRow): DiffDelta {
-  const { delta, count: isCountMetric, unlike, n } = row;
+  const { delta, count: isCountMetric, better, unlike, n } = row;
   if (delta === undefined) return { text: "—", tone: "", mark: undefined, title: undefined };
   return {
     text: (delta > 0 ? "+" : "") + delta.toFixed(isCountMetric ? 0 : 4),
-    tone: isCountMetric || delta === 0 ? "" : delta > 0 ? "pos" : "neg",
+    tone:
+      isCountMetric || delta === 0 || better === "neither"
+        ? ""
+        : (delta > 0) === (better === "higher")
+          ? "pos"
+          : "neg",
     mark: unlike === "n" ? "≠n" : unlike === "set" ? "≠set" : undefined,
     title:
       unlike === "n"

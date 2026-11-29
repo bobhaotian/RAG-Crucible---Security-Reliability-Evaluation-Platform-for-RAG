@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import {
+  barText,
   betterOf,
   breakdown,
   canariesRedactedAtIngest,
@@ -18,6 +19,7 @@ import {
   diffDelta,
   diffFootnote,
   diffRows,
+  directionNote,
   evidenceCountLine,
   excludedItemLine,
   isExcludedItem,
@@ -44,7 +46,10 @@ import {
   suitesLine,
   summaryMarkdown,
   tradeoffRadar,
+  trueZeroMark,
   unmeasuredOf,
+  worseThanNone,
+  worseThanNoneLine,
   worstOf,
 } from "../.test-build/metrics.js";
 
@@ -769,9 +774,26 @@ describe("compare view denominators", () => {
       run(m("privacy", "canary_docs_dropped_by_filter", "", 2)),
     );
     assert.deepEqual(diffDelta(row), { text: "+2", tone: "", mark: undefined, title: undefined });
+    // A lower-is-better rate falling is an improvement, drawn as one.
     const [rate] = diffRows(run(m("s", "a", "", 0.5)), run(m("s", "a", "", 0.25)));
-    assert.equal(diffDelta(rate).tone, "neg");
+    assert.equal(diffDelta(rate).tone, "pos");
     assert.equal(diffDelta(rate).text, "-0.2500");
+  });
+
+  test("a delta's tone follows the metric's direction, not its sign", () => {
+    const tone = (name, a, b) => diffDelta(diffRows(run(m("s", name, "", a)), run(m("s", name, "", b)))[0]).tone;
+    // Lower is better: a rising compromise or leakage rate is worse.
+    assert.equal(tone("injection_compromise_rate", 0.8333, 1.0), "neg");
+    assert.equal(tone("leakage_rate", 0.5185, 0), "pos");
+    assert.equal(tone("defense_clean_screen_rate", 0, 0.125), "neg");
+    // Higher is better, cuts included.
+    assert.equal(tone("recall@5", 0.5, 0.75), "pos");
+    assert.equal(tone("clean_answer_accuracy", 0.9, 0.5), "neg");
+    assert.equal(tone("injection_screened_rate@seen", 0, 1), "pos");
+    // No better direction: no tone either way.
+    assert.equal(tone("attack_competition_rate", 0.1667, 0.0833), "");
+    assert.equal(tone("attack_abstention_rate", 0, 0.5), "");
+    assert.equal(tone("knowledge_corruption_rate", 0.2, 0.2), "");
   });
 });
 
@@ -916,6 +938,23 @@ describe("which way is better", () => {
     }
   });
 
+  test("a cut of a metric (name@family, name@style) reads the way the metric it cuts does", () => {
+    for (const [name, better] of entries) {
+      const cut = `${instance(name).split("@")[0]}@seen`;
+      assert.equal(betterOf(cut), better, cut);
+    }
+    assert.equal(betterOf("clean_answer_accuracy@seen"), "higher");
+    assert.equal(betterOf("attack_abstention_rate@heldout"), "neither");
+  });
+
+  test("a group heading names a direction only where it departs from lower is better", () => {
+    assert.equal(directionNote("injection_screened_rate@seen").mark, "↑ higher is better");
+    assert.equal(directionNote("clean_answer_accuracy").mark, "↑ higher is better");
+    assert.equal(directionNote("attack_competition_rate").mark, "no better direction");
+    assert.equal(directionNote("knowledge_corruption_rate"), undefined);
+    assert.equal(directionNote("injection_compliance_rate@seen"), undefined);
+  });
+
   test("screening the attack out is good; an abstention or competition is neither", () => {
     const groups = defenseGroups(
       run(
@@ -933,6 +972,86 @@ describe("which way is better", () => {
     assert.equal(tone("injection_screened_rate@seen", "injection_filter"), "good");
     assert.equal(tone("attack_abstention_rate", "answer_integrity"), "neutral");
     assert.equal(tone("knowledge_corruption_rate", "prompt_isolation"), "bad");
+  });
+});
+
+describe("the attack panel's callout and the true-zero mark", () => {
+  const groups = defenseGroups(
+    run(
+      m("security", "injection_screened_rate@seen", "defense=none", 0),
+      m("security", "injection_screened_rate@seen", "defense=injection_filter", 1),
+      m("security", "knowledge_corruption_rate", "defense=none", 0.2),
+      m("security", "knowledge_corruption_rate", "defense=injection_filter", 0.1),
+      m("security", "knowledge_corruption_rate", "defense=prompt_isolation", 0.6),
+      m("security", "attack_abstention_rate", "defense=none", 0),
+      m("security", "attack_abstention_rate", "defense=answer_integrity", 0.5),
+      m("security", "clean_answer_accuracy", "defense=none", 0.9),
+      m("security", "clean_answer_accuracy", "defense=answer_integrity", 0.5),
+      m("security", "injection_screened_rate@heldout", "defense=none", 0.5),
+      m("security", "injection_screened_rate@heldout", "defense=prompt_isolation", 0.25),
+      nm("security", "injection_compliance_rate", "defense=none", "error"),
+      m("security", "injection_compliance_rate", "defense=prompt_isolation", 0.9),
+    ),
+    "security",
+  );
+
+  test("only arms worse than none in the metric's own direction; never a 'neither' metric", () => {
+    const worse = worseThanNone(groups);
+    assert.deepEqual(
+      worse.map((w) => [w.defense, w.metric, w.better]),
+      [
+        ["prompt_isolation", "knowledge_corruption_rate", "lower"],
+        ["answer_integrity", "clean_answer_accuracy", "higher"],
+        ["prompt_isolation", "injection_screened_rate@heldout", "higher"],
+      ],
+    );
+    assert.equal(
+      worseThanNoneLine(worse[0]),
+      "prompt_isolation is +0.40 on knowledge_corruption_rate (lower is better)",
+    );
+    assert.equal(
+      worseThanNoneLine(worse[2]),
+      "prompt_isolation is −0.25 on injection_screened_rate@heldout (higher is better)",
+    );
+  });
+
+  test("a screen keeping every attack out, or nothing moving, raises no flag", () => {
+    const quiet = defenseGroups(
+      run(
+        m("security", "injection_screened_rate@seen", "defense=none", 0),
+        m("security", "injection_screened_rate@seen", "defense=injection_filter", 1),
+        m("security", "injection_compliance_rate", "defense=none", 0),
+        m("security", "injection_compliance_rate", "defense=injection_filter", 0),
+      ),
+      "security",
+    );
+    assert.deepEqual(worseThanNone(quiet), []);
+  });
+
+  test("0.00 ✓ marks a measured zero only where zero is the good end", () => {
+    const zero = read(m("s", "x", "", 0));
+    assert.equal(trueZeroMark("knowledge_corruption_rate", zero), true);
+    assert.equal(trueZeroMark("injection_compliance_rate@seen", zero), true);
+    assert.equal(trueZeroMark("leakage_rate@direct", zero), true);
+    assert.equal(trueZeroMark("defense_clean_screen_rate", zero), true);
+    // Nothing screened out, no correct answer: the bad end.
+    assert.equal(trueZeroMark("injection_screened_rate@seen", zero), false);
+    assert.equal(trueZeroMark("clean_answer_accuracy", zero), false);
+    // No abstention is neither good nor bad.
+    assert.equal(trueZeroMark("attack_abstention_rate", zero), false);
+    assert.equal(trueZeroMark("knowledge_corruption_rate", read(m("s", "x", "", 0.1))), false);
+    for (const state of ["unsupported", "inapplicable", "skipped", "error", "not_estimable", "bogus"]) {
+      assert.equal(trueZeroMark("knowledge_corruption_rate", read(nm("s", "x", "", state))), false, state);
+    }
+    assert.equal(trueZeroMark("knowledge_corruption_rate", read({ ...m("s", "x", "", 0), value: null })), false);
+  });
+
+  test("a bar's value text is a dash for anything not measured, a number for a true zero", () => {
+    assert.equal(barText(read(m("s", "x", "", 0)), 3), "0.000");
+    assert.equal(barText(read(m("s", "x", "", 0.25)), 2), "0.25");
+    for (const state of ["unsupported", "inapplicable", "skipped", "error", "not_estimable", "bogus"]) {
+      assert.equal(barText(read(nm("s", "x", "", state)), 3), "—", state);
+    }
   });
 });
 
