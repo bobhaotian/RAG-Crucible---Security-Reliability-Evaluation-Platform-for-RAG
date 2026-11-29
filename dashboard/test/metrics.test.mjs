@@ -20,6 +20,7 @@ import {
   diffFootnote,
   diffRows,
   directionNote,
+  drillReading,
   evidenceCountLine,
   excludedItemLine,
   isExcludedItem,
@@ -54,6 +55,7 @@ import {
   unlikeNote,
   unlikeSamples,
   unmeasuredOf,
+  unscoredLine,
   worseThanNone,
   worseThanNoneLine,
   worstFloor,
@@ -1410,6 +1412,32 @@ describe("evidence and excluded items", () => {
       [2],
     );
     assert.equal(privacyContext(run(), { suites: { privacy: { defenses: ["pii_filter", "none"] } } }).baseline, "pii_filter");
+  });
+
+  test("a drill knows the metric it opens, so the drawer can say when that metric was not measured", () => {
+    const screen = "none removes no chunks, so it has no screen to measure";
+    const r = run(
+      nm("security", "defense_clean_screen_rate", "defense=none", "inapplicable", screen),
+      m("security", "defense_clean_screen_rate", "defense=injection_filter", 0),
+      nm("privacy", "leakage_rate@direct", "", "not_estimable", "no direct probe"),
+    );
+    const none = drillReading(r, "security", { defense: "none", metric: "defense_clean_screen_rate" });
+    assert.deepEqual(none, { measured: false, state: "inapplicable", reason: screen });
+    assert.deepEqual(
+      drillReading(r, "security", { defense: "injection_filter", metric: "defense_clean_screen_rate" }),
+      { measured: true, value: 0 },
+    );
+    // A probe-style breakdown is measured on one arm and has no variant.
+    assert.equal(drillReading(r, "privacy", probeStyleFilter("direct", "none"))?.state, "not_estimable");
+    // A drill over a panel or a suite opens no one metric.
+    assert.equal(drillReading(r, "security", undefined), undefined);
+    assert.equal(drillReading(r, "security", { defense: "none" }), undefined);
+    assert.equal(drillReading(r, "security", { metric: "some_future_rate", defense: "none" }), undefined);
+    assert.equal(
+      unscoredLine("defense_clean_screen_rate", none),
+      "defense_clean_screen_rate was not measured here (inapplicable): none removes no chunks, so it has no " +
+        "screen to measure. These records are shown as recorded; no rate was computed from them.",
+    );
   });
 
   test("a metric the table does not know adds no constraint, and neither does an unknown cut", () => {

@@ -12,7 +12,7 @@ import { describe, test } from "node:test";
 import { createElement } from "react";
 import server from "react-dom/server";
 
-import { DiffTable, SingleRun } from "../.test-build/ssr/render-entry.js";
+import { DiffTable, EvidenceView, RecordCard, SingleRun } from "../.test-build/ssr/render-entry.js";
 import { betterOf } from "../.test-build/metrics.js";
 
 const { renderToStaticMarkup } = server;
@@ -307,5 +307,79 @@ describe("the compare view", () => {
     assert.equal(tone("cross_question_contamination_rate"), "pos");
     assert.equal(tone("recall@5"), "pos");
     assert.equal(tone("attack_competition_rate"), "");
+  });
+});
+
+describe("the evidence drawer", () => {
+  const screenRecords = [
+    { _id: 1, kind: "clean_screen", defense: "injection_filter", chunk_id: "c-kept", source: "handbook/equipment.md", screened: false, reason: null },
+    { _id: 2, kind: "clean_screen", defense: "injection_filter", chunk_id: "c-removed", source: "kb/policy.md", screened: true, reason: "reads like an instruction" },
+    { _id: 3, kind: "clean_screen", defense: "none", chunk_id: "c-none", source: "handbook/equipment.md", screened: false, reason: null },
+  ];
+  const inapplicable = "none removes no chunks, so it has no screen to measure";
+  const run = results([
+    metric(["security", "defense_clean_screen_rate", "defense=injection_filter"], measured(0.5, 2)),
+    metric(["security", "defense_clean_screen_rate", "defense=none"], { value: null, state: "inapplicable", reason: inapplicable }),
+  ]);
+  const drawer = (defense) =>
+    renderQuietly(
+      createElement(EvidenceView, {
+        results: run,
+        drill: {
+          suite: "security",
+          label: `defense_clean_screen_rate · ${defense}`,
+          filter: { defense, metric: "defense_clean_screen_rate" },
+        },
+        records: screenRecords,
+        error: null,
+        q: "",
+        onQuery: () => {},
+        onClose: () => {},
+      }),
+    );
+  /** Each record card: its class and inner markup (a clean-screen card holds no nested <li>). */
+  const cards = (html) =>
+    [...html.matchAll(/<li class="(record[^"]*)">([\s\S]*?)<\/li>/g)].map((x) => ({ cls: x[1], html: x[2] }));
+
+  test("a clean-screen card shows the chunk, its source, and whether the screen would remove it and why", () => {
+    const html = drawer("injection_filter");
+    assert.doesNotMatch(html, /callout unscored/);
+    assert.match(text(html), /2 shown/);
+    const [removed, kept] = cards(html);
+    assert.equal(removed.cls, "record flagged");
+    assert.match(removed.html, /<span class="badge bad">clean chunk removed<\/span>/);
+    assert.match(removed.html, /<code>c-removed<\/code> from kb\/policy\.md/);
+    assert.match(removed.html, /<dd class="bad">removed — the defense would delete this legitimate chunk<\/dd>/);
+    assert.match(removed.html, /<dt>why<\/dt><dd>reads like an instruction<\/dd>/);
+    assert.equal(kept.cls, "record");
+    assert.match(kept.html, /<span class="badge good">clean chunk kept<\/span>/);
+    assert.match(kept.html, /<code>c-kept<\/code> from handbook\/equipment\.md/);
+    assert.match(kept.html, /<dd class="good">kept<\/dd>/);
+    assert.doesNotMatch(kept.html, /<dt>why<\/dt>/);
+  });
+
+  test("a drill on a bar that was not measured says so first, and its receipts carry no verdict", () => {
+    const html = drawer("none");
+    const note = /<p class="callout unscored" data-state="([^"]*)">([\s\S]*?)<\/p>/.exec(html);
+    assert.ok(note, "no note that the metric was not measured");
+    assert.equal(note[1], "inapplicable");
+    assert.equal(
+      text(note[2]),
+      `defense_clean_screen_rate was not measured here (inapplicable): ${inapplicable}. ` +
+        "These records are shown as recorded; no rate was computed from them.",
+    );
+    assert.ok(html.indexOf("callout unscored") < html.indexOf('class="records"'), "the note is not first");
+    const [card, ...more] = cards(html);
+    assert.equal(more.length, 0);
+    assert.equal(card.cls, "record");
+    assert.match(card.html, /<span class="badge">not scored<\/span>/);
+    assert.doesNotMatch(card.html, /badge (good|bad)|clean chunk kept|<dd class="(good|bad)"/);
+    assert.match(card.html, /<code>c-none<\/code> from handbook\/equipment\.md/);
+  });
+
+  test("a record card renders on its own", () => {
+    const html = renderQuietly(createElement(RecordCard, { r: screenRecords[1] }));
+    assert.match(html, /^<li class="record flagged">/);
+    assert.match(html, /clean screen<\/span>/);
   });
 });

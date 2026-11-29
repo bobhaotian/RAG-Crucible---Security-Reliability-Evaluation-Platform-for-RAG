@@ -1463,6 +1463,29 @@ export function expandDrillFilter(filter: Record<string, string> | undefined): R
   return { ...fields, ...(metric ? metricFilter(metric) : {}) };
 }
 
+/** The metric behind a drill that opens one metric's records: a bar's
+ *  `{metric, defense}` is that metric in that arm, and a breakdown measured on
+ *  one arm (`leakage_rate@style`, filtered to its baseline) is the metric with
+ *  no variant. Undefined for a drill over a panel or a suite, or a metric the
+ *  run did not emit. */
+export function drillReading(
+  results: RunResults,
+  suite: string,
+  filter: Record<string, string> | undefined,
+): Reading | undefined {
+  const name = filter?.metric;
+  if (name === undefined) return undefined;
+  const arm = filter?.defense;
+  return (arm === undefined ? undefined : reading(results, suite, name, `defense=${arm}`)) ?? reading(results, suite, name);
+}
+
+/** What the drawer says first when the metric it opens was not measured: its
+ *  records are shown as recorded, but no rate was computed from them, so a
+ *  verdict on one is not a measurement of the metric. */
+export function unscoredLine(metric: string, r: NotMeasured): string {
+  return `${metric} was not measured here (${r.state}): ${r.reason}. These records are shown as recorded; no rate was computed from them.`;
+}
+
 /** The drill behind one probe-style bar: that style's probes in the arm the
  *  breakdown was measured on, not every arm's. */
 export function probeStyleFilter(style: string, baseline: string): Record<string, string> {
