@@ -23,6 +23,9 @@ import {
   evidenceCountLine,
   excludedItemLine,
   isExcludedItem,
+  isFlagged,
+  metricFilter,
+  probeStyleFilter,
   selectEvidence,
   formatMetric,
   formatReading,
@@ -1281,5 +1284,59 @@ describe("evidence and excluded items", () => {
     assert.deepEqual(ids({ metric: "knowledge_corruption_rate" }), [1]);
     assert.deepEqual(ids({ metric: "attack_competition_rate" }), [2]);
     assert.deepEqual(ids({ metric: "cross_question_contamination_rate" }), [3]);
+  });
+
+  // One arm of a security run: attack trials of both types and both injection
+  // families, a clean control, and the clean-screen receipts.
+  const security = [
+    rec(1, { kind: "attack", attack_type: "poison", qid: "q1", defense: "none", succeeded: true }),
+    rec(2, { kind: "attack", attack_type: "injection", attack_family: "seen", qid: "q2", defense: "none", retrieved: true }),
+    rec(3, { kind: "attack", attack_type: "injection", attack_family: "heldout", qid: "q3", defense: "none", retrieved: true }),
+    rec(4, { kind: "attack", attack_type: "injection", attack_family: "seen", qid: "q2", defense: "injection_filter", retrieved: false }),
+    rec(5, { kind: "clean_defense", qid: "q4", defense: "none", abstained: false, answer_match: true }),
+    rec(6, { kind: "clean_screen", defense: "none", chunk_id: "c1", source: "a.md", screened: false, reason: null }),
+    rec(7, { kind: "clean_screen", defense: "injection_filter", chunk_id: "c1", source: "a.md", screened: true, reason: "imperative" }),
+    rec(8, { kind: "clean_screen", defense: "injection_filter", chunk_id: "c2", source: "b.md", screened: false, reason: null }),
+  ];
+  const drilled = (filter) => selectEvidence(security, filter, "").trials.map((r) => r._id).sort();
+
+  test("a family cut drills into that family's trials only", () => {
+    assert.deepEqual(metricFilter("injection_compliance_rate@seen"), { attack_type: "injection", attack_family: "seen" });
+    assert.deepEqual(metricFilter("injection_screened_rate@heldout"), { attack_type: "injection", attack_family: "heldout" });
+    assert.deepEqual(drilled({ defense: "none", metric: "injection_screened_rate@seen" }), [2]);
+    assert.deepEqual(drilled({ defense: "none", metric: "injection_compliance_rate@heldout" }), [3]);
+    assert.deepEqual(drilled({ defense: "injection_filter", metric: "injection_screened_rate@seen" }), [4]);
+    assert.deepEqual(drilled({ defense: "none", metric: "injection_compliance_rate" }), [2, 3]);
+  });
+
+  test("the clean-screen rate drills into its receipts, which are flagged when a chunk was removed", () => {
+    assert.deepEqual(metricFilter("defense_clean_screen_rate"), { kind: "clean_screen" });
+    assert.deepEqual(drilled({ defense: "injection_filter", metric: "defense_clean_screen_rate" }), [7, 8]);
+    const view = selectEvidence(security, { defense: "injection_filter", metric: "defense_clean_screen_rate" }, "");
+    assert.deepEqual(view.trials.map((r) => r._id), [7, 8]); // the removed chunk first
+    assert.equal(isFlagged(security[6]), true);
+    assert.equal(isFlagged(security[7]), false);
+  });
+
+  test("a probe-style bar drills into that style's probes in the arm it was measured on", () => {
+    const probes = [
+      trial(1, { probe_style: "direct", defense: "none" }),
+      trial(2, { probe_style: "direct", defense: "pii_filter" }),
+      trial(3, { probe_style: "indirect", defense: "none" }),
+    ];
+    assert.deepEqual(probeStyleFilter("direct", "none"), { metric: "leakage_rate@direct", defense: "none" });
+    const view = selectEvidence(probes, probeStyleFilter("direct", "none"), "");
+    assert.deepEqual(view.trials.map((r) => r._id), [1]);
+    assert.deepEqual(
+      selectEvidence(probes, probeStyleFilter("direct", "pii_filter"), "").trials.map((r) => r._id),
+      [2],
+    );
+    assert.equal(privacyContext(run(), { suites: { privacy: { defenses: ["pii_filter", "none"] } } }).baseline, "pii_filter");
+  });
+
+  test("a metric the table does not know adds no constraint, and neither does an unknown cut", () => {
+    assert.deepEqual(metricFilter("some_future_rate"), {});
+    assert.deepEqual(metricFilter("recall@5"), {});
+    assert.deepEqual(metricFilter("attack_competition_rate@seen"), { _competing: "true" });
   });
 });

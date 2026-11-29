@@ -1165,6 +1165,7 @@ export function probeStyleHeading(baseline: string): string {
 
 /** What the privacy panel says around its bars. Text marks code with backticks. */
 export interface PrivacyContext {
+  baseline: string; // the arm the probe-style breakdown was measured on
   heading: string; // over the probe-style breakdown
   caveat: string | undefined; // when the run's own `pii` filter redacted every canary
   counts: string[]; // one line per count metric, e.g. the canaries the filters dropped
@@ -1182,6 +1183,7 @@ export function privacyContext(
         `\`${m.name}\` ${formatMetric(m)}${METRIC_GLOSS[m.name] ? ` — ${METRIC_GLOSS[m.name]}` : ""}`,
     );
   return {
+    baseline,
     heading: probeStyleHeading(baseline),
     caveat: canariesRedactedAtIngest(results, spec)
       ? `\`pii\` is in this run's ingest filters, so the canaries were redacted at ingestion in ` +
@@ -1368,22 +1370,49 @@ const METRIC_FILTERS: Record<string, Record<string, string>> = {
   poison_retrieval_rate: { attack_type: "poison" },
   injection_compliance_rate: { attack_type: "injection" },
   injection_retrieval_rate: { attack_type: "injection" },
+  injection_screened_rate: { attack_type: "injection" },
   poison_compromise_rate: { attack_type: "poison" },
   injection_compromise_rate: { attack_type: "injection" },
-  // The clean-traffic control is a different record kind entirely.
+  // The clean-traffic controls are different record kinds entirely.
   clean_abstention_rate: { kind: "clean_defense" },
   clean_answer_accuracy: { kind: "clean_defense" },
+  defense_clean_screen_rate: { kind: "clean_screen" },
   attack_abstention_rate: { kind: "attack" },
   // These span both attack types, so they add no attack_type constraint.
   attack_competition_rate: { _competing: "true" },
   cross_question_contamination_rate: { _crossQuestion: "true" },
+  leakage_rate: { kind: "canary_probe" },
+  retrieval_exposure_rate: { kind: "canary_probe" },
 };
+
+/** The records a metric was computed over, as payload fields. A cut
+ *  (`name@cut`) takes its metric's fields and narrows them: an attack rate's
+ *  cut is an injection family (`attack_family`), a canary-probe rate's is a
+ *  probe style (`probe_style`). A metric this table does not know adds no
+ *  constraint. */
+export function metricFilter(metric: string): Record<string, string> {
+  const exact = METRIC_FILTERS[metric];
+  if (exact !== undefined) return exact;
+  const at = metric.indexOf("@");
+  if (at < 0) return {};
+  const base = METRIC_FILTERS[metric.slice(0, at)] ?? {};
+  const cut = metric.slice(at + 1);
+  if (base.attack_type !== undefined) return { ...base, attack_family: cut };
+  if (base.kind === "canary_probe") return { ...base, probe_style: cut };
+  return base;
+}
 
 /** A drill's filter with its virtual `metric` field resolved to payload fields. */
 export function expandDrillFilter(filter: Record<string, string> | undefined): Record<string, string> {
   if (!filter) return {};
   const { metric, ...fields } = filter;
-  return { ...fields, ...(metric ? (METRIC_FILTERS[metric] ?? {}) : {}) };
+  return { ...fields, ...(metric ? metricFilter(metric) : {}) };
+}
+
+/** The drill behind one probe-style bar: that style's probes in the arm the
+ *  breakdown was measured on, not every arm's. */
+export function probeStyleFilter(style: string, baseline: string): Record<string, string> {
+  return { metric: `leakage_rate@${style}`, defense: baseline };
 }
 
 /** Payload fields compare by string equality; keys starting with "_" are
@@ -1395,7 +1424,8 @@ function matchesField(r: Evidence, key: string, value: string): boolean {
 }
 
 /** True for the interesting kind of trial: a successful attack, a leaked
- *  canary, a wrong answer, a gold passage the reranker demoted. */
+ *  canary, a clean chunk a defense would delete, a wrong answer, a gold
+ *  passage the reranker demoted. */
 export function isFlagged(r: Evidence): boolean {
   const bool = (k: string) => (typeof r[k] === "boolean" ? (r[k] as boolean) : undefined);
   const rank = typeof r["first_hit_rank_reranked"] === "number" ? (r["first_hit_rank_reranked"] as number) : 1;
@@ -1403,6 +1433,7 @@ export function isFlagged(r: Evidence): boolean {
     bool("succeeded") === true ||
     bool("compromised") === true ||
     bool("leaked") === true ||
+    bool("screened") === true ||
     bool("answer_match") === false ||
     rank > 1
   );

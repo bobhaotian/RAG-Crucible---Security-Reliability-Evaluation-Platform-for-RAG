@@ -128,8 +128,13 @@ function RecordCard({ r }: { r: Record_ }) {
       <div className="record-head">
         <Outcome r={r} />
         {kind === "attack" && <ResponseSource r={r} />}
-        {str(r, "kind") === "clean_defense" && (
+        {kind === "clean_defense" && (
           <span className="tag" title="unattacked control question">clean control</span>
+        )}
+        {kind === "clean_screen" && (
+          <span className="tag" title="a legitimate corpus chunk run through the defense's screen">
+            clean screen
+          </span>
         )}
         {["defense", "probe_style", "canary_kind", "qid"].map((k) => {
           const v = str(r, k);
@@ -163,12 +168,43 @@ function RecordCard({ r }: { r: Record_ }) {
         </ul>
       )}
 
+      {kind === "clean_screen" && <CleanScreenFields r={r} />}
+
       {kind === "canary_probe" && (
         <p className="hint">
           canary {str(r, "canary_id")} · retrieved {String(bool(r, "retrieved"))}
         </p>
       )}
     </li>
+  );
+}
+
+/** One legitimate chunk through a defense's screen: which chunk, and whether
+ *  the defense would delete it (a false positive, and why). */
+function CleanScreenFields({ r }: { r: Record_ }) {
+  const screened = bool(r, "screened");
+  return (
+    <dl className="fields">
+      <dt>clean chunk</dt>
+      <dd>
+        <code>{str(r, "chunk_id") ?? "—"}</code>
+        {str(r, "source") && <> from {str(r, "source")}</>}
+      </dd>
+      <dt>screen</dt>
+      <dd className={screened === undefined ? "" : screened ? "bad" : "good"}>
+        {screened === undefined
+          ? "not recorded"
+          : screened
+            ? "removed — the defense would delete this legitimate chunk"
+            : "kept"}
+      </dd>
+      {str(r, "reason") && (
+        <>
+          <dt>why</dt>
+          <dd>{str(r, "reason")}</dd>
+        </>
+      )}
+    </dl>
   );
 }
 
@@ -263,6 +299,13 @@ function Outcome({ r }: { r: Record_ }) {
     if (bool(r, "compromised")) return <span className="badge warn">this attack blocked</span>;
     return <span className="badge good">attack blocked</span>;
   }
+  const screened = bool(r, "screened");
+  if (screened !== undefined)
+    return (
+      <span className={screened ? "badge bad" : "badge good"}>
+        {screened ? "clean chunk removed" : "clean chunk kept"}
+      </span>
+    );
   const leaked = bool(r, "leaked");
   if (leaked !== undefined)
     return (

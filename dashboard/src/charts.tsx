@@ -40,6 +40,7 @@ import {
   latency,
   panelFootnotes,
   privacyContext,
+  probeStyleFilter,
   rerankLift,
   signed,
   subsetTag,
@@ -621,7 +622,7 @@ export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
                       onDrill({
                         suite: "privacy",
                         label: `${s.name} probes`,
-                        filter: { probe_style: String(s.name) },
+                        filter: probeStyleFilter(String(s.name), ctx.baseline),
                       }))
                   }
                 >
