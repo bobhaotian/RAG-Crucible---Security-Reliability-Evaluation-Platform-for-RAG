@@ -967,7 +967,7 @@ describe("the evidence drawer", () => {
     });
 
     test("in an arm the rate could not measure, still carries no verdict under the note", () => {
-      const reason = "all 1 poison trials carry a degraded payload: none of their targets has a gold answer with an integer to falsify, so the planted documents assert no false value to repeat";
+      const reason = "the only poison trial carries a degraded payload: its target has no gold answer with an integer to falsify, so the planted document asserts no false value to repeat";
       const html = corruptionDrawer({ value: null, state: "inapplicable", reason, n: 0, n_excluded: 1 }, [
         poison(1, "q031", "900000", true),
       ]);
