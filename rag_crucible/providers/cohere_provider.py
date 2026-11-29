@@ -14,7 +14,7 @@ taxonomy at this boundary and retryable failures go through ``with_retries``.
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from rag_crucible.extras import install_hint
@@ -43,6 +43,19 @@ _INPUT_TYPE = {
     EmbedInputType.QUERY: "search_query",
 }
 DEFAULT_API_KEY_ENV = "COHERE_API_KEY"
+DEFAULT_BASE_URL = "https://api.cohere.com"
+
+
+def cohere_base_url(environ: Mapping[str, str] | None = None) -> str:
+    """Where the cohere provider sends its requests: ``CO_API_URL``, or Cohere's
+    own API when that is unset or empty.
+
+    The Cohere SDK reads ``CO_API_URL`` itself, once, when it is imported (the
+    default of ``AsyncClientV2``'s ``base_url``). The provider passes this value
+    instead, read when the client is built, so the data-flow disclosure
+    (rag_crucible/dataflow.py) reads the destination the client will call."""
+    env = os.environ if environ is None else environ
+    return env.get("CO_API_URL") or DEFAULT_BASE_URL
 
 
 def _build_client(api_key_env: str) -> Any:
@@ -57,7 +70,7 @@ def _build_client(api_key_env: str) -> Any:
         raise ProviderAuthError(
             f"the cohere provider requires the {api_key_env} environment variable"
         )
-    return cohere.AsyncClientV2(api_key=api_key)
+    return cohere.AsyncClientV2(api_key=api_key, base_url=cohere_base_url())
 
 
 def _translate(exc: Exception) -> ProviderError:

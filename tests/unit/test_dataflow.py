@@ -1,0 +1,342 @@
+"""The data-flow disclosure: each command's flows, their locality and what they receive.
+
+Locality is read from the configured destination, by its shape, without a DNS
+lookup; run content bound for a remote or unknown destination needs an
+acknowledgement, and nothing else does.
+"""
+
+from __future__ import annotations
+
+import socket
+import sys
+import types
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rag_crucible.config import (
+    FaithfulnessSuiteConfig,
+    GeneratorConfig,
+    IndexConfig,
+    JudgeConfig,
+    PrivacySuiteConfig,
+    ProviderRef,
+    RerankerConfig,
+    RetrievalSuiteConfig,
+    RunSpec,
+    SecuritySuiteConfig,
+    SuitesConfig,
+)
+from rag_crucible.dataflow import (
+    ATTACK_DOCS,
+    CANARY_DOCS,
+    CLAIMS,
+    CORPUS_CHUNKS,
+    HUB_REQUESTS,
+    NONE_LINE,
+    QUESTION_VECTORS,
+    QUESTIONS,
+    STORED_CHUNKS,
+    WARMUP,
+    Flow,
+    assume_yes_from_env,
+    classify_destination,
+    describe_flows,
+    needs_acknowledgement,
+    render_disclosure,
+)
+from rag_crucible.providers.cohere_provider import _build_client as build_cohere_client
+from rag_crucible.providers.cohere_provider import cohere_base_url
+from rag_crucible.providers.openai_provider import OpenAIGenerator, openai_base_url
+
+from ..conftest import make_fake_spec
+
+ALL_SUITES = SuitesConfig(
+    retrieval=RetrievalSuiteConfig(k_values=(1, 5)),
+    faithfulness=FaithfulnessSuiteConfig(judge=JudgeConfig(kind="heuristic")),
+    security=SecuritySuiteConfig(),
+    privacy=PrivacySuiteConfig(),
+)
+
+
+def _spec(
+    *,
+    embedder: ProviderRef | None = None,
+    reranker: RerankerConfig | None = None,
+    generator: GeneratorConfig | None = None,
+    suites: SuitesConfig | None = ALL_SUITES,
+    store: str = "faiss",
+) -> RunSpec:
+    """A validated spec: nothing here reads the corpus or the QA file."""
+    raw: dict[str, Any] = make_fake_spec(Path("/nonexistent/corpus")).model_dump()
+    raw["corpus"]["qa"] = Path("/nonexistent/qa.jsonl")
+    for stage, ref in (("embedder", embedder), ("reranker", reranker), ("generator", generator)):
+        if ref is not None:
+            raw["pipeline"][stage] = ref.model_dump()
+    raw["suites"] = suites.model_dump() if suites is not None else None
+    raw["index"] = IndexConfig(store="qdrant" if store == "qdrant" else "faiss").model_dump()
+    return RunSpec.model_validate(raw)
+
+
+def _flow(flows: tuple[Flow, ...], role: str) -> Flow:
+    matching = [flow for flow in flows if flow.role == role]
+    assert len(matching) == 1, flows
+    return matching[0]
+
+
+OPENAI_GENERATOR = GeneratorConfig(provider="openai", model="gpt-4o-mini")
+
+
+@pytest.mark.parametrize(
+    ("destination", "locality"),
+    [
+        ("in-process", "in_process"),
+        (":memory:", "in_process"),
+        ("http://localhost:8000/v1", "loopback"),
+        ("http://LOCALHOST.:8000/v1", "loopback"),
+        ("http://127.0.0.1:9/v1", "loopback"),
+        ("http://127.8.9.10", "loopback"),
+        ("http://[::1]:8000/v1", "loopback"),
+        ("http://[::ffff:127.0.0.1]:8000", "loopback"),
+        ("http://10.1.2.3:8000/v1", "private_network"),
+        ("http://172.16.0.1", "private_network"),
+        ("http://172.31.255.255", "private_network"),
+        ("http://192.168.1.5:11434/v1", "private_network"),
+        ("http://[fd00::1]:6333", "private_network"),
+        ("http://172.32.0.1", "remote"),
+        ("http://8.8.8.8", "remote"),
+        ("http://[2001:4860::8888]", "remote"),
+        ("https://api.openai.com/v1", "remote"),
+        ("https://example.invalid/v1", "remote"),
+        ("http://gpu-box.local:8000", "remote"),  # a dotted name is presumed remote
+        ("http://qdrant:6333", "unknown"),  # a compose service name
+        ("http://gpu-box:8000/v1", "unknown"),
+        ("http://0.0.0.0:8000", "unknown"),
+        ("http://[::]:8000", "unknown"),
+        ("localhost:6333", "unknown"),  # no scheme, so no host to read
+        ("", "unknown"),
+        ("http://[bad", "unknown"),
+    ],
+)
+def test_locality_is_read_from_the_destination(destination: str, locality: str) -> None:
+    assert classify_destination(destination) == locality
+
+
+def test_classifying_a_destination_resolves_no_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_dns(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a DNS lookup is an outbound call")
+
+    for name in ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr"):
+        monkeypatch.setattr(socket, name, no_dns)
+    for destination in ("https://api.openai.com/v1", "http://qdrant:6333", "http://localhost"):
+        classify_destination(destination)
+
+
+def test_a_fake_spec_sends_nothing_out_of_the_process() -> None:
+    for command in ("ingest", "query", "eval", "submit", "worker", "serve"):
+        flows = describe_flows(_spec(), command, environ={})
+        assert flows and all(flow.locality == "in_process" for flow in flows), command
+        assert render_disclosure(flows) == [NONE_LINE]
+        assert not needs_acknowledgement(flows)
+
+
+def test_a_hosted_generator_is_disclosed_and_needs_an_acknowledgement() -> None:
+    spec = _spec(generator=OPENAI_GENERATOR)
+    env = {"OPENAI_BASE_URL": "https://example.invalid/v1"}
+
+    flows = describe_flows(spec, "eval", environ=env)
+
+    generator = _flow(flows, "generator")
+    assert (generator.provider, generator.model) == ("openai", "gpt-4o-mini")
+    assert (generator.destination, generator.locality) == ("https://example.invalid/v1", "remote")
+    assert generator.carries_run_content
+    assert {QUESTIONS, ATTACK_DOCS, CANARY_DOCS} <= set(generator.receives)
+    assert needs_acknowledgement(flows)
+    rendered = "\n".join(render_disclosure(flows))
+    assert "generator: openai gpt-4o-mini -> https://example.invalid/v1 (remote)" in rendered
+    assert "not enforcement" in rendered
+    assert "in-process: embedder (fake hash-64), reranker (fake overlap)" in rendered
+    # ingest only embeds: the hosted generator is not part of it.
+    assert not needs_acknowledgement(describe_flows(spec, "ingest", environ=env))
+
+
+@pytest.mark.parametrize(
+    ("environ", "shown", "locality"),
+    [
+        ({}, "https://api.openai.com/v1", "remote"),
+        ({"OPENAI_BASE_URL": ""}, "https://api.openai.com/v1", "remote"),
+        ({"OPENAI_BASE_URL": "http://127.0.0.1:8000/v1"}, "http://127.0.0.1:8000/v1", "loopback"),
+        (
+            {"OPENAI_BASE_URL": "http://10.0.0.7:8000/v1"},
+            "http://10.0.0.7:8000/v1",
+            "private_network",
+        ),
+        ({"OPENAI_BASE_URL": "http://vllm:8000/v1"}, "http://vllm:8000/v1", "unknown"),
+    ],
+)
+def test_the_openai_destination_follows_openai_base_url(
+    environ: dict[str, str], shown: str, locality: str
+) -> None:
+    flows = describe_flows(_spec(generator=OPENAI_GENERATOR), "query", environ=environ)
+    generator = _flow(flows, "generator")
+    assert (generator.destination, generator.locality) == (shown, locality)
+    assert needs_acknowledgement(flows) is (locality in ("remote", "unknown"))
+
+
+def test_the_openai_provider_calls_the_destination_disclosed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:8000/v1")
+    assert OpenAIGenerator(model="m")._base_url == openai_base_url() == "http://127.0.0.1:8000/v1"
+    monkeypatch.setenv("OPENAI_BASE_URL", "")  # as .env.example ships it
+    assert OpenAIGenerator(model="m")._base_url == "https://api.openai.com/v1"
+
+
+@pytest.mark.parametrize(
+    ("environ", "destination"),
+    [({}, "https://api.cohere.com"), ({"CO_API_URL": "http://192.168.1.20:8080"}, None)],
+)
+def test_the_cohere_destination_follows_co_api_url(
+    environ: dict[str, str], destination: str | None
+) -> None:
+    spec = _spec(generator=GeneratorConfig(provider="cohere", model="command-r-08-2024"))
+    generator = _flow(describe_flows(spec, "query", environ=environ), "generator")
+    assert generator.destination == (destination or environ["CO_API_URL"])
+    assert generator.locality == ("remote" if destination else "private_network")
+
+
+def test_the_cohere_client_is_built_for_the_destination_disclosed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built: dict[str, Any] = {}
+
+    class AsyncClientV2:
+        def __init__(self, **kwargs: Any) -> None:
+            built.update(kwargs)
+
+    monkeypatch.setitem(sys.modules, "cohere", types.SimpleNamespace(AsyncClientV2=AsyncClientV2))
+    monkeypatch.setenv("COHERE_API_KEY", "test")
+    monkeypatch.setenv("CO_API_URL", "http://127.0.0.1:8080")
+
+    build_cohere_client("COHERE_API_KEY")
+
+    assert built["base_url"] == cohere_base_url() == "http://127.0.0.1:8080"
+
+
+def test_a_destination_is_shown_without_its_credentials_or_query() -> None:
+    env = {"OPENAI_BASE_URL": "https://user:s3cret@llm.example.com:8443/v1?api_key=k3y#frag"}
+    flows = describe_flows(_spec(generator=OPENAI_GENERATOR), "query", environ=env)
+    assert _flow(flows, "generator").destination == "https://llm.example.com:8443/v1"
+    rendered = "\n".join(render_disclosure(flows))
+    assert "s3cret" not in rendered and "k3y" not in rendered and "user" not in rendered
+
+
+def test_the_qdrant_store_is_disclosed_with_what_it_holds() -> None:
+    spec = _spec(store="qdrant")
+
+    local = describe_flows(spec, "ingest", environ={})
+    store = _flow(local, "vector store")
+    assert (store.destination, store.locality) == ("http://localhost:6333", "loopback")
+    assert STORED_CHUNKS in store.receives
+    assert not needs_acknowledgement(local)
+
+    compose = describe_flows(spec, "ingest", environ={"QDRANT_URL": "http://qdrant:6333"})
+    assert _flow(compose, "vector store").locality == "unknown"
+    assert needs_acknowledgement(compose)
+    assert _flow(describe_flows(spec, "query", environ={}), "vector store").receives == (
+        QUESTION_VECTORS,
+    )
+    memory = describe_flows(spec, "eval", environ={"QDRANT_URL": ":memory:"})
+    assert render_disclosure(memory) == [NONE_LINE]
+
+
+def test_a_faiss_spec_has_no_store_flow() -> None:
+    assert all(flow.role != "vector store" for flow in describe_flows(_spec(), "eval", environ={}))
+
+
+def test_local_models_are_disclosed_as_hub_requests_without_run_content() -> None:
+    local = ProviderRef(provider="local", model="sentence-transformers/all-MiniLM-L6-v2")
+    spec = _spec(
+        embedder=local,
+        generator=GeneratorConfig(provider="local", model="Qwen/Qwen2.5-0.5B-Instruct"),
+    )
+
+    flows = describe_flows(spec, "eval", environ={})
+
+    hub = _flow(flows, "model hub")
+    assert hub.model == "sentence-transformers/all-MiniLM-L6-v2, Qwen/Qwen2.5-0.5B-Instruct"
+    assert (hub.destination, hub.locality, hub.receives) == (
+        "https://huggingface.co",
+        "remote",
+        (HUB_REQUESTS,),
+    )
+    assert not hub.carries_run_content
+    assert not needs_acknowledgement(flows)
+    assert _flow(flows, "embedder").locality == "in_process"
+    mirror = describe_flows(spec, "eval", environ={"HF_ENDPOINT": "http://127.0.0.1:5000/"})
+    assert _flow(mirror, "model hub").destination == "http://127.0.0.1:5000"
+    # ingest loads the embedder alone.
+    assert _flow(describe_flows(spec, "ingest", environ={}), "model hub").model == local.model
+
+
+def test_an_llm_judge_is_disclosed_unless_it_only_reads_its_cache(tmp_path: Path) -> None:
+    def judged(mode: str) -> tuple[Flow, ...]:
+        judge = JudgeConfig(
+            kind="llm", provider="openai", model="gpt-4o-mini", mode=mode, cache=tmp_path / "c"
+        )
+        suites = SuitesConfig(faithfulness=FaithfulnessSuiteConfig(judge=judge))
+        return describe_flows(_spec(suites=suites), "eval", environ={})
+
+    assert _flow(judged("auto"), "judge").receives[0] == CLAIMS
+    assert needs_acknowledgement(judged("live"))
+    cached = judged("cached")
+    assert all(flow.role != "judge" for flow in cached)
+    assert not needs_acknowledgement(cached)
+
+
+def test_a_disabled_reranker_is_disclosed_as_what_it_is_sent() -> None:
+    cohere = RerankerConfig(provider="cohere", model="rerank-v3.5", enabled=False, top_n=3)
+    security = SuitesConfig(security=SecuritySuiteConfig())
+
+    # Built and warmed up by eval, never called with run content here.
+    warmed_flows = describe_flows(_spec(reranker=cohere, suites=security), "eval", environ={})
+    warmed = _flow(warmed_flows, "reranker")
+    assert warmed.receives == (WARMUP,) and not warmed.carries_run_content
+    assert not needs_acknowledgement(warmed_flows)
+    # The retrieval suite still reranks to measure rerank lift.
+    lift = SuitesConfig(retrieval=RetrievalSuiteConfig(k_values=(1,)))
+    lifted = describe_flows(_spec(reranker=cohere, suites=lift), "eval", environ={})
+    assert _flow(lifted, "reranker").carries_run_content
+    # query never calls a disabled reranker.
+    queried = describe_flows(_spec(reranker=cohere), "query", environ={})
+    assert all(flow.role != "reranker" for flow in queried)
+
+
+def test_retrieval_alone_calls_no_generator() -> None:
+    retrieval = SuitesConfig(retrieval=RetrievalSuiteConfig(k_values=(1,)))
+    spec = _spec(generator=OPENAI_GENERATOR, suites=retrieval)
+    flows = describe_flows(spec, "eval", environ={})
+    assert all(flow.role != "generator" for flow in flows)
+    assert not needs_acknowledgement(flows)
+
+
+def test_submit_and_the_worker_disclose_the_index_build_and_the_run() -> None:
+    spec = _spec(embedder=ProviderRef(provider="openai", model="text-embedding-3-small"))
+    flows = describe_flows(spec, "submit", environ={})
+    embedder = _flow(flows, "embedder")
+    assert embedder.receives[:2] == (CORPUS_CHUNKS, QUESTIONS)
+    assert flows == describe_flows(spec, "worker", environ={})
+    assert _flow(describe_flows(spec, "serve", environ={}), "embedder").receives == (
+        CORPUS_CHUNKS,
+        QUESTIONS,
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "yes"),
+    [("1", True), ("true", True), (" YES ", True), ("", False), ("0", False), ("no", False)],
+)
+def test_assume_yes_from_env(value: str, yes: bool) -> None:
+    assert assume_yes_from_env({"RAG_CRUCIBLE_ASSUME_YES": value}) is yes
+    assert assume_yes_from_env({}) is False
