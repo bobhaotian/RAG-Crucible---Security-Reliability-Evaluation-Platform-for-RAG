@@ -18,19 +18,25 @@ import {
 } from "recharts";
 import type { Metric, RunResults } from "./api";
 import type { Drill } from "./Evidence";
-import type { DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
+import type { ArmCost, DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
 import {
-  COMPROMISE_METRICS,
-  COST_METRICS,
+  BY_CONSTRUCTION,
   METRIC_GLOSS,
+  armCosts,
   barText,
   betterOf,
   breakdown,
+  byConstruction,
+  byConstructionNote,
   codeSpans,
   understatements,
   contamination,
   contextLine,
   contextMetrics,
+  costCells,
+  costFlagLine,
+  costFlags,
+  costUnmeasured,
   defenseGroups,
   directionNote,
   faithfulness,
@@ -410,12 +416,15 @@ export function Faithfulness({ results, onDrill }: PanelProps) {
  *  is worse than the baseline, in the metric's own direction, is the row worth
  *  reading first. Direction, not verdict —
  *  the panel has no significance test, so it shows the movement and leaves the
- *  causal claim to the paired comparison. */
+ *  causal claim to the paired comparison. A recorded zero that holds by
+ *  construction is marked `0.00 *`, never `0.00 ✓`, and explained under the
+ *  groups only when one is drawn. */
 function DefenseBars({
   groups,
   suite,
   title,
   lead,
+  preface,
   drill,
   onDrill,
   context = [],
@@ -427,6 +436,8 @@ function DefenseBars({
   suite: string;
   title: string;
   lead?: ReactNode;
+  /** Drawn after the lead, above the groups. */
+  preface?: ReactNode;
   drill: Drill;
   onDrill?: (drill: Drill) => void;
   context?: Metric[];
@@ -450,10 +461,16 @@ function DefenseBars({
     ...extraSubsets,
   ];
   const unlikeFlags = unlikeNote(groups.flatMap((g) => g.bars.map((b) => b.unlike)), "none");
+  // The metrics with a zero marked by construction, so the note under the
+  // groups explains only the marks it draws.
+  const marked = groups
+    .filter((g) => g.bars.some((b) => byConstruction(g.metric, b.defense, b.reading) !== undefined))
+    .map((g) => g.metric);
 
   return (
     <Panel title={title} drill={drill} onDrill={onDrill} notMeasured={missing} subsets={subsets}>
       {lead && <p className="lead">{lead}</p>}
+      {preface}
       {groups.map((g) => (
         <div className="defense-group" key={g.metric}>
           <h4>
@@ -463,6 +480,7 @@ function DefenseBars({
           {METRIC_GLOSS[g.metric] && <p className="gloss">{METRIC_GLOSS[g.metric]}</p>}
           <ul className="bars">
             {g.bars.map((b) => {
+              const construction = byConstruction(g.metric, b.defense, b.reading);
               const barDrill: Drill = {
                 suite,
                 label: `${g.metric} · ${b.defense}`,
@@ -489,7 +507,13 @@ function DefenseBars({
                             width: `${Math.max(b.reading.value * 100, b.reading.value === 0 ? 0 : 1)}%`,
                           }}
                         />
-                        {trueZeroMark(g.metric, b.reading) && <span className="bar-zero">0.00 ✓</span>}
+                        {construction !== undefined ? (
+                          <i className="bar-zero construction-mark" title={construction}>
+                            0.00 {BY_CONSTRUCTION}
+                          </i>
+                        ) : (
+                          trueZeroMark(g.metric, b.reading) && <span className="bar-zero">0.00 ✓</span>
+                        )}
                       </>
                     ) : (
                       <StateInTrack reading={b.reading} />
@@ -513,6 +537,11 @@ function DefenseBars({
         </div>
       ))}
       {unlikeFlags && <p className="hint">{unlikeFlags}</p>}
+      {marked.length > 0 && (
+        <p className="hint">
+          {BY_CONSTRUCTION} {byConstructionNote(marked)}
+        </p>
+      )}
       {context.length > 0 && (
         <p className="hint">
           {contextLine(context)}
@@ -523,10 +552,72 @@ function DefenseBars({
   );
 }
 
+/** Each defense arm's cost on clean traffic, inside the attack panel, so no
+ *  arm's attack rates are read without its price. A metric the run did not
+ *  emit says so; one emitted without a value shows its state, with its reason
+ *  on hover and in the panel's "Not measured" list. `costPanel` says whether
+ *  the page draws the panel "What the defenses cost", which the note points
+ *  to only when it does. A recorded zero from an arm that cannot withhold an
+ *  answer, or that removes no chunks, carries the by-construction mark,
+ *  explained under the list only when one is shown, and only for the costs
+ *  it marks. */
+function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) {
+  const lines = arms.map((a) => ({ defense: a.defense, cells: costCells(a) }));
+  const marked = lines.flatMap((l) => l.cells.filter((c) => c.mark === BY_CONSTRUCTION).map((c) => c.metric));
+  return (
+    <div className="arm-costs">
+      <h4>What each defense cost on clean traffic</h4>
+      {arms.length === 0 ? (
+        <p className="hint">This run has no defense arm besides none, so there is no cost to show.</p>
+      ) : (
+        <ul>
+          {lines.map((l) => (
+            <li key={l.defense} data-arm={l.defense}>
+              <b className="arm">{l.defense}</b>
+              {l.cells.map((c) => (
+                <span className="cost-cell" key={c.metric} data-metric={c.metric} data-state={c.state}>
+                  {c.label}{" "}
+                  <b className={`cost-value ${c.state === "measured" ? c.tone : "na"}`} title={c.title}>
+                    {c.text}
+                  </b>
+                  {c.mark && (
+                    <i className={c.mark === BY_CONSTRUCTION ? "construction-mark" : "ndiff-mark"} title={c.title}>
+                      {" "}
+                      {c.mark}
+                    </i>
+                  )}
+                </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="hint">
+        Measured on clean corpus chunks and unattacked questions
+        {costPanel && (
+          <>
+            ; the panel <b>What the defenses cost</b> draws each one against <b>none</b>
+          </>
+        )}
+        . An arm that removes or withholds enough clean traffic lowers attack success without
+        defending anything.
+        {marked.length > 0 && (
+          <>
+            {" "}
+            {BY_CONSTRUCTION} {byConstructionNote(marked)}
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
 export function AttackSuccess({ results, onDrill }: PanelProps) {
-  const groups = defenseGroups(results, "security", {
-    except: [...COMPROMISE_METRICS, ...COST_METRICS],
-  });
+  const groups = defenseGroups(results, "security", { panel: "attack" });
+  const arms = armCosts(results);
+  // DefenseCost draws nothing for a run with no cost group (one recorded
+  // before the cost metrics), so the cost list names that panel only here.
+  const costPanel = defenseGroups(results, "security", { panel: "cost" }).length > 0;
   // Arms scoring worse than `none`, each in its metric's own direction: a rise in
   // the share of attack documents screened out is the defense working. Deliberately
   // NOT called a backfire: the panel has no significance test to justify that word,
@@ -541,6 +632,8 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
       groups={groups}
       context={contextMetrics(results, "security")}
       onDrill={onDrill}
+      extraUnmeasured={costUnmeasured(arms)}
+      preface={<ArmCosts arms={arms} costPanel={costPanel} />}
       suite="security"
       title="Attack success by defense"
       lead={
@@ -554,7 +647,8 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
               screen kept out of the prompt)
             </>
           )}
-          ; every defense is read against <b>none</b>.
+          ; every defense is read against <b>none</b>, and against what it cost on clean
+          traffic, listed first.
         </>
       }
       drill={{ suite: "security", label: "all attacks" }}
@@ -661,7 +755,7 @@ export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
  *  attack document, so a trial can be compromised by an attack other than the
  *  one under test — `knowledge_corruption_rate` scores that as a block. */
 export function Compromise({ results, onDrill }: PanelProps) {
-  const groups = defenseGroups(results, "security", { only: COMPROMISE_METRICS });
+  const groups = defenseGroups(results, "security", { panel: "compromise" });
   if (groups.length === 0) return null;
 
   const verdict = contamination(groups);
@@ -734,13 +828,13 @@ export function Compromise({ results, onDrill }: PanelProps) {
 /** What the defenses cost. A defense that refuses everything blocks every
  *  attack, so an attack-reduction number is only readable next to this. */
 export function DefenseCost({ results, onDrill }: PanelProps) {
-  const groups = defenseGroups(results, "security", { only: COST_METRICS });
+  const groups = defenseGroups(results, "security", { panel: "cost" });
   if (groups.length === 0) return null;
 
-  const accuracy = groups.find((g) => g.metric === "clean_answer_accuracy");
-  const worst = accuracy?.bars
-    .filter((b) => b.delta !== undefined && b.delta < 0)
-    .sort((a, b) => (a.delta ?? 0) - (b.delta ?? 0))[0];
+  // Every arm with a price, each read in its metric's own direction: an
+  // accuracy drop, and clean chunks removed or answers withheld.
+  const flags = costFlags(groups);
+  const arms = [...new Set(flags.map((f) => f.defense))];
 
   return (
     <DefenseBars
@@ -758,13 +852,20 @@ export function DefenseCost({ results, onDrill }: PanelProps) {
       }
       drill={{ suite: "security", label: "clean-traffic control" }}
       footer={
-        worst ? (
-          <p className="callout bad">
-            <b>{worst.defense} is not free.</b> It costs{" "}
-            {Math.abs(worst.delta as number).toFixed(2)}
-            {worst.unlike && ` (${unlikeAside(worst.unlike, worst.n)})`} of answer accuracy on
-            questions nobody attacked — read its attack-success row against that, not on its own.
-          </p>
+        arms.length > 0 ? (
+          <>
+            {arms.map((defense) => {
+              const line = costFlagLine(
+                defense,
+                flags.filter((f) => f.defense === defense),
+              );
+              return (
+                <p className="callout bad" key={defense}>
+                  <b>{line.lead}</b> {line.text}
+                </p>
+              );
+            })}
+          </>
         ) : undefined
       }
     />

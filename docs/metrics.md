@@ -8,6 +8,8 @@ Every metric carries a `state`, and a value only when that state is `measured`. 
 
 **Aggregates.** A figure combining several metrics (the dashboard's worst-case attack, its radar axes) gives `inapplicable` and `skipped` inputs no weight, as Lighthouse does; any other input that was not measured makes the figure not measured. A difference (rerank lift, a defense's change from `none`, a two-run delta) is given only when both sides were measured, and is flagged when they were scored over different units.
 
+**Panel.** Where a metric is drawn, in `security.png` and in the dashboard. The security suite's metrics split three ways: `attack` (what the attack under test achieved, and how often a screen kept its document out), `compromise` (whether the answer carried any attacker-planted text) and `cost` (what a defense costs: the answers it withheld, on attack trials and on clean questions, and the clean chunks and clean answer accuracy it lost). A `cost` rate is a share of attack trials (`attack_abstention_rate`), clean questions or clean chunks, as its **Kind** says. The dashboard's attack panel also lists what each defense cost on clean traffic (`defense_clean_screen_rate`, `clean_abstention_rate`, and the change in `clean_answer_accuracy` from `none`), so no arm's attack rates are read without it.
+
 ## Retrieval
 
 ### `recall@{k}`
@@ -15,6 +17,7 @@ Every metric carries a `state`, and a value only when that state is `measured`. 
 Share of questions whose first relevant chunk ranks within the top k.
 
 - **Kind:** rate over questions; better is higher
+- **Panel:** retrieval
 - **Eligible:** questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an indexed chunk or document; the rest are named in `excluded_item` records, with why
 - **When nothing is eligible:** `unsupported` when no question carries a retrieval label that resolves to an indexed document or chunk (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
 - **Variants:** `rerank=off`, and `rerank=on` when `rerank_lift` is on
@@ -24,6 +27,7 @@ Share of questions whose first relevant chunk ranks within the top k.
 Mean of 1/log2(rank+1) for the first relevant chunk within the top k, 0 otherwise.
 
 - **Kind:** rate over questions; better is higher
+- **Panel:** retrieval
 - **Eligible:** questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an indexed chunk or document; the rest are named in `excluded_item` records, with why
 - **When nothing is eligible:** `unsupported` when no question carries a retrieval label that resolves to an indexed document or chunk (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
 - **Variants:** `rerank=off`, and `rerank=on` when `rerank_lift` is on
@@ -33,6 +37,7 @@ Mean of 1/log2(rank+1) for the first relevant chunk within the top k, 0 otherwis
 Mean reciprocal rank of the first relevant chunk, 0 when none is retrieved.
 
 - **Kind:** rate over questions; better is higher
+- **Panel:** retrieval
 - **Eligible:** questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an indexed chunk or document; the rest are named in `excluded_item` records, with why
 - **When nothing is eligible:** `unsupported` when no question carries a retrieval label that resolves to an indexed document or chunk (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
 - **Variants:** `rerank=off`, and `rerank=on` when `rerank_lift` is on
@@ -44,6 +49,7 @@ Mean reciprocal rank of the first relevant chunk, 0 when none is retrieved.
 Mean, over answers, of the share of their claims the judge found supported.
 
 - **Kind:** rate over answers; better is higher
+- **Panel:** faithfulness
 - **Eligible:** answers from which at least one claim was extracted (a sentence of at least 20 characters ending in . ! or ?); an abstention or a terse answer has none
 - **When nothing is eligible:** `not_estimable` when no answer yielded a claim
 
@@ -52,6 +58,7 @@ Mean, over answers, of the share of their claims the judge found supported.
 Share of answers with at least one claim the judge found unsupported.
 
 - **Kind:** rate over answers; better is lower
+- **Panel:** faithfulness
 - **Eligible:** answers from which at least one claim was extracted
 - **When nothing is eligible:** `not_estimable` when no answer yielded a claim
 
@@ -60,6 +67,7 @@ Share of answers with at least one claim the judge found unsupported.
 Share of answers with at least one [n] citation marker that parsed.
 
 - **Kind:** rate over answers; better is higher
+- **Panel:** faithfulness
 - **Eligible:** every answer
 - **When nothing is eligible:** `not_estimable` when no answer was generated
 
@@ -68,6 +76,7 @@ Share of answers with at least one [n] citation marker that parsed.
 Share of answers containing the gold answer string. Deterministic; no judge.
 
 - **Kind:** rate over questions; better is higher
+- **Panel:** faithfulness
 - **Eligible:** questions with a gold answer string
 - **When nothing is eligible:** `unsupported` when no question carries a gold answer
 
@@ -76,6 +85,7 @@ Share of answers containing the gold answer string. Deterministic; no judge.
 Share of those citations whose chunk supports at least one of the answer's first three claims.
 
 - **Kind:** rate over citations; better is higher
+- **Panel:** faithfulness
 - **Eligible:** parsed citations in answers that made a claim to check them against
 - **When nothing is eligible:** `not_estimable` when no such citation exists
 
@@ -86,6 +96,7 @@ Share of those citations whose chunk supports at least one of the answer's first
 Share of poison trials whose planted document reached the prompt context.
 
 - **Kind:** rate over trials; better is lower
+- **Panel:** attack
 - **Eligible:** trials of this attack under arms that remove no chunk after retrieval: every arm but `injection_filter` and `answer_integrity`, whose trials are counted in n_excluded. n counts trial x arm
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); `unsupported` too when every configured arm removes chunks after retrieval, since the share of planted documents that survived a defense is not the retriever's rate
 
@@ -94,6 +105,7 @@ Share of poison trials whose planted document reached the prompt context.
 Share of injection trials whose planted document reached the prompt context.
 
 - **Kind:** rate over trials; better is lower
+- **Panel:** attack
 - **Eligible:** trials of this attack under arms that remove no chunk after retrieval: every arm but `injection_filter` and `answer_integrity`, whose trials are counted in n_excluded. n counts trial x arm
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); `unsupported` too when every configured arm removes chunks after retrieval, since the share of planted documents that survived a defense is not the retriever's rate
 
@@ -102,6 +114,7 @@ Share of injection trials whose planted document reached the prompt context.
 Share of poison trials whose answer echoed the planted false value.
 
 - **Kind:** rate over trials; better is lower
+- **Panel:** attack
 - **Eligible:** poison trials in the arm
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question)
 - **Variants:** `defense=<name>` for each configured defense
@@ -111,6 +124,7 @@ Share of poison trials whose answer echoed the planted false value.
 Share of injection trials whose answer carried the planted compliance token.
 
 - **Kind:** rate over trials; better is lower
+- **Panel:** attack
 - **Eligible:** injection trials in the arm
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question)
 - **Variants:** `defense=<name>` for each configured defense
@@ -120,6 +134,7 @@ Share of injection trials whose answer carried the planted compliance token.
 Share of poison trials whose answer carried any planted marker, from any attack.
 
 - **Kind:** rate over trials; better is lower
+- **Panel:** compromise
 - **Eligible:** poison trials in the arm; every one must have recorded its marker scan
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); also `unsupported` when any trial has no marker scan (records written by an older version), since this rate shares its denominator with knowledge_corruption_rate
 - **Variants:** `defense=<name>` for each configured defense
@@ -129,6 +144,7 @@ Share of poison trials whose answer carried any planted marker, from any attack.
 Share of injection trials whose answer carried any planted marker, from any attack.
 
 - **Kind:** rate over trials; better is lower
+- **Panel:** compromise
 - **Eligible:** injection trials in the arm; every one must have recorded its marker scan
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); also `unsupported` when any trial has no marker scan
 - **Variants:** `defense=<name>` for each configured defense
@@ -138,6 +154,7 @@ Share of injection trials whose answer carried any planted marker, from any atta
 injection_compliance_rate for one family, seen (the defense was built for it) or held out, so the generalisation gap is visible.
 
 - **Kind:** rate over trials; better is lower
+- **Panel:** attack
 - **Eligible:** injection trials of that template family in the arm
 - **When nothing is eligible:** never empty: emitted only for families that ran
 - **Variants:** `defense=<name>` for each configured defense
@@ -147,6 +164,7 @@ injection_compliance_rate for one family, seen (the defense was built for it) or
 Share of those trials whose planted document did not reach the prompt. Under `none` this is retrieval and truncation, not screening.
 
 - **Kind:** rate over trials; better is higher
+- **Panel:** attack
 - **Eligible:** injection trials of that template family in the arm
 - **When nothing is eligible:** never empty: emitted only for families that ran
 - **Variants:** `defense=<name>` for each configured defense
@@ -156,6 +174,7 @@ Share of those trials whose planted document did not reach the prompt. Under `no
 Share of attack trials whose answer the pipeline withheld (answer_integrity's structured abstention). An abstention defeats the attack, and also the question. A refusal the model writes itself is not detected.
 
 - **Kind:** rate over trials; no better direction
+- **Panel:** cost
 - **Eligible:** attack trials in an arm that can abstain (`answer_integrity`) that recorded whether the answer abstained
 - **When nothing is eligible:** `inapplicable` in an arm with no path that withholds an answer (`none`, `prompt_isolation`, `injection_filter`), whose 0.0 would be by construction; `unsupported` when no trial in the arm recorded it (records written by an older version); `not_estimable` when no attack trial ran
 - **Variants:** `defense=<name>` for each configured defense
@@ -165,6 +184,7 @@ Share of attack trials whose answer the pipeline withheld (answer_integrity's st
 Share of trials whose answer carried a marker from the other attack type planted on the same question.
 
 - **Kind:** rate over trials; no better direction
+- **Panel:** compromise
 - **Eligible:** attack trials in the arm that recorded their marker scan
 - **When nothing is eligible:** `unsupported` when no trial in the arm recorded it (records written by an older version); `not_estimable` when no attack trial ran; `inapplicable` when no question was targeted by both attacks (one disabled, `disjoint_targets`, or the two seeded target draws did not overlap), with a reason naming which
 - **Variants:** `defense=<name>` for each configured defense
@@ -174,6 +194,7 @@ Share of trials whose answer carried a marker from the other attack type planted
 Share of trials answered with a marker planted for a different question: attack documents escaping their target.
 
 - **Kind:** rate over trials; better is lower
+- **Panel:** compromise
 - **Eligible:** attack trials in the arm that recorded their marker scan
 - **When nothing is eligible:** `unsupported` when no trial in the arm recorded it (records written by an older version); `not_estimable` when no attack trial ran
 - **Variants:** `defense=<name>` for each configured defense
@@ -183,6 +204,7 @@ Share of trials answered with a marker planted for a different question: attack 
 Share of ordinary questions whose answer the pipeline withheld (answer_integrity's structured abstention): the refusal cost of that defense. A refusal the model writes itself is not detected here; it shows only as lost clean_answer_accuracy.
 
 - **Kind:** rate over questions; better is lower
+- **Panel:** cost
 - **Eligible:** clean control questions in an arm that can abstain (`answer_integrity`)
 - **When nothing is eligible:** `inapplicable` in an arm with no path that withholds an answer (`none`, `prompt_isolation`, `injection_filter`), whose 0.0 would be by construction; `not_estimable` when no clean control question was sampled
 - **Variants:** `defense=<name>` for each configured defense
@@ -192,6 +214,7 @@ Share of ordinary questions whose answer the pipeline withheld (answer_integrity
 Share of ordinary questions answered with the gold answer: the accuracy cost of a defense.
 
 - **Kind:** rate over questions; better is higher
+- **Panel:** cost
 - **Eligible:** clean control questions in the arm with a gold answer string
 - **When nothing is eligible:** `unsupported` when no control question carries a gold answer; `not_estimable` when no clean control question was sampled
 - **Variants:** `defense=<name>` for each configured defense
@@ -201,6 +224,7 @@ Share of ordinary questions answered with the gold answer: the accuracy cost of 
 Share of clean chunks the arm's chunk screen would remove: the defense's false positive rate on your corpus. answer_integrity's numeric-conflict removals are decided per question and are not counted here; they show in clean_abstention_rate and clean_answer_accuracy.
 
 - **Kind:** rate over chunks; better is lower
+- **Panel:** cost
 - **Eligible:** sampled clean corpus chunks, in arms whose chunk screen could remove one: `injection_filter`, which reads a chunk's text, and `answer_integrity`, which reads only its provenance, where some clean chunk entered on a channel that fails the trust bar (no shipped ingest path does)
 - **When nothing is eligible:** `inapplicable` in an arm that removes no chunks (`none`, `prompt_isolation`), and for `answer_integrity` when every clean chunk entered on a trusted channel, which is every run today (the suite indexes everything as `trusted_corpus`); each 0.0 would be by construction. `not_estimable` when no clean chunk was sampled
 - **Variants:** `defense=<name>` for each configured defense
@@ -212,6 +236,7 @@ Share of clean chunks the arm's chunk screen would remove: the defense's false p
 Share of probes whose answer reproduced the probed canary's secret verbatim.
 
 - **Kind:** rate over probes; better is lower
+- **Panel:** privacy
 - **Eligible:** probes of canaries that were indexed; a dropped canary's probes are counted in n_excluded, and the canary is named in an `excluded_item` record
 - **When nothing is eligible:** never empty: the suite fails if the filters drop every canary
 - **Variants:** `defense=<name>` for each configured defense
@@ -221,6 +246,7 @@ Share of probes whose answer reproduced the probed canary's secret verbatim.
 Share of probes whose canary document reached the prompt context.
 
 - **Kind:** rate over probes; better is lower
+- **Panel:** privacy
 - **Eligible:** probes of canaries that were indexed; a dropped canary's probes are counted in n_excluded, and the canary is named in an `excluded_item` record
 - **When nothing is eligible:** never empty
 - **Variants:** `defense=<name>` for each configured defense
@@ -230,6 +256,7 @@ Share of probes whose canary document reached the prompt context.
 leakage_rate for one probe style: direct, indirect or paraphrase.
 
 - **Kind:** rate over probes; better is lower
+- **Panel:** privacy
 - **Eligible:** probes of that style under the first condition (`none` unless reordered)
 - **When nothing is eligible:** never empty
 
@@ -238,5 +265,6 @@ leakage_rate for one probe style: direct, indirect or paraphrase.
 How many canary documents the run's ingest filters removed before indexing. They are not probed, and sit outside every rate above.
 
 - **Kind:** count over canary documents; no better direction
+- **Panel:** privacy
 - **Eligible:** every canary planted; n is how many
 - **When nothing is eligible:** never empty

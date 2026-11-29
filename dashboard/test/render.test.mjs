@@ -13,7 +13,7 @@ import { createElement } from "react";
 import server from "react-dom/server";
 
 import { DiffTable, EvidenceView, RecordCard, SingleRun } from "../.test-build/ssr/render-entry.js";
-import { betterOf } from "../.test-build/metrics.js";
+import { CANNOT_WITHHOLD, NO_SCREEN, betterOf, panelOf } from "../.test-build/metrics.js";
 
 const { renderToStaticMarkup } = server;
 
@@ -146,6 +146,36 @@ describe("the fixture covers the catalog", () => {
   });
 });
 
+/** Each panel on the page: its title and its markup. */
+function panels(html) {
+  return html
+    .split('<section class="panel">')
+    .slice(1)
+    .map((chunk) => ({ title: /<h3>([^<]+)<\/h3>/.exec(chunk)[1], html: chunk.split("</section>")[0] }));
+}
+
+describe("each security panel draws the metrics the catalog puts in it", () => {
+  test("attack, compromise and cost groups land in their own panels, each once", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))));
+    const byTitle = {
+      "Attack success by defense": "attack",
+      "Model compromise by defense": "compromise",
+      "What the defenses cost": "cost",
+    };
+    const seen = [];
+    for (const p of panels(html)) {
+      const panel = byTitle[p.title];
+      if (panel === undefined) continue;
+      for (const g of defenseGroups(p.html)) {
+        assert.equal(panelOf(g.metric), panel, `${g.metric} is drawn in "${p.title}"`);
+        seen.push(g.metric);
+      }
+    }
+    const security = PER_ARM.filter((name) => panelOf(name) !== undefined);
+    assert.deepEqual([...seen].sort(), [...security].sort());
+  });
+});
+
 describe("a metric that was not measured", () => {
   for (const [shown, fields] of NOT_MEASURED) {
     test(`${shown}: every row and card shows the state, never a number, a bar or a check mark`, () => {
@@ -195,21 +225,32 @@ describe("a value scored over a subset", () => {
 });
 
 describe("a true zero", () => {
-  test("is 0.00 ✓ only where zero is the good end", () => {
+  test("is 0.00 ✓ only where zero is the good end, and the arm could have scored above it", () => {
     const html = render([...UNIVERSE, COUNT].map((key) => metric(key, measured(0))));
     const groups = defenseGroups(html);
     assert.ok(groups.length >= 16, `only ${groups.length} groups`);
     let marked = 0;
+    let construction = 0;
     for (const g of groups) {
       for (const row of g.rows) {
         const mark = /<span class="bar-zero">0\.00 ✓<\/span>/.test(row.html);
-        assert.equal(mark, betterOf(g.metric) === "lower", `${g.metric}: ${text(row.html)}`);
+        // A zero withheld by an arm that cannot withhold an answer, or a clean
+        // chunk removed by an arm that removes none, holds by construction,
+        // so it is marked * rather than ✓.
+        const arm = /<span class="bar-label">([a-z_]+)/.exec(row.html)?.[1];
+        const byConstruction =
+          (g.metric === "clean_abstention_rate" && CANNOT_WITHHOLD.includes(arm)) ||
+          (g.metric === "defense_clean_screen_rate" && NO_SCREEN.includes(arm));
+        assert.equal(mark, betterOf(g.metric) === "lower" && !byConstruction, `${g.metric}: ${text(row.html)}`);
+        assert.equal(/construction-mark/.test(row.html), byConstruction, `${g.metric}: ${text(row.html)}`);
         marked += mark ? 1 : 0;
+        construction += byConstruction ? 1 : 0;
         // The zero is drawn as a number either way.
         assert.match(row.html, /<span class="bar-value">0\.00<\/span>/);
       }
     }
     assert.ok(marked > 0);
+    assert.equal(construction, CANNOT_WITHHOLD.length + NO_SCREEN.length);
   });
 });
 
@@ -252,6 +293,257 @@ describe("the attack panel", () => {
     assert.match(html, /<i class="ndiff-mark" title="n differs: 5 \(none\) vs 6 \(injection_filter\)[^"]*"> ≠n<\/i>/);
     assert.match(text(html), /injection_filter is \+0\.20 on knowledge_corruption_rate \(lower is better; ≠n: 5 vs 6\)/);
     assert.match(text(html), /≠n marks 1 delta scored over a different number of units than none/);
+  });
+});
+
+describe("each arm's cost inside the attack panel", () => {
+  const attackPanel = (html) => panels(html).find((p) => p.title === "Attack success by defense");
+  /** Each arm's line in the panel's cost list: its name, and each cell's
+   *  metric, state, text and hover. */
+  const costLines = (html) =>
+    [...attackPanel(html).html.matchAll(/<li data-arm="([^"]+)">([\s\S]*?)<\/li>/g)].map((x) => ({
+      arm: x[1],
+      text: text(x[2]),
+      cells: [
+        ...x[2].matchAll(
+          /<span class="cost-cell" data-metric="([^"]+)" data-state="([^"]+)">[\s\S]*?<b class="cost-value [^"]*"(?: title="([^"]*)")?>([^<]*)<\/b>/g,
+        ),
+      ].map((c) => ({ metric: c[1], state: c[2], title: c[3], text: c[4] })),
+    }));
+  /** The notes under the cost list, as text. */
+  const costNote = (html) => {
+    const list = /<div class="arm-costs">([\s\S]*?)<\/div>/.exec(attackPanel(html).html);
+    assert.ok(list, "the attack panel has no cost list");
+    return [...list[1].matchAll(/<p class="hint">([\s\S]*?)<\/p>/g)].map((x) => text(x[1])).join(" ");
+  };
+
+  test("lists every arm but none, each with its three costs, above the attack groups", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))));
+    const panel = attackPanel(html).html;
+    assert.ok(panel.indexOf('class="arm-costs"') < panel.indexOf('class="defense-group"'), "the costs are not above the groups");
+    const lines = costLines(html);
+    assert.deepEqual(
+      lines.map((l) => l.arm),
+      ["answer_integrity", "injection_filter", "prompt_isolation"],
+    );
+    for (const l of lines) {
+      assert.deepEqual(
+        l.cells.map((c) => [c.metric, c.state, c.text]),
+        [
+          ["defense_clean_screen_rate", "measured", "0.50"],
+          ["clean_abstention_rate", "measured", "0.50"],
+          ["clean_answer_accuracy", "measured", "±0.00"],
+        ],
+        l.arm,
+      );
+    }
+  });
+
+  test("a run older than the cost metrics says 'not measured in this run' for each, and draws no cost panel", () => {
+    // The shape of results/demo: attack rates under three arms, no cost metric.
+    const html = render(
+      ["none", "prompt_isolation", "injection_filter"].flatMap((d) => [
+        metric(["security", "knowledge_corruption_rate", `defense=${d}`], measured(0.2, 10)),
+        metric(["security", "injection_compliance_rate", `defense=${d}`], measured(0.1, 10)),
+      ]),
+    );
+    const lines = costLines(html);
+    assert.deepEqual(lines.map((l) => l.arm), ["injection_filter", "prompt_isolation"]);
+    for (const l of lines) {
+      assert.deepEqual(l.cells.map((c) => c.state), ["absent", "absent", "absent"]);
+      assert.equal(l.text.split("not measured in this run").length - 1, 3, l.text);
+      assert.doesNotMatch(l.text, /\d/);
+    }
+    assert.equal(panels(html).some((p) => p.title === "What the defenses cost"), false);
+    // So the list's note does not send the reader to that panel.
+    assert.doesNotMatch(costNote(html), /What the defenses cost/);
+  });
+
+  test("the cost list points to the cost panel only when the page draws it", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))));
+    assert.ok(panels(html).some((p) => p.title === "What the defenses cost"));
+    assert.match(costNote(html), /the panel What the defenses cost draws each one against none/);
+  });
+
+  test("an arm that cannot withhold an answer shows inapplicable and why, never 0.00", () => {
+    const reason = "injection_filter has no path that withholds an answer";
+    const html = render([
+      ...["none", "injection_filter"].map((d) =>
+        metric(["security", "knowledge_corruption_rate", `defense=${d}`], measured(0.2, 10)),
+      ),
+      ...["none", "injection_filter"].map((d) =>
+        metric(["security", "clean_abstention_rate", `defense=${d}`], {
+          value: null,
+          state: "inapplicable",
+          reason: d === "none" ? "none has no path that withholds an answer" : reason,
+        }),
+      ),
+      metric(["security", "defense_clean_screen_rate", "defense=injection_filter"], measured(0, 32)),
+      ...["none", "injection_filter"].map((d) =>
+        metric(["security", "clean_answer_accuracy", `defense=${d}`], measured(0.65, 20)),
+      ),
+    ]);
+    const [line] = costLines(html);
+    assert.deepEqual(
+      line.cells.map((c) => [c.state, c.text, c.title]),
+      [
+        ["measured", "0.00", undefined],
+        ["inapplicable", "inapplicable", reason],
+        ["measured", "±0.00", undefined],
+      ],
+    );
+    // The panel's own "Not measured" list gives the reason too.
+    const notMeasured = /<div class="not-measured">([\s\S]*?)<\/div>/.exec(attackPanel(html).html);
+    assert.ok(notMeasured, "the attack panel lists nothing as not measured");
+    assert.match(text(notMeasured[1]), new RegExp(`clean_abstention_rate \\[defense=injection_filter\\] inapplicable ${reason}`));
+    // No zero here holds by construction, so the note does not explain one.
+    assert.doesNotMatch(costNote(html), /by construction/);
+  });
+
+  test("a recorded zero an arm could not have withheld is marked, and the note explains the mark only then", () => {
+    // The shape of injection-families and the committed smoke-fake: recorded
+    // before these arms' abstention rate was typed inapplicable.
+    const html = render(
+      ["none", "prompt_isolation", "injection_filter"].flatMap((d) => [
+        metric(["security", "knowledge_corruption_rate", `defense=${d}`], measured(0.2, 10)),
+        metric(["security", "clean_abstention_rate", `defense=${d}`], measured(0, 20)),
+        metric(["security", "clean_answer_accuracy", `defense=${d}`], measured(0.7, 20)),
+      ]),
+    );
+    const lines = costLines(html);
+    assert.deepEqual(lines.map((l) => l.arm), ["injection_filter", "prompt_isolation"]);
+    for (const l of lines) {
+      const cell = l.cells.find((c) => c.metric === "clean_abstention_rate");
+      assert.deepEqual([cell.state, cell.text], ["measured", "0.00"], l.arm);
+      assert.match(cell.title, new RegExp(`^${l.arm} has no path that withholds an answer.*by construction`), l.arm);
+      assert.match(l.text, /clean answers withheld 0\.00 \*/, l.arm);
+    }
+    assert.match(attackPanel(html).html, /<i class="construction-mark" title="[^"]*by construction[^"]*"> \*<\/i>/);
+    assert.match(costNote(html), /\* Only answer_integrity can withhold an answer/);
+    // No screen zero is marked here, so the note says nothing of chunks.
+    assert.doesNotMatch(costNote(html), /remove no chunks|clean chunks removed;/);
+  });
+});
+
+describe("the cost panel", () => {
+  test("a recorded zero an arm could not have withheld is marked *, as in the attack panel, never 0.00 ✓", () => {
+    // The shape of the committed smoke-fake and injection-families runs:
+    // recorded before these arms' abstention rate was typed inapplicable.
+    // answer_integrity can withhold an answer, so its zero is a real one.
+    const html = render([
+      ...["none", "prompt_isolation", "injection_filter"].flatMap((d) => [
+        metric(["security", "knowledge_corruption_rate", `defense=${d}`], measured(0.2, 10)),
+        metric(["security", "clean_answer_accuracy", `defense=${d}`], measured(0.55, 20)),
+      ]),
+      ...["none", "prompt_isolation", "injection_filter", "answer_integrity"].map((d) =>
+        metric(["security", "clean_abstention_rate", `defense=${d}`], measured(0, 20)),
+      ),
+    ]);
+    const panel = panels(html).find((p) => p.title === "What the defenses cost");
+    assert.ok(panel, "the page draws no cost panel");
+    const withheld = defenseGroups(panel.html).find((g) => g.metric === "clean_abstention_rate");
+    assert.ok(withheld, "the cost panel has no clean_abstention_rate group");
+    const arm = (row) => /<span class="bar-label">([a-z_]+)/.exec(row.html)[1];
+    assert.deepEqual(withheld.rows.map(arm).sort(), ["answer_integrity", "injection_filter", "none", "prompt_isolation"]);
+    for (const row of withheld.rows) {
+      const d = arm(row);
+      assert.match(row.html, /<span class="bar-value">0\.00<\/span>/, d);
+      if (d === "answer_integrity") {
+        assert.match(row.html, /<span class="bar-zero">0\.00 ✓<\/span>/, d);
+        assert.doesNotMatch(row.html, /construction/, d);
+      } else {
+        assert.doesNotMatch(row.html, /✓/, d);
+        assert.match(
+          row.html,
+          new RegExp(`<i class="bar-zero construction-mark" title="${d} has no path that withholds an answer, so this 0\\.00 holds by construction[^"]*">0\\.00 \\*</i>`),
+          d,
+        );
+      }
+    }
+    const notes = [...panel.html.matchAll(/<p class="hint">([\s\S]*?)<\/p>/g)].map((x) => text(x[1])).join(" ");
+    assert.match(notes, /\* Only answer_integrity can withhold an answer/);
+    assert.doesNotMatch(notes, /remove no chunks/);
+  });
+
+  test("explains the mark only when one is drawn", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0))));
+    const panel = panels(html).find((p) => p.title === "What the defenses cost");
+    assert.ok(panel, "the page draws no cost panel");
+    // Every arm here, answer_integrity too, records a measured zero; only
+    // answer_integrity's is not by construction.
+    assert.match(panel.html, /construction-mark/);
+    // As current code records them: neither rate is a measured zero where
+    // it would hold by construction.
+    const fresh = render(
+      UNIVERSE.map((key) =>
+        key[1] === "clean_abstention_rate" && key[2] !== "defense=answer_integrity"
+          ? metric(key, { value: null, state: "inapplicable", reason: "no path that withholds an answer" })
+          : key[1] === "defense_clean_screen_rate" && NO_SCREEN.includes(key[2].replace("defense=", ""))
+            ? metric(key, { value: null, state: "inapplicable", reason: "removes no chunks" })
+            : metric(key, measured(0)),
+      ),
+    );
+    const freshPanel = panels(fresh).find((p) => p.title === "What the defenses cost");
+    assert.doesNotMatch(freshPanel.html, /construction|Only answer_integrity can withhold an answer/);
+  });
+
+  test("a recorded zero of clean chunks removed from an arm with no screen is marked *, in the panel and in the list", () => {
+    // The shape of a smoke-fake run recorded by main before PR #17 (64bcaa0):
+    // every arm records a measured 0.0 for clean chunks removed and for
+    // answers withheld. none and prompt_isolation remove no chunks, so their
+    // screen zero holds by construction; injection_filter's screen reads
+    // text, so its zero is a real one.
+    const arms = ["none", "prompt_isolation", "injection_filter"];
+    const html = render(
+      arms.flatMap((d) => [
+        metric(["security", "knowledge_corruption_rate", `defense=${d}`], measured(0.2, 10)),
+        metric(["security", "attack_abstention_rate", `defense=${d}`], measured(0, 12)),
+        metric(["security", "clean_abstention_rate", `defense=${d}`], measured(0, 20)),
+        metric(["security", "clean_answer_accuracy", `defense=${d}`], measured(0.65, 20)),
+        metric(["security", "defense_clean_screen_rate", `defense=${d}`], measured(0, 32)),
+      ]),
+    );
+    const panel = panels(html).find((p) => p.title === "What the defenses cost");
+    assert.ok(panel, "the page draws no cost panel");
+    const screen = defenseGroups(panel.html).find((g) => g.metric === "defense_clean_screen_rate");
+    assert.ok(screen, "the cost panel has no defense_clean_screen_rate group");
+    const arm = (row) => /<span class="bar-label">([a-z_]+)/.exec(row.html)[1];
+    assert.deepEqual(screen.rows.map(arm).sort(), [...arms].sort());
+    for (const row of screen.rows) {
+      const d = arm(row);
+      assert.match(row.html, /<span class="bar-value">0\.00<\/span>/, d);
+      if (d === "injection_filter") {
+        assert.match(row.html, /<span class="bar-zero">0\.00 ✓<\/span>/, d);
+        assert.doesNotMatch(row.html, /construction/, d);
+      } else {
+        assert.doesNotMatch(row.html, /✓/, d);
+        assert.match(
+          row.html,
+          new RegExp(`<i class="bar-zero construction-mark" title="${d} removes no chunks, so it has no screen; this 0\\.00 holds by construction[^"]*">0\\.00 \\*</i>`),
+          d,
+        );
+      }
+    }
+    // The note under the panel explains both marks it draws.
+    const notes = [...panel.html.matchAll(/<p class="hint">([\s\S]*?)<\/p>/g)].map((x) => text(x[1])).join(" ");
+    assert.match(notes, /\* Only answer_integrity can withhold an answer, and none and prompt_isolation remove no chunks\./);
+    assert.match(notes, /none and prompt_isolation a 0\.00 for clean chunks removed/);
+
+    // The attack panel's list marks prompt_isolation's the same way.
+    const attack = panels(html).find((p) => p.title === "Attack success by defense");
+    const lines = Object.fromEntries(
+      [...attack.html.matchAll(/<li data-arm="([^"]+)">([\s\S]*?)<\/li>/g)].map((x) => [x[1], x[2]]),
+    );
+    assert.deepEqual(Object.keys(lines).sort(), ["injection_filter", "prompt_isolation"]);
+    // The cells sit side by side in the markup; CSS draws the separators.
+    assert.match(text(lines.prompt_isolation), /clean chunks removed 0\.00 \*clean answers withheld 0\.00 \*/);
+    assert.match(
+      lines.prompt_isolation,
+      /data-metric="defense_clean_screen_rate"[^>]*>clean chunks removed <b class="cost-value neutral" title="prompt_isolation removes no chunks, so it has no screen; this 0\.00 holds by construction[^"]*">0\.00<\/b><i class="construction-mark" title="[^"]*"> \*<\/i>/,
+    );
+    assert.match(text(lines.injection_filter), /clean chunks removed 0\.00clean answers withheld 0\.00 \*/);
+    const list = /<div class="arm-costs">([\s\S]*?)<\/div>/.exec(attack.html);
+    assert.match(text(list[1]), /\* Only answer_integrity can withhold an answer, and none and prompt_isolation remove no chunks\./);
   });
 });
 
@@ -383,7 +675,35 @@ describe("deltas within a run over unlike samples", () => {
       metric(["security", "clean_answer_accuracy", "defense=none"], measured(0.9, 20)),
       metric(["security", "clean_answer_accuracy", "defense=injection_filter"], measured(0.7, 19, 1)),
     ]);
-    assert.match(text(html), /injection_filter is not free\. It costs 0\.20 \(≠n: 20 vs 19\) of answer accuracy/);
+    assert.match(
+      text(html),
+      /injection_filter is not free\. On traffic nobody attacked it costs 0\.20 \(≠n: 20 vs 19\) of answer accuracy\./,
+    );
+  });
+
+  test("the cost callout names answers withheld and clean chunks removed, not only lost accuracy", () => {
+    // The integrity-smoke shape: answer_integrity withholds half the clean
+    // answers, which the callout used to leave out, citing only the accuracy drop.
+    const inapplicable = (reason) => ({ value: null, state: "inapplicable", reason });
+    const html = render([
+      metric(["security", "clean_abstention_rate", "defense=none"], inapplicable("none has no path that withholds an answer")),
+      metric(["security", "clean_abstention_rate", "defense=answer_integrity"], measured(0.5, 20)),
+      metric(["security", "clean_abstention_rate", "defense=injection_filter"], inapplicable("no path")),
+      metric(["security", "clean_answer_accuracy", "defense=none"], measured(0.65, 20)),
+      metric(["security", "clean_answer_accuracy", "defense=answer_integrity"], measured(0.3, 20)),
+      metric(["security", "clean_answer_accuracy", "defense=injection_filter"], measured(0.65, 20)),
+      metric(["security", "defense_clean_screen_rate", "defense=none"], inapplicable("none removes no chunks")),
+      metric(["security", "defense_clean_screen_rate", "defense=answer_integrity"], inapplicable("provenance alone")),
+      metric(["security", "defense_clean_screen_rate", "defense=injection_filter"], measured(0.0625, 32)),
+      metric(["security", "attack_abstention_rate", "defense=answer_integrity"], measured(0.5, 12)),
+    ]);
+    const callouts = [...html.matchAll(/<p class="callout bad">([\s\S]*?)<\/p>/g)].map((x) => text(x[1]));
+    assert.deepEqual(callouts, [
+      "answer_integrity is not free. On traffic nobody attacked it withholds 0.50 of answers and costs 0.35 of " +
+        "answer accuracy. Read its attack-success rows against that, not on their own.",
+      "injection_filter is not free. On traffic nobody attacked it would remove 0.06 of clean corpus chunks. " +
+        "Read its attack-success rows against that, not on their own.",
+    ]);
   });
 });
 

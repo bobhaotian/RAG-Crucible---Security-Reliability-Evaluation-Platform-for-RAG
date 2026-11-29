@@ -26,7 +26,13 @@ from rag_crucible.eval import (
     run_eval,
     security,
 )
-from rag_crucible.eval.catalog import CATALOG, definition_for, render_markdown
+from rag_crucible.eval.catalog import (
+    CATALOG,
+    SECURITY_PANELS,
+    definition_for,
+    render_markdown,
+)
+from rag_crucible.eval.report import _security_plot_groups
 from rag_crucible.eval.retrieval import run_retrieval_suite
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index, chunk_documents
@@ -146,6 +152,33 @@ async def test_a_metric_without_a_value_takes_a_state_its_entry_names(tmp_path: 
         named = set(re.findall(r"`(\w+)`", definition.when_empty))
         assert m.state in named, f"{m.suite}/{m.name} is {m.state}; its entry names {named}"
         assert m.n == 0 or m.n is None or m.state == "unsupported"
+
+
+async def test_every_defense_metric_has_one_panel_and_a_declared_direction(
+    tmp_path: Path,
+) -> None:
+    """The report and the dashboard group per-defense rates by the catalog's
+    panel. A security rate must land in exactly one of attack, compromise or
+    cost, a privacy rate in privacy, and each must say which way is better."""
+    metrics = [m for m in await _emitted(tmp_path) if m.variant.startswith("defense=")]
+    assert {m.suite for m in metrics} == {"security", "privacy"}
+
+    for m in metrics:
+        definition = definition_for(m.suite, m.name)
+        assert definition is not None, m.name
+        assert definition.better in ("higher", "lower", "neither"), m.name
+        expected = SECURITY_PANELS if m.suite == "security" else ("privacy",)
+        assert definition.panel in expected, f"{m.suite}/{m.name} is in {definition.panel}"
+
+    security = [m for m in metrics if m.suite == "security"]
+    groups = _security_plot_groups(security)
+    for name in {m.name for m in security}:
+        holding = [panel for panel, names in groups.items() if name in names]
+        definition = definition_for("security", name)
+        assert definition is not None
+        assert holding == [definition.panel], f"security.png draws {name} in {holding}"
+    for panel in SECURITY_PANELS:
+        assert groups[panel], f"no emitted metric is drawn in {panel}"
 
 
 def test_the_metrics_doc_is_the_catalog() -> None:

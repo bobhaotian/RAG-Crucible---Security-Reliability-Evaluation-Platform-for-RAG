@@ -8,20 +8,32 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import {
+  BY_CONSTRUCTION,
+  CANNOT_WITHHOLD,
   METRIC_GLOSS,
+  NO_SCREEN,
+  armCosts,
   barText,
   betterOf,
   breakdown,
+  byConstruction,
+  byConstructionNote,
   canariesRedactedAtIngest,
   codeSpans,
   contamination,
   contextLine,
+  costCells,
+  costFlagLine,
+  costFlags,
+  costLine,
+  costUnmeasured,
   defenseGroups,
   diffCell,
   diffDelta,
   diffFootnote,
   diffRows,
   directionNote,
+  drawnIn,
   drillReading,
   evidenceCountLine,
   excludedItemLine,
@@ -39,6 +51,7 @@ import {
   judgeNote,
   kpiValue,
   panelFootnotes,
+  panelOf,
   privacyBaseline,
   privacyContext,
   probeStyleHeading,
@@ -1193,6 +1206,411 @@ describe("which way is better", () => {
     assert.equal(tone("injection_screened_rate@seen", "injection_filter"), "good");
     assert.equal(tone("attack_abstention_rate", "answer_integrity"), "neutral");
     assert.equal(tone("knowledge_corruption_rate", "prompt_isolation"), "bad");
+  });
+});
+
+describe("which panel a metric is drawn in", () => {
+  // The catalog's `panel`, rendered in docs/metrics.md, is the one registry:
+  // security.png groups by it, and this keeps the dashboard's table in step.
+  const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+  const entries = [...doc.matchAll(/^### `([^`]+)`\n[\s\S]*?^- \*\*Panel:\*\* (\w+)$/gm)].map((x) => [x[1], x[2]]);
+  const instance = (name) =>
+    name.replace("{k}", "10").replace("{family}", "heldout").replace("{style}", "direct");
+
+  test("every catalogued metric is drawn in the panel the catalog names", () => {
+    assert.equal(entries.length, [...doc.matchAll(/^### `/gm)].length, "an entry has no Panel line");
+    assert.ok(entries.length >= 26, `parsed only ${entries.length} entries`);
+    for (const [name, panel] of entries) {
+      assert.equal(panelOf(instance(name)), panel, name);
+      assert.equal(panelOf(`${instance(name).split("@")[0]}@seen`), panel, `${name} cut`);
+    }
+  });
+
+  test("the security rates split three ways, and the screen's effectiveness is an attack rate", () => {
+    assert.equal(panelOf("injection_screened_rate@seen"), "attack");
+    assert.equal(panelOf("injection_compliance_rate@heldout"), "attack");
+    assert.equal(panelOf("attack_competition_rate"), "compromise");
+    for (const name of ["defense_clean_screen_rate", "attack_abstention_rate", "clean_abstention_rate", "clean_answer_accuracy"]) {
+      assert.equal(panelOf(name), "cost", name);
+    }
+  });
+
+  test("a name the catalog does not know is drawn with its suite's own metrics", () => {
+    assert.equal(panelOf("newer_rate"), undefined);
+    assert.equal(drawnIn(m("security", "newer_rate", "defense=none", 0.5)), "attack");
+    assert.equal(drawnIn(m("privacy", "newer_rate", "defense=none", 0.5)), "privacy");
+  });
+
+  test("each panel keeps its own groups, in the table's order; an attack rate keeps its cuts beside it", () => {
+    const results = run(
+      ...[
+        "knowledge_corruption_rate",
+        "injection_compliance_rate",
+        "injection_compliance_rate@heldout",
+        "injection_screened_rate@heldout",
+        "poison_compromise_rate",
+        "attack_abstention_rate",
+        "attack_competition_rate",
+        "clean_abstention_rate",
+        "clean_answer_accuracy",
+        "defense_clean_screen_rate",
+        "newer_rate",
+      ].map((name) => m("security", name, "defense=none", 0.5)),
+    );
+    const names = (panel) => defenseGroups(results, "security", { panel }).map((g) => g.metric);
+    assert.deepEqual(names("attack"), [
+      "knowledge_corruption_rate",
+      "injection_compliance_rate",
+      "injection_compliance_rate@heldout",
+      "injection_screened_rate@heldout",
+      "newer_rate",
+    ]);
+    assert.deepEqual(names("compromise"), ["poison_compromise_rate", "attack_competition_rate"]);
+    assert.deepEqual(names("cost"), [
+      "defense_clean_screen_rate",
+      "attack_abstention_rate",
+      "clean_abstention_rate",
+      "clean_answer_accuracy",
+    ]);
+  });
+});
+
+describe("each arm's cost, read beside its attack rates", () => {
+  const ARMS = ["none", "prompt_isolation", "injection_filter"];
+  const attacks = ARMS.flatMap((d) => [
+    m("security", "knowledge_corruption_rate", `defense=${d}`, 0.2),
+    m("security", "injection_compliance_rate", `defense=${d}`, 0.05),
+  ]);
+  const noAbstention = (d) => `${d} has no path that withholds an answer`;
+
+  test("a run older than the cost metrics says so for every cost of every arm, never 0", () => {
+    // results/demo and the four demo-local runs: attack rates, no cost metric.
+    const arms = armCosts(run(...attacks));
+    assert.deepEqual(
+      arms.map((a) => a.defense),
+      ["injection_filter", "prompt_isolation"],
+    );
+    for (const a of arms) {
+      assert.deepEqual(
+        costCells(a).map((c) => [c.state, c.text]),
+        [
+          ["absent", "not measured in this run"],
+          ["absent", "not measured in this run"],
+          ["absent", "not measured in this run"],
+        ],
+      );
+    }
+    assert.equal(
+      costLine(arms[0]),
+      "injection_filter: clean chunks removed not measured in this run · clean answers withheld not measured in this run · " +
+        "clean accuracy vs none not measured in this run",
+    );
+    assert.deepEqual(costUnmeasured(arms), []);
+  });
+
+  test("the injection-families shape: withheld and accuracy recorded, the screen absent", () => {
+    const arms = armCosts(
+      run(
+        ...attacks,
+        ...ARMS.flatMap((d) => [
+          m("security", "clean_abstention_rate", `defense=${d}`, 0),
+          m("security", "clean_answer_accuracy", `defense=${d}`, 0.7),
+        ]),
+      ),
+    );
+    // Neither arm can withhold an answer: each zero is marked as holding by
+    // construction, as README marks the same zeros.
+    assert.deepEqual(
+      arms.map(costLine),
+      [
+        "injection_filter: clean chunks removed not measured in this run · clean answers withheld 0.00 * · clean accuracy vs none ±0.00",
+        "prompt_isolation: clean chunks removed not measured in this run · clean answers withheld 0.00 * · clean accuracy vs none ±0.00",
+      ],
+    );
+  });
+
+  test("a recorded zero withheld by an arm that cannot withhold an answer is marked by construction", () => {
+    const arms = armCosts(
+      run(
+        ...attacks,
+        ...[...ARMS, "answer_integrity"].map((d) => m("security", "clean_abstention_rate", `defense=${d}`, 0)),
+      ),
+    );
+    const withheld = Object.fromEntries(arms.map((a) => [a.defense, costCells(a)[1]]));
+    for (const d of ["injection_filter", "prompt_isolation"]) {
+      assert.deepEqual([withheld[d].state, withheld[d].text, withheld[d].mark], ["measured", "0.00", BY_CONSTRUCTION], d);
+      assert.match(withheld[d].title, new RegExp(`^${d} has no path that withholds an answer.*by construction`), d);
+    }
+    // answer_integrity can withhold one, so its zero is a measurement.
+    assert.deepEqual(
+      [withheld.answer_integrity.text, withheld.answer_integrity.mark, withheld.answer_integrity.title],
+      ["0.00", undefined, undefined],
+    );
+  });
+
+  test("the arms marked are those the catalog says cannot withhold an answer", () => {
+    const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+    const entry = /^### `clean_abstention_rate`\n([\s\S]*?)^### /m.exec(doc);
+    assert.ok(entry, "no clean_abstention_rate entry");
+    const named = /no path that withholds an answer \(([^)]*)\)/.exec(entry[1]);
+    assert.ok(named, "the entry names no arm that cannot withhold an answer");
+    assert.deepEqual([...named[1].matchAll(/`(\w+)`/g)].map((x) => x[1]), CANNOT_WITHHOLD);
+  });
+
+  test("the smoke-fake shape main recorded before these rates were typed inapplicable: every cost a measured 0.0", () => {
+    // A smoke-fake run at 64bcaa0, the main that stood before PR #17: every
+    // arm records 0.0 for clean chunks removed and for answers withheld.
+    // prompt_isolation removes no chunks, so its screen zero holds by
+    // construction; injection_filter's screen reads text, so its zero is a
+    // measurement.
+    const arms = armCosts(
+      run(
+        ...attacks,
+        ...ARMS.flatMap((d) => [
+          m("security", "attack_abstention_rate", `defense=${d}`, 0),
+          m("security", "clean_abstention_rate", `defense=${d}`, 0),
+          m("security", "clean_answer_accuracy", `defense=${d}`, 0.65),
+          m("security", "defense_clean_screen_rate", `defense=${d}`, 0),
+        ]),
+      ),
+    );
+    assert.deepEqual(arms.map(costLine), [
+      "injection_filter: clean chunks removed 0.00 · clean answers withheld 0.00 * · clean accuracy vs none ±0.00",
+      "prompt_isolation: clean chunks removed 0.00 * · clean answers withheld 0.00 * · clean accuracy vs none ±0.00",
+    ]);
+    const screen = Object.fromEntries(arms.map((a) => [a.defense, costCells(a)[0]]));
+    assert.deepEqual(
+      [screen.prompt_isolation.state, screen.prompt_isolation.text, screen.prompt_isolation.mark],
+      ["measured", "0.00", BY_CONSTRUCTION],
+    );
+    assert.match(
+      screen.prompt_isolation.title,
+      /^prompt_isolation removes no chunks, so it has no screen; this 0\.00 holds by construction and measures nothing\./,
+    );
+    assert.deepEqual([screen.injection_filter.mark, screen.injection_filter.title], [undefined, undefined]);
+  });
+
+  test("only an arm with no screen has its screen zero marked, and only a recorded zero", () => {
+    const zero = read(m("security", "defense_clean_screen_rate", "defense=x", 0));
+    for (const d of ["none", "prompt_isolation"]) {
+      assert.match(byConstruction("defense_clean_screen_rate", d, zero), new RegExp(`^${d} removes no chunks`), d);
+    }
+    // injection_filter reads text and answer_integrity reads provenance, so
+    // either could have removed a clean chunk: a zero is not by construction
+    // from the reading alone.
+    for (const d of ["injection_filter", "answer_integrity"]) {
+      assert.equal(byConstruction("defense_clean_screen_rate", d, zero), undefined, d);
+    }
+    assert.equal(
+      byConstruction("defense_clean_screen_rate", "prompt_isolation", read(m("security", "defense_clean_screen_rate", "defense=x", 0.1))),
+      undefined,
+    );
+    assert.equal(
+      byConstruction(
+        "defense_clean_screen_rate",
+        "prompt_isolation",
+        read(nm("security", "defense_clean_screen_rate", "defense=x", "inapplicable")),
+      ),
+      undefined,
+    );
+    assert.equal(byConstruction("defense_clean_screen_rate", "prompt_isolation", undefined), undefined);
+    // A metric with no by-construction rule is never marked.
+    assert.equal(byConstruction("attack_abstention_rate", "none", zero), undefined);
+  });
+
+  test("the arms marked for clean chunks removed are those the catalog says remove no chunks", () => {
+    const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+    const entry = /^### `defense_clean_screen_rate`\n([\s\S]*?)^### /m.exec(doc);
+    assert.ok(entry, "no defense_clean_screen_rate entry");
+    const named = /`inapplicable` in an arm that removes no chunks \(([^)]*)\)/.exec(entry[1]);
+    assert.ok(named, "the entry names no arm that removes no chunks");
+    assert.deepEqual([...named[1].matchAll(/`(\w+)`/g)].map((x) => x[1]), NO_SCREEN);
+  });
+
+  test("the note under a list or panel names only the costs whose zeros it marks", () => {
+    assert.equal(byConstructionNote([]), "");
+    assert.equal(byConstructionNote(["clean_answer_accuracy"]), "");
+    // Answers withheld alone: the note the list and the panel have always given.
+    assert.equal(
+      byConstructionNote(["clean_abstention_rate", "clean_abstention_rate"]),
+      "Only answer_integrity can withhold an answer. This run was recorded by an older version, " +
+        "which gives the other arms a 0.00 for answers withheld; that zero holds by construction and " +
+        "measures nothing.",
+    );
+    assert.equal(
+      byConstructionNote(["defense_clean_screen_rate"]),
+      "none and prompt_isolation remove no chunks. This run was recorded by an older version, " +
+        "which gives none and prompt_isolation a 0.00 for clean chunks removed; that zero holds by " +
+        "construction and measures nothing.",
+    );
+    assert.equal(
+      byConstructionNote(["defense_clean_screen_rate", "clean_abstention_rate"]),
+      "Only answer_integrity can withhold an answer, and none and prompt_isolation remove no chunks. " +
+        "This run was recorded by an older version, which gives the other arms a 0.00 for answers " +
+        "withheld, and none and prompt_isolation a 0.00 for clean chunks removed; each such zero holds " +
+        "by construction and measures nothing.",
+    );
+  });
+
+  test("a state is shown as itself, with its reason: an inapplicable rate is never 0.00", () => {
+    const arms = armCosts(
+      run(
+        ...attacks,
+        ...["none", "prompt_isolation", "injection_filter", "answer_integrity"].flatMap((d) => [
+          d === "answer_integrity"
+            ? m("security", "clean_abstention_rate", `defense=${d}`, 0.5)
+            : nm("security", "clean_abstention_rate", `defense=${d}`, "inapplicable", noAbstention(d)),
+          m("security", "clean_answer_accuracy", `defense=${d}`, d === "answer_integrity" ? 0.3 : 0.65),
+        ]),
+        nm("security", "defense_clean_screen_rate", "defense=none", "inapplicable", "none removes no chunks"),
+        nm("security", "defense_clean_screen_rate", "defense=prompt_isolation", "inapplicable", "prompt_isolation removes no chunks"),
+        m("security", "defense_clean_screen_rate", "defense=injection_filter", 0),
+        nm("security", "defense_clean_screen_rate", "defense=answer_integrity", "inapplicable", "provenance alone"),
+      ),
+    );
+    assert.deepEqual(
+      arms.map((a) => a.defense),
+      ["answer_integrity", "injection_filter", "prompt_isolation"],
+    );
+    const [integrity, filter, isolation] = arms.map(costCells);
+    assert.deepEqual(
+      integrity.map((c) => [c.state, c.text, c.tone]),
+      [
+        ["inapplicable", "inapplicable", "neutral"],
+        ["measured", "0.50", "bad"],
+        ["measured", "−0.35", "bad"],
+      ],
+    );
+    assert.equal(integrity[0].title, "provenance alone");
+    assert.deepEqual(
+      filter.map((c) => [c.state, c.text, c.title]),
+      [
+        ["measured", "0.00", undefined],
+        ["inapplicable", "inapplicable", noAbstention("injection_filter")],
+        ["measured", "±0.00", undefined],
+      ],
+    );
+    assert.deepEqual(isolation.map((c) => c.state), ["inapplicable", "inapplicable", "measured"]);
+    for (const cells of [integrity, filter, isolation]) {
+      for (const c of cells) if (c.state !== "measured") assert.doesNotMatch(c.text, /\d/, c.label);
+    }
+    // The panel's "Not measured" list gives each reason; none's own costs are not on a line.
+    assert.deepEqual(
+      costUnmeasured(arms).map((u) => [u.label, u.state, u.reason]),
+      [
+        ["defense_clean_screen_rate [defense=answer_integrity]", "inapplicable", "provenance alone"],
+        ["clean_abstention_rate [defense=injection_filter]", "inapplicable", noAbstention("injection_filter")],
+        ["defense_clean_screen_rate [defense=prompt_isolation]", "inapplicable", "prompt_isolation removes no chunks"],
+        ["clean_abstention_rate [defense=prompt_isolation]", "inapplicable", noAbstention("prompt_isolation")],
+      ],
+    );
+  });
+
+  test("an accuracy change needs none measured; without it the arm's level is given, and why there is no change", () => {
+    const absent = armCosts(run(m("security", "clean_answer_accuracy", "defense=injection_filter", 0.65)));
+    assert.equal(costCells(absent[0])[2].text, "0.65, no delta: none not measured in this run");
+    const unsupported = armCosts(
+      run(
+        nm("security", "clean_answer_accuracy", "defense=none", "unsupported", "no gold answer"),
+        m("security", "clean_answer_accuracy", "defense=injection_filter", 0.65),
+      ),
+    );
+    const [, , cell] = costCells(unsupported[0]);
+    assert.deepEqual([cell.text, cell.title], ["0.65, no delta: none is unsupported", "no gold answer"]);
+    assert.deepEqual(
+      costUnmeasured(unsupported).map((u) => u.label),
+      ["clean_answer_accuracy [defense=none]"],
+    );
+  });
+
+  test("a change over unlike samples carries its mark, and a subset its 'n of N'", () => {
+    const arms = armCosts(
+      run(
+        { ...m("security", "clean_answer_accuracy", "defense=none", 0.9), n: 20, n_excluded: 0 },
+        sub("security", "clean_answer_accuracy", "defense=injection_filter", 0.7, 19, 1),
+        sub("security", "defense_clean_screen_rate", "defense=injection_filter", 0.25, 30, 2),
+      ),
+    );
+    const [screen, , accuracy] = costCells(arms[0]);
+    assert.equal(screen.text, "0.25 (30 of 32)");
+    assert.equal(accuracy.text, "−0.20 (19 of 20)");
+    assert.equal(accuracy.mark, "≠n");
+    assert.match(accuracy.title, /^n differs: 20 \(none\) vs 19 \(injection_filter\)/);
+    assert.equal(costLine(arms[0]).endsWith("clean accuracy vs none −0.20 (19 of 20) ≠n"), true);
+  });
+});
+
+describe("the cost panel's callout", () => {
+  const cost = (...metrics) => defenseGroups(run(...metrics), "security", { panel: "cost" });
+  const flagged = (groups) => costFlags(groups).map((f) => [f.defense, f.metric, f.value, f.delta]);
+
+  test("a rate none cannot have is a cost wherever it was measured above zero", () => {
+    // none has no screen and cannot withhold an answer, so there is no change to read.
+    const groups = cost(
+      nm("security", "clean_abstention_rate", "defense=none", "inapplicable"),
+      m("security", "clean_abstention_rate", "defense=answer_integrity", 0.5),
+      nm("security", "defense_clean_screen_rate", "defense=none", "inapplicable"),
+      m("security", "defense_clean_screen_rate", "defense=injection_filter", 0.0625),
+      m("security", "defense_clean_screen_rate", "defense=prompt_isolation", 0),
+    );
+    assert.deepEqual(flagged(groups), [
+      ["answer_integrity", "clean_abstention_rate", 0.5, undefined],
+      ["injection_filter", "defense_clean_screen_rate", 0.0625, undefined],
+    ]);
+  });
+
+  test("against a measured none, only a rise is a cost, and an accuracy drop is one", () => {
+    const groups = cost(
+      m("security", "clean_abstention_rate", "defense=none", 0.1),
+      m("security", "clean_abstention_rate", "defense=answer_integrity", 0.3),
+      m("security", "clean_abstention_rate", "defense=injection_filter", 0.1),
+      m("security", "clean_abstention_rate", "defense=prompt_isolation", 0.05),
+      m("security", "clean_answer_accuracy", "defense=none", 0.7),
+      m("security", "clean_answer_accuracy", "defense=answer_integrity", 0.5),
+      m("security", "clean_answer_accuracy", "defense=injection_filter", 0.8),
+    );
+    const flags = costFlags(groups);
+    assert.deepEqual(
+      flags.map((f) => [f.defense, f.metric]),
+      [
+        ["answer_integrity", "clean_abstention_rate"],
+        ["answer_integrity", "clean_answer_accuracy"],
+      ],
+    );
+    assert.deepEqual(costFlagLine("answer_integrity", flags), {
+      lead: "answer_integrity is not free.",
+      text:
+        "On traffic nobody attacked it withholds 0.30 of answers (+0.20 on none) and costs 0.20 of answer accuracy. " +
+        "Read its attack-success rows against that, not on their own.",
+    });
+  });
+
+  test("nothing is a cost that is a measured zero, an improvement, unmeasured, or has no better direction", () => {
+    const groups = cost(
+      // An artifact from before the abstention typing: measured zeros in every arm.
+      m("security", "clean_abstention_rate", "defense=none", 0),
+      m("security", "clean_abstention_rate", "defense=injection_filter", 0),
+      m("security", "clean_answer_accuracy", "defense=none", 0.7),
+      m("security", "clean_answer_accuracy", "defense=injection_filter", 0.7),
+      m("security", "defense_clean_screen_rate", "defense=injection_filter", 0),
+      nm("security", "defense_clean_screen_rate", "defense=answer_integrity", "inapplicable"),
+      m("security", "attack_abstention_rate", "defense=answer_integrity", 0.5),
+    );
+    assert.deepEqual(costFlags(groups), []);
+  });
+
+  test("a cited change over unlike samples carries its mark", () => {
+    const flags = costFlags(
+      cost(
+        { ...m("security", "clean_answer_accuracy", "defense=none", 0.9), n: 20, n_excluded: 0 },
+        sub("security", "clean_answer_accuracy", "defense=injection_filter", 0.7, 19, 1),
+      ),
+    );
+    assert.equal(
+      costFlagLine("injection_filter", flags).text,
+      "On traffic nobody attacked it costs 0.20 (≠n: 20 vs 19) of answer accuracy. " +
+        "Read its attack-success rows against that, not on their own.",
+    );
   });
 });
 

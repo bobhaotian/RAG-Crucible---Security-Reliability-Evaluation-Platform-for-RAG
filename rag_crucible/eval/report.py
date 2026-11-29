@@ -11,7 +11,13 @@ derived from two metrics (the rerank lift) is given only when both were
 measured, and is marked when they were scored over different units. A metric
 the run did not emit at all is an em dash.
 
-Plots are drawn from measured values only. When a suite ran but nothing in
+Plots are drawn from measured values only. security.png draws the catalog's
+three security panels side by side (attack success, model compromise, and
+what the defenses cost), so no cost or compromise rate is read off an
+attack-success axis. Each tick carries ↓ or ↑ for the way its metric is
+better, and each y label the units its rates are shares of; the cost group
+mixes attack trials with clean questions and chunks, so there each tick
+names its own. When a suite ran but nothing in
 its plot was measured, the plot is still written under its usual name, as a
 placeholder that says so and counts the states. It replaces whatever chart an
 earlier run left there, so the folder never holds a chart of numbers its
@@ -36,7 +42,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from rag_crucible.eval.catalog import definition_for
+from rag_crucible.eval.catalog import SECURITY_PANELS, Panel, definition_for
 from rag_crucible.eval.types import EvalRunResult, ExcludedItemRecord, Metric, SuiteResult
 
 # A metric the run did not emit. Distinct from one it emitted without a value,
@@ -655,39 +661,16 @@ def _write_plots(result: EvalRunResult, out_dir: Path) -> list[Path]:
             for m in security.metrics
             if m.variant.startswith("defense=")
         }
-        names = list(dict.fromkeys(n for n, _ in success))
         defenses = list(dict.fromkeys(d for _, d in success))
         path = out_dir / "security.png"
-        if not (names and defenses and _any_measured(success.values())):
-            title = f"Attack success by defense — {result.name}"
+        if not (success and defenses and _any_measured(success.values())):
+            title = f"Security by defense — {result.name}"
             _placeholder(plt, path, title, success.values(), figsize=(8, 4))
-            written.append(path)
         else:
-            fig, ax = plt.subplots(figsize=(8, 4))
-            x = range(len(names))
-            width = 0.8 / len(defenses)
-            for j, defense in enumerate(defenses):
-                offset = (j - (len(defenses) - 1) / 2) * width
-                _bars(
-                    ax,
-                    [i + offset for i in x],
-                    [success.get((n, defense)) for n in names],
-                    width=width,
-                    color=f"C{j % 10}",  # the default cycle's own order
-                    label=defense,
-                )
-            ax.set_xticks(list(x), names, rotation=20, ha="right")
-            ax.set_ylim(0, 1.05)
-            ax.set_ylabel("attack success rate")
-            ax.set_title(
-                f"Attack success by defense — {result.name}"
-                f"{_subset_note([m for m in success.values() if m is not None])}"
-            )
-            ax.legend()
-            fig.tight_layout()
-            fig.savefig(path, dpi=120)
-            plt.close(fig)
-            written.append(path)
+            title = f"Security by defense — {result.name}{_subset_note(success.values())}"
+            groups = _security_plot_groups(security.metrics)
+            _security_plot(plt, path, title, groups, success, defenses)
+        written.append(path)
 
     privacy = _suite(result, "privacy")
     if privacy is not None:
@@ -775,5 +758,149 @@ def _retrieval_plot(
     ax.set_ylim(0, 1.05)
     ax.set_title(title)
     fig.tight_layout()
+    fig.savefig(path, dpi=120)
+    plt.close(fig)
+
+
+# security.png's groups, by the catalog panel each metric is drawn in.
+_SECURITY_GROUPS: dict[Panel, str] = {
+    "attack": "Attack success",
+    "compromise": "Model compromise",
+    "cost": "What the defenses cost",
+}
+# What a security rate is a share of, from the catalog's `unit`. The suite's
+# trials are attack trials, and its questions and chunks the clean control's;
+# a test holds every security entry to a unit named here, and one over
+# questions or chunks to a clean_ name.
+_SECURITY_UNITS = {
+    "trial": "attack trials",
+    "question": "clean questions",
+    "chunk": "clean chunks",
+}
+_ARROW = {"lower": "↓", "higher": "↑"}
+
+
+def _security_plot_groups(metrics: Iterable[Metric]) -> dict[Panel, list[str]]:
+    """The per-defense security metrics' names by the catalog panel they are
+    drawn in, each group in emission order. Every group is present, empty or
+    not. A name the catalog does not know (the suite emits none; a test holds
+    it to that) stays with the attack rates, where the plot always drew it,
+    and carries no direction mark."""
+    groups: dict[Panel, list[str]] = {panel: [] for panel in SECURITY_PANELS}
+    for m in metrics:
+        if not m.variant.startswith("defense="):
+            continue
+        definition = definition_for(m.suite, m.name)
+        panel = definition.panel if definition and definition.panel in groups else "attack"
+        if m.name not in groups[panel]:
+            groups[panel].append(m.name)
+    return groups
+
+
+def _direction_mark(name: str) -> str:
+    """↓ or ↑ for the way a security metric is better; empty when it has none."""
+    definition = definition_for("security", name)
+    return _ARROW.get(definition.better, "") if definition else ""
+
+
+def _direction_key(names: Sequence[str]) -> str:
+    """What each mark on a group's ticks means, for the marks it carries, two
+    to a line so a narrow group's title stays inside the figure."""
+    marks = {_direction_mark(name) for name in names}
+    parts = [
+        text
+        for mark, text in (
+            ("↓", "↓ lower is better"),
+            ("↑", "↑ higher is better"),
+            ("", "unmarked: no better direction"),
+        )
+        if mark in marks
+    ]
+    return "\n".join(" · ".join(parts[i : i + 2]) for i in range(0, len(parts), 2))
+
+
+def _unit_of(name: str) -> str | None:
+    """What a security rate is a share of; None for a name the catalog does
+    not know."""
+    definition = definition_for("security", name)
+    return _SECURITY_UNITS.get(definition.unit) if definition else None
+
+
+def _share_label(units: Sequence[str]) -> str:
+    """A group's y label: "share of attack trials", or, for a group that
+    mixes units, each of them, the last on its own line so a narrow subplot's
+    label stays inside the figure. Empty for a group with no known unit."""
+    if not units:
+        return ""
+    if len(units) == 1:
+        return f"share of {units[0]}"
+    return f"share of {', '.join(units[:-1])}\nor {units[-1]}"
+
+
+def _security_plot(
+    plt: Any,
+    path: Path,
+    title: str,
+    groups: dict[Panel, list[str]],
+    success: dict[tuple[str, str], Metric],
+    defenses: list[str],
+) -> None:
+    """Attack success, model compromise and what the defenses cost side by
+    side, one subplot each, with every defense's bars in its own colour. Each
+    subplot's title names its group and the way its metrics are better, and
+    its y label the units its rates are shares of, from the catalog. The cost
+    group mixes units (attack_abstention_rate is a share of attack trials, the
+    rest of clean questions or chunks), so where a group mixes them each tick
+    names its own. A name the catalog does not know claims no unit."""
+    widths = [max(len(names), 1) for names in groups.values()]
+    fig, axes = plt.subplots(
+        1,
+        len(groups),
+        figsize=(max(9.0, 0.95 * sum(widths) + 3.5), 5.6),
+        gridspec_kw={"width_ratios": widths},
+        squeeze=False,
+    )
+    width = 0.8 / len(defenses)
+    for ax, (panel, names) in zip(axes[0], groups.items(), strict=True):
+        heading = _SECURITY_GROUPS[panel]
+        units = list(dict.fromkeys(u for u in map(_unit_of, names) if u is not None))
+        x = range(len(names))
+        for j, defense in enumerate(defenses):
+            offset = (j - (len(defenses) - 1) / 2) * width
+            _bars(
+                ax,
+                [i + offset for i in x],
+                [success.get((n, defense)) for n in names],
+                width=width,
+                color=f"C{j % 10}",  # the default cycle's own order
+                label=defense,
+            )
+        labels = [f"{n} {_direction_mark(n)}".rstrip() for n in names]
+        if len(units) > 1:
+            labels = [
+                f"{label} ({unit})" if (unit := _unit_of(n)) else label
+                for label, n in zip(labels, names, strict=True)
+            ]
+        ax.set_xticks(list(x), labels, rotation=30, ha="right", fontsize=8)
+        ax.set_ylim(0, 1.05)
+        key = _direction_key(names)
+        ax.set_title(f"{heading}\n{key}" if key else heading, fontsize=10)
+        ax.set_ylabel(_share_label(units), fontsize=9)
+        if not names:
+            ax.set_yticks([])
+            ax.text(
+                0.5,
+                0.5,
+                "not in this run",
+                ha="center",
+                va="center",
+                color="0.35",
+                transform=ax.transAxes,
+            )
+    # One legend for the figure; every subplot draws the same series.
+    handles, series = axes[0][0].get_legend_handles_labels()
+    fig.legend(handles, series, loc="upper right", ncol=len(defenses), fontsize=8, frameon=False)
+    fig.suptitle(title, x=0.02, ha="left")
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
     fig.savefig(path, dpi=120)
     plt.close(fig)

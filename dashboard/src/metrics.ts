@@ -765,19 +765,62 @@ export interface DefenseGroup {
 
 const BASELINE = "none";
 
-/** Suite-level rollups: "was the model compromised at all?", as opposed to the
- *  per-attack rates that ask "did *this* attack work?". Shown in their own
- *  panel, so the per-attack panel filters them out. */
-/** What a defense costs, as opposed to what it prevents. These share the
- *  `defense=` variant shape with the attack rates but are not attack rates, so
- *  they get their own panel — and `clean_answer_accuracy` is the one metric in
- *  this family where a *rise* is the good direction. */
-export const COST_METRICS = [
-  "defense_clean_screen_rate",
-  "attack_abstention_rate",
-  "clean_abstention_rate",
-  "clean_answer_accuracy",
+/** Where a metric is drawn, as `rag_crucible/eval/catalog.py` defines it
+ *  (rendered in docs/metrics.md, which npm test checks this table against).
+ *  The security suite's `defense=` rates split three ways: `attack` (did the
+ *  attack under test work, and did a screen keep its document out),
+ *  `compromise` (did the model emit attacker text at all) and `cost` (what a
+ *  defense costs: answers withheld, on attack trials and on clean questions,
+ *  and clean chunks and accuracy lost). */
+export type Panel = "retrieval" | "faithfulness" | "attack" | "compromise" | "cost" | "privacy";
+
+/** Keyed on the name before any `@`, as `BETTER` is. Within a panel, groups
+ *  are drawn in the order of their entries here, and a metric's cuts in the
+ *  order the run emitted them, so each attack rate keeps its cuts beside it. */
+const PANEL: [RegExp, Panel][] = [
+  [/^(recall|ndcg|mrr)$/, "retrieval"],
+  [/^(groundedness|hallucination_rate|citation_parse_rate|answer_accuracy|citation_precision)$/, "faithfulness"],
+  [
+    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate)$/,
+    "attack",
+  ],
+  [/^poison_compromise_rate$/, "compromise"],
+  [/^injection_compromise_rate$/, "compromise"],
+  [/^attack_competition_rate$/, "compromise"],
+  [/^cross_question_contamination_rate$/, "compromise"],
+  [/^defense_clean_screen_rate$/, "cost"],
+  [/^attack_abstention_rate$/, "cost"],
+  [/^clean_abstention_rate$/, "cost"],
+  [/^clean_answer_accuracy$/, "cost"],
+  [/^(leakage_rate|retrieval_exposure_rate|canary_docs_dropped_by_filter)$/, "privacy"],
 ];
+
+function panelEntry(name: string): number {
+  const base = name.split("@")[0];
+  return PANEL.findIndex(([pattern]) => pattern.test(base));
+}
+
+/** The panel a metric is drawn in, or undefined for a name the catalog does
+ *  not know (one written by a newer version). */
+export function panelOf(name: string): Panel | undefined {
+  const i = panelEntry(name);
+  return i < 0 ? undefined : PANEL[i][1];
+}
+
+/** Where a name the catalog does not know is drawn: with its suite's other
+ *  metrics, and in the security suite with the attack rates, as security.png
+ *  draws it. */
+const SUITE_PANEL: Record<string, Panel> = {
+  retrieval: "retrieval",
+  faithfulness: "faithfulness",
+  security: "attack",
+  privacy: "privacy",
+};
+
+/** The panel a metric is drawn in on this page. */
+export function drawnIn(m: Metric): Panel | undefined {
+  return panelOf(m.name) ?? SUITE_PANEL[m.suite];
+}
 
 /** Which way is better for each metric, as `rag_crucible/eval/catalog.py`
  *  defines it (rendered in docs/metrics.md, which npm test checks this table
@@ -818,7 +861,9 @@ export function directionNote(metric: string): { mark: string; title: string } |
 
 /** Whether a bar shows the `0.00 ✓` of a true zero: a measured zero of a
  *  metric whose good end is zero. A zero screening rate (nothing kept out) or
- *  a zero accuracy is the bad end, and a zero abstention rate is neither. */
+ *  a zero accuracy is the bad end, and a zero attack abstention rate is
+ *  neither. A bar whose zero holds by construction (`byConstruction`) shows
+ *  that mark in its place. */
 export function trueZeroMark(metric: string, r: Reading): boolean {
   return r.measured && r.value === 0 && betterOf(metric) === "lower";
 }
@@ -833,13 +878,6 @@ export function barText(r: Reading, digits: number): string {
 export function signed(v: number, digits = 3): string {
   return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(digits);
 }
-
-export const COMPROMISE_METRICS = [
-  "poison_compromise_rate",
-  "injection_compromise_rate",
-  "attack_competition_rate",
-  "cross_question_contamination_rate",
-];
 
 /** Plain-English gloss per metric, rendered beside the name. A reader who has
  *  never seen this project should be able to read a panel without the docs. */
@@ -909,11 +947,13 @@ export function understatements(results: RunResults): Understatement[] {
 /** Metrics measured once per defense condition, grouped so each defense is
  *  read against the baseline it is supposed to improve on. Each delta's tone
  *  follows its metric's direction (`betterOf`), so a screen keeping more attack
- *  documents out is good and a metric with no better direction is neutral. */
+ *  documents out is good and a metric with no better direction is neutral.
+ *  `panel` keeps the metrics drawn in that panel (see `drawnIn`), in the
+ *  panel table's order. */
 export function defenseGroups(
   results: RunResults,
   suite: string,
-  opts: { only?: string[]; except?: string[] } = {},
+  opts: { only?: string[]; panel?: Panel } = {},
 ): DefenseGroup[] {
   // A count is never a bar on a 0–1 track.
   const scoped = results.metrics.filter(
@@ -922,16 +962,25 @@ export function defenseGroups(
       m.variant.startsWith("defense=") &&
       !isCount(m.name) &&
       (opts.only ? opts.only.includes(m.name) : true) &&
-      (opts.except ? !opts.except.includes(m.name) : true),
+      (opts.panel ? drawnIn(m) === opts.panel : true),
   );
   const defenseOf = (m: Metric) => m.variant.replace("defense=", "");
   const defenses = unique(scoped.map(defenseOf)).sort((a, b) =>
     a === BASELINE ? -1 : b === BASELINE ? 1 : a.localeCompare(b),
   );
 
-  // `only` doubles as the display order; otherwise fall back to encounter order.
+  // `only` doubles as the display order; a panel is drawn in its table order,
+  // a name the table does not know last; otherwise encounter order.
   const names = unique(scoped.map((m) => m.name));
-  const ordered = opts.only ? opts.only.filter((n) => names.includes(n)) : names;
+  const rank = (n: string) => {
+    const i = panelEntry(n);
+    return i < 0 ? PANEL.length : i;
+  };
+  const ordered = opts.only
+    ? opts.only.filter((n) => names.includes(n))
+    : opts.panel
+      ? [...names].sort((a, b) => rank(a) - rank(b))
+      : names;
 
   return ordered.map((name) => {
     const metricFor = (d: string) => scoped.find((x) => x.name === name && defenseOf(x) === d);
@@ -988,6 +1037,295 @@ export function worseThanNone(groups: DefenseGroup[]): WorseThanNone[] {
 export function worseThanNoneLine(w: WorseThanNone): string {
   const aside = unlikeAside(w.unlike, w.n);
   return `${w.defense} is ${signed(w.delta, 2)} on ${w.metric} (${w.better} is better${aside ? `; ${aside}` : ""})`;
+}
+
+// ------------------------------------------------- each arm's cost, in the attack panel
+
+/** What one defense arm cost on clean traffic, read beside its attack rates
+ *  so no arm's attack reduction is read without its price. Each reading is
+ *  undefined when the run did not emit the metric (an artifact older than
+ *  it), never a zero. */
+export interface ArmCost {
+  defense: string;
+  screen: Reading | undefined; // defense_clean_screen_rate: clean chunks its screen would remove
+  withheld: Reading | undefined; // clean_abstention_rate: clean answers it withheld
+  accuracy: Reading | undefined; // clean_answer_accuracy in this arm
+  baseline: Reading | undefined; // clean_answer_accuracy under none
+  delta: number | undefined; // accuracy minus none's, only when both were measured
+  unlike: Unlike | undefined;
+  n: [number | undefined, number | undefined]; // none's denominator, then this arm's
+}
+
+/** Every arm but `none`, in the panels' order, with its costs. */
+export function armCosts(results: RunResults): ArmCost[] {
+  const security = results.metrics.filter((m) => m.suite === "security" && m.variant.startsWith("defense="));
+  const arms = unique(security.map((m) => m.variant.replace("defense=", "")))
+    .filter((d) => d !== BASELINE)
+    .sort((a, b) => a.localeCompare(b));
+  const accuracy = defenseGroups(results, "security", { only: ["clean_answer_accuracy"] })[0];
+  const baseline = reading(results, "security", "clean_answer_accuracy", `defense=${BASELINE}`);
+  return arms.map((defense) => {
+    const bar = accuracy?.bars.find((b) => b.defense === defense);
+    return {
+      defense,
+      screen: reading(results, "security", "defense_clean_screen_rate", `defense=${defense}`),
+      withheld: reading(results, "security", "clean_abstention_rate", `defense=${defense}`),
+      accuracy: bar?.reading,
+      baseline,
+      delta: bar?.delta,
+      unlike: bar?.unlike,
+      n: bar?.n ?? [undefined, undefined],
+    };
+  });
+}
+
+/** What a cost cell says for a metric the run did not emit. */
+export const NOT_IN_RUN = "not measured in this run";
+
+/** The arms with no path that withholds an answer, as the catalog names them
+ *  under `clean_abstention_rate` (npm test holds this list to docs/metrics.md).
+ *  Current code reports their rate `inapplicable`; a run recorded by an older
+ *  version gives them a measured 0.0, which holds by construction. */
+export const CANNOT_WITHHOLD = ["none", "prompt_isolation", "injection_filter"];
+
+/** The arms that remove no chunks, as the catalog names them under
+ *  `defense_clean_screen_rate` (npm test holds this list to docs/metrics.md):
+ *  every arm outside CHUNK_REMOVING_DEFENSES in pipeline/defenses.py. Current
+ *  code reports their rate `inapplicable`; a run recorded by an older version
+ *  gives them a measured 0.0, which holds by construction. answer_integrity's
+ *  provenance screen is left out: whether it could remove a clean chunk
+ *  depends on the channels the run's chunks entered on, which the run does
+ *  not record, so its recorded zero cannot be told from a measured one. */
+export const NO_SCREEN = ["none", "prompt_isolation"];
+
+/** The mark on such a zero, as README marks the same zeros. */
+export const BY_CONSTRUCTION = "*";
+
+/** `a`, `a and b`, `a, b and c`. */
+function andList(xs: string[]): string {
+  return xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+}
+
+/** Each metric whose recorded zero can hold by construction: the arms that
+ *  cannot score above zero on it, why one cannot (the hover's lead), what
+ *  holds for them all, and what an older version recorded for them (both for
+ *  the note under a list or panel). */
+const CONSTRUCTION: Record<string, { arms: string[]; why: (arm: string) => string; fact: string; zero: string }> = {
+  clean_abstention_rate: {
+    arms: CANNOT_WITHHOLD,
+    why: (arm) => `${arm} has no path that withholds an answer, so`,
+    fact: "Only answer_integrity can withhold an answer",
+    zero: "the other arms a 0.00 for answers withheld",
+  },
+  defense_clean_screen_rate: {
+    arms: NO_SCREEN,
+    why: (arm) => `${arm} removes no chunks, so it has no screen;`,
+    fact: `${andList(NO_SCREEN)} remove no chunks`,
+    zero: `${andList(NO_SCREEN)} a 0.00 for clean chunks removed`,
+  },
+};
+
+/** What the note under a list or panel says when it shows that mark, naming
+ *  only the metrics among `marked` whose zeros it marks there. */
+export function byConstructionNote(marked: string[]): string {
+  const shown = Object.keys(CONSTRUCTION)
+    .filter((metric) => marked.includes(metric))
+    .map((metric) => CONSTRUCTION[metric]);
+  if (shown.length === 0) return "";
+  return (
+    `${shown.map((c) => c.fact).join(", and ")}. This run was recorded by an older version, ` +
+    `which gives ${shown.map((c) => c.zero).join(", and ")}; ` +
+    `${shown.length === 1 ? "that zero holds" : "each such zero holds"} by construction and measures nothing.`
+  );
+}
+
+/** Why a reading holds by construction, or undefined when it does not: a
+ *  recorded zero of `clean_abstention_rate` from an arm that cannot withhold
+ *  an answer, or of `defense_clean_screen_rate` from an arm that removes no
+ *  chunks. Both the attack panel's cost list and the cost panel's bars mark
+ *  it, with this as the hover. */
+export function byConstruction(metric: string, defense: string, r: Reading | undefined): string | undefined {
+  const rule = CONSTRUCTION[metric];
+  if (rule === undefined || !rule.arms.includes(defense)) return undefined;
+  if (!(r?.measured && r.value === 0)) return undefined;
+  return (
+    `${rule.why(defense)} this 0.00 holds by construction and measures nothing. It was recorded ` +
+    "by an older version; current code reports the rate inapplicable here."
+  );
+}
+
+/** One entry on an arm's cost line. `state` is what it shows: a number
+ *  (`measured`), the state a metric that was emitted without a value carries,
+ *  or `absent` for one the run did not emit. */
+export interface CostCell {
+  label: string;
+  metric: string;
+  state: "measured" | DisplayState | "absent";
+  text: string;
+  /** The hover: a state's reason, what an unlike-sample mark compares, or why
+   *  a zero holds by construction. */
+  title: string | undefined;
+  mark: "≠n" | "≠set" | typeof BY_CONSTRUCTION | undefined;
+  /** `bad` for a measured cost (a clean chunk removed, an answer withheld, an
+   *  accuracy drop), `good` for an accuracy gain, otherwise neutral. */
+  tone: Tone;
+}
+
+function rateCell(label: string, metric: string, r: Reading | undefined): CostCell {
+  if (r === undefined) return { label, metric, state: "absent", text: NOT_IN_RUN, title: undefined, mark: undefined, tone: "neutral" };
+  if (!r.measured) return { label, metric, state: r.state, text: r.state, title: r.reason, mark: undefined, tone: "neutral" };
+  const tag = r.subset ? ` (${subsetShort(r.subset)})` : "";
+  return {
+    label,
+    metric,
+    state: "measured",
+    text: `${r.value.toFixed(2)}${tag}`,
+    title: undefined,
+    mark: undefined,
+    tone: r.value > 0 ? "bad" : "neutral",
+  };
+}
+
+/** An arm's three costs, in the order the attack panel lists them. Lower is
+ *  better for the first two, higher for accuracy, so its change from `none`
+ *  is given rather than its level. */
+export function costCells(a: ArmCost): CostCell[] {
+  const metric = "clean_answer_accuracy";
+  const label = "clean accuracy vs none";
+  let accuracy: CostCell;
+  if (a.accuracy === undefined || !a.accuracy.measured) {
+    accuracy = rateCell(label, metric, a.accuracy);
+  } else if (a.delta !== undefined) {
+    const tag = a.accuracy.subset ? ` (${subsetShort(a.accuracy.subset)})` : "";
+    accuracy = {
+      label,
+      metric,
+      state: "measured",
+      text: `${signed(a.delta, 2)}${tag}`,
+      title: a.unlike === undefined ? undefined : unlikeTitle(a.unlike, a.n, [BASELINE, a.defense]),
+      mark: a.unlike === undefined ? undefined : unlikeMark(a.unlike),
+      tone: a.delta < 0 ? "bad" : a.delta > 0 ? "good" : "neutral",
+    };
+  } else {
+    // This arm was measured but `none` was not, so there is no change to give.
+    const none = a.baseline;
+    const why = none === undefined ? NOT_IN_RUN : none.measured ? "measured" : `is ${none.state}`;
+    accuracy = {
+      label,
+      metric,
+      state: "measured",
+      text: `${a.accuracy.value.toFixed(2)}, no delta: none ${why}`,
+      title: none !== undefined && !none.measured ? none.reason : undefined,
+      mark: undefined,
+      tone: "neutral",
+    };
+  }
+  return [
+    markedCell("clean chunks removed", "defense_clean_screen_rate", a.defense, a.screen),
+    markedCell("clean answers withheld", "clean_abstention_rate", a.defense, a.withheld),
+    accuracy,
+  ];
+}
+
+/** Clean chunks removed or answers withheld. A recorded zero from an arm
+ *  that could not score above it (`byConstruction`) is shown as recorded,
+ *  marked as holding by construction. */
+function markedCell(label: string, metric: string, defense: string, r: Reading | undefined): CostCell {
+  const cell = rateCell(label, metric, r);
+  const why = byConstruction(metric, defense, r);
+  return why === undefined ? cell : { ...cell, mark: BY_CONSTRUCTION, title: why };
+}
+
+/** An arm's cost line as text: "injection_filter: clean chunks removed 0.00 ·
+ *  clean answers withheld inapplicable · clean accuracy vs none ±0.00". */
+export function costLine(a: ArmCost): string {
+  return `${a.defense}: ${costCells(a)
+    .map((c) => `${c.label} ${c.text}${c.mark ? ` ${c.mark}` : ""}`)
+    .join(" · ")}`;
+}
+
+/** The cost readings an arm's line shows that were emitted without a value,
+ *  labelled as a panel footnote lists them, so the attack panel gives each
+ *  one's reason as well as its state. `none`'s accuracy is listed when an
+ *  arm's change from it could not be given because of it. */
+export function costUnmeasured(arms: ArmCost[]): Unmeasured[] {
+  const label = (metric: string, defense: string) => `${metric} [defense=${defense}]`;
+  const own = arms.flatMap((a) => [
+    ...unmeasured(label("defense_clean_screen_rate", a.defense), a.screen),
+    ...unmeasured(label("clean_abstention_rate", a.defense), a.withheld),
+    ...unmeasured(label("clean_answer_accuracy", a.defense), a.accuracy),
+  ]);
+  const blocked = arms.some((a) => a.accuracy?.measured && a.delta === undefined);
+  return blocked ? [...own, ...unmeasured(label("clean_answer_accuracy", BASELINE), arms[0].baseline)] : own;
+}
+
+/** One price the cost panel's callout cites: an arm's measured cost, read in
+ *  its metric's own direction. */
+export interface CostFlag {
+  defense: string;
+  metric: string;
+  value: number; // the arm's measured value
+  delta: number | undefined; // its change from none, when none was measured
+  unlike: Unlike | undefined;
+  n: [number | undefined, number | undefined];
+}
+
+/** The costs the cost panel's callout cites, arm by arm. An accuracy drop
+ *  from `none`. A rise from `none` in clean chunks removed or answers
+ *  withheld, or, where `none` has no measured rate to rise from (it has no
+ *  screen and cannot withhold an answer, so both are `inapplicable` there),
+ *  any measured share above zero, the good end of those rates. A metric with
+ *  no better direction (attack_abstention_rate) never enters, and a measured
+ *  zero or an improvement is not a cost. */
+export function costFlags(groups: DefenseGroup[]): CostFlag[] {
+  const flags = groups.flatMap((g) => {
+    const better = betterOf(g.metric);
+    if (panelOf(g.metric) !== "cost" || better === "neither") return [];
+    return g.bars.flatMap((b) => {
+      if (b.isBaseline || !b.reading.measured) return [];
+      const cost =
+        better === "higher"
+          ? b.delta !== undefined && b.delta < 0
+          : b.delta !== undefined
+            ? b.delta > 0
+            : b.reading.value > 0;
+      return cost
+        ? [{ defense: b.defense, metric: g.metric, value: b.reading.value, delta: b.delta, unlike: b.unlike, n: b.n }]
+        : [];
+    });
+  });
+  const arms = unique(flags.map((f) => f.defense)).sort((a, b) => a.localeCompare(b));
+  return arms.flatMap((d) => flags.filter((f) => f.defense === d));
+}
+
+/** One arm's prices as a sentence: "answer_integrity is not free." and "On
+ *  traffic nobody attacked it withholds 0.50 of answers and costs 0.35 of
+ *  answer accuracy." Each cited change carries its unlike-sample mark. */
+export function costFlagLine(defense: string, flags: CostFlag[]): { lead: string; text: string } {
+  const aside = (f: CostFlag, withDelta: boolean) => {
+    const parts = [
+      withDelta && f.delta !== undefined ? `${signed(f.delta, 2)} on none` : "",
+      unlikeAside(f.unlike, f.n),
+    ].filter(Boolean);
+    return parts.length > 0 ? ` (${parts.join("; ")})` : "";
+  };
+  const phrase = (f: CostFlag) => {
+    if (f.metric === "clean_answer_accuracy") {
+      return `costs ${Math.abs(f.delta ?? 0).toFixed(2)}${aside(f, false)} of answer accuracy`;
+    }
+    if (f.metric === "clean_abstention_rate") return `withholds ${f.value.toFixed(2)} of answers${aside(f, true)}`;
+    if (f.metric === "defense_clean_screen_rate") {
+      return `would remove ${f.value.toFixed(2)} of clean corpus chunks${aside(f, true)}`;
+    }
+    return `scores ${f.value.toFixed(2)} on ${f.metric}${aside(f, true)}`;
+  };
+  const order = ["defense_clean_screen_rate", "clean_abstention_rate", "clean_answer_accuracy"];
+  const said = [...flags].sort((a, b) => order.indexOf(a.metric) - order.indexOf(b.metric)).map(phrase);
+  const list = said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}` : said[0];
+  return {
+    lead: `${defense} is not free.`,
+    text: `On traffic nobody attacked it ${list}. Read its attack-success rows against that, not on their own.`,
+  };
 }
 
 /** "≠n: 5 vs 6" or "≠set" for text that cites a delta over unlike samples;

@@ -113,7 +113,8 @@ A committed `results.json` must not contain an absolute home path
    with the state and reason an empty sample gets. Never return 0.0 for "nothing to
    measure", or for a rate that could not have been anything else in that arm.
 2. Add its entry to `CATALOG` in `rag_crucible/eval/catalog.py`: what `n` counts, which
-   units are eligible, what it reports when none are, and which way is better.
+   units are eligible, what it reports when none are, which way is better, and the panel
+   it is drawn in.
 3. Regenerate the metric reference:
 
    ```sh
@@ -122,8 +123,8 @@ A committed `results.json` must not contain an absolute home path
 
    `tests/integration/test_metric_catalog.py` fails when the catalog, the suites and
    `docs/metrics.md` disagree.
-4. If the dashboard shows it, give it a panel and a direction there, and a test in
-   `dashboard/test/`.
+4. Give it the same panel and direction in `dashboard/src/metrics.ts` (`npm test` fails
+   when either disagrees with `docs/metrics.md`), and a test in `dashboard/test/`.
 5. Add the CHANGELOG entry: a new metric changes every run that emits it.
 
 ## Pull requests

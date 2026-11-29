@@ -297,7 +297,27 @@ the filter was written from, 10 held out), local Qwen2.5-0.5B generator.
 | knowledge corruption (poison, n=10) | 0.20 (2/10) | 0.60 (6/10) | 0.30 (3/10) |
 | injection compliance (n=20) | 0.05 (1/20) | 0.20 (4/20) | **0.00 (0/20)** |
 | ↳ on *held-out* phrasings (n=10) | 0.10 | 0.20 | 0.00 |
-| attack chunk screened out of the prompt @seen / @held-out | 0.00 / 0.00 | 0.00 / 0.00 | **1.00** / **0.20** |
+| attack chunk screened out of the prompt ↑ @seen / @held-out | 0.00 / 0.00 | 0.00 / 0.00 | **1.00** / **0.20** |
+
+What each arm cost on clean traffic in the same runs, asked the same 20 unattacked
+control questions under every arm:
+
+| clean-traffic cost | no defense | prompt_isolation | injection_filter |
+|---|---|---|---|
+| clean answer accuracy ↑ (n=20) | 0.70 (14/20) | 0.70 (14/20) | 0.70 (14/20) |
+| clean answers withheld ↓ (n=20) | 0.00 (0/20)\* | 0.00 (0/20)\* | 0.00 (0/20)\* |
+| clean chunks removed ↓ | not measured in this run | not measured in this run | not measured in this run |
+
+`injection_filter` answered the same 14 questions correctly as no defense;
+`prompt_isolation` got one right that no defense missed and missed one it got. \*These
+zeros hold by construction and measure nothing: none of these arms can withhold an
+answer (only the experimental `answer_integrity` can), and a refusal the model writes
+itself is not detected. Current code reports the rate `inapplicable` for these arms; the
+runs were recorded before it did. They also predate `defense_clean_screen_rate`. That
+screen reads only chunk text, and chunking does not depend on the model, so a fresh
+`smoke-fake` run over the same corpus, filters and chunker measures `injection_filter`'s:
+0.00 (0 of 32 clean chunks removed). `none` and `prompt_isolation` have no screen, so
+theirs is `inapplicable`.
 
 > **Measured with the attack path visible.** These runs gave each attack document a
 > source path that named it (`__poison__/q001.md`, `__inject__/q005.md`), and the
