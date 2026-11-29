@@ -24,7 +24,8 @@ from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
 from rag_crucible.eval.report import describe_suite, read_plots_note, write_report
 from rag_crucible.extras import install_hint
-from rag_crucible.index import IndexMeta, VectorIndex, open_saved_index
+from rag_crucible.index import IndexMeta, IndexPointerError, VectorIndex, open_saved_index
+from rag_crucible.index.factory import require_saved_collection
 from rag_crucible.ingest import LoaderError, build_index, load_ingest_report
 from rag_crucible.label import (
     confirmed_label,
@@ -126,11 +127,16 @@ def ingest(
     ):
         meta = IndexMeta.model_validate_json((out_dir / "meta.json").read_text(encoding="utf-8"))
         if meta.fingerprint == spec.ingest_fingerprint():
-            typer.echo(
-                f"index at {out_dir} is up to date ({meta.chunk_count} chunks); "
-                "use --force to rebuild"
-            )
-            return
+            try:
+                require_saved_collection(meta, out_dir)
+            except IndexPointerError as exc:
+                typer.echo(f"note: {exc.problem}; rebuilding", err=True)
+            else:
+                typer.echo(
+                    f"index at {out_dir} is up to date ({meta.chunk_count} chunks); "
+                    "use --force to rebuild"
+                )
+                return
 
     try:
         report = asyncio.run(build_index(spec, out_dir))

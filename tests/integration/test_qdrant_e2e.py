@@ -7,6 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
+from typer.testing import CliRunner
 
 pytest.importorskip("qdrant_client")
 
@@ -14,13 +16,19 @@ from qdrant_client import QdrantClient
 
 import rag_crucible.index.factory as factory
 import rag_crucible.ingest.build as build_module
-from rag_crucible.index import open_saved_index
+from rag_crucible.cli import app
+from rag_crucible.eval.types import EvalRunResult
+from rag_crucible.index import IndexPointerError, open_saved_index
 from rag_crucible.index.factory import read_meta
 from rag_crucible.index.qdrant_index import QdrantIndex
 from rag_crucible.ingest import build_index, load_or_build_index
+from rag_crucible.paths import index_dir_for
 from rag_crucible.pipeline import build_pipeline
 
-from ..conftest import make_fake_spec
+from ..conftest import TINY_DOCS, make_fake_spec
+from .test_eval_e2e import _eval_spec
+
+runner = CliRunner()
 
 
 @pytest.fixture
@@ -142,3 +150,149 @@ async def test_a_rebuild_that_fails_keeps_the_collection_the_pointer_names(
     assert await index.count() == report.chunks
     hits = await index.search([1.0] * 64, 1)
     assert len(hits) == 1
+
+
+def _checkout(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A checkout of its own: a copy of the tiny corpus and its own artifacts
+    directory, so ``index_dir_for`` gives it its own pointer."""
+    for relpath, text in TINY_DOCS.items():
+        path = root / "corpus" / relpath
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    _checkout_env(root, monkeypatch)
+    return root / "corpus"
+
+
+async def _two_checkouts_then_a_rebuilds(
+    shared: QdrantClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, str]:
+    """Checkouts A and B build the same spec name over the same bytes, so both
+    pointers name one collection; then A changes a byte and rebuilds, which
+    deletes the collection its replaced pointer named. Leaves B's environment
+    set and returns B's corpus, B's index directory and the collection B names."""
+    corpus_a = _checkout(tmp_path / "a", monkeypatch)
+    await load_or_build_index(_qdrant_spec(corpus_a))
+    corpus_b = _checkout(tmp_path / "b", monkeypatch)
+    await load_or_build_index(_qdrant_spec(corpus_b))
+    dir_b = index_dir_for("qdrant-e2e")
+    shared_name = read_meta(dir_b).collection
+    assert shared_name is not None
+    assert read_meta(tmp_path / "a" / "artifacts" / "indexes" / "qdrant-e2e").collection == (
+        shared_name
+    )
+
+    doc = corpus_a / "handbook" / "returns.txt"
+    doc.write_text(doc.read_text(encoding="utf-8") + "!", encoding="utf-8")
+    _checkout_env(tmp_path / "a", monkeypatch)
+    await load_or_build_index(_qdrant_spec(corpus_a))
+    assert shared_name not in _collections(shared)  # the stated limit: A deleted it
+    _checkout_env(tmp_path / "b", monkeypatch)
+    return corpus_b, dir_b, shared_name
+
+
+def _checkout_env(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(root / "artifacts"))
+
+
+async def test_a_pointer_whose_collection_another_rebuild_deleted_is_refused_not_served_empty(
+    shared_qdrant: QdrantClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B's pointer still names the collection A's rebuild deleted. Opening it
+    created that collection again, empty, and an eval over it scored every
+    query a miss, as measured. It is refused instead, and nothing is created."""
+    _, dir_b, shared_name = await _two_checkouts_then_a_rebuilds(
+        shared_qdrant, tmp_path, monkeypatch
+    )
+
+    with pytest.raises(IndexPointerError) as refused:
+        open_saved_index(dir_b)
+
+    assert str(refused.value) == (
+        f"index at {dir_b} names Qdrant collection {shared_name!r}, which the server at "
+        f"{factory.qdrant_url()} does not have; rebuild it: rag-crucible ingest --force"
+    )
+    assert shared_name not in _collections(shared_qdrant)
+
+
+async def test_the_worker_path_rebuilds_a_pointer_whose_collection_is_gone(
+    shared_qdrant: QdrantClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``load_or_build_index`` (the worker and the API) reused B's pointer,
+    since B's bytes match it, and answered from 0 chunks: "I don't know."
+    It rebuilds B's collection instead, and answers from it."""
+    corpus_b, dir_b, shared_name = await _two_checkouts_then_a_rebuilds(
+        shared_qdrant, tmp_path, monkeypatch
+    )
+
+    index = await load_or_build_index(_qdrant_spec(corpus_b))
+
+    meta = read_meta(dir_b)
+    assert meta.collection == shared_name
+    assert await index.count() == meta.chunk_count > 0
+    answer = await build_pipeline(_qdrant_spec(corpus_b), index).answer(
+        "What is the battery life of the Widget X1?"
+    )
+    assert "72 hours" in answer.text and answer.citations
+
+
+async def test_a_collection_holding_another_count_than_the_build_wrote_is_refused(
+    shared_qdrant: QdrantClient, tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A collection of the pointer's name that holds other points than the
+    build wrote (here none: what opening a missing one used to create) is not
+    the index the pointer describes."""
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    out = tmp_path / "idx"
+    report = await build_index(_qdrant_spec(tiny_corpus), out)
+    name = read_meta(out).collection
+    assert name is not None
+    shared_qdrant.delete_collection(name)
+    QdrantIndex(shared_qdrant, name, 64)  # the same name, empty
+
+    with pytest.raises(IndexPointerError, match=r"holds 0 points .*; the build wrote \d+"):
+        open_saved_index(out)
+    assert report.chunks == read_meta(out).chunk_count
+
+
+def test_eval_refuses_and_ingest_rebuilds_after_the_server_lost_the_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The compose note's case: the qdrant-data volume is removed, so the
+    server holds nothing. `eval` opened the pointer, created the collection
+    empty, and wrote recall@5 0.0 as measured; `ingest` without --force said
+    the index was up to date. Now `eval` refuses, writing nothing, and
+    `ingest` rebuilds, after which `eval` reads what it read before."""
+    server = {"client": QdrantClient(location=":memory:")}
+    monkeypatch.setattr(factory, "connect_qdrant", lambda _location: server["client"])
+    monkeypatch.chdir(tmp_path)
+    corpus = _checkout(tmp_path / "checkout", monkeypatch)
+    base = _eval_spec(corpus, tmp_path, name="qdrant-cli")
+    spec = base.model_copy(update={"index": base.index.model_copy(update={"store": "qdrant"})})
+    spec_path = tmp_path / "spec.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    first = runner.invoke(app, ["eval", str(spec_path), "--out", str(tmp_path / "first")])
+    assert first.exit_code == 0, first.output
+    recall = _recall_at_5(tmp_path / "first")
+    assert recall is not None and recall > 0
+
+    server["client"] = QdrantClient(location=":memory:")  # the volume removed
+    refused = runner.invoke(app, ["eval", str(spec_path), "--out", str(tmp_path / "gone")])
+    assert refused.exit_code == 2
+    assert "rebuild it: rag-crucible ingest --force" in refused.output
+    assert not (tmp_path / "gone").exists()
+    assert _collections(server["client"]) == []
+
+    rebuilt = runner.invoke(app, ["ingest", str(spec_path)])
+    assert rebuilt.exit_code == 0, rebuilt.output
+    assert "up to date" not in rebuilt.output
+    assert "which the server at" in rebuilt.output and "rebuilding" in rebuilt.output
+    again = runner.invoke(app, ["eval", str(spec_path), "--out", str(tmp_path / "again")])
+    assert again.exit_code == 0, again.output
+    assert _recall_at_5(tmp_path / "again") == recall
+
+
+def _recall_at_5(out: Path) -> float | None:
+    result = EvalRunResult.model_validate_json((out / "results.json").read_text(encoding="utf-8"))
+    return result.metric("retrieval", "recall@5", "rerank=on")

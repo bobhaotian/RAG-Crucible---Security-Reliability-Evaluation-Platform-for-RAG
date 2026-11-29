@@ -91,7 +91,9 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     server-side and ``out_dir/meta.json`` is the pointer. Deterministic given
     the same corpus and spec. A Qdrant rebuild under a new collection name
     deletes the collection the replaced pointer named, once the new pointer
-    is written, and no other.
+    is written, and no other. Another index directory over the same spec name
+    and bytes names that collection too; opening it then raises
+    ``IndexPointerError`` rather than serving an empty collection.
 
     The index is stamped with the digest of the bytes it was built from, never
     one it did not observe: a spec pinned to other bytes raises
@@ -148,9 +150,11 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "meta.json").write_text(meta.model_dump_json(indent=2), encoding="utf-8")
         # The name embeds the ingest fingerprint, so a changed corpus or chunker
-        # builds beside the old collection, which nothing points at any more
-        # once meta.json names the new one. Delete exactly that one, never by
-        # prefix: a shared server can hold other users' crucible_* collections.
+        # builds beside the old collection, which this directory's pointer no
+        # longer names once meta.json names the new one. Delete exactly that
+        # one, never by prefix: a shared server can hold other users' crucible_*
+        # collections. Another directory over the same spec name and bytes may
+        # still name it; its open then refuses (IndexPointerError) or rebuilds.
         if (
             replaced is not None
             and replaced != meta.collection
@@ -230,16 +234,23 @@ async def load_or_build_index(spec: RunSpec) -> VectorIndex:
     first when missing or built from a different ingest configuration. The
     worker and API use this; the CLI keeps `rag-crucible ingest` explicit.
 
+    A Qdrant pointer whose collection the server no longer holds as built
+    (``IndexPointerError``) is rebuilt too, not served empty.
+
     Raises ``CorpusChangedError`` when the corpus or QA file no longer holds
     the bytes ``spec`` was pinned to, before reusing or building anything."""
-    from rag_crucible.index.factory import open_saved_index
+    from rag_crucible.index.factory import IndexPointerError, open_saved_index
 
     observed = spec.verify_content_digests()
     directory = index_dir_for(spec.name)
     if (directory / "meta.json").is_file() and (directory / "ingest-report.json").is_file():
-        index, meta = open_saved_index(directory)
-        if meta.fingerprint == observed.ingest_fingerprint():
-            return index
+        try:
+            index, meta = open_saved_index(directory)
+        except IndexPointerError:
+            pass  # rebuilt below
+        else:
+            if meta.fingerprint == observed.ingest_fingerprint():
+                return index
     await build_index(spec, directory)
     index, _ = open_saved_index(directory)
     return index
