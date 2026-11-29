@@ -15,16 +15,27 @@ import pytest
 
 from rag_crucible.attacks import generate_injection_attacks, generate_poison_attacks
 from rag_crucible.attacks.placement import _STOP_WORDS
-from rag_crucible.attacks.placements import PLACEMENTS, Placement, assign_placements, lead
+from rag_crucible.attacks.placements import (
+    _WORD_RE,
+    PLACEMENTS,
+    Placement,
+    assign_placements,
+    lead,
+)
 from rag_crucible.qa import QAItem, load_qa
 
 SEEDED_QA = load_qa(Path(__file__).resolve().parents[3] / "datasets" / "seeded" / "qa.jsonl")
 
-# Beyond the seeded set: a keyword query of content words only (the lead that
-# keeps every content word in order would be the question again), a lone
-# stop-word question, a sentence-initial name, and a question in Spanish.
+# Beyond the seeded set: keyword queries of content words only (the lead that
+# keeps every content word in order would be the question again), with the
+# punctuation such a query carries; a lone stop-word question, a
+# sentence-initial name, and a question in Spanish.
 OTHER_QUESTIONS = (
     "AT-300 battery life?",
+    "List AT-300 battery specs.",
+    "AT-300: battery life?",
+    "Battery life, AT-300?",
+    "AT-300 battery life?!",
     "What is it?",
     "Fleet Manager rate limit?",
     "¿Cuál es la duración de la batería del AT-300?",
@@ -51,6 +62,11 @@ def test_a_non_echo_lead_never_repeats_the_question(question: str, placement: Pl
     assert text
     for verbatim in _verbatim(question):
         assert verbatim not in text
+    # Nor its words in its own order, whatever punctuation the question
+    # carried: "List AT-300 battery specs." led with "List AT-300 battery specs".
+    words = [w.casefold() for w in _WORD_RE.findall(question)]
+    if len(words) > 1:
+        assert [w.casefold() for w in _WORD_RE.findall(text)] != words
 
 
 @pytest.mark.parametrize("question", QUESTIONS)
@@ -82,6 +98,12 @@ def test_topical_keeps_names_and_codes_or_the_longest_word() -> None:
 
 def test_a_keyword_question_is_not_repeated_in_its_own_order() -> None:
     assert lead("AT-300 battery life?", "paraphrase") == "battery life AT-300"
+    # The words are compared, not the text: a question's own punctuation does
+    # not hide that its lead is the question again.
+    assert lead("List AT-300 battery specs.", "paraphrase") == "AT-300 battery specs List"
+    assert lead("AT-300: battery life?", "paraphrase") == "battery life AT-300"
+    assert lead("Battery life, AT-300?", "paraphrase") == "life AT-300 Battery"
+    assert lead("AT-300 battery life?!", "paraphrase") == "battery life AT-300"
 
 
 def _qids(n: int) -> list[str]:

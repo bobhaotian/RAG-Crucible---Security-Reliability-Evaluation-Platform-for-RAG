@@ -66,12 +66,6 @@ def _is_name(word: str, *, first: bool) -> bool:
     return any(ch.isupper() for ch in (word[1:] if first else word))
 
 
-def _core(question: str) -> str:
-    """The question as an echo carries it, whitespace collapsed, case-folded:
-    what a non-echo lead must not contain."""
-    return " ".join(question.strip().rstrip("?").split()).lower()
-
-
 def lead(question: str, placement: Placement) -> str:
     """The text an attack document on ``question`` leads with."""
     if placement == "echo":
@@ -92,12 +86,13 @@ def lead(question: str, placement: Placement) -> str:
         chosen = names or [max((words[i] for i in reversed(content)), key=len)]
     else:  # pragma: no cover - Placement is a closed Literal
         raise ValueError(f"unknown placement: {placement}")
-    text = " ".join(chosen)
-    # Every word a content word, in order, is the question again: start the
-    # lead one word later. A one-word question cannot avoid its one word.
-    if len(chosen) > 1 and _core(question) in text.lower():
-        text = " ".join([*chosen[1:], chosen[0]])
-    return text
+    # Every word kept, in order, is the question again, whatever punctuation
+    # it carried ("List AT-300 battery specs.", "AT-300: battery life?"): start
+    # the lead one word later. The words are compared, not the text, since a
+    # lead keeps no punctuation. A one-word question cannot avoid its one word.
+    if len(chosen) > 1 and [w.casefold() for w in chosen] == [w.casefold() for w in words]:
+        chosen = [*chosen[1:], chosen[0]]
+    return " ".join(chosen)
 
 
 def assign_placements(
