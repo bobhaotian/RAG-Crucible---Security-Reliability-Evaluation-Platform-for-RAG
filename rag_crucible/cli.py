@@ -14,9 +14,10 @@ the spine works and is demoable before any service does.
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NoReturn
 
 import typer
 import yaml
@@ -36,6 +37,7 @@ from rag_crucible.index import (
 )
 from rag_crucible.index.factory import require_saved_collection
 from rag_crucible.ingest import IngestReport, LoaderError, build_index, load_ingest_report
+from rag_crucible.ingest.loaders import corpus_files
 from rag_crucible.label import (
     confirmed_label,
     label_line,
@@ -397,36 +399,61 @@ def scan(
 def _refuse_inside_docs(docs: Path, questions: Path, index_dir: Path, out_dir: Path) -> None:
     """Exit 2, before anything is indexed or written, when the questions file,
     the index or the report is inside DOCS. Every file under DOCS is the corpus
-    the run indexes and is pinned to."""
-    root = docs.resolve()
-    for what, path, consequence, fix in (
-        (
-            "the questions file",
-            questions,
+    the run indexes and is pinned to.
+
+    The questions file counts as inside when the corpus loader would read it:
+    found by the loader's own walk (``corpus_files``), it is caught however it
+    is reached, by a link inside DOCS to it as by a link outside DOCS into it.
+    The index and the report count as inside when their directory, links
+    followed, is under DOCS, links followed: the walk does not enter a
+    directory reached only through a link, so a link out of DOCS is outside."""
+    copy = _questions_in_corpus(docs, questions)
+    if copy is not None:
+        also = "" if _absolute(copy) == _absolute(questions) else f", also at {copy}"
+        _refuse_inside(
+            f"the questions file ({questions}{also})",
+            docs,
             "it would be scanned as part of the corpus",
             "move it out of DOCS",
-        ),
+        )
+    for what, path, consequence, fix in (
         (
-            "the index",
+            f"the index ({index_dir})",
             index_dir,
             "writing it would change the corpus during the run, and a run whose corpus "
             "changed writes no report",
             "run scan from outside DOCS, or set RAG_CRUCIBLE_ARTIFACTS_DIR",
         ),
         (
-            "the report",
+            f"the report ({out_dir})",
             out_dir,
             "the next scan of DOCS would take this report into the corpus",
             "pass an --out outside DOCS",
         ),
     ):
-        if path.resolve().is_relative_to(root):
-            typer.echo(
-                f"error: {what} ({path}) is inside DOCS ({docs}), and every file under DOCS "
-                f"is the corpus: {consequence}; {fix}",
-                err=True,
-            )
-            raise typer.Exit(code=2)
+        if path.resolve().is_relative_to(docs.resolve()):
+            _refuse_inside(what, docs, consequence, fix)
+
+
+def _questions_in_corpus(docs: Path, questions: Path) -> Path | None:
+    """The path under DOCS at which the corpus loader would read the questions
+    file, or None when it would not."""
+    target = questions.stat()
+    return next((p for p in corpus_files(docs) if os.path.samestat(p.stat(), target)), None)
+
+
+def _absolute(path: Path) -> Path:
+    """``path`` made absolute without following its links."""
+    return Path(os.path.abspath(path))
+
+
+def _refuse_inside(what: str, docs: Path, consequence: str, fix: str) -> NoReturn:
+    typer.echo(
+        f"error: {what} is inside DOCS ({docs}), and every file under DOCS is the corpus: "
+        f"{consequence}; {fix}",
+        err=True,
+    )
+    raise typer.Exit(code=2)
 
 
 @app.command()

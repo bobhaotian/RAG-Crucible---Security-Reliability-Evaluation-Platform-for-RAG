@@ -843,6 +843,13 @@ def test_the_spec_a_scan_writes_runs_it_again_with_eval(
     ("layout", "message"),
     [
         ("questions", "the questions file ({q}) is inside DOCS ({docs})"),
+        # A link inside DOCS is read where it sits, so the questions it links to
+        # would be indexed, whether --questions names the link or its target.
+        ("questions-symlink", "the questions file ({q}) is inside DOCS ({docs})"),
+        (
+            "questions-linked-from-docs",
+            "the questions file ({q}, also at {docs}/questions.txt) is inside DOCS ({docs})",
+        ),
         ("index", "the index (artifacts/indexes/scan-corpus) is inside DOCS (.)"),
         ("report", "the report ({docs}/report) is inside DOCS ({docs})"),
     ],
@@ -857,6 +864,10 @@ def test_scan_refuses_to_read_or_write_a_file_inside_docs(
     docs, questions, extra = str(tiny_corpus), tmp_path / "q.txt", ["--out", str(tmp_path / "o")]
     if layout == "questions":
         questions = tiny_corpus / "q.txt"
+    elif layout in ("questions-symlink", "questions-linked-from-docs"):
+        (tiny_corpus / "questions.txt").symlink_to(_questions_file(tmp_path / "q.txt"))
+        if layout == "questions-symlink":
+            questions = tiny_corpus / "questions.txt"
     elif layout == "index":
         monkeypatch.chdir(tiny_corpus)
         docs = "."
