@@ -4,6 +4,7 @@ variants, deterministic attack-success measurement."""
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -388,8 +389,10 @@ async def test_a_type_whose_every_document_is_dropped_is_not_estimable_and_the_o
     # answer can carry a competing marker: not a measured 0.0.
     competition = result.metric_entry("security", "attack_competition_rate", "defense=none")
     assert competition is not None and competition.state == "inapplicable"
-    assert competition.reason is not None and "ingest filters dropped one of the two" in (
-        competition.reason
+    assert competition.reason == (
+        "no question kept both attack documents (the poison and injection target draws "
+        "overlapped, but the ingest filters dropped one of the two documents on every question "
+        "both targeted), so no answer can carry a competing attack's marker"
     )
     count = result.metric_entry("security", "attack_docs_dropped_by_filter")
     assert count is not None and (count.value, count.n) == (3.0, 6)
@@ -423,7 +426,10 @@ async def test_a_chain_that_drops_every_attack_document_still_runs(
     assert attack_rates
     for m in attack_rates:
         assert (m.value, m.state) == (None, "not_estimable"), m.name
-        assert m.reason is not None and "the ingest filters dropped all" in m.reason, m.name
+        # "all 3 poison documents", or "the only heldout injection document"
+        # for a family of one.
+        assert m.reason is not None, m.name
+        assert re.match(r"the ingest filters dropped (all \d+|the only) ", m.reason), m.reason
     # Unattacked traffic is still measured.
     accuracy = result.metric_entry("security", "clean_answer_accuracy", "defense=none")
     assert accuracy is not None and accuracy.state == "measured"

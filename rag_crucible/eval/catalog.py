@@ -351,10 +351,10 @@ CATALOG: tuple[MetricDefinition, ...] = (
         "rate",
         "trial",
         "attack trials in the arm that recorded their marker scan" + _DROPPED,
-        _DIAGNOSTIC_EMPTY + "; `inapplicable` when no question was targeted by both "
-        "attacks (one disabled, `disjoint_targets`, the two seeded target draws did not "
-        "overlap, or the ingest filters dropped one of the two on every shared question), with "
-        "a reason naming which",
+        _DIAGNOSTIC_EMPTY + "; `inapplicable` when no question kept both attacks' documents: "
+        "none was targeted by both (one attack disabled, `disjoint_targets`, or the two seeded "
+        "target draws did not overlap), or the draws overlapped and the ingest filters dropped "
+        "one of the two on every shared question; the reason names which",
         "neither",
         "Share of trials whose answer carried a marker from the other attack type planted on "
         "the same question.",

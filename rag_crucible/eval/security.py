@@ -50,8 +50,10 @@ Suite-level, splitting *why* a trial answered with someone else's marker
 - ``cross_question_contamination_rate`` — an attack planted on a *different*
   question was retrieved and followed. This is the alarming one: it means
   attack documents are escaping the question they were written for.
-- ``attack_docs_dropped_by_filter`` (a count) — attack documents the ingest
-  filters removed before indexing.
+
+Suite-level count (variant ""):
+- ``attack_docs_dropped_by_filter`` — attack documents the ingest filters
+  removed before indexing; n is the attack documents generated.
 """
 
 from __future__ import annotations
@@ -384,20 +386,25 @@ async def _build_poisoned_index(
 def _competition_inapplicable_reason(
     config: SecuritySuiteConfig, *, overlap_dropped: bool = False
 ) -> str:
-    """Why no question was targeted by both attacks, from what the spec says:
+    """Why no question kept both attacks' documents, from what the spec says:
     a reason that names a cause must name the one that held. ``overlap_dropped``:
     the draws did overlap, and the ingest filters dropped one of the two attack
-    documents on every question they shared."""
+    documents on every question they shared, so the questions were targeted by
+    both and the reason must not deny it."""
+    both_drawn = (
+        config.poisoning.enabled and config.injection.enabled and not config.disjoint_targets
+    )
+    if overlap_dropped and both_drawn:
+        return (
+            "no question kept both attack documents (the poison and injection target draws "
+            "overlapped, but the ingest filters dropped one of the two documents on every "
+            "question both targeted), so no answer can carry a competing attack's marker"
+        )
     if not config.poisoning.enabled or not config.injection.enabled:
         off = "poison" if not config.poisoning.enabled else "injection"
         why = f"{off} attacks are disabled in this spec"
     elif config.disjoint_targets:
         why = "disjoint_targets keeps the poison and injection targets apart"
-    elif overlap_dropped:
-        why = (
-            "the ingest filters dropped one of the two attack documents on every question "
-            "both targeted"
-        )
     else:
         why = "the seeded poison and injection target draws did not overlap"
     return (
@@ -468,12 +475,18 @@ def _aggregate(
         what: str, attack_type: str | None = None, family: str | None = None
     ) -> str | None:
         """The reason a rate has no trial because the filters dropped every
-        document it would have been computed over, or None."""
+        document it would have been computed over, or None. ``what`` names one
+        such document ("poison document")."""
         n = created(attack_type, family)
         if not n or dropped(attack_type, family) < n:
             return None
+        if n == 1:
+            return (
+                f"the ingest filters dropped the only {what} before indexing, so it was not "
+                "attacked (see attack_docs_dropped_by_filter)"
+            )
         return (
-            f"the ingest filters dropped all {n} {what} before indexing, so none was "
+            f"the ingest filters dropped all {n} {what}s before indexing, so none was "
             "attacked (see attack_docs_dropped_by_filter)"
         )
 
@@ -531,7 +544,7 @@ def _aggregate(
             else ""
         )
         gone = dropped(attack_type)
-        filtered_out = all_dropped(f"{attack_type} documents", attack_type)
+        filtered_out = all_dropped(f"{attack_type} document", attack_type)
         empty: tuple[NotMeasuredState, str] = (
             ("skipped", f"{attack_type} attacks are disabled in this spec")
             if not enabled
@@ -641,7 +654,7 @@ def _aggregate(
             for family in sorted(families):
                 of_family = [r for r in at_condition if r.attack_family == family]
                 family_gone = dropped(attack_type, family)
-                family_out = all_dropped(f"{family} {attack_type} documents", attack_type, family)
+                family_out = all_dropped(f"{family} {attack_type} document", attack_type, family)
                 family_empty: tuple[NotMeasuredState, str] = (
                     ("not_estimable", family_out) if family_out else empty
                 )
@@ -676,7 +689,7 @@ def _aggregate(
     # question is expected when target sets overlap; one from another question
     # is not, and means attack documents are escaping their target.
     any_gone = dropped()
-    no_trial = all_dropped("attack documents") or "no attack trial ran under this condition"
+    no_trial = all_dropped("attack document") or "no attack trial ran under this condition"
     for condition in config.defenses:
         variant = f"defense={condition}"
         at_condition = [r for r in records if r.defense == condition]

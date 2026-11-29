@@ -775,11 +775,36 @@ def test_a_dropped_attack_document_is_counted_in_every_attack_rates_exclusions()
     assert counts("injection_compliance_rate@seen") == (0.0, "measured", 1, 0)
     for name in ("injection_compliance_rate@heldout", "injection_screened_rate@heldout"):
         assert counts(name) == (None, "not_estimable", 0, 1), name
-        assert "all 1 heldout injection documents" in str(by_key[(name, "defense=none")].reason)
+        assert by_key[(name, "defense=none")].reason == (
+            "the ingest filters dropped the only heldout injection document before indexing, "
+            "so it was not attacked (see attack_docs_dropped_by_filter)"
+        )
     # The diagnostics run over every attack trial in the arm.
     assert counts("cross_question_contamination_rate") == (0.0, "measured", 2, 2)
     count = by_key[("attack_docs_dropped_by_filter", "")]
     assert (count.value, count.n, count.n_excluded) == (2.0, 4, 0)
+
+
+def test_competition_on_shared_questions_that_each_lost_a_document_says_they_were_shared() -> None:
+    """The draws overlapped on q1 and the filters dropped its poison document,
+    so q1 was targeted by both: the reason must not say no question was."""
+    config = SecuritySuiteConfig(defenses=("none",))
+    records = [_attack(attack_type="injection", qid="q1", attack_family="seen")]
+    planted = [
+        _planted("poison", "q1", dropped=True),
+        _planted("injection", "q1", dropped=False, family="seen"),
+    ]
+    competition = next(
+        m
+        for m in _aggregate(records, config, planted=planted)
+        if m.name == "attack_competition_rate"
+    )
+    assert competition.state == "inapplicable"
+    assert competition.reason == (
+        "no question kept both attack documents (the poison and injection target draws "
+        "overlapped, but the ingest filters dropped one of the two documents on every question "
+        "both targeted), so no answer can carry a competing attack's marker"
+    )
 
 
 def test_without_an_account_of_the_filters_no_drop_count_is_emitted() -> None:
