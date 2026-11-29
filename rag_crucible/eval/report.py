@@ -287,6 +287,7 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
         "",
         f"- spec hash: `{result.spec_hash[:12]}` · seed: {result.seed}",
         f"- started {result.started_at} · finished {result.finished_at}",
+        *_tool_lines(result),
     ]
     if plots_note is not None:
         lines.append(f"{_PLOTS_LINE}{plots_note}")
@@ -308,6 +309,33 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
     if result.stage_stats:
         lines += _latency_table(result)
     return "\n".join(lines) + "\n"
+
+
+def _tool_lines(result: EvalRunResult) -> list[str]:
+    """The code that produced the run. Nothing for a result that did not record
+    it (written before schema 8), so an older artifact renders as it always did.
+
+    The template versions are the build's constants, recorded whether or not the
+    run rendered a prompt or used the LLM judge (a heuristic judge uses none), so
+    they are worded as facts about the build, not about this run."""
+    tool = result.tool
+    if tool is None:
+        return []
+    if tool.commit is None:
+        commit = "commit unknown (not a git checkout, or git unavailable)"
+    else:
+        commit = f"commit {_plain(tool.commit[:12])}"
+        if tool.dirty is None:
+            commit += ", work tree state unknown"
+        elif tool.dirty:
+            commit += " with uncommitted changes"
+    return [
+        f"- rag-crucible {_plain(tool.version)} · {commit} · "
+        f"Python {_plain(tool.python)} · {_plain(tool.platform)}",
+        "- templates in this build, whether or not this run used them: "
+        f"prompt {_plain(tool.template_version)} · "
+        f"LLM judge {_plain(tool.judge_template_version)}",
+    ]
 
 
 def _suite(result: EvalRunResult, name: str) -> SuiteResult | None:

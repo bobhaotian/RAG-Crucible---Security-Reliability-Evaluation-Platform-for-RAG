@@ -24,7 +24,7 @@ from rag_crucible.eval.report import (
     render_summary,
     write_report,
 )
-from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult
+from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult, ToolManifest
 
 from ...conftest import make_fake_spec
 
@@ -1011,3 +1011,66 @@ def test_with_matplotlib_the_summary_has_no_plots_line(tmp_path: Path) -> None:
     summary = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
     assert "- plots:" not in summary
     assert summary == render_summary(_measured_retrieval(tmp_path))
+
+
+def _tool(**changes: Any) -> ToolManifest:
+    fields: dict[str, Any] = {
+        "version": "0.1.0",
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "dirty": False,
+        "python": "3.12.11",
+        "platform": "Linux-6.8.0-x86_64-with-glibc2.39",
+        "template_version": "baseline-v2",
+        "judge_template_version": "entail-v1",
+    }
+    return ToolManifest(**(fields | changes))
+
+
+def _header(result: EvalRunResult) -> list[str]:
+    lines = render_summary(result).splitlines()
+    return lines[: lines.index("", 2)]
+
+
+def test_the_summary_names_the_code_that_produced_the_run(tmp_path: Path) -> None:
+    """The template versions are the build's constants, recorded even by a run
+    that used a heuristic judge or none, so the summary words them as facts
+    about the build, never as the templates this run used."""
+    result = _result(tmp_path).model_copy(update={"tool": _tool()})
+    assert result.spec.suites is None, "a run that prompted no generator and no judge"
+    assert _header(result)[-2:] == [
+        "- rag-crucible 0.1.0 · commit 0123456789ab · Python 3.12.11 · "
+        "Linux-6.8.0-x86\\_64-with-glibc2.39",
+        "- templates in this build, whether or not this run used them: "
+        "prompt baseline-v2 · LLM judge entail-v1",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("changes", "says"),
+    [
+        ({"dirty": True}, "commit 0123456789ab with uncommitted changes ·"),
+        ({"dirty": None}, "commit 0123456789ab, work tree state unknown ·"),
+        (
+            {"commit": None, "dirty": None},
+            "commit unknown (not a git checkout, or git unavailable) ·",
+        ),
+    ],
+)
+def test_the_summary_says_what_git_could_not(
+    tmp_path: Path, changes: dict[str, Any], says: str
+) -> None:
+    result = _result(tmp_path).model_copy(update={"tool": _tool(**changes)})
+    assert says in _header(result)[-2]
+
+
+def test_a_result_without_a_manifest_renders_as_before(tmp_path: Path) -> None:
+    """Older artifacts recorded none; their summary gains no line, and in
+    particular no line claiming today's code."""
+    result = _result(tmp_path)
+    assert result.tool is None
+    assert _header(result) == [
+        f"# Evaluation summary — `{result.name}`",
+        "",
+        f"- spec hash: `{result.spec_hash[:12]}` · seed: {result.seed}",
+        "- started 2026-01-01T00:00:00+00:00 · finished 2026-01-01T00:00:01+00:00",
+    ]

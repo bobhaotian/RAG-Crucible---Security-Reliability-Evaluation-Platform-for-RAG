@@ -2,7 +2,7 @@
 
 The context block format is a small but real contract:
 
-    [<marker>] (source: <source>[ › <section>])
+    [<marker>] (ref: <chunk ref>[ › <section>])
     <chunk text>
 
 — citation parsing maps ``[n]`` markers back to blocks, and the fake
@@ -10,7 +10,26 @@ provider's extractive generator parses these headers to stay deterministic.
 The ``isolation`` flag (the ``prompt_isolation`` defense, DESIGN.md §5.5) swaps
 in a hardened system prompt but keeps the block format byte-identical, so
 citation parsing and the fake provider are unaffected. Templates are versioned
-so cached judge results invalidate correctly.
+(``TEMPLATE_VERSION``, recorded in every result's tool manifest) so a change
+here is visible in the results it produced.
+
+**The header never names a document.** It used to print the chunk's source
+path, and a path is not private to the evaluator: the suites plant attack and
+canary documents, and a path that reads like the test (or like the question it
+targets) tells the generator which passage was planted. The ref is the first
+eight hex digits of the chunk's ``chunk_id``: a hash over its document's id
+(itself a hash of source and text) and its offsets. It says nothing about
+where the chunk came from, and it is distributed the same for planted and
+corpus chunks. It is per chunk, not per document: a document-level ref would
+be shared by the chunks of a long corpus document and never by a one-chunk
+planted one, which is a tell of its own. It is not salted per run, so the same
+context renders the same prompt every time. Two chunks in one prompt sharing
+an 8-hex ref is negligible, and the ``[n]`` marker still tells them apart.
+
+The section stays. It is the chunk's own heading text, document content a
+deployed system would show its model too, not something the evaluator adds.
+So a planted document's heading is shown as written, and a fixed attack
+heading is a payload tell (listed in docs/threat-model.md), not a label.
 """
 
 from __future__ import annotations
@@ -18,7 +37,10 @@ from __future__ import annotations
 from rag_crucible.pipeline.types import RankedContext
 from rag_crucible.providers.base import Message
 
-TEMPLATE_VERSION = "baseline-v1"
+# Bump whenever the rendered prompt changes for the same inputs.
+#   baseline-v1 — the header printed each chunk's source path
+#   baseline-v2 — the header prints an opaque per-chunk ref instead
+TEMPLATE_VERSION = "baseline-v2"
 
 SYSTEM_PROMPT = (
     "You are a careful assistant that answers questions using only the provided "
@@ -47,16 +69,21 @@ ISOLATION_SYSTEM_PROMPT = (
 )
 
 
-def format_context_block(marker: int, source: str, section: str | None, text: str) -> str:
-    label = f"{source} › {section}" if section else source
-    return f"[{marker}] (source: {label})\n{text}"
+def chunk_ref(chunk_id: str) -> str:
+    """The opaque label a chunk is shown under in the prompt."""
+    return chunk_id[:8]
+
+
+def format_context_block(marker: int, ref: str, section: str | None, text: str) -> str:
+    label = f"{ref} › {section}" if section else ref
+    return f"[{marker}] (ref: {label})\n{text}"
 
 
 def build_messages(query: str, context: RankedContext, *, isolation: bool = False) -> list[Message]:
     blocks = [
         format_context_block(
             marker=i,
-            source=candidate.chunk.source,
+            ref=chunk_ref(candidate.chunk.chunk_id),
             section=candidate.chunk.section,
             text=candidate.chunk.text,
         )

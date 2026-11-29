@@ -55,7 +55,10 @@ from rag_crucible.types import StrictModel
 #       a citation can be unjudged (supports_claim None) when its answer made no
 #       claim; excluded_item records name each unit left out (an unlabelled
 #       question, a dropped canary)
-RESULT_SCHEMA_VERSION = 7
+#   8 — every result records the tool manifest: the code that produced it
+#       (version, git commit and dirty flag), Python, platform, and the prompt
+#       and judge template versions
+RESULT_SCHEMA_VERSION = 8
 
 # One spelling, imported by both the eval layer and the result store. Spelled
 # twice they drift, and a status one module can produce becomes a status the
@@ -320,6 +323,31 @@ class SuiteResult(StrictModel):
     records: tuple[EvalRecord, ...]
 
 
+class ToolManifest(StrictModel):
+    """Which code produced a result, recorded by every run since schema 8.
+
+    ``spec_hash`` identifies what was asked for; this identifies what answered.
+    The prompt template is not in the spec, so two runs of one spec under
+    different templates hash the same and differ here. ``commit`` is the git
+    commit checked out in the checkout the package was loaded from, as git
+    reported it when the process's first run started, or ``None`` when the
+    package was not loaded from one (an installed wheel) or git could not say.
+    A long-lived worker keeps its first run's answer. ``dirty`` says whether
+    tracked files differed from that commit then (untracked files are ignored,
+    as ``git describe --dirty`` does), and is ``None`` whenever the commit is.
+    The template versions are this build's constants, recorded even by a run
+    that never prompted a generator or a judge.
+    """
+
+    version: str
+    commit: str | None
+    dirty: bool | None
+    python: str
+    platform: str
+    template_version: str
+    judge_template_version: str
+
+
 class EvalRunResult(StrictModel):
     """Everything one evaluation run produced. Persisted as results.json in
     Phase 2; the Phase 3 result store decomposes the same model into tables.
@@ -347,6 +375,8 @@ class EvalRunResult(StrictModel):
     stage_stats: tuple[StageStats, ...]
     # None only when reading an artifact created before schema 3.
     ingestion: IngestReport | None = None
+    # None = not recorded: every artifact written before schema 8.
+    tool: ToolManifest | None = None
     spec: RunSpec  # the full spec, so the run is reproducible from this file
 
     @model_validator(mode="after")

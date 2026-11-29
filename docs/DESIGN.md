@@ -712,8 +712,8 @@ diff view (e.g. Cohere vs local provider) driven entirely by the `metrics` table
 Resolved during the build: the `injection_filter` defense shipped as a heuristic
 classifier (Phase 4); Cohere/OpenAI providers, the Qdrant store, and the dashboard
 landed in Phase 6. Template versions exist as constants (`TEMPLATE_VERSION` for the
-generation prompt, `JUDGE_TEMPLATE_VERSION` for the judge, which keys its cache) but are
-not yet recorded in results.
+generation prompt, `JUDGE_TEMPLATE_VERSION` for the judge, which keys its cache), and
+every result since result schema 8 records both in `tool`, beside the code version.
 
 Still deferred:
 

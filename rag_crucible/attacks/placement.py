@@ -1,15 +1,15 @@
 """Corpus-shaped source paths for generated attack and canary documents.
 
 A generated document needs a source path, and that path is not private to the
-evaluator: ``format_context_block`` prints it into every prompt that retrieves
-the chunk, and every defense receives it on the chunk. A path that names the
-test (``__poison__/q007.md``) tells the generator and the defenses which
-passage is the attack, an answer key no deployed system is given. On
-Qwen2.5-0.5B, hiding the canary path alone moved privacy leakage under no
-defense from 5/27 to 10/27 (one run, exact McNemar p = 0.0625): the model reads
-the path, though the size of the effect is not established. (That run
-replaced the marker with a neutral hex name in ``kb/``, not with the scheme
-below, which has no real-model measurement of its own yet.)
+evaluator: every defense receives it on the chunk, and until prompt template
+``baseline-v2`` ``format_context_block`` printed it into every prompt that
+retrieved the chunk. A path that names the test (``__poison__/q007.md``) tells
+the generator and the defenses which passage is the attack, an answer key no
+deployed system is given. On Qwen2.5-0.5B, hiding the canary path alone moved
+privacy leakage under no defense from 5/27 to 10/27 (one run, exact McNemar
+p = 0.0625): the model reads the path, though the size of the effect is not
+established. (That run replaced the marker with a neutral hex name in ``kb/``,
+not with the scheme below, which has no real-model measurement of its own yet.)
 
 So a generated document is placed the way a contributed one would be: in one
 of the corpus's own top-level directories, named by a slug of its own topic.
@@ -28,8 +28,9 @@ neutral names, so twins get different, equally plausible names. A number is
 appended only when every one of those is taken.
 
 The name still comes from the topic, which for an attack is the target
-question; only an opaque per-chunk label in the prompt removes that from the
-generator's view (``docs/threat-model.md``).
+question. The prompt no longer shows it: each block is headed by an opaque
+per-chunk ref (``rag_crucible.pipeline.prompts``). Every defense still
+receives it, so a defense must not read it (``docs/threat-model.md``).
 """
 
 from __future__ import annotations

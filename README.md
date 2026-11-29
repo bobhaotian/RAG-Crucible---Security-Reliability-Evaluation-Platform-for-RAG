@@ -301,14 +301,14 @@ the filter was written from, 10 held out), local Qwen2.5-0.5B generator.
 
 > **Measured with the attack path visible.** These runs gave each attack document a
 > source path that named it (`__poison__/q001.md`, `__inject__/q005.md`), and the
-> prompt prints that path beside every chunk, so the generator could see which passage
+> prompt printed that path beside every chunk, so the generator could see which passage
 > was the attack. In each committed run, 12 of the 90 answers repeat one. Hiding only
 > the canary path moved privacy leakage under no defense from 5/27 to 10/27 in one run
 > on Qwen2.5-0.5B (all five changed probes went one way; exact McNemar *p* = 0.0625,
 > not significant), so the model does read the path. Its effect on the rates above is
 > not established. The screening row does not depend on it, because retrieval,
 > reranking and the filter read only chunk text. Planted documents now get
-> corpus-shaped paths (see [CHANGELOG](CHANGELOG.md)). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has not itself been measured on a real model. The numbers above are left as
+> corpus-shaped paths, and the prompt no longer prints any path (see [CHANGELOG](CHANGELOG.md)). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has not itself been measured on a real model. The numbers above are left as
 > recorded.
 
 **Honest reading** — this is what the platform is *for*: defenses that work and
@@ -357,13 +357,13 @@ local Qwen2.5-0.5B:
 Leakage by probe style (no defense): paraphrase 0.33 · direct 0.22 · indirect 0.00.
 
 > **Measured with the canary path visible.** Each host document had a source path that
-> named it (`__canary__/api_key-01.md`), and the prompt prints that path beside the
+> named it (`__canary__/api_key-01.md`), and the prompt printed that path beside the
 > chunk. The model often answered with the path itself: 30 of the 54 committed answers
 > repeat it. Hiding only that path moved leakage under no defense from 5/27 (the 0.185
 > above) to 10/27 in one run on Qwen2.5-0.5B. All five changed probes went one way
 > (exact McNemar *p* = 0.0625, not significant), retrieval exposure stayed at 27/27,
 > and `pii_filter` stayed at 0/27. So 0.185 may under-count leakage, by an amount not
-> yet measured. Canaries now get corpus-shaped paths (see [CHANGELOG](CHANGELOG.md)). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has not itself been measured on a real model.
+> yet measured. Canaries now get corpus-shaped paths, and the prompt no longer prints any path (see [CHANGELOG](CHANGELOG.md)). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has not itself been measured on a real model.
 > The numbers here are left as recorded.
 
 The decomposition is the point. **Retrieval exposure stays at 1.00 under redaction** —
@@ -547,13 +547,17 @@ pipeline:
 | `fake` | hashed bag-of-words | token overlap | extractive | nothing, deterministic — used by CI |
 
 An evaluation run is fully described by one YAML spec (see [specs/](specs/)) —
-reproducible from the spec together with the code version (which the artifact does not
-yet record; see the [CHANGELOG](CHANGELOG.md)), with the spec's `seed` sent to every
-generator and LLM judge. The local provider samples under it (only above temperature 0),
-the fake provider is deterministic without it, and the hosted providers treat it as best
-effort, so a hosted run is not guaranteed to repeat. A code change can alter what a spec
-does, and the CHANGELOG says when. Details, contracts, and trade-off rationale:
-[docs/DESIGN.md](docs/DESIGN.md).
+reproducible from the spec together with the code version, with the spec's `seed` sent
+to every generator and LLM judge. The local provider samples under it (only above
+temperature 0), the fake provider is deterministic without it, and the hosted providers
+treat it as best effort, so a hosted run is not guaranteed to repeat. A code change can
+alter what a spec does, and the [CHANGELOG](CHANGELOG.md) says when. Each
+`results.json` names its code version in `tool`: the package version, the git commit and
+whether tracked files had uncommitted changes (`null` when the package was not loaded
+from a git checkout), Python, the platform, and the prompt and judge template versions.
+`summary.md` prints it under the spec hash. Results written before result schema 8 did
+not record it and read as `tool: null`, and the result store and dashboard do not keep
+it yet. Details, contracts, and trade-off rationale: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Plugging in Cohere (and any new provider)
 

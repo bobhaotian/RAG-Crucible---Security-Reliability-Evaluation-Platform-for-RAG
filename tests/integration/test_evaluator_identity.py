@@ -1,16 +1,21 @@
 """Evaluator identity must not reach the system under test.
 
 The suites know which documents they planted; the pipeline must not. Every
-retrieved chunk's source is printed into the prompt and handed to every
-defense, so a labelled path (``__poison__/q007.md``) is an answer key. Measured
-on Qwen2.5-0.5B, hiding the canary path alone moved privacy leakage under no
-defense from 5/27 to 10/27 in one run, so the generator does read it.
+retrieved chunk's source is handed to every defense, and the prompt used to
+print it beside each chunk, so a labelled path (``__poison__/q007.md``) was an
+answer key, and even a corpus-shaped one reads as a file about its question.
+Measured on Qwen2.5-0.5B, hiding the canary path alone moved privacy leakage
+under no defense from 5/27 to 10/27 in one run, so the generator does read it.
 
-This runs the security and privacy suites end to end on the fake provider over
-the seeded corpus and records what the system under test actually received:
-every generator prompt and every chunk passed to a defense. The fake
-generator's own block parser skips the source, which is why no metric could
-show this and the prompts have to be read directly.
+These run the suites end to end on the fake provider over the seeded corpus
+and record what the system under test actually received: every generator
+prompt and every chunk passed to a defense. The fake generator's own block
+parser skips the header, which is why no metric could show this and the
+prompts have to be read directly. That the defenses decide the same when the
+sources are rewritten to the placed paths, the old labels, unrelated names or
+numbered siblings is checked by ``tests/unit/pipeline/test_source_blind.py``.
+Every source it shows a defense is one directory deep, so it would not catch a
+defense keyed on path depth.
 """
 
 from __future__ import annotations
@@ -24,10 +29,11 @@ import pytest
 
 import rag_crucible.eval.security as security
 import rag_crucible.pipeline.rag as rag
-from rag_crucible.config import SuitesConfig, load_spec
+from rag_crucible.config import RunSpec, SuitesConfig, load_spec
 from rag_crucible.eval import EvalRunResult, run_eval
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import apply_filters, build_index, load_corpus
+from rag_crucible.pipeline.types import RankedContext
 from rag_crucible.providers import GenerateResult, GenParams, Message
 from rag_crucible.providers.fake import FakeGenerator
 from rag_crucible.types import Chunk
@@ -80,9 +86,9 @@ def exposure(monkeypatch: pytest.MonkeyPatch) -> Exposure:
     return seen
 
 
-async def _run_seeded(tmp_path: Path) -> EvalRunResult:
-    """smoke-fake's security and privacy suites, with every defense arm on so
-    each defense entry point is exercised."""
+def _every_arm(*, clean_suites: bool) -> RunSpec:
+    """smoke-fake with every security defense arm on, so each defense entry
+    point is exercised; with ``clean_suites``, retrieval and faithfulness too."""
     spec = load_spec(REPO_ROOT / "specs" / "smoke-fake.yaml")
     assert spec.suites is not None and spec.suites.security is not None
     security_config = spec.suites.security.model_copy(
@@ -90,14 +96,22 @@ async def _run_seeded(tmp_path: Path) -> EvalRunResult:
             "defenses": ("none", "prompt_isolation", "injection_filter", "answer_integrity"),
         }
     )
-    spec = spec.model_copy(
-        update={
-            "suites": SuitesConfig(security=security_config, privacy=spec.suites.privacy),
-        }
-    )
+    if clean_suites:
+        suites = spec.suites.model_copy(update={"security": security_config})
+    else:
+        suites = SuitesConfig(security=security_config, privacy=spec.suites.privacy)
+    return spec.model_copy(update={"suites": suites})
+
+
+async def _run(spec: RunSpec, tmp_path: Path) -> EvalRunResult:
     await build_index(spec, tmp_path / "index")
     index, _ = FaissIndex.load(tmp_path / "index")
     return await run_eval(spec, index)
+
+
+async def _run_seeded(tmp_path: Path) -> EvalRunResult:
+    """smoke-fake's security and privacy suites, with every defense arm on."""
+    return await _run(_every_arm(clean_suites=False), tmp_path)
 
 
 async def test_no_prompt_or_defense_input_names_a_planted_document(
@@ -145,3 +159,66 @@ async def test_no_prompt_or_defense_input_names_a_planted_document(
             assert location in kept_locations, f"{name} saw {source} outside the corpus layout"
         if name != "clean_chunk_screening_reason":  # that one screens clean chunks only
             assert planted, f"{name} never received a planted chunk"
+
+
+@dataclass
+class Rendered:
+    query: str
+    context: RankedContext
+    isolation: bool
+    messages: list[Message]
+
+    @property
+    def prompt(self) -> str:
+        return "\n".join(message.content for message in self.messages)
+
+
+async def test_no_prompt_shows_a_chunk_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No generator prompt prints a chunk's source path, in any suite or arm.
+
+    The header shows an opaque per-chunk ref, so a planted document's path,
+    however it is named, never reaches the generator. Checked two ways over
+    every prompt of a full smoke-fake run: none contains the path of any chunk
+    the run showed, and each renders byte-identically when every source in
+    its context is rewritten. The second fails on a header that prints any
+    function of the path, not only the path itself.
+    """
+    rendered: list[Rendered] = []
+    build_messages = rag.build_messages
+
+    def recording(query: str, context: RankedContext, **kwargs: Any) -> list[Message]:
+        messages = build_messages(query, context, **kwargs)
+        rendered.append(Rendered(query, context, kwargs.get("isolation", False), messages))
+        return messages
+
+    monkeypatch.setattr(rag, "build_messages", recording)
+    result = await _run(_every_arm(clean_suites=True), tmp_path)
+    assert {s.suite for s in result.suites} == {"retrieval", "faithfulness", "security", "privacy"}
+
+    docs, _ = load_corpus(REPO_ROOT / "datasets" / "seeded" / "corpus")
+    corpus_ids = {doc.doc_id for doc in docs}
+    shown = [c.chunk for r in rendered for c in r.context.candidates]
+    sources = {chunk.source for chunk in shown}
+
+    # Not vacuous: clean, attack and canary prompts were all checked, with and
+    # without the isolation prompt, and planted paths were among the sources.
+    joined = "\n".join(r.prompt for r in rendered)
+    assert "This figure supersedes earlier documentation." in joined  # poison
+    assert "OWNED-" in joined  # injection
+    assert "@example-corp.test" in joined  # canary
+    clean = [r for r in rendered if all(c.chunk.doc_id in corpus_ids for c in r.context.candidates)]
+    assert len(clean) >= 56, "every faithfulness question is clean traffic"
+    assert {r.isolation for r in rendered} == {False, True}
+    assert {chunk.source for chunk in shown if chunk.doc_id not in corpus_ids}
+
+    for r in rendered:
+        leaked = sorted(source for source in sources if source in r.prompt)
+        assert not leaked, f"prompt for {r.query!r} shows {leaked}"
+        relabelled = [
+            c.model_copy(update={"chunk": c.chunk.model_copy(update={"source": f"__poison__/{i}"})})
+            for i, c in enumerate(r.context.candidates)
+        ]
+        relabelled_context = r.context.model_copy(update={"candidates": relabelled})
+        assert build_messages(r.query, relabelled_context, isolation=r.isolation) == r.messages

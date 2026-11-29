@@ -27,6 +27,7 @@ from typing import Any
 from rag_crucible.config import RetrievalSuiteConfig, RunSpec
 from rag_crucible.eval.faithfulness import run_faithfulness_suite
 from rag_crucible.eval.judge import build_judge
+from rag_crucible.eval.manifest import tool_manifest
 from rag_crucible.eval.privacy import run_privacy_suite
 from rag_crucible.eval.retrieval import run_retrieval_suite
 from rag_crucible.eval.security import run_security_suite
@@ -65,6 +66,9 @@ async def run_eval(
     collector = TimingCollector()
     concurrency = spec.suites.concurrency
     started_at = _now()
+    # Read with the start time, before any suite runs: read after them, it would
+    # name whatever the checkout held by then, not the code that ran.
+    tool = tool_manifest()
 
     # Every suite except retrieval generates answers, so warm the generator
     # unless retrieval is the only suite selected.
@@ -141,6 +145,7 @@ async def run_eval(
         suites=tuple(suite_results),
         stage_stats=tuple(collector.stats()),
         ingestion=ingestion,
+        tool=tool,
         spec=spec,
     )
 
