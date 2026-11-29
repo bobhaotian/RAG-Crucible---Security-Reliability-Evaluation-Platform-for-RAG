@@ -649,6 +649,11 @@ make test-local            # tests that exercise the real local models
 a change that moves a number owes. Report a vulnerability privately, as
 [SECURITY.md](SECURITY.md) explains.
 
+A release is a pushed `v<version>` tag. [.github/workflows/release.yml](.github/workflows/release.yml)
+builds the sdist and the wheel, checks the wheel (`scripts/check_wheel.py`), installs it outside
+the repository and runs the fake-provider spec (`scripts/smoke_wheel.sh`), then publishes to PyPI
+by trusted publishing. Its header lists the one-time PyPI and repository setup.
+
 ## Limitations (current, honest)
 
 - The 0.5B local judge is weak: it under-credits grounded answers (groundedness 0.37

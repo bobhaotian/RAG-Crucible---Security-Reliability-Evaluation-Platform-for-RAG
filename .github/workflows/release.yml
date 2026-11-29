@@ -1,0 +1,71 @@
+# Release: on a v* tag, build the sdist and the wheel, check them, and publish
+# both to PyPI by trusted publishing (OIDC, no API token stored anywhere).
+#
+# Publishing is the maintainer's act, and a version number can be published
+# only once. Before the first tag:
+#   1. on PyPI, add a trusted publisher for project `rag-crucible`: this
+#      repository, workflow `release.yml`, environment `pypi` (a "pending"
+#      publisher, while the project does not exist yet);
+#   2. in this repository's settings, create the `pypi` environment, and give
+#      it required reviewers to hold every publish for a manual approval;
+#   3. set the version in pyproject.toml, then push the tag `v<version>`.
+# Nothing here runs on a branch push or a pull request.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the sdist and the wheel
+        run: uv build --out-dir dist
+
+      - name: The tag names the version being built
+        run: |
+          wheel="dist/rag_crucible-${GITHUB_REF_NAME#v}-py3-none-any.whl"
+          if [ ! -f "$wheel" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the built version: $(ls dist)"
+            exit 1
+          fi
+
+      - name: Wheel ships only rag_crucible, with its examples
+        run: uv run --no-project python scripts/check_wheel.py dist/*.whl
+
+      - name: Wheel installs and runs outside the repo, with and without extras
+        run: PYTHON="$(uv python find 3.12)" bash scripts/smoke_wheel.sh dist/*.whl
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/rag-crucible/
+    permissions:
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

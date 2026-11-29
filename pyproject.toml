@@ -72,6 +72,23 @@ packages = ["rag_crucible"]
 "specs/injection-families.yaml" = "rag_crucible/examples/specs/injection-families.yaml"
 "datasets/seeded" = "rag_crucible/examples/datasets/seeded"
 
+# The sdist PyPI gets: what building the wheel needs, and the scripts. Not the
+# dashboard, the committed results (their generated answers quote synthetic
+# canary values) or the docs; the tests need all three, so they run from a
+# checkout.
+[tool.hatch.build.targets.sdist]
+include = [
+    "/rag_crucible",
+    "/specs/smoke-fake.yaml",
+    "/specs/demo.yaml",
+    "/specs/injection-families.yaml",
+    "/datasets/seeded",
+    "/scripts",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"
