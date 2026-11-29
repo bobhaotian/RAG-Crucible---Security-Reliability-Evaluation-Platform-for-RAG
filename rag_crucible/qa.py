@@ -88,14 +88,14 @@ def load_qa(path: Path) -> list[QAItem]:
     """Load a QA file: plain questions when its suffix is ``.txt``
     (``_load_questions``), ``qa.jsonl`` otherwise. Every qid must be unique:
     sampling ranks items by qid, so two rows sharing one would be picked by
-    file order."""
+    file order. A file that is not UTF-8 is refused naming its first bad byte."""
     if not path.is_file():
         raise QADatasetError(f"QA file not found: {path}")
     if path.suffix.lower() == ".txt":
         return _load_questions(path)
     items: list[QAItem] = []
     first_line: dict[str, int] = {}
-    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for line_number, line in enumerate(_read_utf8(path, "utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         try:
@@ -112,6 +112,24 @@ def load_qa(path: Path) -> list[QAItem]:
     if not items:
         raise QADatasetError(f"QA file is empty: {path}")
     return items
+
+
+def _read_utf8(path: Path, encoding: str) -> str:
+    """``path``'s text, decoded with ``encoding`` (``utf-8``, or ``utf-8-sig``,
+    which drops a byte-order mark). Text saved in another encoding, such as
+    cp1252 or Latin-1, is refused with the line and value of its first byte
+    that is not UTF-8, rather than raising UnicodeDecodeError."""
+    try:
+        return path.read_bytes().decode(encoding)
+    except UnicodeDecodeError as exc:
+        # The bytes before the bad one decode, and splitlines counts the line
+        # breaks load_qa numbers lines by. ``exc.object`` starts after a mark.
+        before = exc.object[: exc.start].decode("utf-8")
+        line_number = len((before + "x").splitlines())
+        raise QADatasetError(
+            f"{path}:{line_number}: not UTF-8 text (byte 0x{exc.object[exc.start]:02x}); "
+            "save the file as UTF-8"
+        ) from exc
 
 
 def question_qid(question: str) -> str:
@@ -133,7 +151,7 @@ def _load_questions(path: Path) -> list[QAItem]:
     asked: dict[str, int] = {}
     # utf-8-sig: a byte-order mark, which some editors write, is not part of the
     # first question.
-    for line_number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
+    for line_number, line in enumerate(_read_utf8(path, "utf-8-sig").splitlines(), start=1):
         question = " ".join(line.split())
         if not question or question.startswith("#"):
             continue

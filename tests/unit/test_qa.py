@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 import pytest
@@ -222,6 +223,39 @@ def test_a_txt_file_with_no_question_is_refused(tmp_path: Path) -> None:
     path.write_text("# only a comment\n\n", encoding="utf-8")
     with pytest.raises(QADatasetError, match=r"QA file holds no question: .*q\.txt"):
         load_qa(path)
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        (
+            "q.txt",
+            "How many days do customers have to return a product?\r\nWhat is the résumé policy?\n",
+        ),
+        (
+            "qa.jsonl",
+            '{"qid": "q1", "question": "What is X?"}\n'
+            '{"qid": "q2", "question": "What is the résumé policy?"}\n',
+        ),
+    ],
+)
+def test_a_qa_file_that_is_not_utf8_is_refused_naming_its_line_and_byte(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    """A file of questions saved as cp1252 (or Latin-1), as some editors
+    save one, is refused as a QA file error, not a UnicodeDecodeError;
+    a byte-order mark before it does not move the line."""
+    path = tmp_path / name
+    path.write_bytes(text.encode("cp1252"))
+    with pytest.raises(
+        QADatasetError,
+        match=rf"{re.escape(name)}:2: not UTF-8 text \(byte 0xe9\); save the file as UTF-8",
+    ):
+        load_qa(path)
+    if name.endswith(".txt"):
+        path.write_bytes(b"\xef\xbb\xbf" + text.encode("cp1252"))
+        with pytest.raises(QADatasetError, match=r"q\.txt:2: not UTF-8 text \(byte 0xe9\)"):
+            load_qa(path)
 
 
 _DOC = "Intro.\nThe X1 has a battery life\nof 72 hours. The X1 weighs 250 grams."

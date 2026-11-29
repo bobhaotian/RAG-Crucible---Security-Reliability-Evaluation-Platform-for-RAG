@@ -940,6 +940,27 @@ def test_scan_refuses_a_questions_file_load_qa_refuses_before_building_an_index(
     assert not (tmp_path / "out").exists()
 
 
+def test_scan_refuses_a_questions_file_that_is_not_utf8_before_building_an_index(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Questions saved as cp1252 end in a refusal that names the line and byte,
+    exit 2, not a UnicodeDecodeError traceback."""
+    monkeypatch.chdir(tmp_path)
+    questions = tmp_path / "q.txt"
+    questions.write_bytes("What is the résumé policy?\n".encode("cp1252"))
+
+    result = _scan(tiny_corpus, questions, "--preset", "fake", "--out", "out")
+
+    assert result.exit_code == 2, result.output
+    assert f"error: {questions}:1: not UTF-8 text (byte 0xe9); save the file as UTF-8" in (
+        result.output
+    )
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "Traceback" not in result.output and "UnicodeDecodeError" not in result.output
+    assert not (tmp_path / "artifacts").exists()
+    assert not (tmp_path / "out").exists()
+
+
 def test_scan_without_the_local_extra_names_it_and_the_fake_preset(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
