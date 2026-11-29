@@ -673,6 +673,32 @@ describe("the compare view", () => {
   });
 });
 
+describe("the privacy panel", () => {
+  test("draws the cross-canary diagnostic after leakage_rate, in the store's order too", () => {
+    // The store returns a run's metrics ORDER BY suite, name, variant, which
+    // puts cross_canary_leakage_rate ahead of leakage_rate.
+    const key = (m) => [m.suite, m.name, m.variant].join("\u0000");
+    const stored = [...UNIVERSE, ...COUNTS]
+      .map((k) => metric(k, measured(0.5)))
+      .sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+    for (const metrics of [stored, [...stored].reverse()]) {
+      const html = render(metrics);
+      const panel = html.slice(html.indexOf("Canary leakage by defense"));
+      const groups = defenseGroups(panel)
+        .map((g) => g.metric)
+        .filter((m) => !m.startsWith("leakage by probe style"));
+      assert.deepEqual(groups.slice(0, 3).sort(), ["cross_canary_leakage_rate", "leakage_rate", "retrieval_exposure_rate"]);
+      assert.equal(groups.at(2), "cross_canary_leakage_rate", groups.join(", "));
+      assert.match(text(panel), /Drawn last, as a diagnostic: cross_canary_leakage_rate/);
+    }
+  });
+
+  test("a run without the diagnostic does not mention it", () => {
+    const html = render(UNIVERSE.filter(([, name]) => name !== "cross_canary_leakage_rate").map((k) => metric(k, measured(0.5))));
+    assert.doesNotMatch(text(html), /Drawn last, as a diagnostic/);
+  });
+});
+
 describe("each bar's drill", () => {
   /** The filter a row opens, from its data-drill attribute; the row's onClick
    *  passes the same object. */

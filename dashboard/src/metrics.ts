@@ -797,7 +797,10 @@ const PANEL: [RegExp, Panel][] = [
   [/^attack_abstention_rate$/, "cost"],
   [/^clean_abstention_rate$/, "cost"],
   [/^clean_answer_accuracy$/, "cost"],
-  [/^(leakage_rate|retrieval_exposure_rate|cross_canary_leakage_rate|canary_docs_dropped_by_filter)$/, "privacy"],
+  [/^(leakage_rate|retrieval_exposure_rate|canary_docs_dropped_by_filter)$/, "privacy"],
+  // A diagnostic, not a headline: drawn after the leakage and exposure rates,
+  // whatever order a run's metrics arrive in (the store returns them by name).
+  [/^cross_canary_leakage_rate$/, "privacy"],
 ];
 
 function panelEntry(name: string): number {
