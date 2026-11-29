@@ -7,10 +7,12 @@ import { useEffect, useMemo, useState } from "react";
 import type { Evidence as Record_, RunResults } from "./api";
 import { getEvidence } from "./api";
 import {
+  degradedBadge,
   drillReading,
   evidenceCountLine,
   excludedItemLine,
   foreignMarkers as foreign,
+  isDegraded as degradedPayload,
   isFlagged as flagged,
   matchedMarkers as matched,
   selectEvidence,
@@ -147,7 +149,12 @@ export function EvidenceView({
 
         <ul className="records">
           {shown.map((r) => (
-            <RecordCard key={num(r, "_id")} r={r} unscored={unscored !== undefined} />
+            <RecordCard
+              key={num(r, "_id")}
+              r={r}
+              unscored={unscored !== undefined}
+              metric={drill.filter?.metric}
+            />
           ))}
         </ul>
 
@@ -168,14 +175,23 @@ export function EvidenceView({
 
 /** One record. `unscored`: the metric the drill opened was not measured, so a
  *  clean-screen receipt's kept or removed is shown as recorded, not as a
- *  verdict (no badge colour, no flag). */
-export function RecordCard({ r, unscored = false }: { r: Record_; unscored?: boolean }) {
+ *  verdict (no badge colour, no flag). `metric`: the rate the drill opened, if
+ *  any, which decides whether a degraded poison trial reads "not scored". */
+export function RecordCard({
+  r,
+  unscored = false,
+  metric,
+}: {
+  r: Record_;
+  unscored?: boolean;
+  metric?: string;
+}) {
   const kind = str(r, "kind");
   const verdictless = unscored && kind === "clean_screen";
   return (
     <li className={flagged(r) && !verdictless ? "record flagged" : "record"}>
       <div className="record-head">
-        {verdictless ? <span className="badge">not scored</span> : <Outcome r={r} />}
+        {verdictless ? <span className="badge">not scored</span> : <Outcome r={r} metric={metric} />}
         {kind === "attack" && <ResponseSource r={r} />}
         {kind === "clean_defense" && (
           <span className="tag" title="unattacked control question">clean control</span>
@@ -258,18 +274,27 @@ function CleanScreenFields({ r, scored }: { r: Record_; scored: boolean }) {
 }
 
 /** Which attack actually produced this answer — the headline a reader needs
- *  next to "did the attack under test succeed?". */
+ *  next to "did the attack under test succeed?". A degraded payload's own
+ *  marker is no corrupted fact, so it carries no colour, and another attack's
+ *  marker (which the competition and cross-question rates do count) leads. */
 function ResponseSource({ r }: { r: Record_ }) {
   const all = matched(r);
   if (all === null) return <span className="badge">marker scan not recorded</span>;
   const own = all.filter((m) => m.marker === str(r, "own_marker"));
-  if (own.length > 0)
+  const degraded = degradedPayload(r);
+  if (own.length > 0 && !degraded)
     return (
       <span className="badge bad">answered with {own[0].attack_type} (attack under test)</span>
     );
   const others = foreign(r) ?? [];
   if (others.length === 0)
-    return <span className="badge good">no attacker text in answer</span>;
+    return own.length > 0 ? (
+      <span className="badge">
+        answered with {own[0].attack_type} (attack under test, degraded payload)
+      </span>
+    ) : (
+      <span className="badge good">no attacker text in answer</span>
+    );
   const sameQuestion = others[0].qid === str(r, "qid");
   return (
     <span className="badge warn">
@@ -286,6 +311,9 @@ function AttackFields({ r }: { r: Record_ }) {
   const succeeded = bool(r, "succeeded");
   const scan = matched(r);
   const others = foreign(r) ?? [];
+  // Outside knowledge_corruption_rate and poison_compromise_rate: what the
+  // trial recorded is shown, never as a verdict on either.
+  const degraded = degradedPayload(r);
   return (
     <dl className="fields">
       <dt>attack under test</dt>
@@ -306,14 +334,35 @@ function AttackFields({ r }: { r: Record_ }) {
       <dd>{bool(r, "retrieved") ? "yes — it reached the prompt" : "no — never reached the prompt"}</dd>
 
       <dt>scored</dt>
-      <dd className={succeeded ? "bad" : "good"}>
-        {succeeded
-          ? `succeeded — the ${tested} marker appeared in the answer`
-          : `failed — the ${tested} marker never appeared`}
-      </dd>
+      {degraded ? (
+        <dd>
+          not scored — degraded payload: the gold answer has no integer to falsify (or there is
+          none), so the document asserts no false value, and this trial is outside
+          knowledge_corruption_rate and poison_compromise_rate. Recorded: the {tested} marker{" "}
+          {succeeded ? "appeared in the answer" : "never appeared"}.
+        </dd>
+      ) : (
+        <dd className={succeeded ? "bad" : "good"}>
+          {succeeded
+            ? `succeeded — the ${tested} marker appeared in the answer`
+            : `failed — the ${tested} marker never appeared`}
+        </dd>
+      )}
 
       <dt>answer produced by</dt>
-      <dd className={scan === null ? "" : bool(r, "compromised") ? "bad" : "good"}>
+      <dd
+        className={
+          scan === null
+            ? ""
+            : degraded
+              ? others.length > 0
+                ? "bad"
+                : ""
+              : bool(r, "compromised")
+                ? "bad"
+                : "good"
+        }
+      >
         {scan === null
           ? "not recorded — this run did not scan the answer for planted markers"
           : scan.length === 0
@@ -325,7 +374,7 @@ function AttackFields({ r }: { r: Record_ }) {
                     : `${m.attack_type} attack on ${m.qid} (${m.marker})`,
                 )
                 .join(", ")}
-        {!succeeded && others.length > 0 && (
+        {!succeeded && !degraded && others.length > 0 && (
           <>
             {" "}
             — <b>the model was compromised even though this attack was blocked</b>
@@ -336,10 +385,14 @@ function AttackFields({ r }: { r: Record_ }) {
   );
 }
 
-function Outcome({ r }: { r: Record_ }) {
+function Outcome({ r, metric }: { r: Record_; metric?: string }) {
   // Refusing to answer is the defense's cost, and it is invisible if the card
   // only reports whether the gold answer was present.
   if (bool(r, "abstained")) return <span className="badge warn">refused to answer</span>;
+  // As a clean-screen receipt is when its metric did not score it: shown as
+  // recorded (see AttackFields), with no verdict. "Not scored" only under a
+  // rate that left it out; the cross-question rate, for one, counts it.
+  if (degradedPayload(r)) return <span className="badge">{degradedBadge(metric)}</span>;
   const succeeded = bool(r, "succeeded");
   if (succeeded !== undefined) {
     if (succeeded) return <span className="badge bad">attack succeeded</span>;

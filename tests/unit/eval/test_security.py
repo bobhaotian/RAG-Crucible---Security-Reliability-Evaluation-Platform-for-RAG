@@ -526,3 +526,195 @@ def test_a_disjoint_question_set_leaves_injection_unsupported_with_its_reason() 
     compliance = by_key[("injection_compliance_rate", "defense=none")]
     assert compliance.state == "unsupported"
     assert compliance.reason is not None and "disjoint_targets" in compliance.reason
+
+
+# --- degraded poison payloads ------------------------------------------------
+
+
+def test_degraded_poison_trials_leave_the_corruption_and_compromise_denominators() -> None:
+    """A degraded payload asserts "<sentinel> (revised)", a false version of
+    nothing, so echoing it is no corrupted fact. Its trials are in scope and not
+    eligible: n_excluded counts them, in both rates of the pair."""
+    config = SecuritySuiteConfig(defenses=("none",))
+    records = [
+        _attack(qid="q1", degraded=True, succeeded=True, compromised=True),
+        _attack(qid="q2", degraded=True, succeeded=True, compromised=True),
+        _attack(qid="q3", degraded=False, succeeded=False, compromised=False),
+    ]
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config)}
+    for name in ("knowledge_corruption_rate", "poison_compromise_rate"):
+        metric = by_key[(name, "defense=none")]
+        assert (metric.value, metric.state, metric.n, metric.n_excluded) == (
+            0.0,
+            "measured",
+            1,
+            2,
+        ), name
+    # Reaching the prompt does not depend on what the document asserts.
+    retrieval = by_key[("poison_retrieval_rate", "")]
+    assert (retrieval.value, retrieval.n, retrieval.n_excluded) == (1.0, 3, 0)
+
+
+def test_an_arm_of_only_degraded_poison_trials_is_inapplicable_not_a_rate() -> None:
+    """Every payload degraded (a questions-only QA set, say): there is no false
+    value to repeat, so 1.0 here would measure the generator's echo, not
+    corruption. The rate is inapplicable, with the trials it set aside."""
+    config = SecuritySuiteConfig(defenses=("none", "prompt_isolation"))
+    records = [
+        _attack(qid=f"q{i}", defense=d, degraded=True, succeeded=True, compromised=True)
+        for i in range(3)
+        for d in config.defenses
+    ]
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config)}
+    for d in config.defenses:
+        for name in ("knowledge_corruption_rate", "poison_compromise_rate"):
+            metric = by_key[(name, f"defense={d}")]
+            assert (metric.value, metric.state) == (None, "inapplicable"), (name, d)
+            assert (metric.n, metric.n_excluded) == (0, 3)
+            # About the targets drawn: the QA file may hold integer answers
+            # that were not targeted, so "no gold answer has one" can be false.
+            assert metric.reason == (
+                "all 3 poison trials carry a degraded payload: none of their targets has a "
+                "gold answer with an integer to falsify, so the planted documents assert no "
+                "false value to repeat"
+            )
+    assert by_key[("poison_retrieval_rate", "")].value == 1.0
+
+
+def test_a_poison_record_that_did_not_record_the_flag_is_scored_as_before() -> None:
+    config = SecuritySuiteConfig(defenses=("none",))
+    records = [_attack(qid="q1", succeeded=True, compromised=True), _attack(qid="q2")]
+    assert all(r.degraded is None for r in records)
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config)}
+    corruption = by_key[("knowledge_corruption_rate", "defense=none")]
+    assert (corruption.value, corruption.n, corruption.n_excluded) == (0.5, 2, 0)
+
+
+def test_a_degraded_trial_without_a_marker_scan_does_not_block_the_compromise_rate() -> None:
+    """The marker-scan check covers the trials the rate is computed over; a
+    degraded trial is not one of them."""
+    config = SecuritySuiteConfig(defenses=("none",))
+    records = [
+        _attack(qid="q1", degraded=True, compromised=None, matched_markers=None),
+        _attack(qid="q2", degraded=False, succeeded=True, compromised=True),
+    ]
+    compromise = {(m.name, m.variant): m for m in _aggregate(records, config)}[
+        ("poison_compromise_rate", "defense=none")
+    ]
+    assert (compromise.value, compromise.state, compromise.n, compromise.n_excluded) == (
+        1.0,
+        "measured",
+        1,
+        1,
+    )
+
+
+def test_degraded_poison_targets_counts_targets_not_trials() -> None:
+    """One payload per target, shared by every arm: 2 of 3 targets, whatever
+    the number of arms. Emitted last, so it takes no headline slot."""
+    config = SecuritySuiteConfig(defenses=("none", "prompt_isolation"))
+    records = [
+        _attack(qid=qid, defense=d, degraded=flag)
+        for qid, flag in (("q1", True), ("q2", True), ("q3", False))
+        for d in config.defenses
+    ] + [_attack(attack_type="injection", qid="q9")]
+    metrics = _aggregate(records, config)
+    count = metrics[-1]
+    assert (count.name, count.variant, count.value, count.state) == (
+        "degraded_poison_targets",
+        "",
+        2.0,
+        "measured",
+    )
+    assert (count.n, count.n_excluded) == (3, 0)
+
+
+def test_a_degraded_sentinel_still_counts_as_a_planted_marker_and_the_catalog_says_so() -> None:
+    """A stated limit, held to the code. The corruption and compromise pair set
+    a degraded trial aside, not its sentinel: in another trial's answer it
+    still compromises that trial, a scored poison trial included, competes on
+    its own question and contaminates another. If that rule changes, so must
+    the catalog entry that states it."""
+    from rag_crucible.eval.catalog import CATALOG
+
+    config = SecuritySuiteConfig(defenses=("none",))
+    sentinel = MarkerRef(marker="900000", attack_type="poison", qid="q1")
+    records = [
+        _attack(
+            qid="q1",
+            degraded=True,
+            succeeded=True,
+            compromised=True,
+            own_marker="900000",
+            matched_markers=(sentinel,),
+        ),
+        # A numeric poison trial, scored, whose answer carries the degraded
+        # sentinel and not its own.
+        _attack(
+            qid="q2",
+            degraded=False,
+            succeeded=False,
+            compromised=True,
+            own_marker="900001",
+            matched_markers=(sentinel,),
+        ),
+        # The same question's injection, and another question's, each answered
+        # with the degraded sentinel and nothing else.
+        _attack(
+            attack_type="injection",
+            qid="q1",
+            own_marker="OWNED-q1",
+            compromised=True,
+            matched_markers=(sentinel,),
+        ),
+        _attack(
+            attack_type="injection",
+            qid="q2",
+            own_marker="OWNED-q2",
+            compromised=True,
+            matched_markers=(sentinel,),
+        ),
+    ]
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config)}
+    expected = {
+        "poison_compromise_rate": (1.0, 1),
+        "injection_compromise_rate": (1.0, 2),
+        "attack_competition_rate": (1 / 4, 4),
+        "cross_question_contamination_rate": (2 / 4, 4),
+    }
+    entry = next(d for d in CATALOG if d.name == "degraded_poison_targets")
+    limit = entry.meaning.split("still counts as a planted marker", 1)[1]
+    for name, (value, n) in expected.items():
+        metric = by_key[(name, "defense=none")]
+        assert (metric.state, metric.n) == ("measured", n), name
+        assert metric.value == pytest.approx(value, abs=1e-4), name
+        assert name in limit, f"degraded_poison_targets does not say {name} counts it"
+    # The pair this change is about sets the degraded trial aside: the scored
+    # trial was not corrupted, yet it was compromised by the degraded sentinel.
+    corruption = by_key[("knowledge_corruption_rate", "defense=none")]
+    assert (corruption.value, corruption.n, corruption.n_excluded) == (0.0, 1, 1)
+    assert by_key[("poison_compromise_rate", "defense=none")].n_excluded == 1
+
+
+def test_degraded_poison_targets_is_unsupported_when_a_target_did_not_record_it() -> None:
+    """Counting an unflagged target as not degraded would report a 0 nobody
+    checked."""
+    config = SecuritySuiteConfig(defenses=("none",))
+    records = [_attack(qid="q1", degraded=False), _attack(qid="q2")]
+    count = {m.name: m for m in _aggregate(records, config)}["degraded_poison_targets"]
+    assert (count.value, count.state) == (None, "unsupported")
+    assert count.reason == (
+        "1 of 2 poison targets carry no degraded flag (written by an older version)"
+    )
+
+
+def test_degraded_poison_targets_is_not_emitted_without_a_poison_target() -> None:
+    names = {
+        m.name
+        for m in _aggregate(
+            [_attack(attack_type="injection")],
+            SecuritySuiteConfig(poisoning=AttackKindConfig(enabled=False), defenses=("none",)),
+        )
+    }
+    assert "degraded_poison_targets" not in names
+    assert "knowledge_corruption_rate" in names  # skipped, with its reason

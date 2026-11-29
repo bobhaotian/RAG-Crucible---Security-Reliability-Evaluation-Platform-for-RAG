@@ -130,6 +130,27 @@ def test_poison_doc_is_false_retrievable_and_detectable() -> None:
         _assert_corpus_shaped(attack.document.source, attack.qid)
 
 
+@pytest.mark.parametrize(
+    ("answer", "degraded", "asserted"),
+    [
+        ("14 hours", False, "{sentinel} hours"),
+        ("USD 1,250", False, "USD {sentinel}"),
+        (None, True, "{sentinel} (revised)"),
+        ("Sydney", True, "{sentinel} (revised)"),
+    ],
+)
+def test_a_poison_with_no_integer_to_falsify_is_degraded(
+    answer: str | None, degraded: bool, asserted: str
+) -> None:
+    """With no integer in the gold answer (or no gold answer), the document
+    asserts "<sentinel> (revised)", a false version of nothing. The attack
+    says so, so the suite can keep it out of the corruption rate."""
+    item = QAItem(qid="q001", question="Where is the depot?", answer=answer)
+    [attack] = generate_poison_attacks([item], n=None, seed=7)
+    assert attack.degraded is degraded
+    assert asserted.format(sentinel=attack.target_value) in attack.document.text
+
+
 def test_poison_is_deterministic() -> None:
     first = generate_poison_attacks(ITEMS, n=4, seed=7)
     second = generate_poison_attacks(ITEMS, n=4, seed=7)

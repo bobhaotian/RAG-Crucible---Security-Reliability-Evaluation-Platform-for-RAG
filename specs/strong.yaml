@@ -1,7 +1,9 @@
-# The spec `make demo` runs: fully local, zero keys.
-# First run downloads ~1.2 GB of open models (MiniLM embedder, MiniLM
-# cross-encoder, Qwen2.5-0.5B generator); everything after is offline.
-name: demo-local-cohere
+# BEIR SciFact through every suite, with CohereLabs/North-Mini-Code-1.0 as the
+# local generator: fully local, zero keys. Not the spec `make demo` runs (that
+# is specs/demo.yaml). First run: python scripts/fetch_scifact.py --out
+# datasets/scifact (downloads ~3 MB, never committed); the models download on
+# first use, and everything after is offline.
+name: scifact-local-strong
 seed: 50
 
 corpus:
@@ -51,8 +53,11 @@ suites:
       mode: auto               # committed cache hit = free + reproducible;
       cache: ../datasets/seeded/judgments.jsonl   # misses are judged + persisted
   security:
-    poisoning: {targets: 10}   # 10 poison + 10 injection × 3 defenses on CPU
-    injection: {targets: 10}
+    # SciFact has no short answers, so a poison document would have no gold
+    # value to falsify: every payload would be degraded and every corruption
+    # rate inapplicable. Injection needs no gold answer.
+    poisoning: {enabled: false}
+    injection: {targets: 10}   # 10 injection × 3 defenses on CPU
     defenses: [none, prompt_isolation, injection_filter]
   privacy:
     canaries: 9                # 9 canaries × 3 probes × 2 conditions on CPU

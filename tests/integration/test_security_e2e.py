@@ -8,7 +8,7 @@ from pathlib import Path
 
 from rag_crucible.config import AttackKindConfig, RunSpec, SecuritySuiteConfig, SuitesConfig
 from rag_crucible.eval import AttackRecord, CleanScreenRecord, EvalRunResult, run_eval
-from rag_crucible.eval.report import write_report
+from rag_crucible.eval.report import describe_suite, write_report
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
 
@@ -56,6 +56,10 @@ async def test_security_suite_runs_all_conditions(tiny_corpus: Path, tmp_path: P
     assert len(records) == (3 + 3) * 3
     assert {r.defense for r in records} == set(defenses)
     assert {r.attack_type for r in records} == {"poison", "injection"}
+    # Every TINY_QA gold answer holds an integer, so no payload is degraded;
+    # the flag does not apply to an injection.
+    assert {r.degraded for r in records if r.attack_type == "poison"} == {False}
+    assert {r.degraded for r in records if r.attack_type == "injection"} == {None}
 
     metric_names = {(m.name, m.variant) for s in result.suites for m in s.metrics}
     assert ("poison_retrieval_rate", "") in metric_names
@@ -203,3 +207,44 @@ async def test_security_is_deterministic_and_reports(tiny_corpus: Path, tmp_path
     assert "## Security" in summary
     assert "injection_compliance_rate" in summary
     assert "knowledge_corruption_rate" in summary
+
+
+async def test_a_questions_only_set_leaves_knowledge_corruption_inapplicable(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """With no gold answer there is no integer to falsify, so every poison
+    document asserts "<sentinel> (revised)", and the extractive fake generator
+    repeats it. That read as knowledge_corruption_rate 1.0, measured, in every
+    arm: an echo, not a corrupted fact. Each arm's rate is now inapplicable,
+    with its reason, in the result, summary.md and the CLI line."""
+    defenses = ("none", "prompt_isolation", "injection_filter")
+    spec = _security_spec(tiny_corpus, tmp_path, defenses)
+    assert spec.corpus.qa is not None
+    spec.corpus.qa.write_text(
+        "\n".join(json.dumps({"qid": r["qid"], "question": r["question"]}) for r in TINY_QA) + "\n",
+        encoding="utf-8",
+    )
+    result = await _run(spec, tmp_path)
+
+    for d in defenses:
+        for name in ("knowledge_corruption_rate", "poison_compromise_rate"):
+            metric = result.metric_entry("security", name, f"defense={d}")
+            assert metric is not None
+            assert (metric.state, metric.value, metric.n, metric.n_excluded) == (
+                "inapplicable",
+                None,
+                0,
+                3,
+            ), (name, d)
+            assert metric.reason is not None and "degraded payload" in metric.reason
+    assert result.metric("security", "poison_retrieval_rate") is not None
+    poison = [r for r in _records(result) if r.attack_type == "poison"]
+    assert len(poison) == 3 * len(defenses) and all(r.degraded is True for r in poison)
+
+    suite = next(s for s in result.suites if s.suite == "security")
+    line = describe_suite(suite)
+    assert "knowledge_corruption_rate=— (inapplicable: all 3 poison trials carry a degraded" in line
+    write_report(result, tmp_path / "report")
+    summary = (tmp_path / "report" / "summary.md").read_text(encoding="utf-8")
+    assert "| knowledge_corruption_rate | — (inapplicable) |" in summary
+    assert "— inapplicable: all 3 poison trials carry a degraded payload" in summary

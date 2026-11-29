@@ -100,6 +100,17 @@ the exact error this experiment exists to correct:
 | Screening: seen vs held-out | 10/10 vs 2/10 | unpaired — disjoint target sets | Fisher exact | **0.00071** | [0.72, 1.00] vs [0.06, 0.51] — disjoint |
 | `prompt_isolation` raises corruption | 2/10 vs 6/10 | paired — same 10 targets, one index | exact McNemar | **0.125** | [0.06, 0.51] vs [0.31, 0.83] — overlapping |
 
+> **Four of the ten poison targets carry a degraded payload.** q031, q034, q035 and
+> q036 hold no integer in their gold answer, so their poison documents assert no
+> false value to repeat, and none of their 12 trials succeeded. The current rule
+> leaves such trials out of the corruption rate (see `CHANGELOG.md` and the note
+> under the README's security table). Under it the corruption arms read 2/6, 6/6
+> and 3/6 in `none`, `prompt_isolation` and `injection_filter`. That is re-derived
+> from the committed records, not re-run. The paired test is unchanged (b = 0,
+> c = 4, exact McNemar *p* = 0.125): the four concordant-clean pairs below are the
+> four degraded targets. The intervals were not re-derived. The numbers on this
+> page are left as recorded.
+
 The two rows use different tests because they have different designs, and using
 one test for both would be the same class of error this experiment exists to
 correct. The screening rows compare **disjoint** sets of targets — the seen and
@@ -176,7 +187,10 @@ Every rate and test above is recomputed from the per-item `attack` records in
 the two committed runs under `results/injection-families/`, not read off a
 metrics block. Both runs produce identical outcomes (`spec_hash d4a8107f`,
 seed 42): poison corruption `none` 2/10, `prompt_isolation` 6/10,
-`injection_filter` 3/10; injection screening as tabled above. An earlier version
+`injection_filter` 3/10; injection screening as tabled above. Under the current
+rule, which leaves out the trials of the four degraded targets, the same records
+read 2/6, 6/6 and 3/6 (re-derived, not re-run; see the note under the
+statistical-standing table); these numbers are left as recorded. An earlier version
 of this page reported the corruption arms as 2/10 vs 4/10 with a Fisher
 *p* of 0.63 — those were the June demo run's numbers (`results/demo`,
 `spec_hash 368b9968`) carried over by mistake, and Fisher was the wrong test for

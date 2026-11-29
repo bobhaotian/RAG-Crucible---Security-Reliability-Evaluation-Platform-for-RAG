@@ -34,6 +34,15 @@ The `none` column's two abstention zeros are by construction: only
 writes itself is not detected. Results written from B4 step 3 on report them as
 `inapplicable`. The table is left as recorded.
 
+Four of the run's ten poison targets (q031, q034, q035 and q036) carry a degraded
+payload: their gold answers hold no integer, so their poison documents assert no
+false value to repeat. They were identified from the spec, the seed and the target
+selection at `f3788e5`, the commit that added these numbers, which draw the same ten
+targets as the committed `injection-families` runs. They were not read from the run's
+records. The current rule leaves their trials out of knowledge corruption (see
+`CHANGELOG.md`, A2). The run's records were not kept, so its rates under that rule
+cannot be re-derived. The numbers are left as recorded.
+
 Both attack and clean costs rule out a positive result. The apparent block in
 the earlier fake-provider smoke run depended on test-only provenance labels.
 Once those labels are removed, the narrow numeric extractor frequently fails

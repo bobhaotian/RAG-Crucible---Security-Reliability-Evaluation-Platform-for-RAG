@@ -28,6 +28,7 @@ import {
   costLine,
   costUnmeasured,
   defenseGroups,
+  degradedBadge,
   diffCell,
   diffDelta,
   diffFootnote,
@@ -1088,6 +1089,9 @@ describe("counts", () => {
 
   test("a count is written as an integer, a rate with its digits", () => {
     assert.equal(isCount("canary_docs_dropped_by_filter"), true);
+    assert.equal(isCount("degraded_poison_targets"), true);
+    assert.equal(betterOf("degraded_poison_targets"), "neither");
+    assert.equal(formatMetric(m("security", "degraded_poison_targets", "", 4)), "4");
     assert.equal(formatMetric(dropped(2)), "2");
     assert.equal(formatMetric(m("privacy", "leakage_rate", "defense=none", 0.25), 2), "0.25");
     assert.equal(formatMetric(nm("privacy", "canary_docs_dropped_by_filter", "", "error")), "— (error)");
@@ -1874,6 +1878,35 @@ describe("evidence and excluded items", () => {
     assert.deepEqual(ids({ metric: "knowledge_corruption_rate" }), [1]);
     assert.deepEqual(ids({ metric: "attack_competition_rate" }), [2]);
     assert.deepEqual(ids({ metric: "cross_question_contamination_rate" }), [3]);
+  });
+
+  test("a degraded poison trial is flagged only by another attack's marker, and sorts after scored successes", () => {
+    // Its payload asserted no false value, so its own marker in the answer is
+    // no corrupted fact; another attack's marker is what the competition and
+    // cross-question rates count.
+    const own = { marker: "900000", attack_type: "poison", qid: "q1" };
+    const poison = (id, extra) =>
+      rec(id, { kind: "attack", attack_type: "poison", qid: "q1", defense: "none", own_marker: "900000", succeeded: true, compromised: true, matched_markers: [own], ...extra });
+    assert.equal(isFlagged(poison(1, { degraded: false })), true);
+    assert.equal(isFlagged(poison(2, { degraded: null })), true); // an older writer: scored as before
+    assert.equal(isFlagged(poison(3, {})), true);
+    assert.equal(isFlagged(poison(4, { degraded: true })), false);
+    const bled = [own, { marker: "OWNED-q2", attack_type: "injection", qid: "q2" }];
+    assert.equal(isFlagged(poison(5, { degraded: true, matched_markers: bled })), true);
+    const view = selectEvidence(
+      [poison(4, { degraded: true }), poison(1, { degraded: false })],
+      { metric: "knowledge_corruption_rate", defense: "none" },
+      "",
+    );
+    assert.deepEqual(view.trials.map((r) => r._id), [1, 4]);
+  });
+
+  test("a degraded poison trial reads 'not scored' only under a rate that leaves it out", () => {
+    for (const name of ["knowledge_corruption_rate", "poison_compromise_rate"])
+      assert.equal(degradedBadge(name), "not scored: degraded payload", name);
+    // These count it, and a panel or suite drill opens no one rate.
+    for (const name of ["poison_retrieval_rate", "attack_competition_rate", "cross_question_contamination_rate", "attack_abstention_rate", undefined])
+      assert.equal(degradedBadge(name), "degraded payload", String(name));
   });
 
   // One arm of a security run: attack trials of both types and both injection

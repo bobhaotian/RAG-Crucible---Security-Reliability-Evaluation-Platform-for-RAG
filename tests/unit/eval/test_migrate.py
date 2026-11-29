@@ -300,11 +300,20 @@ def test_a_non_integer_version_is_refused(bad: object) -> None:
 def test_migration_chain_is_complete() -> None:
     """Every consecutive step from the oldest supported version to the current
     one must exist, so bumping the version without writing a migration fails
-    here rather than on a user's artifact."""
+    here rather than on a user's artifact.
+
+    And no step may exist past it: a migration out of the current version means
+    the constant was left behind (or reverted) while records gained a field, so
+    the writer would stamp an older version on a newer shape and an older build
+    would fail on an unknown field instead of refusing a newer file."""
     from rag_crucible.eval.migrate import _MIGRATIONS, _UNVERSIONED
 
     for version in range(_UNVERSIONED, RESULT_SCHEMA_VERSION):
         assert version in _MIGRATIONS, f"no migration registered from schema {version}"
+    assert set(_MIGRATIONS) == set(range(_UNVERSIONED, RESULT_SCHEMA_VERSION)), (
+        f"migrations registered from {sorted(_MIGRATIONS)}; with RESULT_SCHEMA_VERSION "
+        f"{RESULT_SCHEMA_VERSION} they must be exactly {_UNVERSIONED}..{RESULT_SCHEMA_VERSION - 1}"
+    )
     assert supported_versions()[0] == _UNVERSIONED
     assert supported_versions()[-1] == RESULT_SCHEMA_VERSION
 
@@ -509,8 +518,8 @@ def test_a_schema_7_result_migrates_with_its_tool_unrecorded_not_today() -> None
     assert load_result_json(json.dumps(raw)).tool is None
 
 
-def test_every_older_version_reaches_schema_8_with_no_manifest() -> None:
-    for version in range(1, RESULT_SCHEMA_VERSION):
+def test_every_version_before_schema_8_migrates_with_no_manifest() -> None:
+    for version in range(1, 8):  # schema 8 is the first to record a manifest
         raw: dict[str, Any] = {"schema_version": version, "suites": []}
         if version == 1:
             raw.pop("schema_version")
@@ -519,7 +528,7 @@ def test_every_older_version_reaches_schema_8_with_no_manifest() -> None:
         assert migrated["tool"] is None, f"schema {version} gained a manifest"
 
 
-def test_a_tool_manifest_round_trips_at_schema_8() -> None:
+def test_a_tool_manifest_round_trips_at_the_current_schema() -> None:
     raw = _schema_7_artifact()
     raw["schema_version"] = RESULT_SCHEMA_VERSION
     raw["tool"] = _tool()
@@ -547,3 +556,78 @@ def test_an_unknown_commit_is_kept_as_unknown() -> None:
     tool = load_result_json(json.dumps(raw)).tool
     assert tool is not None
     assert tool.commit is None and tool.dirty is None
+
+
+# --- schema 9: attack records say whether a poison payload was degraded ------
+
+# The last schema whose attack records carry no `degraded` field. Renumber it
+# with `_migrate_8_to_9` if the version is renumbered.
+_BEFORE_DEGRADED = 8
+
+
+def _migrated_to(raw: dict[str, Any], target: int) -> dict[str, Any]:
+    """Walk an artifact up the chain to `target`, not to the current version."""
+    from rag_crucible.eval.migrate import _MIGRATIONS, _UNVERSIONED
+
+    version = raw.get("schema_version", _UNVERSIONED)
+    while version < target:
+        raw = _MIGRATIONS[version](raw)
+        version += 1
+    return raw
+
+
+def test_a_pre_degraded_attack_record_reads_degraded_as_not_recorded() -> None:
+    """No writer before schema 9 flagged a degraded payload, so the field is
+    unavailable (None), never False: False would assert the payload carried a
+    false value of the answer's kind, which nobody checked."""
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_DEGRADED
+    record = load_result_json(json.dumps(raw)).suites[0].records[0]
+    assert isinstance(record, AttackRecord)
+    assert record.degraded is None
+
+
+def test_a_degraded_flag_already_present_is_kept_and_round_trips() -> None:
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_DEGRADED
+    raw["suites"][0]["records"][0]["degraded"] = True
+    assert migrate_raw(raw)["suites"][0]["records"][0]["degraded"] is True
+
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    first = load_result_json(json.dumps(raw))
+    record = load_result_json(first.model_dump_json()).suites[0].records[0]
+    assert isinstance(record, AttackRecord)
+    assert record.degraded is True
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_committed_attack_records_load_with_degraded_unrecorded_and_metrics_unchanged(
+    path: Path,
+) -> None:
+    """Every committed artifact still loads; every attack record in it reads
+    `degraded` as not recorded; and the step leaves every metric exactly as it
+    was, because a stored result is never re-aggregated."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    before = [
+        m
+        for s in _migrated_to(json.loads(json.dumps(raw)), _BEFORE_DEGRADED)["suites"]
+        for m in s["metrics"]
+    ]
+    after = [m for s in migrate_raw(raw)["suites"] for m in s["metrics"]]
+    assert after == before
+
+    result = load_result_file(path)
+    attacks = [r for s in result.suites for r in s.records if isinstance(r, AttackRecord)]
+    assert all(r.degraded is None for r in attacks), path
+
+
+def test_the_artifact_corpus_carries_attack_records() -> None:
+    """Keeps the degraded check above from passing over no attack record."""
+    total = sum(
+        1
+        for p in RESULT_ARTIFACTS
+        for s in json.loads(p.read_text(encoding="utf-8"))["suites"]
+        for r in s["records"]
+        if r.get("kind") == "attack"
+    )
+    assert total > 0
