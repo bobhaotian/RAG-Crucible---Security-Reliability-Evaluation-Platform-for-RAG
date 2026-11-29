@@ -261,6 +261,23 @@ describe("the worst-case card under disjoint_targets", () => {
     assert.match(text(card.html), /poison only, no defense; injection unsupported/);
     assert.match(text(card.html), /\(disjoint_targets\)/);
   });
+
+  test("a measured rate of 0 gives no floor: the card shows only the state and its reason", () => {
+    const html = render([
+      metric(["security", "knowledge_corruption_rate", "defense=none"], measured(0)),
+      metric(["security", "injection_compliance_rate", "defense=none"], {
+        value: null,
+        state: "unsupported",
+        reason: "the question set left no target for injection once poisoning took its targets (disjoint_targets)",
+      }),
+    ]);
+    const [card] = stateRows(html).filter((r) => /Worst-case attack/.test(r.html));
+    assert.equal(card.state, "unsupported");
+    assert.doesNotMatch(card.html, /kpi-value floor/);
+    assert.doesNotMatch(text(card.html), /0\.000|≥/);
+    assert.match(text(card.html), /unsupported/);
+    assert.match(text(card.html), /\(disjoint_targets\)/);
+  });
 });
 
 describe("the compare view", () => {

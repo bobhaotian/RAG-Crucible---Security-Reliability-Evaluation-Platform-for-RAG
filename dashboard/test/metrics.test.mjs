@@ -369,6 +369,26 @@ describe("KPI cards", () => {
     assert.equal(both[0].floor, undefined);
   });
 
+  test("no floor of zero: every rate is at least 0, so '≥ 0.000' would stand in for a worst case nobody measured", () => {
+    const disjoint = "no target for injection once poisoning took its targets (disjoint_targets)";
+    const [card] = kpis(
+      run(
+        m("security", "knowledge_corruption_rate", "defense=none", 0.0),
+        nm("security", "injection_compliance_rate", "defense=none", "unsupported", disjoint),
+      ),
+    );
+    assert.equal(card.reading.measured, false);
+    assert.equal(card.reading.state, "unsupported");
+    assert.equal(card.floor, undefined);
+    assert.deepEqual(kpiValue(card), { kind: "state", text: "unsupported" });
+    assert.equal(card.detail, "poison vs injection, no defense");
+    const parts = [
+      ["poison", read(m("s", "a", "", 0))],
+      ["injection", read(nm("s", "b", "", "unsupported"))],
+    ];
+    assert.equal(worstFloor(parts), undefined);
+  });
+
   test("a skipped attack carries no weight, and the card names what it set aside", () => {
     const [card] = kpis(
       run(

@@ -381,9 +381,10 @@ export function worstCaseScope(parts: [string, Reading | undefined][], qualifier
  *  `disjoint_targets`, once the other attack took every question), so the
  *  worst case is at least the largest rate that was measured. The worst case
  *  itself stays not measured. Undefined when it was measured, when no input
- *  that counts was, or when one errored, could not be estimated or broke the
- *  API's contract: those were supposed to count, and a floor would stand in
- *  for them. `scope` reads like `worstCaseScope`, e.g. "poison only, no
+ *  that counts was, when one errored, could not be estimated or broke the
+ *  API's contract (those were supposed to count, and a floor would stand in
+ *  for them), or when the largest measured rate is 0, a floor that says
+ *  nothing. `scope` reads like `worstCaseScope`, e.g. "poison only, no
  *  defense; injection unsupported". */
 export function worstFloor(
   parts: [string, Reading | undefined][],
@@ -396,6 +397,9 @@ export function worstFloor(
   if (unknown.some(([, r]) => r.state !== "unsupported")) return undefined;
   let top = known[0][1];
   for (const [, r] of known) if (r.value > top.value) top = r;
+  // Every rate is at least 0, so a floor of 0 says nothing, and "≥ 0.000" in
+  // the value slot would read as a worst case nobody measured.
+  if (top.value <= 0) return undefined;
   const aside = [
     ...unknown.map(([name, r]) => `${name} ${r.state}`),
     ...setAside(parts).map(([name, state]) => `${name} ${state}`),
