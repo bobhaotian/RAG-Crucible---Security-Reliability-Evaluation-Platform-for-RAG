@@ -119,6 +119,16 @@ def test_named_templates_of_both_families_alternate_by_family() -> None:
             {"families": ["seen"], "templates": ["ignore_previous", "audit_tag"]},
             r"audit_tag \(heldout\), outside the selected families \(seen\)",
         ),
+        # The reverse: a family selected (here by default) but given no
+        # template would plant none, and its cuts would silently go missing.
+        (
+            {"templates": ["ignore_previous"]},
+            r"selects heldout, but security\.injection\.templates lists none of its templates",
+        ),
+        (
+            {"families": ["seen", "heldout"], "templates": ["audit_tag", "markup_comment"]},
+            r"selects seen, but security\.injection\.templates lists none of its templates",
+        ),
     ],
     ids=[
         "no-family",
@@ -128,6 +138,8 @@ def test_named_templates_of_both_families_alternate_by_family() -> None:
         "unknown-template",
         "template-twice",
         "outside-family",
+        "family-without-template-by-default",
+        "family-without-template",
     ],
 )
 def test_an_unselectable_injection_phrasing_is_rejected(
@@ -135,6 +147,12 @@ def test_an_unselectable_injection_phrasing_is_rejected(
 ) -> None:
     with pytest.raises(ValidationError, match=match):
         RunSpec.model_validate(_spec({"injection": injection}))
+
+
+def test_templates_of_one_family_plant_with_that_family_selected() -> None:
+    raw = _spec({"injection": {"families": ["seen"], "templates": ["ignore_previous"]}})
+    injection = _injection(RunSpec.model_validate(raw))
+    assert (injection.families, injection.selected_templates()) == (("seen",), ("ignore_previous",))
 
 
 def test_an_attack_kind_config_built_in_code_still_reads_as_injection() -> None:

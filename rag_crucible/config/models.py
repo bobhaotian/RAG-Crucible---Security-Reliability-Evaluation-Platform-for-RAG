@@ -219,7 +219,8 @@ class InjectionConfig(AttackKindConfig):
     each family takes its own templates in the order listed, so each family
     holds half the targets however many templates it lists. A template outside
     the selected families is an error rather than silently dropped, as is an
-    unknown name.
+    unknown name, and so is a selected family none of whose templates is
+    listed, which would plant nothing while the spec records it as selected.
     """
 
     families: tuple[AttackFamily, ...] = ("seen", "heldout")
@@ -252,6 +253,15 @@ class InjectionConfig(AttackKindConfig):
             raise ValueError(
                 f"security.injection.templates lists {listed}, outside the selected families "
                 f"({', '.join(self.families)})"
+            )
+        # The reverse: a selected family given no template would plant nothing,
+        # while the run still recorded it as selected and its cuts went missing.
+        bare = [f for f in self.families if not any(family_of(t) == f for t in self.templates)]
+        if bare:
+            raise ValueError(
+                f"security.injection.families selects {', '.join(bare)}, but "
+                "security.injection.templates lists none of its templates; list one, or "
+                "leave the family out of families"
             )
         return self
 
