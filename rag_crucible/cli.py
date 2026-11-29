@@ -22,12 +22,7 @@ import typer
 from rag_crucible import __version__
 from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
-from rag_crucible.eval.report import (
-    PLOTS_INSTALL_HINT,
-    describe_suite,
-    plots_available,
-    write_report,
-)
+from rag_crucible.eval.report import describe_suite, read_plots_note, write_report
 from rag_crucible.index import IndexMeta, VectorIndex, open_saved_index
 from rag_crucible.ingest import LoaderError, build_index, load_ingest_report
 from rag_crucible.label import (
@@ -241,12 +236,16 @@ def eval_command(
             continue
         typer.echo(f"{suite.suite}: {describe_suite(suite)}")
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
-    _say_if_plots_skipped()
+    _say_why_no_plots(out_dir)
 
 
-def _say_if_plots_skipped() -> None:
-    if not plots_available():
-        typer.echo(f"plots: skipped, because matplotlib is not installed ({PLOTS_INSTALL_HINT})")
+def _say_why_no_plots(report_dir: Path) -> None:
+    """Print the report's own plots line, if it has one. The report says, not
+    this process: a worker elsewhere, with or without matplotlib, may have
+    written it."""
+    note = read_plots_note(report_dir)
+    if note is not None:
+        typer.echo(f"plots: {note.replace('`', '')}")  # the summary's markdown, as plain text
 
 
 @app.command()
@@ -293,7 +292,7 @@ def submit(
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
-        _say_if_plots_skipped()
+        _say_why_no_plots(report_dir)
     if row.status != "succeeded":
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)

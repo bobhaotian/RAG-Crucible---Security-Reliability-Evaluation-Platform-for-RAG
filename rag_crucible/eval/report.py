@@ -20,7 +20,7 @@ left untouched, as it always was: the report deletes nothing.
 
 Plots need the optional ``plots`` extra (matplotlib). Without it the report is
 written without them, and summary.md says so, naming any plot an earlier run
-left in the folder.
+left in the folder. `eval` and `submit` print that line (read_plots_note).
 
 A suite that failed is shown as failed, with its error, in place of its
 tables; a skipped one says so and lists its metrics' reasons. A measured
@@ -221,6 +221,9 @@ PLOTS_INSTALL_HINT = "pip install 'rag-crucible[plots]'"
 # an earlier run left behind.
 _PLOT_FILES = ("retrieval.png", "security.png", "privacy.png", "latency.png")
 
+# summary.md's header line saying why the plots were not drawn.
+_PLOTS_LINE = "- plots: "
+
 
 def plots_available() -> bool:
     """Whether this installation can draw plots: they need the optional
@@ -248,12 +251,32 @@ def write_report(result: EvalRunResult, out_dir: Path) -> list[Path]:
         plots_note = f"not drawn, because matplotlib is not installed (`{PLOTS_INSTALL_HINT}`)"
         stale = [f"`{name}`" for name in _PLOT_FILES if (out_dir / name).is_file()]
         if stale:
-            plots_note += f"; {', '.join(stale)} in this folder were drawn by an earlier run"
+            verb = "was" if len(stale) == 1 else "were"
+            plots_note += f"; {', '.join(stale)} in this folder {verb} drawn by an earlier run"
     written[0].write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
     written[1].write_text(render_summary(result, plots_note=plots_note), encoding="utf-8")
     if plots:
         written += _write_plots(result, out_dir)
     return written
+
+
+def read_plots_note(out_dir: Path) -> str | None:
+    """The plots note in the header of ``out_dir``'s summary.md, as markdown:
+    why that report's plots were not drawn. None when the header has none,
+    because they were drawn, or when there is no summary.md.
+
+    It reads the report, not this installation, because the process that
+    wrote the report may not be this one: `submit` can wait on a run that a
+    worker elsewhere executes, with or without matplotlib."""
+    try:
+        text = (out_dir / "summary.md").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    header = text.split("\n## ", 1)[0]
+    for line in header.splitlines():
+        if line.startswith(_PLOTS_LINE):
+            return line.removeprefix(_PLOTS_LINE)
+    return None
 
 
 def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> str:
@@ -266,7 +289,7 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
         f"- started {result.started_at} · finished {result.finished_at}",
     ]
     if plots_note is not None:
-        lines.append(f"- plots: {plots_note}")
+        lines.append(f"{_PLOTS_LINE}{plots_note}")
     lines.append("")
     for name, table in (
         ("retrieval", _retrieval_table),

@@ -20,6 +20,7 @@ from rag_crucible.eval.report import (
     _bars,
     describe_suite,
     format_value,
+    read_plots_note,
     render_summary,
     write_report,
 )
@@ -968,9 +969,41 @@ def test_without_matplotlib_plots_an_earlier_run_left_are_named_as_its(
     write_report(_measured_retrieval(tmp_path), out)
 
     summary = (out / "summary.md").read_text(encoding="utf-8")
-    assert "; `retrieval.png` in this folder were drawn by an earlier run\n" in summary
+    assert "; `retrieval.png` in this folder was drawn by an earlier run\n" in summary
     assert "security.png" not in summary
     assert (out / "retrieval.png").read_bytes() == before  # deleted nothing
+    assert read_plots_note(out) == summary.split("\n- plots: ", 1)[1].split("\n", 1)[0]
+
+
+def test_without_matplotlib_two_earlier_plots_are_both_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in ("latency.png", "retrieval.png"):
+        (out / name).write_bytes(b"an earlier run's chart")
+    _block_matplotlib(monkeypatch)
+
+    write_report(_measured_retrieval(tmp_path), out)
+
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert "; `retrieval.png`, `latency.png` in this folder were drawn by an earlier run\n" in (
+        summary
+    )
+
+
+def test_the_plots_note_is_read_from_the_summary_header_only(tmp_path: Path) -> None:
+    assert read_plots_note(tmp_path) is None  # no summary.md: nothing to report
+    (tmp_path / "summary.md").write_text(
+        "# Evaluation summary\n\n- spec hash: `abc`\n\n## Retrieval\n\n- plots: a metric\n",
+        encoding="utf-8",
+    )
+    assert read_plots_note(tmp_path) is None
+    (tmp_path / "summary.md").write_text(
+        "# Evaluation summary\n\n- spec hash: `abc`\n- plots: not drawn, because x\n\n## R\n",
+        encoding="utf-8",
+    )
+    assert read_plots_note(tmp_path) == "not drawn, because x"
 
 
 def test_with_matplotlib_the_summary_has_no_plots_line(tmp_path: Path) -> None:

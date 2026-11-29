@@ -28,7 +28,7 @@ unset RAG_CRUCIBLE_DB
 "$bin/rag-crucible" init ex
 "$bin/rag-crucible" ingest ex/specs/smoke-fake.yaml
 "$bin/rag-crucible" eval ex/specs/smoke-fake.yaml --out out | tee eval.log
-grep -q "^plots: skipped, because matplotlib is not installed" eval.log
+grep -q "^plots: not drawn, because matplotlib is not installed" eval.log
 grep -q "^- plots: not drawn, because matplotlib is not installed" out/summary.md
 test -f out/results.json
 test ! -e out/retrieval.png
