@@ -235,10 +235,27 @@ export function intervalDetail(r: Reading | undefined): string | undefined {
   return `${k !== undefined && n !== undefined ? `${k}/${n}, ` : ""}${intervalText(r)}`;
 }
 
-/** `95% CI 0.17–0.69`, or undefined for a reading without an interval. */
+/** `95% CI 0.17–0.69`, or undefined for a reading without an interval. A
+ *  bound is shown at two places, or finer where two would hide the interval,
+ *  as summary.md prints it: 0 of 1,000 reads `95% CI 0.00–0.0039`, never
+ *  `0.00–0.00`. */
 export function intervalText(r: Reading | undefined): string | undefined {
   if (!r?.measured || !r.interval) return undefined;
-  return `95% CI ${r.interval.low.toFixed(2)}–${r.interval.high.toFixed(2)}`;
+  const { low, high } = r.interval;
+  return `95% CI ${boundText(low, high)}–${boundText(high, low)}`;
+}
+
+/** A bound at two places, unless that text is not the bound and reads 0.00,
+ *  1.00 or the same as the other bound's: then at the four places it is
+ *  stored to (six for one recorded finer). */
+function boundText(bound: number, other: number): string {
+  let text = "";
+  for (const places of [2, 4, 6]) {
+    text = bound.toFixed(places);
+    const shown = Number(text);
+    if (shown === bound || (shown !== 0 && shown !== 1 && text !== other.toFixed(places))) break;
+  }
+  return text;
 }
 
 /** How each interval method is named where a whisker is explained. */

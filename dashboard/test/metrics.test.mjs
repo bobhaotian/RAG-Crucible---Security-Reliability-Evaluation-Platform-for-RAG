@@ -2173,6 +2173,31 @@ describe("a value's interval", () => {
     assert.equal(intervalTitle(r), "4/10 · 95% CI 0.17–0.69 · Wilson · 10 clusters");
   });
 
+  test("a bound two places would put on 0, 1 or the other bound is printed at four", () => {
+    // 0 of 1,000: Wilson's upper bound, 0.0039 as stored, reads 0.00 at two
+    // places, a zero-width interval. Printed as summary.md prints it.
+    const interval = (name, value, n, k, low, high, method = "wilson") => ({
+      ...sub("faithfulness", name, "", value, n, 0),
+      ...(k === undefined ? {} : { k }),
+      ci_low: low,
+      ci_high: high,
+      method,
+    });
+    const zero = read(interval("hallucination_rate", 0, 1000, 0, 0, 0.0039));
+    assert.equal(intervalText(zero), "95% CI 0.00–0.0039");
+    assert.equal(formatReading(zero, 4), "0.0000 (0/1000, 95% CI 0.00–0.0039)");
+    assert.equal(intervalTitle(zero), "0/1000 · 95% CI 0.00–0.0039 · Wilson");
+    assert.equal(intervalText(read(interval("recall@20", 1, 1000, 1000, 0.9961, 1))), "95% CI 0.9961–1.00");
+    // 0 of 80,000 clean chunks screened, as the store holds it.
+    assert.equal(intervalText(read(interval("defense_clean_screen_rate", 0, 80000, 0, 0, 0.0001))), "95% CI 0.00–0.0001");
+    // Two bounds that differ but read alike at two places.
+    const narrow = read(interval("mrr", 0.4012, 50000, undefined, 0.401, 0.4015, "bootstrap"));
+    assert.equal(intervalText(narrow), "95% CI 0.4010–0.4015");
+    // Every other bound keeps two places: the acceptance string.
+    assert.equal(intervalText(read(withCi())), "95% CI 0.17–0.69");
+    assert.equal(contextLine([interval("hallucination_rate", 0, 1000, 0, 0, 0.0039)]), "hallucination_rate 0.00 (95% CI 0.00–0.0039)");
+  });
+
   test("a run from before intervals reads exactly as it did", () => {
     const old = sub("security", "knowledge_corruption_rate", "defense=none", 0.4, 10, 0);
     assert.deepEqual(read(old), { measured: true, value: 0.4 });
