@@ -45,6 +45,7 @@ from rag_crucible.dataflow import (
     classify_destination,
     describe_flows,
     needs_acknowledgement,
+    refusal,
     render_disclosure,
 )
 from rag_crucible.providers.cohere_provider import _build_client as build_cohere_client
@@ -225,12 +226,30 @@ def test_the_cohere_client_is_built_for_the_destination_disclosed(
     assert built["base_url"] == cohere_base_url() == "http://127.0.0.1:8080"
 
 
-def test_a_destination_is_shown_without_its_credentials_or_query() -> None:
-    env = {"OPENAI_BASE_URL": "https://user:s3cret@llm.example.com:8443/v1?api_key=k3y#frag"}
-    flows = describe_flows(_spec(generator=OPENAI_GENERATOR), "query", environ=env)
-    assert _flow(flows, "generator").destination == "https://llm.example.com:8443/v1"
-    rendered = "\n".join(render_disclosure(flows))
-    assert "s3cret" not in rendered and "k3y" not in rendered and "user" not in rendered
+@pytest.mark.parametrize(
+    ("base_url", "shown"),
+    [
+        (
+            "https://user:s3cret@llm.example.com:8443/v1?api_key=k3y#frag",
+            "https://llm.example.com:8443/v1",
+        ),
+        # These do not parse (a port out of range, an unclosed bracket, no
+        # scheme), so they are quoted as given, cut the same way.
+        (
+            "https://user:s3cret@gw.example.com:99999/v1?api_key=k3y",
+            "'https://gw.example.com:99999/v1'",
+        ),
+        ("https://user:s3cret@[::1:9/v1#k3y", "'https://[::1:9/v1'"),
+        ("user:s3cret@gw.example.com/v1?api_key=k3y", "'gw.example.com/v1'"),
+    ],
+)
+def test_a_destination_is_shown_without_its_credentials_or_query(base_url: str, shown: str) -> None:
+    env = {"OPENAI_BASE_URL": base_url}
+    flows = describe_flows(_spec(generator=OPENAI_GENERATOR), "worker", environ=env)
+    assert _flow(flows, "generator").destination == shown
+    # The worker stores its refusal as the run's error, which the API serves.
+    for text in ("\n".join(render_disclosure(flows)), refusal(flows, who="this worker")):
+        assert "s3cret" not in text and "k3y" not in text and "user" not in text
 
 
 def test_the_qdrant_store_is_disclosed_with_what_it_holds() -> None:

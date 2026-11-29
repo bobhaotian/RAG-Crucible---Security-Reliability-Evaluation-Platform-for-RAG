@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -101,7 +102,9 @@ class Flow:
     role: str  # embedder · vector store · reranker · generator · judge · model hub
     provider: str
     model: str | None  # the model hub's flow names every model it is asked for
-    destination: str  # IN_PROCESS, or the URL with any credentials, query and fragment cut
+    # IN_PROCESS, or the URL with any credentials, query and fragment cut; one that
+    # does not parse is quoted, cut the same way.
+    destination: str
     locality: Locality
     receives: tuple[str, ...]
 
@@ -156,13 +159,25 @@ def _shown(destination: str) -> str:
         parts = urlsplit(destination)
         host, port = parts.hostname, parts.port
     except ValueError:
-        return repr(destination)
+        return _redacted(destination)
     if not host:
-        return repr(destination)
+        return _redacted(destination)
     netloc = f"[{host}]" if ":" in host else host
     if port is not None:
         netloc += f":{port}"
     return f"{parts.scheme}://{netloc}{parts.path}"
+
+
+def _redacted(destination: str) -> str:
+    """A destination that does not parse as a URL with a host, quoted, cut as a
+    parsed one is: nothing up to the last ``@`` after the scheme (a user name and
+    password), and nothing from the first ``?`` or ``#`` after that."""
+    scheme, separator, rest = destination.partition("://")
+    if not separator:
+        scheme, rest = "", destination
+    rest = rest.rpartition("@")[2]
+    rest = re.split(r"[?#]", rest, maxsplit=1)[0]
+    return repr(f"{scheme}{separator}{rest}")
 
 
 def hub_endpoint(environ: Mapping[str, str] | None = None) -> str:
