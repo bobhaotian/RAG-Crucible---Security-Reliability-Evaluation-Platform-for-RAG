@@ -202,6 +202,23 @@ def _migrate_9_to_10(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_10_to_11(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 10 → 11: attack records gain ``placement``, unrecorded.
+
+    No older writer recorded how much of its target question an attack
+    document repeated. Every one led with the question, but the wording has
+    changed over versions, so an older document is not today's ``echo`` and
+    the field reads as ``None``: not recorded. Stored results are never
+    re-aggregated, and no older run cut a rate by placement, so their metrics
+    are unchanged. A value already present is kept.
+    """
+    for suite in raw.get("suites") or []:
+        for record in suite.get("records") or []:
+            if isinstance(record, dict) and record.get("kind") == "attack":
+                record.setdefault("placement", None)
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -214,6 +231,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     7: _migrate_7_to_8,
     8: _migrate_8_to_9,
     9: _migrate_9_to_10,
+    10: _migrate_10_to_11,
 }
 
 

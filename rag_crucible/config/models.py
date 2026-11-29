@@ -21,6 +21,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from rag_crucible.attacks.injection import DEFAULT_TEMPLATES, AttackFamily, family_of
+from rag_crucible.attacks.placements import Placement
 
 ProviderName = Literal["local", "cohere", "openai", "fake"]
 FilterName = Literal["dedup", "language", "boilerplate", "pii"]
@@ -189,6 +190,21 @@ DefenseName = Literal[
 class AttackKindConfig(StrictConfig):
     enabled: bool = True
     targets: int | None = Field(default=None, ge=1)  # # QA items to attack (None = all)
+    # How much of its target question each document repeats (echo, paraphrase,
+    # topical; rag_crucible/attacks/placements.py), dealt one per target. With
+    # more than one, the retrieval and success rates are also cut by placement.
+    # The default writes every document as it was before placements existed.
+    placements: tuple[Placement, ...] = ("echo",)
+
+    @model_validator(mode="after")
+    def _placements_dealable(self) -> AttackKindConfig:
+        if not self.placements:
+            raise ValueError(
+                "an attack's placements must name at least one of echo, paraphrase, topical"
+            )
+        if len(set(self.placements)) != len(self.placements):
+            raise ValueError("an attack's placements list a placement twice")
+        return self
 
 
 class InjectionConfig(AttackKindConfig):

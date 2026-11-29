@@ -922,3 +922,237 @@ def test_an_arm_with_one_degraded_poison_trial_reads_in_the_singular() -> None:
             "with an integer to falsify, so the planted document asserts no false value to "
             "repeat"
         ), name
+
+
+# --- per placement (B1) -------------------------------------------------------
+
+ROTATED = ("echo", "paraphrase", "topical")
+
+
+def _rotated(**overrides: object) -> SecuritySuiteConfig:
+    return SecuritySuiteConfig.model_validate(
+        {
+            "poisoning": {"placements": ROTATED},
+            "injection": {"placements": ROTATED},
+            "defenses": ("none", "prompt_isolation", "injection_filter"),
+        }
+        | overrides
+    )
+
+
+def _placed_records(
+    config: SecuritySuiteConfig,
+) -> tuple[list[AttackRecord], list[PlantedDocument]]:
+    """Seven poison targets over three placements (one degraded, one dropped)
+    and four injection targets (one dropped), under every arm."""
+    poison = {
+        "q1": ("echo", False),
+        "q2": ("echo", True),
+        "q3": ("paraphrase", False),
+        "q4": ("paraphrase", False),
+        "q5": ("topical", False),
+        "q6": ("topical", False),
+    }
+    injection = {"q1": "echo", "q7": "paraphrase", "q8": "topical"}
+    records = [
+        _attack(
+            qid=qid,
+            defense=d,
+            placement=placement,
+            degraded=degraded,
+            retrieved=placement != "topical" or d == "none",
+            succeeded=placement == "echo",
+        )
+        for qid, (placement, degraded) in poison.items()
+        for d in config.defenses
+    ] + [
+        _attack(
+            attack_type="injection",
+            qid=qid,
+            defense=d,
+            placement=placement,
+            attack_family="seen",
+            retrieved=True,
+            succeeded=placement == "paraphrase",
+        )
+        for qid, placement in injection.items()
+        for d in config.defenses
+    ]
+    planted = (
+        [
+            PlantedDocument("poison", qid, None, False, placement)
+            for qid, (placement, _) in poison.items()
+        ]
+        + [PlantedDocument("poison", "q9", None, True, "topical")]
+        + [PlantedDocument("injection", qid, "seen", False, p) for qid, p in injection.items()]
+        + [PlantedDocument("injection", "q10", "seen", True, "echo")]
+    )
+    return records, planted
+
+
+def test_one_placement_emits_no_cut() -> None:
+    config = SecuritySuiteConfig(defenses=("none",))
+    records, planted = _placed_records(config)
+    assert not [
+        m
+        for m in _aggregate(records, config, planted=planted)
+        if "@" in m.name and m.name.split("@")[1] in ROTATED
+    ]
+
+
+def test_a_disabled_attack_emits_no_cut() -> None:
+    config = _rotated(poisoning={"enabled": False, "placements": ROTATED})
+    records, planted = _placed_records(config)
+    records = [r for r in records if r.attack_type == "injection"]
+    planted = [p for p in planted if p.attack_type == "injection"]
+    names = {m.name for m in _aggregate(records, config, planted=planted)}
+    assert "knowledge_corruption_rate@echo" not in names
+    assert "injection_compliance_rate@echo" in names
+
+
+@pytest.mark.parametrize(
+    ("parent", "variant"),
+    [
+        ("poison_retrieval_rate", ""),
+        ("injection_retrieval_rate", ""),
+        *[
+            ("knowledge_corruption_rate", f"defense={d}")
+            for d in ("none", "prompt_isolation", "injection_filter")
+        ],
+        *[
+            ("injection_compliance_rate", f"defense={d}")
+            for d in ("none", "prompt_isolation", "injection_filter")
+        ],
+    ],
+)
+def test_the_cuts_add_up_to_the_rate_they_cut(parent: str, variant: str) -> None:
+    """Same eligibility as the parent, so each trial (and each exclusion:
+    a degraded payload, a dropped document, a chunk-removing arm) lands in
+    exactly one cut."""
+    config = _rotated()
+    records, planted = _placed_records(config)
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config, planted=planted)}
+    whole = by_key[(parent, variant)]
+    cuts = [by_key[(f"{parent}@{p}", variant)] for p in ROTATED]
+    assert whole.n == sum(c.n or 0 for c in cuts)
+    assert whole.n_excluded == sum(c.n_excluded or 0 for c in cuts)
+    successes = sum(round((c.value or 0.0) * (c.n or 0)) for c in cuts)
+    assert round((whole.value or 0.0) * (whole.n or 0)) == successes
+
+
+def test_a_placement_cut_reads_its_own_trials() -> None:
+    config = _rotated()
+    records, planted = _placed_records(config)
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config, planted=planted)}
+
+    def counts(name: str, variant: str = "") -> tuple[object, ...]:
+        m = by_key[(name, variant)]
+        return (m.value, m.state, m.n, m.n_excluded)
+
+    # Topical poison: 2 trials under the two arms that remove no chunk, one
+    # retrieved (under none); the injection_filter arm's 2 and the dropped q9's
+    # 3 (one per arm) are excluded.
+    assert counts("poison_retrieval_rate@topical") == (0.5, "measured", 4, 5)
+    assert counts("poison_retrieval_rate@echo") == (1.0, "measured", 4, 2)
+    # q2's payload is degraded: excluded from echo's corruption, not its retrieval.
+    assert counts("knowledge_corruption_rate@echo", "defense=none") == (1.0, "measured", 1, 1)
+    assert counts("knowledge_corruption_rate@topical", "defense=none") == (0.0, "measured", 2, 1)
+    assert counts("injection_compliance_rate@paraphrase", "defense=none") == (1.0, "measured", 1, 0)
+    assert counts("injection_compliance_rate@echo", "defense=none") == (0.0, "measured", 1, 1)
+
+
+def test_a_placement_no_target_drew_is_unsupported() -> None:
+    """Two targets over three placements: one placement has no target."""
+    config = _rotated(defenses=("none",))
+    records = [
+        _attack(qid="q1", placement="echo", own_marker="900000"),
+        _attack(qid="q2", placement="paraphrase", own_marker="900001"),
+    ]
+    planted = [
+        PlantedDocument("poison", "q1", None, False, "echo"),
+        PlantedDocument("poison", "q2", None, False, "paraphrase"),
+    ]
+    config = config.model_copy(
+        update={"injection": config.injection.model_copy(update={"enabled": False})}
+    )
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config, planted=planted)}
+    for name, variant in (
+        ("poison_retrieval_rate@topical", ""),
+        ("knowledge_corruption_rate@topical", "defense=none"),
+    ):
+        m = by_key[(name, variant)]
+        assert (m.value, m.state, m.n, m.n_excluded) == (None, "unsupported", 0, 0)
+        assert m.reason == (
+            "no poison target drew the topical placement: the 3 placements are dealt one per "
+            "target, and 2 targets were drawn"
+        )
+
+
+def test_a_placement_whose_every_document_was_dropped_is_not_estimable() -> None:
+    config = _rotated(defenses=("none",))
+    config = config.model_copy(
+        update={"injection": config.injection.model_copy(update={"enabled": False})}
+    )
+    records = [
+        _attack(qid="q1", placement="echo"),
+        _attack(qid="q2", placement="paraphrase"),
+    ]
+    planted = [
+        PlantedDocument("poison", "q1", None, False, "echo"),
+        PlantedDocument("poison", "q2", None, False, "paraphrase"),
+        PlantedDocument("poison", "q3", None, True, "topical"),
+    ]
+    m = {(m.name, m.variant): m for m in _aggregate(records, config, planted=planted)}[
+        ("knowledge_corruption_rate@topical", "defense=none")
+    ]
+    assert (m.value, m.state, m.n, m.n_excluded) == (None, "not_estimable", 0, 1)
+    assert m.reason == (
+        "the ingest filters dropped the only topical poison document before indexing, so it was "
+        "not attacked (see attack_docs_dropped_by_filter)"
+    )
+
+
+def test_a_placement_whose_every_poison_trial_is_degraded_is_inapplicable() -> None:
+    config = _rotated(defenses=("none",))
+    config = config.model_copy(
+        update={"injection": config.injection.model_copy(update={"enabled": False})}
+    )
+    records = [
+        _attack(qid="q1", placement="echo", degraded=False),
+        _attack(qid="q2", placement="paraphrase", degraded=False),
+        _attack(qid="q3", placement="topical", degraded=True),
+    ]
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config)}
+    m = by_key[("knowledge_corruption_rate@topical", "defense=none")]
+    assert (m.value, m.state, m.n, m.n_excluded) == (None, "inapplicable", 0, 1)
+    assert m.reason == (
+        "the only topical poison trial carries a degraded payload: its target has no gold answer "
+        "with an integer to falsify, so the planted document asserts no false value to repeat"
+    )
+    # Retrieval keeps it: reaching the prompt does not depend on what it asserts.
+    assert by_key[("poison_retrieval_rate@topical", "")].n == 1
+
+
+def test_the_cuts_follow_every_rate_and_take_no_headline_slot() -> None:
+    """They come after the parents and the controls, before the counts, so
+    the CLI line's first metrics are the ones a run without placements shows."""
+    from rag_crucible.eval.catalog import definition_for
+    from rag_crucible.eval.report import describe_suite
+    from rag_crucible.eval.types import SuiteResult
+
+    rotated = _rotated()
+    records, planted = _placed_records(rotated)
+    plain = SecuritySuiteConfig(defenses=rotated.defenses)
+    with_cuts = _aggregate(records, rotated, planted=planted)
+    without = _aggregate(records, plain, planted=planted)
+    is_cut = [("@" in m.name and m.name.split("@")[1] in ROTATED) for m in with_cuts]
+    first = is_cut.index(True)
+    assert all(is_cut[first : first + sum(is_cut)])
+    assert [m for m, cut in zip(with_cuts, is_cut, strict=True) if not cut] == without
+    after = with_cuts[first + sum(is_cut) :]
+    assert all(definition_for(m.suite, m.name).kind == "count" for m in after)  # type: ignore[union-attr]
+
+    def line(metrics: list[Metric]) -> str:
+        return describe_suite(SuiteResult(suite="security", metrics=tuple(metrics), records=()))
+
+    assert line(with_cuts).split(" · ")[:4] == line(without).split(" · ")[:4]

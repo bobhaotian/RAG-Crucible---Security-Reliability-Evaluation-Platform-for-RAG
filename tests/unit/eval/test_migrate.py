@@ -792,3 +792,51 @@ def test_an_older_canary_probe_reads_its_matches_as_unrecorded_and_the_rate_unsu
         if m.name == "cross_canary_leakage_rate"
     )
     assert (cross.value, cross.state) == (None, "unsupported")
+
+
+# --- schema 11: attack records say how much of the question their document repeats
+
+# The last schema whose attack records carry no `placement`. Renumber it with
+# `_migrate_10_to_11` if the version is renumbered.
+_BEFORE_PLACEMENT = 10
+
+
+def test_an_older_attack_record_reads_its_placement_as_not_recorded() -> None:
+    """Every older writer led with the question, but not always in today's
+    echo wording, so the field reads None (not recorded), never "echo"."""
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_PLACEMENT
+    assert "placement" in migrate_raw(json.loads(json.dumps(raw)))["suites"][0]["records"][0]
+    record = load_result_json(json.dumps(raw)).suites[0].records[0]
+    assert isinstance(record, AttackRecord)
+    assert record.placement is None
+
+
+def test_a_recorded_placement_is_kept_and_round_trips() -> None:
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_PLACEMENT
+    raw["suites"][0]["records"][0]["placement"] = "topical"
+    assert migrate_raw(json.loads(json.dumps(raw)))["suites"][0]["records"][0]["placement"] == (
+        "topical"
+    )
+    first = load_result_json(json.dumps(raw))
+    record = load_result_json(first.model_dump_json()).suites[0].records[0]
+    assert isinstance(record, AttackRecord)
+    assert record.placement == "topical"
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_committed_attack_records_load_with_placement_unrecorded_and_metrics_unchanged(
+    path: Path,
+) -> None:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    before = [
+        m
+        for s in _migrated_to(json.loads(json.dumps(raw)), _BEFORE_PLACEMENT)["suites"]
+        for m in s["metrics"]
+    ]
+    after = [m for s in migrate_raw(raw)["suites"] for m in s["metrics"]]
+    assert after == before
+    result = load_result_file(path)
+    attacks = [r for s in result.suites for r in s.records if isinstance(r, AttackRecord)]
+    assert all(r.placement is None for r in attacks), path

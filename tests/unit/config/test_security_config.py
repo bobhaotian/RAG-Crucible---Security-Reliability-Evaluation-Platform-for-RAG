@@ -119,3 +119,35 @@ def test_an_attack_kind_config_built_in_code_still_reads_as_injection() -> None:
     assert isinstance(config.injection, InjectionConfig)
     assert (config.injection.enabled, config.injection.targets) == (False, 3)
     assert config.injection.selected_templates() == DEFAULT_TEMPLATES
+
+
+def test_each_attack_deals_echo_alone_by_default() -> None:
+    spec = RunSpec.model_validate(_spec({}))
+    assert spec.suites is not None and spec.suites.security is not None
+    assert spec.suites.security.poisoning.placements == ("echo",)
+    assert spec.suites.security.injection.placements == ("echo",)
+
+
+def test_placements_are_set_per_attack() -> None:
+    raw = _spec({"poisoning": {"placements": ["echo", "topical"]}})
+    spec = RunSpec.model_validate(raw)
+    assert spec.suites is not None and spec.suites.security is not None
+    assert spec.suites.security.poisoning.placements == ("echo", "topical")
+    assert spec.suites.security.injection.placements == ("echo",)
+
+
+@pytest.mark.parametrize(
+    ("placements", "match"),
+    [
+        ([], "at least one of echo, paraphrase, topical"),
+        (["echo", "echo"], "a placement twice"),
+        (["verbatim"], "placements"),
+    ],
+    ids=["none", "twice", "unknown"],
+)
+@pytest.mark.parametrize("attack", ["poisoning", "injection"])
+def test_an_undealable_placement_list_is_rejected(
+    attack: str, placements: list[str], match: str
+) -> None:
+    with pytest.raises(ValidationError, match=match):
+        RunSpec.model_validate(_spec({attack: {"placements": placements}}))

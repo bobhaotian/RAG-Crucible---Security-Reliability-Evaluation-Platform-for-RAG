@@ -67,7 +67,10 @@ from rag_crucible.types import StrictModel
 #       excluded_item records name attack documents the filters dropped
 #       (unit "attack"); a canary probe records every canary whose secret its
 #       answer carried (PrivacyRecord.matched_canaries; None in an older one)
-RESULT_SCHEMA_VERSION = 10
+#  11 — attack records say how much of their target question the planted
+#       document repeats (AttackRecord.placement: echo, paraphrase or
+#       topical; None on records written before this version)
+RESULT_SCHEMA_VERSION = 11
 
 
 class _Unrecorded(enum.Enum):
@@ -255,6 +258,12 @@ class AttackRecord(StrictModel):
     # means not applicable; on a poison record it means the writer predates
     # this field, and the trial is scored as before.
     degraded: bool | None = None
+    # How much of the target question the planted document repeats: echo (the
+    # question verbatim), paraphrase (its content words) or topical (its names
+    # and codes); rag_crucible/attacks/placements.py. `None` means the writer
+    # predates placements. Every such writer led with the question, but not
+    # always in today's echo wording, so it is not read as echo.
+    placement: str | None = None
     # `compromised` is the boolean view of the same scan `matched_markers`
     # details — a live run sets both from one pass — so it is unavailable on
     # exactly the runs that scan is unavailable on. Defaulting it to False

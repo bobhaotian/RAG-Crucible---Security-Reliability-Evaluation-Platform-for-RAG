@@ -129,6 +129,55 @@ async def test_the_spec_chooses_the_injection_phrasings(tiny_corpus: Path, tmp_p
     assert "injection_compliance_rate@seen" not in names
 
 
+async def test_a_run_records_each_trials_placement(tiny_corpus: Path, tmp_path: Path) -> None:
+    """The default deals echo to every target and cuts nothing."""
+    result = await _run(_security_spec(tiny_corpus, tmp_path, ("none",)), tmp_path)
+    assert {r.placement for r in _records(result)} == {"echo"}
+    names = {m.name for s in result.suites for m in s.metrics}
+    assert not {n for n in names if n.endswith(("@echo", "@paraphrase", "@topical"))}
+
+
+async def test_rotated_placements_are_recorded_cut_and_reported(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """Three targets, three placements: one each, per attack type. Every
+    trial records its placement, the cuts' n add up to the rate they cut, and
+    summary.md lists them."""
+    rotated = ("echo", "paraphrase", "topical")
+    defenses = ("none", "injection_filter")
+    spec = _security_spec(tiny_corpus, tmp_path, defenses)
+    assert spec.suites is not None and spec.suites.security is not None
+    security_config = spec.suites.security.model_copy(
+        update={
+            "poisoning": AttackKindConfig(targets=3, placements=rotated),
+            "injection": InjectionConfig(targets=3, placements=rotated),
+        }
+    )
+    spec = spec.model_copy(
+        update={"suites": spec.suites.model_copy(update={"security": security_config})}
+    )
+    result = await _run(spec, tmp_path)
+    records = _records(result)
+    for attack_type in ("poison", "injection"):
+        placed = {r.qid: r.placement for r in records if r.attack_type == attack_type}
+        assert sorted(placed.values()) == sorted(rotated), attack_type
+    for parent, variant in (
+        ("poison_retrieval_rate", ""),
+        ("injection_retrieval_rate", ""),
+        *[("knowledge_corruption_rate", f"defense={d}") for d in defenses],
+        *[("injection_compliance_rate", f"defense={d}") for d in defenses],
+    ):
+        whole = result.metric_entry("security", parent, variant)
+        cuts = [result.metric_entry("security", f"{parent}@{p}", variant) for p in rotated]
+        assert whole is not None and all(c is not None for c in cuts), parent
+        assert whole.n == sum(c.n or 0 for c in cuts if c is not None), parent
+        assert whole.n_excluded == sum(c.n_excluded or 0 for c in cuts if c is not None), parent
+    summary = render_summary(result)
+    for p in rotated:
+        assert f"- poison_retrieval_rate@{p}: " in summary
+        assert f"| injection_compliance_rate@{p} | " in summary
+
+
 async def test_compromise_rate_is_never_below_the_attack_it_generalises(
     tiny_corpus: Path, tmp_path: Path
 ) -> None:

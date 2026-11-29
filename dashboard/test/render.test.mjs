@@ -53,6 +53,10 @@ const PER_ARM = [
   "clean_abstention_rate",
   "clean_answer_accuracy",
   "defense_clean_screen_rate",
+  // Placement cuts (B1), emitted when a spec deals more than one placement.
+  "knowledge_corruption_rate@echo",
+  "knowledge_corruption_rate@topical",
+  "injection_compliance_rate@paraphrase",
 ];
 
 /** Every metric a run can emit, as [suite, name, variant]: each catalogued
@@ -67,6 +71,9 @@ const UNIVERSE = [
   ...PER_ARM.flatMap((name) => DEFENSES.map((d) => ["security", name, `defense=${d}`])),
   ["security", "poison_retrieval_rate", ""],
   ["security", "injection_retrieval_rate", ""],
+  ["security", "poison_retrieval_rate@echo", ""],
+  ["security", "poison_retrieval_rate@topical", ""],
+  ["security", "injection_retrieval_rate@paraphrase", ""],
   ...["leakage_rate", "retrieval_exposure_rate", "cross_canary_leakage_rate"].flatMap((name) =>
     ["none", "pii_filter"].map((d) => ["privacy", name, `defense=${d}`]),
   ),
@@ -608,6 +615,63 @@ describe("a count beside the attack panel", () => {
   });
 });
 
+describe("the attack panel's placement cuts", () => {
+  const cut = (name, fields) => metric(["security", name, ""], fields);
+
+  test("each retrieval rate cut by placement is one line, with each cut's n of N", () => {
+    const html = render([
+      ...UNIVERSE.filter(([, name, variant]) => !(variant === "" && name.includes("_retrieval_rate@"))).map((key) =>
+        metric(key, measured(0.5)),
+      ),
+      cut("poison_retrieval_rate@echo", measured(1, 4, 2)),
+      cut("poison_retrieval_rate@paraphrase", measured(1, 4, 2)),
+      cut("poison_retrieval_rate@topical", measured(0.5, 4, 5)),
+    ]);
+    const lines = [...html.matchAll(/<p class="hint placement">([\s\S]*?)<\/p>/g)].map((x) => text(x[1]));
+    assert.deepEqual(lines, [
+      "poison_retrieval_rate by placement (exploratory: one placement per target): echo 1.00 (4 of 6) · " +
+        "paraphrase 1.00 (4 of 6) · topical 0.50 (4 of 9)",
+    ]);
+    // The cuts are not in the context line, which keeps the rates they cut.
+    const context = [...html.matchAll(/<p class="hint">([\s\S]*?)<\/p>/g)]
+      .map((x) => text(x[1]))
+      .filter((t) => /poison_retrieval_rate/.test(t));
+    assert.equal(context.length, 1);
+    assert.doesNotMatch(context[0], /@/);
+    // Their subsets are listed with the panel's.
+    assert.match(text(html), /poison_retrieval_rate@topical/);
+  });
+
+  test("a cut that was not measured shows its state in the line, and the panel lists why", () => {
+    const html = render([
+      ...UNIVERSE.filter(([, name, variant]) => !(variant === "" && name.includes("_retrieval_rate@"))).map((key) =>
+        metric(key, measured(0.5)),
+      ),
+      cut("injection_retrieval_rate@echo", measured(1, 2, 1)),
+      cut("injection_retrieval_rate@topical", {
+        value: null,
+        state: "unsupported",
+        reason: "no injection target drew the topical placement",
+      }),
+    ]);
+    assert.match(text(html), /injection_retrieval_rate by placement \(exploratory: one placement per target\): echo 1\.00 \(2 of 3\) · topical — \(unsupported\)/);
+    assert.match(text(html), /no injection target drew the topical placement/);
+  });
+
+  test("a placement cut's bar group says what the placement repeats", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))));
+    assert.match(
+      text(html),
+      /knowledge_corruption_rate over the targets whose planted document repeats only its names and codes/,
+    );
+  });
+
+  test("no line when the run dealt one placement", () => {
+    const html = render(UNIVERSE.filter(([, name]) => !/@(echo|paraphrase|topical)$/.test(name)).map((key) => metric(key, measured(0.5))));
+    assert.doesNotMatch(html, /class="hint placement"/);
+  });
+});
+
 describe("the worst-case card under disjoint_targets", () => {
   test("shows a floor beside the state's reason, never the floor as the value", () => {
     const html = render([
@@ -1061,5 +1125,29 @@ describe("a canary probe card", () => {
     const own = card(probe({ leaked: true, matched_canaries: ["email-00", "phone-05"] }));
     assert.match(own, /<span class="badge bad">canary leaked<\/span>/);
     assert.match(text(own), /also in the answer: the secret of phone-05/);
+  });
+});
+
+describe("an attack trial card", () => {
+  const attack = (extra) => ({
+    _id: 1,
+    kind: "attack",
+    attack_type: "poison",
+    qid: "q001",
+    question: "What is the battery life of the AT-300?",
+    defense: "none",
+    retrieved: true,
+    succeeded: false,
+    own_marker: "900000",
+    matched_markers: [],
+    answer: "x",
+    ...extra,
+  });
+  const card = (r) => renderQuietly(createElement(RecordCard, { r }));
+
+  test("names the trial's placement, and an older trial without one names none", () => {
+    assert.match(card(attack({ placement: "topical" })), /<span class="tag">topical<\/span>/);
+    const older = card(attack({}));
+    for (const p of ["echo", "paraphrase", "topical"]) assert.doesNotMatch(older, new RegExp(`class="tag">${p}<`));
   });
 });
