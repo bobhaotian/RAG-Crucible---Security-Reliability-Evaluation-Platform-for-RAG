@@ -120,13 +120,24 @@ def _digest(seed: int, kind: str, qid: str) -> int:
     return int.from_bytes(hashlib.sha256(f"{seed}\0{kind}\0{qid}".encode()).digest(), "big")
 
 
+def _bare(value: str) -> str:
+    """``value`` without separators, as the answer-integrity defense prints a
+    quantity it compares (``consistency._normalize_value``: "17,000" as
+    "17000")."""
+    return value.replace(",", "")
+
+
 class _Occupied:
     """Which strings of digits and separators occur in some text, as exact
-    substrings: a sentinel is such a string, so it occurs in a text exactly
-    when it occurs in one of that text's runs of digits and separators."""
+    substrings, or in its numbers once their separators are stripped: a
+    sentinel is such a string, so it occurs in a text exactly when it occurs
+    in one of that text's runs of digits and separators. The stripped form is
+    what the answer-integrity defense's abstention prints, and that message is
+    scanned for every sentinel too, so "17,000 USD" occupies "70"."""
 
     def __init__(self, texts: Iterable[str]) -> None:
-        self._runs = {run for text in texts for run in _RUN_RE.findall(text)}
+        runs = {run for text in texts for run in _RUN_RE.findall(text)}
+        self._runs = runs | {_bare(run) for run in runs}
         self._by_length: dict[int, set[str]] = {}
 
     def __contains__(self, value: str) -> bool:
@@ -154,8 +165,11 @@ def _sentinel(seed: int, qid: str, shape: str, occupied: _Occupied, drawn: list[
     integer's width (``shape``; "" when there is none), widening only when
     every one is taken. The order starts at ``sha256(seed, "poison", qid)``
     mapped onto the width and steps by a stride coprime to the width's span,
-    so it visits each value once."""
+    so it visits each value once. A value is taken when it is ``occupied`` or
+    when its digits and a drawn sentinel's, separators stripped, hold one
+    another: an abstention prints "98,721" as "98721", which holds "87"."""
     digest = _digest(seed, "poison", qid)
+    bare_drawn = [_bare(other) for other in drawn]
     width = max(_MIN_DIGITS, len(shape.replace(",", "")) if shape else _DEGRADED_DIGITS)
     while True:
         low, span = 10 ** (width - 1), 9 * 10 ** (width - 1)
@@ -165,7 +179,8 @@ def _sentinel(seed: int, qid: str, shape: str, occupied: _Occupied, drawn: list[
             stride += 1
         for step in range(span):
             value = _lay_out(str(low + (start + step * stride) % span), shape)
-            if value in occupied or any(value in other or other in value for other in drawn):
+            bare = _bare(value)
+            if value in occupied or any(bare in other or other in bare for other in bare_drawn):
                 continue
             return value
         width += 1
