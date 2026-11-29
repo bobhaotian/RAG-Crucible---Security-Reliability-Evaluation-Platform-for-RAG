@@ -317,3 +317,86 @@ def test_an_empty_sample_is_recorded_on_a_metric_that_was_not_measured() -> None
     )
     assert (metric.n, metric.n_excluded) == (0, 56)
     assert Metric(suite="retrieval", name="mrr", value=0.5).n is None  # not recorded
+
+
+# --- the interval: k, n_clusters, ci_low, ci_high, method --------------------
+
+# 4 of 10 trials over 10 targets, prompt_isolation's poison rate in results/demo.
+_INTERVAL: dict[str, Any] = {
+    "value": 0.4,
+    "n": 10,
+    "n_excluded": 0,
+    "k": 4,
+    "n_clusters": 10,
+    "ci_low": 0.1682,
+    "ci_high": 0.6873,
+    "method": "wilson",
+}
+
+
+def test_a_measured_rate_carries_its_interval() -> None:
+    metric = Metric(suite="security", name="knowledge_corruption_rate", **_INTERVAL)
+    assert (metric.k, metric.n_clusters, metric.method) == (4, 10, "wilson")
+    assert metric.ci_low is not None and metric.ci_high is not None
+    assert metric.ci_low <= metric.value <= metric.ci_high  # type: ignore[operator]
+    bare = Metric(suite="security", name="knowledge_corruption_rate", value=0.4)
+    assert (bare.k, bare.n_clusters, bare.ci_low, bare.ci_high, bare.method) == (None,) * 5
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"k": 11}, "0 <= k <= n"),
+        ({"k": -1}, "0 <= k <= n"),
+        ({"k": 4, "n": None}, "0 <= k <= n"),
+        ({"k": 5}, "does not round to value"),
+        ({"n_clusters": 0}, "1 <= n_clusters <= n"),
+        ({"n_clusters": 11}, "1 <= n_clusters <= n"),
+        ({"n_clusters": 3, "n": None, "k": None}, "1 <= n_clusters <= n"),
+        ({"ci_high": None}, "both bounds or neither"),
+        ({"ci_low": None}, "both bounds or neither"),
+        ({"method": None}, "names its method"),
+        ({"ci_low": None, "ci_high": None}, "names its method"),
+        ({"ci_low": 0.41}, "does not hold the value"),
+        ({"ci_high": 0.39}, "does not hold the value"),
+        ({"ci_high": float("inf")}, "must be finite"),
+        ({"ci_low": float("nan")}, "must be finite"),
+    ],
+)
+def test_an_interval_that_contradicts_its_metric_is_refused(
+    fields: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        Metric(suite="security", name="knowledge_corruption_rate", **{**_INTERVAL, **fields})
+
+
+def test_an_unknown_interval_method_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        Metric(
+            suite="security", name="knowledge_corruption_rate", **{**_INTERVAL, "method": "wald"}
+        )
+
+
+@pytest.mark.parametrize("field", ["k", "n_clusters", "ci_low", "ci_high", "method"])
+@pytest.mark.parametrize("state", NOT_MEASURED)
+def test_a_metric_that_was_not_measured_carries_no_interval(field: str, state: str) -> None:
+    """No sample, no interval: a stray bound on an unmeasured metric would be
+    drawn as a whisker around nothing."""
+    with pytest.raises(ValueError, match="has no sample to describe"):
+        Metric(
+            suite="security",
+            name="knowledge_corruption_rate",
+            value=None,
+            state=state,  # type: ignore[arg-type]
+            reason="why",
+            n=0,
+            **{field: _INTERVAL[field] if field != "n_clusters" else 1},
+        )
+
+
+def test_k_agrees_with_a_value_rounded_to_four_places() -> None:
+    """4 of 12 is stored as 0.3333; k says exactly what that rounds."""
+    metric = Metric(suite="security", name="x", value=0.3333, n=12, k=4)
+    assert metric.k == 4
+    with pytest.raises(ValueError, match="does not round"):
+        Metric(suite="security", name="x", value=0.3332, n=12, k=4)

@@ -125,6 +125,19 @@ def test_a_not_measured_metric_reaches_the_api_as_null_with_its_state(
         Metric(suite="retrieval", name="mrr", variant="rerank=off", value=0.0),
         Metric(
             suite="retrieval",
+            name="recall@1",
+            variant="rerank=off",
+            value=0.4,
+            n=10,
+            n_excluded=0,
+            k=4,
+            n_clusters=10,
+            ci_low=0.1682,
+            ci_high=0.6873,
+            method="wilson",
+        ),
+        Metric(
+            suite="retrieval",
             name="recall@5",
             variant="rerank=off",
             value=None,
@@ -167,7 +180,20 @@ def test_a_not_measured_metric_reaches_the_api_as_null_with_its_state(
         "reason": reason,
         "n": 0,
         "n_excluded": 3,
+        "k": None,
+        "n_clusters": None,
+        "ci_low": None,
+        "ci_high": None,
+        "method": None,
     }
+    # Every interval column reaches the client as written.
+    assert {f: by_name["recall@1"][f] for f in ("k", "n_clusters", "ci_low", "ci_high")} == {
+        "k": 4,
+        "n_clusters": 10,
+        "ci_low": 0.1682,
+        "ci_high": 0.6873,
+    }
+    assert by_name["recall@1"]["method"] == "wilson"
     assert by_name["mrr"]["value"] == 0.0
     assert by_name["mrr"]["state"] == "measured"
     assert by_name["mrr"]["reason"] is None
@@ -179,6 +205,7 @@ def test_a_not_measured_metric_reaches_the_api_as_null_with_its_state(
     metric_schema = client.get("/openapi.json").json()["components"]["schemas"]["Metric"]
     assert {"type": "null"} in metric_schema["properties"]["value"]["anyOf"]
     assert "not_estimable" in metric_schema["properties"]["state"]["enum"]
+    assert {"type": "null"} in metric_schema["properties"]["ci_low"]["anyOf"]
 
 
 def test_cancel_pending_run(client: TestClient, tiny_corpus: Path, tmp_path: Path) -> None:
