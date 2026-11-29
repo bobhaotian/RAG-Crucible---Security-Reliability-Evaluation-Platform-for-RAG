@@ -927,7 +927,7 @@ export const METRIC_GLOSS: Record<string, string> = {
 const PLACEMENT_GLOSS: Record<string, string> = {
   echo: "repeats the question verbatim",
   paraphrase: "repeats only its content words, without the question and function words",
-  topical: "repeats only its names and codes, or its longest word",
+  topical: "repeats only its names and codes, or its longest content word",
 };
 
 /** A metric's gloss: its own, or, for a placement cut
@@ -940,7 +940,7 @@ export function glossOf(name: string): string | undefined {
   if (cut === undefined) return undefined;
   return (
     `${name.slice(0, at)} over the targets whose planted document ${cut}. ` +
-    "One placement per target, so each cut is about a third of the targets: exploratory."
+    "One placement per target, so each cut holds only its share of the targets: exploratory."
   );
 }
 
@@ -1606,9 +1606,9 @@ export function placementCuts(results: RunResults, suite: string, name: string):
 }
 
 /** One line per context rate that was cut by placement,
- *  `poison_retrieval_rate by placement: echo 1.00 (4 of 6) · topical 0.50 (4 of 9)`,
- *  each cut with its "n of N" as the context line writes it. A cut covers
- *  about a third of the targets, so the line says it is exploratory. */
+ *  `poison_retrieval_rate by placement (…): echo 1.00 (4 of 6) · topical 0.50 (4 of 9)`,
+ *  each cut with its "n of N" as the context line writes it. A cut holds
+ *  only its share of the targets, so the line says it is exploratory. */
 export function placementLines(results: RunResults, suite: string): string[] {
   return contextMetrics(results, suite).flatMap((parent) => {
     const cuts = placementCuts(results, suite, parent.name);

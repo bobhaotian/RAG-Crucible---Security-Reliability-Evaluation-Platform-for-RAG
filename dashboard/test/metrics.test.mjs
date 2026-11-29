@@ -12,6 +12,7 @@ import {
   CANNOT_WITHHOLD,
   METRIC_GLOSS,
   NO_SCREEN,
+  PLACEMENTS,
   armCosts,
   barText,
   betterOf,
@@ -1777,6 +1778,13 @@ describe("display decisions the panels only render", () => {
     assert.match(glossOf("injection_compliance_rate@echo"), /repeats the question verbatim\. One placement per target/);
     assert.equal(glossOf("injection_compliance_rate@seen"), undefined);
     assert.equal(glossOf("knowledge_corruption_rate"), METRIC_GLOSS.knowledge_corruption_rate);
+  });
+
+  test("the placements the dashboard knows are the ones the catalog names", () => {
+    const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+    const meaning = /^### `poison_retrieval_rate@\{placement\}`\n\n([^\n]+)/m.exec(doc)?.[1] ?? "";
+    const named = [...meaning.matchAll(/`(\w+)` \(/g)].map((x) => x[1]);
+    assert.deepEqual(named, [...PLACEMENTS]);
   });
 
   test("a panel's footnotes: subsets first, then what was not measured; none when there is nothing", () => {
