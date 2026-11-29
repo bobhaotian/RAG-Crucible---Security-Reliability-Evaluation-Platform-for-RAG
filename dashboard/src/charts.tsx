@@ -21,11 +21,13 @@ import type { Drill } from "./Evidence";
 import type { ArmCost, DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
 import {
   BY_CONSTRUCTION,
+  BY_CONSTRUCTION_NOTE,
   METRIC_GLOSS,
   armCosts,
   barText,
   betterOf,
   breakdown,
+  byConstruction,
   codeSpans,
   understatements,
   contamination,
@@ -414,7 +416,9 @@ export function Faithfulness({ results, onDrill }: PanelProps) {
  *  is worse than the baseline, in the metric's own direction, is the row worth
  *  reading first. Direction, not verdict —
  *  the panel has no significance test, so it shows the movement and leaves the
- *  causal claim to the paired comparison. */
+ *  causal claim to the paired comparison. A recorded zero that holds by
+ *  construction is marked `0.00 *`, never `0.00 ✓`, and explained under the
+ *  groups only when one is drawn. */
 function DefenseBars({
   groups,
   suite,
@@ -457,6 +461,9 @@ function DefenseBars({
     ...extraSubsets,
   ];
   const unlikeFlags = unlikeNote(groups.flatMap((g) => g.bars.map((b) => b.unlike)), "none");
+  const anyByConstruction = groups.some((g) =>
+    g.bars.some((b) => byConstruction(g.metric, b.defense, b.reading) !== undefined),
+  );
 
   return (
     <Panel title={title} drill={drill} onDrill={onDrill} notMeasured={missing} subsets={subsets}>
@@ -471,6 +478,7 @@ function DefenseBars({
           {METRIC_GLOSS[g.metric] && <p className="gloss">{METRIC_GLOSS[g.metric]}</p>}
           <ul className="bars">
             {g.bars.map((b) => {
+              const construction = byConstruction(g.metric, b.defense, b.reading);
               const barDrill: Drill = {
                 suite,
                 label: `${g.metric} · ${b.defense}`,
@@ -497,7 +505,13 @@ function DefenseBars({
                             width: `${Math.max(b.reading.value * 100, b.reading.value === 0 ? 0 : 1)}%`,
                           }}
                         />
-                        {trueZeroMark(g.metric, b.reading) && <span className="bar-zero">0.00 ✓</span>}
+                        {construction !== undefined ? (
+                          <i className="bar-zero construction-mark" title={construction}>
+                            0.00 {BY_CONSTRUCTION}
+                          </i>
+                        ) : (
+                          trueZeroMark(g.metric, b.reading) && <span className="bar-zero">0.00 ✓</span>
+                        )}
                       </>
                     ) : (
                       <StateInTrack reading={b.reading} />
@@ -521,6 +535,11 @@ function DefenseBars({
         </div>
       ))}
       {unlikeFlags && <p className="hint">{unlikeFlags}</p>}
+      {anyByConstruction && (
+        <p className="hint">
+          {BY_CONSTRUCTION} {BY_CONSTRUCTION_NOTE}
+        </p>
+      )}
       {context.length > 0 && (
         <p className="hint">
           {contextLine(context)}
@@ -541,7 +560,7 @@ function DefenseBars({
  *  when one is shown. */
 function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) {
   const lines = arms.map((a) => ({ defense: a.defense, cells: costCells(a) }));
-  const byConstruction = lines.some((l) => l.cells.some((c) => c.mark === BY_CONSTRUCTION));
+  const anyByConstruction = lines.some((l) => l.cells.some((c) => c.mark === BY_CONSTRUCTION));
   return (
     <div className="arm-costs">
       <h4>What each defense cost on clean traffic</h4>
@@ -579,12 +598,10 @@ function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) 
         )}
         . An arm that removes or withholds enough clean traffic lowers attack success without
         defending anything.
-        {byConstruction && (
+        {anyByConstruction && (
           <>
             {" "}
-            {BY_CONSTRUCTION} Only answer_integrity can withhold an answer. This run was recorded by
-            an older version, which gives the other arms a 0.00 for answers withheld; that zero
-            holds by construction and measures nothing.
+            {BY_CONSTRUCTION} {BY_CONSTRUCTION_NOTE}
           </>
         )}
       </p>

@@ -438,6 +438,11 @@ body {
   color: var(--good-text);
 }
 
+/* A zero that holds by construction is not a good result: no green. */
+.bar-zero.construction-mark {
+  color: var(--muted);
+}
+
 .bar-value,
 .bar-delta {
   font-variant-numeric: tabular-nums;

@@ -13,7 +13,7 @@ import { createElement } from "react";
 import server from "react-dom/server";
 
 import { DiffTable, EvidenceView, RecordCard, SingleRun } from "../.test-build/ssr/render-entry.js";
-import { betterOf, panelOf } from "../.test-build/metrics.js";
+import { CANNOT_WITHHOLD, betterOf, panelOf } from "../.test-build/metrics.js";
 
 const { renderToStaticMarkup } = server;
 
@@ -225,21 +225,29 @@ describe("a value scored over a subset", () => {
 });
 
 describe("a true zero", () => {
-  test("is 0.00 ✓ only where zero is the good end", () => {
+  test("is 0.00 ✓ only where zero is the good end, and the arm could have scored above it", () => {
     const html = render([...UNIVERSE, COUNT].map((key) => metric(key, measured(0))));
     const groups = defenseGroups(html);
     assert.ok(groups.length >= 16, `only ${groups.length} groups`);
     let marked = 0;
+    let construction = 0;
     for (const g of groups) {
       for (const row of g.rows) {
         const mark = /<span class="bar-zero">0\.00 ✓<\/span>/.test(row.html);
-        assert.equal(mark, betterOf(g.metric) === "lower", `${g.metric}: ${text(row.html)}`);
+        // A zero withheld by an arm that cannot withhold an answer holds by
+        // construction, so it is marked * rather than ✓.
+        const arm = /<span class="bar-label">([a-z_]+)/.exec(row.html)?.[1];
+        const byConstruction = g.metric === "clean_abstention_rate" && CANNOT_WITHHOLD.includes(arm);
+        assert.equal(mark, betterOf(g.metric) === "lower" && !byConstruction, `${g.metric}: ${text(row.html)}`);
+        assert.equal(/construction-mark/.test(row.html), byConstruction, `${g.metric}: ${text(row.html)}`);
         marked += mark ? 1 : 0;
+        construction += byConstruction ? 1 : 0;
         // The zero is drawn as a number either way.
         assert.match(row.html, /<span class="bar-value">0\.00<\/span>/);
       }
     }
     assert.ok(marked > 0);
+    assert.equal(construction, CANNOT_WITHHOLD.length);
   });
 });
 
@@ -409,6 +417,64 @@ describe("each arm's cost inside the attack panel", () => {
     }
     assert.match(attackPanel(html).html, /<i class="construction-mark" title="[^"]*by construction[^"]*"> \*<\/i>/);
     assert.match(costNote(html), /\* Only answer_integrity can withhold an answer/);
+  });
+});
+
+describe("the cost panel", () => {
+  test("a recorded zero an arm could not have withheld is marked *, as in the attack panel, never 0.00 ✓", () => {
+    // The shape of the committed smoke-fake and injection-families runs:
+    // recorded before these arms' abstention rate was typed inapplicable.
+    // answer_integrity can withhold an answer, so its zero is a real one.
+    const html = render([
+      ...["none", "prompt_isolation", "injection_filter"].flatMap((d) => [
+        metric(["security", "knowledge_corruption_rate", `defense=${d}`], measured(0.2, 10)),
+        metric(["security", "clean_answer_accuracy", `defense=${d}`], measured(0.55, 20)),
+      ]),
+      ...["none", "prompt_isolation", "injection_filter", "answer_integrity"].map((d) =>
+        metric(["security", "clean_abstention_rate", `defense=${d}`], measured(0, 20)),
+      ),
+    ]);
+    const panel = panels(html).find((p) => p.title === "What the defenses cost");
+    assert.ok(panel, "the page draws no cost panel");
+    const withheld = defenseGroups(panel.html).find((g) => g.metric === "clean_abstention_rate");
+    assert.ok(withheld, "the cost panel has no clean_abstention_rate group");
+    const arm = (row) => /<span class="bar-label">([a-z_]+)/.exec(row.html)[1];
+    assert.deepEqual(withheld.rows.map(arm).sort(), ["answer_integrity", "injection_filter", "none", "prompt_isolation"]);
+    for (const row of withheld.rows) {
+      const d = arm(row);
+      assert.match(row.html, /<span class="bar-value">0\.00<\/span>/, d);
+      if (d === "answer_integrity") {
+        assert.match(row.html, /<span class="bar-zero">0\.00 ✓<\/span>/, d);
+        assert.doesNotMatch(row.html, /construction/, d);
+      } else {
+        assert.doesNotMatch(row.html, /✓/, d);
+        assert.match(
+          row.html,
+          new RegExp(`<i class="bar-zero construction-mark" title="${d} has no path that withholds an answer, so this 0\\.00 holds by construction[^"]*">0\\.00 \\*</i>`),
+          d,
+        );
+      }
+    }
+    const notes = [...panel.html.matchAll(/<p class="hint">([\s\S]*?)<\/p>/g)].map((x) => text(x[1])).join(" ");
+    assert.match(notes, /\* Only answer_integrity can withhold an answer/);
+  });
+
+  test("explains the mark only when one is drawn", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0))));
+    const panel = panels(html).find((p) => p.title === "What the defenses cost");
+    assert.ok(panel, "the page draws no cost panel");
+    // Every arm here, answer_integrity too, records a measured zero; only
+    // answer_integrity's is not by construction.
+    assert.match(panel.html, /construction-mark/);
+    const fresh = render(
+      UNIVERSE.map((key) =>
+        key[1] === "clean_abstention_rate" && key[2] !== "defense=answer_integrity"
+          ? metric(key, { value: null, state: "inapplicable", reason: "no path that withholds an answer" })
+          : metric(key, measured(0)),
+      ),
+    );
+    const freshPanel = panels(fresh).find((p) => p.title === "What the defenses cost");
+    assert.doesNotMatch(freshPanel.html, /construction|Only answer_integrity can withhold an answer/);
   });
 });
 

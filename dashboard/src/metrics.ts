@@ -861,7 +861,9 @@ export function directionNote(metric: string): { mark: string; title: string } |
 
 /** Whether a bar shows the `0.00 ✓` of a true zero: a measured zero of a
  *  metric whose good end is zero. A zero screening rate (nothing kept out) or
- *  a zero accuracy is the bad end, and a zero abstention rate is neither. */
+ *  a zero accuracy is the bad end, and a zero attack abstention rate is
+ *  neither. A bar whose zero holds by construction (`byConstruction`) shows
+ *  that mark in its place. */
 export function trueZeroMark(metric: string, r: Reading): boolean {
   return r.measured && r.value === 0 && betterOf(metric) === "lower";
 }
@@ -1089,6 +1091,26 @@ export const CANNOT_WITHHOLD = ["none", "prompt_isolation", "injection_filter"];
 /** The mark on such a zero, as README marks the same zeros. */
 export const BY_CONSTRUCTION = "*";
 
+/** What the note under a list or panel says when it shows that mark. */
+export const BY_CONSTRUCTION_NOTE =
+  "Only answer_integrity can withhold an answer. This run was recorded by an older version, " +
+  "which gives the other arms a 0.00 for answers withheld; that zero holds by construction and " +
+  "measures nothing.";
+
+/** Why a reading holds by construction, or undefined when it does not: a
+ *  recorded zero of `clean_abstention_rate` from an arm that cannot withhold
+ *  an answer. Both the attack panel's cost list and the cost panel's bars
+ *  mark it, with this as the hover. */
+export function byConstruction(metric: string, defense: string, r: Reading | undefined): string | undefined {
+  if (metric !== "clean_abstention_rate" || !CANNOT_WITHHOLD.includes(defense)) return undefined;
+  if (!(r?.measured && r.value === 0)) return undefined;
+  return (
+    `${defense} has no path that withholds an answer, so this 0.00 holds by construction ` +
+    "and measures nothing. It was recorded by an older version; current code reports the rate " +
+    "inapplicable here."
+  );
+}
+
 /** One entry on an arm's cost line. `state` is what it shows: a number
  *  (`measured`), the state a metric that was emitted without a value carries,
  *  or `absent` for one the run did not emit. */
@@ -1166,15 +1188,8 @@ export function costCells(a: ArmCost): CostCell[] {
  *  an answer is shown as recorded, marked as holding by construction. */
 function withheldCell(a: ArmCost): CostCell {
   const cell = rateCell("clean answers withheld", "clean_abstention_rate", a.withheld);
-  if (!(a.withheld?.measured && a.withheld.value === 0 && CANNOT_WITHHOLD.includes(a.defense))) return cell;
-  return {
-    ...cell,
-    mark: BY_CONSTRUCTION,
-    title:
-      `${a.defense} has no path that withholds an answer, so this 0.00 holds by construction ` +
-      "and measures nothing. It was recorded by an older version; current code reports the rate " +
-      "inapplicable here.",
-  };
+  const why = byConstruction("clean_abstention_rate", a.defense, a.withheld);
+  return why === undefined ? cell : { ...cell, mark: BY_CONSTRUCTION, title: why };
 }
 
 /** An arm's cost line as text: "injection_filter: clean chunks removed 0.00 ·
