@@ -182,13 +182,20 @@ async def test_load_or_build_index_rebuilds_stale_index(
 
 
 async def test_build_index_refuses_bytes_it_was_not_pinned_to(
-    tiny_corpus: Path, tmp_path: Path
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Refused before anything is read: the check after chunking would also
+    catch it, but only once the whole changed corpus was loaded and chunked."""
     pinned = make_fake_spec(tiny_corpus, name="pinned").with_content_digests()
     document = tiny_corpus / "products" / "widget-spec.md"
     document.write_text(
         document.read_text(encoding="utf-8").replace("72 hours", "73 hours"), encoding="utf-8"
     )
+
+    def must_not_load(root: Path) -> tuple[list[Document], list[SkippedFile]]:
+        pytest.fail(f"build_index loaded {root} before refusing the changed corpus")
+
+    monkeypatch.setattr(build_module, "load_corpus", must_not_load)
 
     with pytest.raises(CorpusChangedError, match=r"corpus\.documents changed since submission"):
         await build_index(pinned, tmp_path / "index")
