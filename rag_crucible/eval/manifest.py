@@ -8,12 +8,16 @@ repository the environment happens to sit in, such as a project with its
 virtualenv inside. Anything git cannot answer is ``None``, never a guess.
 
 Git is asked once per process, at the first run, so a long-lived worker keeps
-reporting the checkout as it stood then.
+reporting the checkout as it stood then. It is asked read-only: with
+``GIT_OPTIONAL_LOCKS=0``, ``git status`` does not write its refreshed stat data
+back to ``.git/index``, so an eval never holds ``index.lock`` while the user
+commits.
 """
 
 from __future__ import annotations
 
 import functools
+import os
 import platform
 import subprocess
 from pathlib import Path
@@ -59,6 +63,7 @@ def git_state(package_dir: Path) -> tuple[str | None, bool | None]:
             text=True,
             timeout=_GIT_TIMEOUT_S,
             check=False,
+            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
         )
 
     try:

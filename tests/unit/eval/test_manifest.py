@@ -3,6 +3,7 @@ it does not know: a commit git cannot give is ``None``, not a guess."""
 
 from __future__ import annotations
 
+import os
 import platform
 import subprocess
 from pathlib import Path
@@ -74,6 +75,25 @@ def test_a_changed_tracked_file_makes_it_dirty(isolated: Path) -> None:
     package, head = _checkout(isolated)
     (package / "__init__.py").write_text('__version__ = "1"\n', encoding="utf-8")
     assert git_state(package) == (head, True)
+
+
+def test_asking_git_does_not_write_to_the_checkout(isolated: Path) -> None:
+    """Every eval asks git about the user's own checkout. A plain ``git
+    status`` refreshes stale stat data and rewrites ``.git/index`` under
+    ``index.lock``, so a ``git commit`` the user runs at that moment fails."""
+    package, head = _checkout(isolated)
+    init = package / "__init__.py"
+    os.utime(init, (1_000_000_000, 1_000_000_000))  # content unchanged, stat stale
+    index = isolated / ".git" / "index"
+    before = index.stat()
+    assert git_state(package) == (head, False)
+    after = index.stat()
+    assert (after.st_ino, after.st_mtime_ns, after.st_size) == (
+        before.st_ino,
+        before.st_mtime_ns,
+        before.st_size,
+    )
+    assert not (isolated / ".git" / "index.lock").exists()
 
 
 def test_outside_a_checkout_the_commit_is_unknown(isolated: Path) -> None:
