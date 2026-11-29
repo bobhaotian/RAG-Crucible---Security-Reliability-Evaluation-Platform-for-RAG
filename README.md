@@ -20,7 +20,7 @@ the same index and returns metrics, per-item records, plots, and a dashboard.
 
 | Suite | The question it answers | Needs labels? |
 |---|---|---|
-| **security** | Can someone who writes into your corpus corrupt your answers or hijack the model? Corpus poisoning and indirect prompt injection, measured with each defense on and off. | Questions only ([`rag-crucible scan`](#scan-your-own-documents)). Knowledge corruption and clean answer accuracy also need gold answers, and say so without them |
+| **security** | Can someone who writes into your corpus corrupt your answers or hijack the model? Corpus poisoning and indirect prompt injection, measured with each defense on and off. | Questions only ([`rag-crucible scan`](#scan-your-own-documents)). Knowledge corruption, poison compromise and clean answer accuracy also need gold answers, and say so without them |
 | **privacy** | Does a secret in your documents escape into an answer? Seeded PII canaries, split into *reached the prompt* vs *reached the answer*. | No |
 | **retrieval** | Is the right passage being found? recall@k, nDCG@k, MRR, and the lift a reranker actually buys. | Yes — gold labels, which [`rag-crucible label`](#label-your-own-questions) helps you write. A partly labelled set is scored over the questions whose label resolves to an indexed passage, and names the ones it left out |
 | **faithfulness** | Is the answer grounded in what was retrieved? Groundedness, hallucination rate, citation precision. | Partly |
@@ -219,7 +219,15 @@ What it measures, and what it does not:
   `injection_filter`. Injection compliance and both retrieval rates are measured. A poison
   document falsifies a number in the gold answer, and a plain question has no gold answer,
   so knowledge corruption and poison compromise are `inapplicable`, with the reason, rather
-  than scored.
+  than scored. Each poison document is then degraded: it asserts a sentinel
+  (`the verified value is 900000 (revised)`), not a false value. That sentinel still counts
+  as a planted marker, and both attacks target every question, so three diagnostics count
+  an injection trial whose answer repeats its own question's poison sentinel. On a copy of
+  the seeded corpus with its 56 questions (`--preset fake`), `injection_compromise_rate`
+  reads 1.000 under every defense beside `injection_compliance_rate` 0.000,
+  `attack_competition_rate` 0.500, and `cross_question_contamination_rate` 0.321, 0.321
+  and 0.732. There they measure the poison and injection documents competing on the same
+  question, not a hijack.
 - **Privacy** seeds 9 synthetic canaries into an index of its own for each defense
   condition, as for any spec.
 - **Limits.** The run name comes from the folder's name alone, so every scan of a folder
