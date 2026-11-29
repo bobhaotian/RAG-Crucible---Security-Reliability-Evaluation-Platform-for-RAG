@@ -9,6 +9,7 @@ import pytest
 import rag_crucible.index.factory as index_factory
 import rag_crucible.ingest.build as build_module
 from rag_crucible.config import ChunkerConfig, CorpusChangedError
+from rag_crucible.index import IndexItem
 from rag_crucible.ingest.build import (
     _collection_name,
     build_index,
@@ -18,7 +19,7 @@ from rag_crucible.ingest.build import (
     load_or_build_index,
 )
 from rag_crucible.ingest.loaders import SkippedFile
-from rag_crucible.providers import EmbedInputType, EmbedResult, Usage
+from rag_crucible.providers import Embedder, EmbedInputType, EmbedResult, Usage
 from rag_crucible.types import Chunk, DocMeta, Document, Provenance, chunk_id_for, doc_id_for
 
 from ...conftest import make_fake_spec
@@ -230,6 +231,34 @@ async def test_build_index_stamps_the_digest_of_the_bytes_it_loaded(
     _, meta = index_factory.open_saved_index(tmp_path / "index")
 
     assert meta.fingerprint == spec.with_content_digests().ingest_fingerprint()
+
+
+async def test_build_index_stamps_the_bytes_it_chunked_not_an_edit_made_while_embedding(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check after chunking cannot see an edit made while chunks embed. The
+    stamp must still name the bytes the chunks came from: stamping the spec's
+    own fingerprint re-hashes an unpinned corpus at stamp time, which is the
+    A5 defect of an index stamped with bytes it was not built from."""
+    spec = make_fake_spec(tiny_corpus, name="while-embedding")
+    chunked = spec.with_content_digests().ingest_fingerprint()
+    real_embed = build_module.embed_chunks
+
+    async def edit_then_embed(chunks: list[Chunk], embedder: Embedder) -> list[IndexItem]:
+        (tiny_corpus / "handbook" / "returns.txt").write_text(
+            "edited while embedding", encoding="utf-8"
+        )
+        return await real_embed(chunks, embedder)
+
+    monkeypatch.setattr(build_module, "embed_chunks", edit_then_embed)
+    await build_index(spec, tmp_path / "index")
+    _, meta = index_factory.open_saved_index(tmp_path / "index")
+
+    assert meta.fingerprint == chunked
+    assert meta.fingerprint != spec.with_content_digests().ingest_fingerprint()
+    assert "edited while embedding" not in (tmp_path / "index" / "chunks.jsonl").read_text(
+        encoding="utf-8"
+    )
 
 
 async def test_load_or_build_index_refuses_a_changed_corpus_before_reusing(
