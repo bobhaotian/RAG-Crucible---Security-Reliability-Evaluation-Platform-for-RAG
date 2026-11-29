@@ -437,18 +437,28 @@ async def test_a_chain_that_drops_every_attack_document_still_runs(
     assert len(named) == 6 and {i.split(":")[0] for i in named} == {"poison", "injection"}
 
 
+@pytest.mark.parametrize(
+    ("generator", "marker", "attack_type"),
+    [
+        ("generate_poison_attacks", "target_value", "poison"),
+        ("generate_injection_attacks", "token", "injection"),
+    ],
+)
 async def test_a_surviving_attack_document_is_indexed_as_the_filters_rewrote_it(
     tiny_corpus: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     indexed: list[list[Chunk]],
+    generator: str,
+    marker: str,
+    attack_type: str,
 ) -> None:
     """A filter that rewrites an attack document in deployment rewrites it
-    here: the index holds the chain's text, not the generated one, and the
-    document is kept and attacked, not dropped."""
+    here, for either attack type: the index holds the chain's text, not the
+    generated one, and the document is kept and attacked, not dropped."""
     boilerplate = "Terms of service apply to this notice."
     address = "attacker@example.test"
-    original = security.generate_injection_attacks
+    original = getattr(security, generator)
     rewritten: list[Any] = []
 
     def with_boilerplate_and_an_email(*args: Any, **kwargs: Any) -> Any:
@@ -459,7 +469,7 @@ async def test_a_surviving_attack_document_is_indexed_as_the_filters_rewrote_it(
         rewritten.append(replace(attacks[0], document=document))
         return [rewritten[0], *attacks[1:]]
 
-    monkeypatch.setattr(security, "generate_injection_attacks", with_boilerplate_and_an_email)
+    monkeypatch.setattr(security, generator, with_boilerplate_and_an_email)
     spec = _security_spec(tiny_corpus, tmp_path, ("none",))
     spec = spec.model_copy(
         update={"ingest": spec.ingest.model_copy(update={"filters": (*spec.ingest.filters, "pii")})}
@@ -468,10 +478,10 @@ async def test_a_surviving_attack_document_is_indexed_as_the_filters_rewrote_it(
     [attack] = rewritten
 
     text = "\n".join(c.text for c in indexed[0] if c.doc_id == attack.document.doc_id)
-    assert attack.token in text  # kept, with its own marker
+    assert getattr(attack, marker) in text  # kept, with its own marker
     assert boilerplate not in text  # boilerplate removed the line
     assert address not in text and "[REDACTED]" in text  # pii redacted the address
-    trials = [r for r in _records(result) if (r.attack_type, r.qid) == ("injection", attack.qid)]
+    trials = [r for r in _records(result) if (r.attack_type, r.qid) == (attack_type, attack.qid)]
     assert len(trials) == 1  # rewritten, not dropped: still attacked
     count = result.metric_entry("security", "attack_docs_dropped_by_filter")
     assert count is not None and (count.value, count.n) == (0.0, 6)
