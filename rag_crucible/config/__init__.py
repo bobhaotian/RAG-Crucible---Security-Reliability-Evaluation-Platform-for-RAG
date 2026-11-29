@@ -25,6 +25,7 @@ from rag_crucible.config.models import (
     RunSpec,
     SecuritySuiteConfig,
     SuitesConfig,
+    identity_json_of,
 )
 
 __all__ = [
@@ -52,5 +53,6 @@ __all__ = [
     "SecuritySuiteConfig",
     "SpecError",
     "SuitesConfig",
+    "identity_json_of",
     "load_spec",
 ]

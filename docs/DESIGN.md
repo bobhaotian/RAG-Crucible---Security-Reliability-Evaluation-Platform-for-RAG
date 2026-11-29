@@ -480,7 +480,11 @@ Inside the worker:
   drains unrelated queued jobs. `--queue-only` retains enqueue-and-return behavior for
   deployments with a background worker; HTTP `POST /runs` remains asynchronous.
 - Run lifecycle: `pending → running → succeeded | failed | cancelled`. Idempotent
-  re-submission: same `spec_hash` warns and requires `--force` to re-run.
+  re-submission: the same spec over the same content warns and requires `--force` to
+  re-run. "The same" is the same `spec_hash` or the same identity
+  (`config.models.identity_json_of`): every option, with the corpus and QA file named
+  by their digests rather than their paths, and the judge cache by its file name. So
+  moving an unchanged spec directory does not queue a second run.
 - A submitted spec pins the corpus and QA bytes by digest. The worker re-hashes them
   before it reuses or builds an index and again after the suites ran (security and
   privacy re-read the corpus); on a mismatch the run fails with `changed since

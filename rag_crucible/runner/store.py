@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import get_args
 
-from rag_crucible.config import RunSpec
+from rag_crucible.config import RunSpec, identity_json_of
 from rag_crucible.eval.types import RESULT_SCHEMA_VERSION, EvalRunResult, Metric, MetricState
 from rag_crucible.obs.aggregate import StageStats
 from rag_crucible.runner.ids import new_run_id
@@ -279,7 +279,7 @@ class DuplicateRunError(Exception):
     def __init__(self, existing_run_id: str, spec_hash: str) -> None:
         self.existing_run_id = existing_run_id
         super().__init__(
-            f"a run with this exact spec already exists ({existing_run_id}, "
+            f"a run of this spec over the same content already exists ({existing_run_id}, "
             f"spec_hash {spec_hash[:12]}); pass force=True to re-run"
         )
 
@@ -405,23 +405,38 @@ class ResultStore:
     # -- queue side -------------------------------------------------------
 
     def submit_run(self, spec: RunSpec, *, force: bool = False) -> str:
+        """Queue ``spec`` pinned to the corpus bytes on disk now.
+
+        Without ``force``, a spec already pending, running or succeeded is
+        refused. "Already" means the same ``spec_hash``, or the same identity
+        (``identity_json_of``): the same options over the same content, so a
+        spec directory moved or copied unchanged is still a duplicate.
+        """
         spec = spec.with_content_digests()
         spec_hash = spec.spec_hash()
+        spec_json = spec.canonical_json()
         with self._connect() as conn:
             if not force:
-                row = conn.execute(
-                    "SELECT id FROM runs WHERE spec_hash = ? "
+                identity = identity_json_of(json.loads(spec_json))
+                rows = conn.execute(
+                    "SELECT id, spec_json, spec_hash FROM runs WHERE name = ? "
                     "AND status IN ('pending', 'running', 'succeeded') "
-                    "ORDER BY created_at DESC LIMIT 1",
-                    (spec_hash,),
-                ).fetchone()
-                if row is not None:
-                    raise DuplicateRunError(row["id"], spec_hash)
+                    "ORDER BY created_at DESC",
+                    (spec.name,),
+                )
+                for row in rows:
+                    # Raw dicts, so a row written under an older RunSpec
+                    # compares without being validated by today's model.
+                    if (
+                        row["spec_hash"] == spec_hash
+                        or identity_json_of(json.loads(row["spec_json"])) == identity
+                    ):
+                        raise DuplicateRunError(row["id"], row["spec_hash"])
             run_id = new_run_id()
             conn.execute(
                 "INSERT INTO runs (id, name, spec_json, spec_hash, status, created_at) "
                 "VALUES (?, ?, ?, ?, 'pending', ?)",
-                (run_id, spec.name, spec.canonical_json(), spec_hash, _now()),
+                (run_id, spec.name, spec_json, spec_hash, _now()),
             )
             return run_id
 

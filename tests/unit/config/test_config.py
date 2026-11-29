@@ -19,6 +19,7 @@ from rag_crucible.config import (
     RetrieverConfig,
     RunSpec,
     SpecError,
+    identity_json_of,
     load_spec,
 )
 
@@ -193,6 +194,37 @@ def test_verify_content_digests_pins_what_was_never_pinned(tmp_path: Path) -> No
 
     assert unpinned.corpus.documents_digest is None
     assert observed == unpinned.with_content_digests()
+
+
+def _pinned_raw(root: str, cache: str, qa_digest: str = "q1") -> dict[str, object]:
+    return {
+        "name": "x",
+        "corpus": {
+            "documents": f"{root}/corpus",
+            "qa": f"{root}/qa.jsonl",
+            "documents_digest": "d1",
+            "qa_digest": qa_digest,
+        },
+        "suites": {"faithfulness": {"judge": {"cache": cache}}},
+    }
+
+
+def test_identity_names_pinned_content_by_digest_not_by_path() -> None:
+    raw = _pinned_raw("/a", "/a/cache/judgments.jsonl")
+    moved = _pinned_raw("/b", "/b/judgments.jsonl")
+
+    assert identity_json_of(raw) == identity_json_of(moved)
+    assert '"cache":"judgments.jsonl"' in identity_json_of(raw)
+    assert raw == _pinned_raw("/a", "/a/cache/judgments.jsonl")  # input not mutated
+    assert identity_json_of(raw) != identity_json_of(_pinned_raw("/b", "/b/judgments.jsonl", "q2"))
+
+
+def test_identity_keeps_a_path_whose_content_was_never_pinned() -> None:
+    """Historical rows carry no digest; their path is all that names the content."""
+    first = {"name": "x", "corpus": {"documents": "/a/corpus"}}
+    second = {"name": "x", "corpus": {"documents": "/b/corpus"}}
+
+    assert identity_json_of(first) != identity_json_of(second)
 
 
 def test_committed_specs_are_valid() -> None:

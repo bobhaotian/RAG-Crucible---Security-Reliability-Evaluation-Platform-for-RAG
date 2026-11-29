@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 import rag_crucible.runner.store as store_module
-from rag_crucible.config import RunSpec
+from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval.types import (
     RESULT_SCHEMA_VERSION,
     EvalRunResult,
@@ -101,6 +103,78 @@ def test_content_change_is_not_deduplicated_as_the_same_run(
     store.mark_failed(first, "boom")
     store.mark_failed(second, "boom")
     assert store.submit_run(spec)
+
+
+def _spec_tree(root: Path) -> Path:
+    """A spec directory as a user keeps one: spec, corpus, QA and judge cache
+    side by side, with the spec naming them by relative path."""
+    (root / "corpus").mkdir(parents=True)
+    (root / "corpus" / "document.txt").write_text("queue identity fixture", encoding="utf-8")
+    (root / "qa.jsonl").write_text('{"qid":"q1","question":"What?"}\n', encoding="utf-8")
+    (root / "judgments.jsonl").write_text("", encoding="utf-8")
+    raw = make_fake_spec(root / "corpus", name="moved").model_dump(mode="json")
+    raw["corpus"] = {"documents": "corpus", "qa": "qa.jsonl"}
+    raw["suites"] = {
+        "faithfulness": {
+            "judge": {
+                "kind": "llm",
+                "provider": "fake",
+                "model": "extractive",
+                "mode": "auto",
+                "cache": "judgments.jsonl",
+            }
+        }
+    }
+    path = root / "spec.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def test_a_moved_unchanged_spec_directory_is_the_same_run(
+    store: ResultStore, tmp_path: Path
+) -> None:
+    first_tree = _spec_tree(tmp_path / "a")
+    shutil.copytree(tmp_path / "a", tmp_path / "b")
+    first, moved = load_spec(first_tree), load_spec(tmp_path / "b" / "spec.yaml")
+    assert first.spec_hash() != moved.spec_hash()  # absolute paths differ
+
+    existing = store.submit_run(first)
+    with pytest.raises(DuplicateRunError) as excinfo:
+        store.submit_run(moved)
+
+    assert excinfo.value.existing_run_id == existing
+    assert len(store.list_runs()) == 1
+    assert store.submit_run(moved, force=True) != existing
+
+
+@pytest.mark.parametrize("edited", ["corpus/document.txt", "qa.jsonl"])
+def test_a_moved_spec_directory_with_one_byte_changed_is_a_new_run(
+    store: ResultStore, tmp_path: Path, edited: str
+) -> None:
+    first_tree = _spec_tree(tmp_path / "a")
+    shutil.copytree(tmp_path / "a", tmp_path / "b")
+    path = tmp_path / "b" / edited
+    data = path.read_bytes()
+    path.write_bytes(bytes([data[0] ^ 1]) + data[1:])  # one byte, same length
+    existing = store.submit_run(load_spec(first_tree))
+
+    assert store.submit_run(load_spec(tmp_path / "b" / "spec.yaml")) != existing
+
+
+def test_a_judge_cache_moved_alone_is_still_the_same_run(
+    store: ResultStore, tmp_path: Path
+) -> None:
+    tree = _spec_tree(tmp_path / "a")
+    existing = store.submit_run(load_spec(tree))
+    (tmp_path / "elsewhere").mkdir()
+    shutil.move(tmp_path / "a" / "judgments.jsonl", tmp_path / "elsewhere" / "judgments.jsonl")
+    raw = yaml.safe_load(tree.read_text(encoding="utf-8"))
+    raw["suites"]["faithfulness"]["judge"]["cache"] = "../elsewhere/judgments.jsonl"
+    tree.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    with pytest.raises(DuplicateRunError) as excinfo:
+        store.submit_run(load_spec(tree))
+    assert excinfo.value.existing_run_id == existing
 
 
 def test_claim_is_fifo(store: ResultStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

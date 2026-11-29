@@ -11,10 +11,12 @@ Design rules (DESIGN.md §5):
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
-from pathlib import Path
-from typing import Literal
+from collections.abc import Mapping
+from pathlib import Path, PurePath
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -331,6 +333,35 @@ class RunSpec(StrictConfig):
         }
         blob = json.dumps(parts, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def identity_json_of(raw: Mapping[str, Any]) -> str:
+    """The run's identity for queue deduplication, from a spec's JSON form.
+
+    ``spec_hash`` hashes absolute paths, so the same spec over the same bytes
+    in a moved directory hashes differently. This identity keeps every option
+    but names content by digest: a corpus or QA path is dropped when its
+    digest is pinned, and the judge cache is reduced to its file name (it is
+    a memo keyed by the judge's inputs, so its directory does not shape the
+    result). It works on raw dicts, so stored rows written under an older
+    ``RunSpec`` compare without being validated by today's model.
+
+    L3/C2 will fold the tool version and commit in here; until then a code
+    change alone does not change the identity.
+    """
+    identity = copy.deepcopy(dict(raw))
+    corpus = identity.get("corpus")
+    if isinstance(corpus, dict):
+        if corpus.get("documents_digest") is not None:
+            corpus.pop("documents", None)
+        if corpus.get("qa_digest") is not None:
+            corpus.pop("qa", None)
+    suites = identity.get("suites")
+    faithfulness = suites.get("faithfulness") if isinstance(suites, dict) else None
+    judge = faithfulness.get("judge") if isinstance(faithfulness, dict) else None
+    if isinstance(judge, dict) and judge.get("cache") is not None:
+        judge["cache"] = PurePath(str(judge["cache"])).name
+    return json.dumps(identity, sort_keys=True, separators=(",", ":"))
 
 
 def _file_digest(path: Path) -> str:
