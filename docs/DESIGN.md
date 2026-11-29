@@ -503,6 +503,11 @@ FastAPI, thin layer over the runner and store:
 | `POST /query` | live RAG query through a configured pipeline → `Answer` with citations and stage timings |
 | `GET /health` | liveness + store/index connectivity |
 
+`POST /runs` refuses with 422 a spec whose `corpus.documents`, `corpus.qa` or
+`suites.faithfulness.judge.cache` is relative (it would resolve against the API's
+working directory, not the worker's) or that the server cannot read. The API has no
+authentication, so it is trusted-local only (§16).
+
 The CLI (`rag-crucible` via Typer) fronts the same core library directly — `rag-crucible
 ingest`, `rag-crucible query`, `rag-crucible eval specs/demo.yaml`, and `make demo` for all three — so
 the spine works end-to-end in Phase 1 before the API exists.
@@ -691,7 +696,13 @@ Still deferred:
 - A semantic/embedding-based chunker as a third strategy (post-v1).
 - Streaming generation through the API (post-v1).
 - API authentication (out of scope for v1). Until it lands, the API, worker and
-  dashboard are trusted-local only ([SECURITY.md](../SECURITY.md#trusted-local-only)).
+  dashboard are **trusted-local only**
+  ([SECURITY.md](../SECURITY.md#trusted-local-only)): any client that reaches the API
+  can make the worker read any directory it can read, get the text back in the run's
+  records, and spend the server's provider credentials. `serve` binds 127.0.0.1 by
+  default and compose publishes every port on 127.0.0.1; hosting a shared instance is
+  unsupported until authentication, path allowlists and the rest of ROADMAP.md's
+  service hardening land.
 - Embedding cache for re-runs (optimization; only if demo latency demands it).
 - Postgres/multi-host runner upgrade (documented swap paths, not built).
 - A graded multi-relevance nDCG (current metrics use the single-gold formulation).

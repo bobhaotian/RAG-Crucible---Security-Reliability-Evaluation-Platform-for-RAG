@@ -366,6 +366,17 @@ curl -s localhost:8000/runs/<run_id>/results
 `docker compose up --build` starts the API and background worker together, so HTTP
 submissions are processed without another manual command.
 
+**Trusted-local only.** The API has no authentication. Any client that can reach it can
+make the worker read any directory the worker can read, get that text back in the run's
+records, and spend the server's provider credentials. `rag-crucible serve` binds
+127.0.0.1 by default, and the compose stack publishes its ports on 127.0.0.1 only. Do
+not expose either: hosting a shared instance is unsupported until authentication and
+path allowlists land (see [ROADMAP.md](docs/ROADMAP.md)). A spec posted to `POST /runs`
+must give `corpus.documents`, `corpus.qa` and `suites.faithfulness.judge.cache` as
+absolute paths, because a relative one would resolve against the API's working
+directory, which the worker need not share. A relative path, or one the server cannot
+read, is refused with 422.
+
 For a submitted spec named `demo-local-baseline`, the worker writes the portable copy
 to `results/demo-local-baseline/<run_id>/`:
 
@@ -559,8 +570,9 @@ a change that moves a number owes. Report a vulnerability privately, as
   anyone who can reach the API can make the worker read any directory it can read and
   return that text in the run's records, quoted in generated answers. Bind to
   127.0.0.1 (the `serve` default); never expose it. `docker compose up` publishes the
-  API (8000) and the dashboard (8080) on every host interface, so run it only on a
-  trusted machine and network. See [SECURITY.md](SECURITY.md#trusted-local-only).
+  API (8000) and the dashboard (8080) on 127.0.0.1 only; do not widen that to reach
+  the stack from another machine. See [Run it as a service](#run-it-as-a-service),
+  DESIGN.md §16 and [SECURITY.md](SECURITY.md#trusted-local-only).
 - Prompt-level defenses (`prompt_isolation`) are only as good as the generator that
   follows them, and **this repo cannot yet tell you how good that is**. On the 0.5B
   local model its corruption arm reads 6/10 against a 2/10 baseline, but the paired

@@ -170,6 +170,75 @@ def test_validation_and_not_found(client: TestClient) -> None:
     assert client.delete("/runs/NOPE").status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("documents", "../does/not/exist"),
+        ("documents", "corpus"),  # exists relative to this test's working directory
+        ("qa", "qa.jsonl"),
+    ],
+)
+def test_a_relative_corpus_path_is_refused_with_422(
+    client: TestClient,
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    value: str,
+) -> None:
+    """A relative path resolves against the API's working directory and is
+    pinned there, while the worker reads it from its own (A5's no-edit
+    trigger); one that does not resolve used to be a bare 500."""
+    monkeypatch.chdir(tmp_path)
+    body = _spec_body(tiny_corpus, tmp_path)
+    corpus = body["corpus"]
+    assert isinstance(corpus, dict)
+    corpus[field] = value
+
+    response = client.post("/runs", json=body)
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "must be absolute" in detail and f"corpus.{field}='{value}'" in detail
+    assert client.get("/runs").json() == []
+
+
+def test_a_relative_judge_cache_is_refused_with_422(
+    client: TestClient, tiny_corpus: Path, tmp_path: Path
+) -> None:
+    body = _spec_body(tiny_corpus, tmp_path)
+    suites = body["suites"]
+    assert isinstance(suites, dict)
+    suites["faithfulness"]["judge"] = {
+        "kind": "llm",
+        "provider": "fake",
+        "model": "extractive",
+        "mode": "auto",
+        "cache": "judgments.jsonl",
+    }
+
+    response = client.post("/runs", json=body)
+
+    assert response.status_code == 422, response.text
+    assert "suites.faithfulness.judge.cache='judgments.jsonl'" in response.json()["detail"]
+
+
+def test_an_absolute_path_the_server_cannot_read_is_refused_with_422(
+    client: TestClient, tiny_corpus: Path, tmp_path: Path
+) -> None:
+    body = _spec_body(tiny_corpus, tmp_path)
+    corpus = body["corpus"]
+    assert isinstance(corpus, dict)
+    corpus["documents"] = str(tmp_path / "nonexistent" / "corpus")
+
+    response = client.post("/runs", json=body)
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "not readable by the server" in detail and "content directory not found" in detail
+    assert client.get("/runs").json() == []
+
+
 def test_query_builds_index_lazily_and_cites(client: TestClient) -> None:
     response = client.post(
         "/query", json={"question": "What is the battery life of the Widget X1?"}

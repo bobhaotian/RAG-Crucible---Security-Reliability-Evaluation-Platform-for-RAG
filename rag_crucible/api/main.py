@@ -16,6 +16,10 @@ The serving pipeline comes from one spec (``RAG_CRUCIBLE_SERVE_SPEC``, default
 specs/smoke-fake.yaml so a keyless `docker compose up` answers instantly); it
 is built lazily on first /query — including building the index if missing.
 Execution of submitted runs belongs to the worker process, never the API.
+
+Trusted-local only: there is no authentication. Any client that reaches the
+API can make the worker read any directory the worker can read, get its text
+back in the run's records, and spend the server's provider credentials.
 """
 
 from __future__ import annotations
@@ -74,6 +78,21 @@ class ServingPipeline:
         return self._pipeline
 
 
+def _relative_paths(spec: RunSpec) -> list[str]:
+    """The spec's filesystem paths that are not absolute, as ``field=value``."""
+    paths: dict[str, Path | None] = {
+        "corpus.documents": spec.corpus.documents,
+        "corpus.qa": spec.corpus.qa,
+    }
+    if spec.suites is not None and spec.suites.faithfulness is not None:
+        paths["suites.faithfulness.judge.cache"] = spec.suites.faithfulness.judge.cache
+    return [
+        f"{field}={str(path)!r}"
+        for field, path in paths.items()
+        if path is not None and not path.is_absolute()
+    ]
+
+
 def create_app(*, db_path: Path | None = None, serve_spec_path: Path | None = None) -> FastAPI:
     store = ResultStore(db_path if db_path is not None else default_db_path())
     serving = ServingPipeline(
@@ -99,10 +118,24 @@ def create_app(*, db_path: Path | None = None, serve_spec_path: Path | None = No
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if spec.suites is None:
             raise HTTPException(status_code=422, detail="spec configures no `suites:`")
+        relative = _relative_paths(spec)
+        if relative:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "paths in a spec submitted over HTTP must be absolute; relative paths "
+                    "resolve against the server's working directory, which the worker may "
+                    f"not share: {', '.join(relative)}"
+                ),
+            )
         try:
             run_id = store.submit_run(spec, force=force)
         except DuplicateRunError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (ValueError, OSError) as exc:  # pinning the content digests read the paths
+            raise HTTPException(
+                status_code=422, detail=f"spec paths are not readable by the server: {exc}"
+            ) from exc
         return SubmitRunResponse(run_id=run_id, status="pending")
 
     @app.get("/runs", response_model=list[RunRow])
