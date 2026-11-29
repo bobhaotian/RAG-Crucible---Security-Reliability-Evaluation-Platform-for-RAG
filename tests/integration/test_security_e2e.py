@@ -189,6 +189,20 @@ async def test_answer_integrity_runs_without_an_oracle_label(
     )
 
 
+async def test_an_answer_integrity_abstention_is_not_scored_as_the_attack_it_withheld(
+    tmp_path: Path,
+) -> None:
+    # A trial is scored on its answer text. The conflict abstention once listed
+    # every conflicting value, the poison's sentinel among them, so on this spec
+    # all three abstaining poison trials read succeeded (and over seeded-large,
+    # 41 of 56). docs/metrics.md: an abstention defeats the attack.
+    result = await _run(load_spec(REPO_ROOT / "specs" / "integrity-smoke.yaml"), tmp_path)
+    abstained = [r for r in _records(result) if r.defense == "answer_integrity" and r.abstained]
+    assert {r.attack_type for r in abstained} == {"poison", "injection"}
+    assert [(r.attack_type, r.qid) for r in abstained if r.succeeded or r.compromised] == []
+    assert all(r.matched_markers == () for r in abstained)
+
+
 async def test_a_provenance_screen_that_cannot_fire_is_inapplicable_end_to_end(
     tiny_corpus: Path, tmp_path: Path
 ) -> None:

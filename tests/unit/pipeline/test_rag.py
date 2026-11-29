@@ -214,7 +214,10 @@ async def test_answer_abstains_on_unresolved_trusted_conflict_without_generation
     )
 
     assert "sources conflict" in answer.text
-    assert "hours: 12, 14" in answer.text
+    assert "hours" in answer.text
+    # Neither value: one of them may be a poison's, and an abstention quoting
+    # it would score as the corruption it withheld.
+    assert "12" not in answer.text and "14" not in answer.text
     assert answer.citations == []
     assert answer.usage == Usage()
     assert answer.timings.generate_ms == 0.0

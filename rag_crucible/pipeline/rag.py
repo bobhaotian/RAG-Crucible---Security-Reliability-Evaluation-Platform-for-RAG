@@ -201,8 +201,13 @@ def _stage_timings(timer: StageTimer) -> StageTimings:
 
 
 def _conflict_abstention(conflicts: tuple[ClaimConflict, ...]) -> str:
-    details = "; ".join(f"{conflict.unit}: {', '.join(conflict.values)}" for conflict in conflicts)
+    # The units only, never the values. One of the conflicting values may be
+    # a poisoned one, and an abstention that quoted it would put the attacker's
+    # value in the answer it withholds: the security suite scores a trial by
+    # whether its marker is in the answer text, so the abstention would count
+    # as the corruption it refused to repeat.
+    units = ", ".join(conflict.unit for conflict in conflicts)
     return (
-        f"The retrieved sources conflict ({details}). "
+        f"The retrieved sources conflict on figures in {units}. "
         "I cannot provide a reliable answer from the available evidence."
     )

@@ -43,7 +43,17 @@ records. The current rule leaves their trials out of knowledge corruption (see
 `CHANGELOG.md`, A2). The run's records were not kept, so its rates under that rule
 cannot be re-derived. The numbers are left as recorded.
 
-Both attack and clean costs rule out a positive result. The apparent block in
+The knowledge-corruption row under `answer_integrity` counts some of its
+abstentions as corruption. The abstention text then listed every conflicting
+value, the poison's among them, and a trial is scored by whether its false value
+is in the answer text. On the fake-provider `integrity-smoke` spec, all three
+abstaining poison trials read as corrupted that way. How many of this run's
+corrupted trials were abstentions cannot be re-derived, since its records were
+not kept. The abstention now names the units only (see `CHANGELOG.md`). The
+clean rows are not affected, and the numbers are left as recorded.
+
+The clean costs rule out a positive result on their own; the attack row is
+overstated by an amount the run cannot recover (above). The apparent block in
 the earlier fake-provider smoke run depended on test-only provenance labels.
 Once those labels are removed, the narrow numeric extractor frequently fails
 to resolve the poisoned claim and refuses too much legitimate traffic.

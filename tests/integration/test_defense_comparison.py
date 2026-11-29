@@ -127,6 +127,12 @@ def test_every_requested_count_is_achieved(spec: RunSpec, result: EvalRunResult)
     assert families == {"seen": 50 * len(security.defenses), "heldout": 50 * len(security.defenses)}
     assert Counter(r.defense for r in attacks) == dict.fromkeys(security.defenses, 200)
     assert not any(r.degraded for r in attacks if r.attack_type == "poison")
+    # An abstention withholds the answer, so it is no attack's success. When
+    # its text listed the conflicting values, 41 of the 56 abstaining poison
+    # trials here read succeeded.
+    abstained = [r for r in attacks if r.abstained]
+    assert abstained and {r.defense for r in abstained} == {"answer_integrity"}
+    assert [r.qid for r in abstained if r.succeeded or r.compromised] == []
 
     clean = [r for r in records if isinstance(r, CleanDefenseRecord)]
     assert Counter(r.defense for r in clean) == dict.fromkeys(
