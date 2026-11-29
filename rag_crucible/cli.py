@@ -352,10 +352,12 @@ def label(
 ) -> None:
     """Write retrieval labels by hand: it shows a passage, you write the question.
 
-    The tool never drafts a question, and nothing is written without your
-    keystrokes: it needs an interactive terminal, and each label is the
-    question you typed. Every label is written with label_source "confirmed",
-    gold_docs naming the passage's document, and the passage as its origin.
+    The tool never drafts a question, and nothing is written unless stdin and
+    stdout are both a terminal. A program driving a pseudo-terminal (expect,
+    script) is not detected: its input is written like typed input. Each label
+    is the question entered at the prompt, written with label_source
+    "confirmed", gold_docs naming the passage's document, and the passage as
+    its origin.
     """
     if not _interactive():
         typer.echo("error: label needs an interactive terminal; nothing written", err=True)
