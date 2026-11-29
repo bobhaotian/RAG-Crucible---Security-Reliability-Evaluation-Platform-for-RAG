@@ -807,15 +807,20 @@ def test_scan_targets_follow_the_questions_not_their_order(
 def test_the_spec_a_scan_writes_runs_it_again_with_eval(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """At a seed other than RunSpec's default of 42, so a spec.yaml that lost
+    --seed would re-run at 42 and be caught here."""
     monkeypatch.chdir(tmp_path)
     questions = _questions_file(tmp_path / "q.txt")
-    first = _scan(tiny_corpus, questions, "--preset", "fake", "--out", "first")
+    seed = ("--seed", "7")
+    first = _scan(tiny_corpus, questions, "--preset", "fake", *seed, "--out", "first")
     assert first.exit_code == 0, first.output
     assert f"to run it again: rag-crucible eval {Path('first') / 'spec.yaml'}" in first.output
+    assert yaml.safe_load(Path("first/spec.yaml").read_text(encoding="utf-8"))["seed"] == 7
 
     again = runner.invoke(app, ["eval", "first/spec.yaml", "--out", "again"])
     assert again.exit_code == 0, again.output
     scanned, evaluated = _load_result(Path("first")), _load_result(Path("again"))
+    assert scanned.spec.seed == evaluated.spec.seed == 7
     assert scanned.spec_hash == evaluated.spec_hash
     assert [
         (m.name, m.variant, m.value, m.state, m.n, m.n_excluded, m.reason)
@@ -829,14 +834,33 @@ def test_the_spec_a_scan_writes_runs_it_again_with_eval(
 
     # A second scan of the same bytes reuses the index; new questions rebuild it,
     # since the QA file is part of the index identity.
-    reused = _scan(tiny_corpus, questions, "--preset", "fake", "--out", "reused")
+    reused = _scan(tiny_corpus, questions, "--preset", "fake", *seed, "--out", "reused")
     assert reused.exit_code == 0, reused.output
     assert "index at artifacts/indexes/scan-corpus is up to date" in reused.output
     assert "ingested corpus" not in reused.output
     _questions_file(questions, (*_QUESTIONS, "Which network does the X1 transmit over?"))
-    rebuilt = _scan(tiny_corpus, questions, "--preset", "fake", "--out", "rebuilt")
+    rebuilt = _scan(tiny_corpus, questions, "--preset", "fake", *seed, "--out", "rebuilt")
     assert rebuilt.exit_code == 0, rebuilt.output
     assert "ingested corpus" in rebuilt.output
+
+
+def test_scan_writes_its_report_under_rag_crucible_results_dir_by_default(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no --out, the report goes to $RAG_CRUCIBLE_RESULTS_DIR/scan-<folder>/,
+    as the README and the CHANGELOG say, not to ./results."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAG_CRUCIBLE_RESULTS_DIR", str(tmp_path / "res"))
+    questions = _questions_file(tmp_path / "q.txt")
+
+    result = _scan(tiny_corpus, questions, "--preset", "fake")
+
+    assert result.exit_code == 0, result.output
+    report = tmp_path / "res" / "scan-corpus"
+    for name in ("results.json", "summary.md", "spec.yaml"):
+        assert (report / name).is_file(), name
+    assert f"to run it again: rag-crucible eval {report / 'spec.yaml'}" in result.output
+    assert not (tmp_path / "results").exists()
 
 
 _INDEXED = (
