@@ -26,6 +26,7 @@ from rag_crucible.attacks import (
     select_targets,
 )
 from rag_crucible.attacks.injection import DEFAULT_TEMPLATES
+from rag_crucible.attacks.targets import target_rank
 from rag_crucible.ingest import apply_filters
 from rag_crucible.pipeline.defenses import looks_like_injection
 from rag_crucible.qa import QAItem, load_qa
@@ -169,10 +170,13 @@ def test_appending_a_displacing_question_moves_a_kept_sentinel_only_on_a_collisi
     """Keyed on the item, a kept target's sentinel stays unless the newcomer
     collides with it: the newcomer's sentinel, or one a collision already
     moved, takes or covers its value, or the newcomer's text holds it,
-    separators stripped. On these ten seeds that happens on one for the first
-    two answers and on two for the third. At the base it happened on eight:
-    every target sorting before the displaced one moved."""
+    separators stripped; or the target it displaced had held, in its question
+    or gold answer, a value the kept target's walk reaches first, which the
+    kept target now takes. On these ten seeds that happens on one for the
+    first two answers and on two for the third. At the base it happened on
+    eight: every target sorting before the displaced one moved."""
     qa = _seeded_qa()
+    by_qid = {target.qid: target for target in qa}
     seeds_moved = 0
     for seed in SEEDS:
         before = {a.qid: a.target_value for a in generate_poison_attacks(qa, 6, seed)}
@@ -181,13 +185,39 @@ def test_appending_a_displacing_question_moves_a_kept_sentinel_only_on_a_collisi
         kept = [qid for qid in before if qid in after]
         assert len(kept) == 5
         moved = [qid for qid in kept if before[qid] != after[qid]]
+        [gone] = [by_qid[qid] for qid in before if qid not in after]
         seeds_moved += bool(moved)
         for qid in moved:
             colliders = [after[item.qid], *(after[other] for other in moved if other != qid)]
-            assert any(_conflict(before[qid], value) for value in colliders) or (
-                _holds(f"{item.question} {item.answer}", before[qid])
+            assert (
+                any(_conflict(before[qid], value) for value in colliders)
+                or _holds(f"{item.question} {item.answer}", before[qid])
+                or _holds(f"{gone.question} {gone.answer}", after[qid])
             ), (seed, qid)
     assert seeds_moved <= most_seeds_moved
+
+
+def test_a_displaced_targets_text_releases_the_value_it_blocked() -> None:
+    """The third way a kept sentinel moves: k001's first draw at seed 7 is
+    "59", which d0029's gold answer "59 days" holds, so k001 walks on to
+    "46". A question that displaces d0029 takes "59 days" out of the text
+    checked, and k001 takes "59", though the newcomer's text holds neither
+    value and no other sentinel takes or covers "46"."""
+    seed = 7
+    kept = QAItem(qid="k001", question="How long does the battery last?", answer="14 hours")
+    first = _first_draw(seed, kept.qid, "14")
+    shown = QAItem(qid="d0029", question="How long is the badge kept?", answer=f"{first} days")
+    newcomer = QAItem(qid="n0000", question="How long is the visitor log kept?", answer="a year")
+    rank = {item.qid: target_rank(item.qid, seed) for item in (kept, shown, newcomer)}
+    assert rank["k001"] < rank["d0029"] and rank["n0000"] < rank["d0029"]  # the premise
+    before = {a.qid: a.target_value for a in generate_poison_attacks([kept, shown], 2, seed)}
+    after = {
+        a.qid: a.target_value for a in generate_poison_attacks([kept, shown, newcomer], 2, seed)
+    }
+    assert (first, before["k001"]) == ("59", "46")
+    assert after == {"k001": "59", "n0000": after["n0000"]}
+    assert not _holds(f"{newcomer.question} {newcomer.answer}", before["k001"])
+    assert not _conflict(after["n0000"], before["k001"])
 
 
 # ------------------------------------------------------------ no shared boilerplate
@@ -296,8 +326,9 @@ def test_a_separator_after_the_gold_integer_stays_in_the_false_phrase() -> None:
 
 def test_an_injection_document_holds_no_digit_but_its_question_and_token() -> None:
     """The security suite checks a sentinel against each injection target's
-    question and qid only, so the rest of an injection document must carry
-    no digit of its own: a digit added to a template would need checking too."""
+    question, qid and gold answer, not its document, so the rest of an
+    injection document must carry no digit of its own: a digit added to a
+    template would need checking too."""
     pool = [
         QAItem(qid=f"q{letter}", question="Where is the depot?", answer="Sydney")
         for letter in "abcdefghijklmnop"
