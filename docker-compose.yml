@@ -53,7 +53,7 @@ services:
     # qdrant-data volume from an older server holds only collections
     # `rag-crucible ingest` rebuilds: if this server will not open it, remove
     # that one volume (not `down -v`, which deletes crucible-data, the result
-    # store too) and ingest again.
+    # store too) and run `rag-crucible ingest --force` for each spec.
     image: qdrant/qdrant:v1.18.3
     profiles: ["qdrant"]
     environment:
