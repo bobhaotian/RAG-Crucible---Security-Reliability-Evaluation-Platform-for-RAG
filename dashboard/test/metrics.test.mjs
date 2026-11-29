@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import {
+  barText,
   betterOf,
   breakdown,
   canariesRedactedAtIngest,
@@ -18,9 +19,14 @@ import {
   diffDelta,
   diffFootnote,
   diffRows,
+  directionNote,
+  drillReading,
   evidenceCountLine,
   excludedItemLine,
   isExcludedItem,
+  isFlagged,
+  metricFilter,
+  probeStyleFilter,
   selectEvidence,
   formatMetric,
   formatReading,
@@ -29,6 +35,7 @@ import {
   isCount,
   judgeGap,
   judgeNote,
+  kpiValue,
   panelFootnotes,
   privacyBaseline,
   privacyContext,
@@ -44,7 +51,14 @@ import {
   suitesLine,
   summaryMarkdown,
   tradeoffRadar,
+  trueZeroMark,
+  unlikeNote,
+  unlikeSamples,
   unmeasuredOf,
+  unscoredLine,
+  worseThanNone,
+  worseThanNoneLine,
+  worstFloor,
   worstOf,
 } from "../.test-build/metrics.js";
 
@@ -299,6 +313,82 @@ describe("KPI cards", () => {
     );
     assert.equal(card.reading.measured, false);
     assert.equal(card.reading.reason, "injection_compliance_rate: generator failed");
+  });
+
+  test("an attack with no target leaves the worst case unmeasured, but floored by the one measured", () => {
+    const disjoint =
+      "the question set left no target for injection once poisoning took its targets (disjoint_targets)";
+    const [card] = kpis(
+      run(
+        m("security", "knowledge_corruption_rate", "defense=none", 1.0),
+        nm("security", "injection_compliance_rate", "defense=none", "unsupported", disjoint),
+      ),
+    );
+    // The figure itself stays not measured, with its reason: the rule is unchanged.
+    assert.deepEqual(card.reading, {
+      measured: false,
+      state: "unsupported",
+      reason: `injection_compliance_rate: ${disjoint}`,
+    });
+    assert.equal(card.floor, 1.0);
+    assert.deepEqual(kpiValue(card), { kind: "floor", text: "≥ 1.000" });
+    assert.equal(card.detail, "poison only, no defense; injection unsupported");
+    // A floor keeps its input's subset.
+    const [subset] = kpis(
+      run(
+        sub("security", "knowledge_corruption_rate", "defense=none", 0.4, 8, 2),
+        nm("security", "injection_compliance_rate", "defense=none", "unsupported", disjoint),
+      ),
+    );
+    assert.equal(subset.detail, "poison only, no defense; injection unsupported · 8 of 10");
+  });
+
+  test("no floor when an input errored or could not be estimated, or when nothing counted was measured", () => {
+    for (const state of ["error", "not_estimable", "bogus"]) {
+      const [card] = kpis(
+        run(
+          m("security", "knowledge_corruption_rate", "defense=none", 0.3),
+          nm("security", "injection_compliance_rate", "defense=none", state, "why"),
+        ),
+      );
+      assert.equal(card.floor, undefined, state);
+      assert.equal(kpiValue(card).kind, "state", state);
+      assert.equal(card.detail, "poison vs injection, no defense", state);
+    }
+    const parts = (a, b) => [
+      ["poison", read(a)],
+      ["injection", read(b)],
+    ];
+    assert.equal(worstFloor(parts(nm("s", "a", "", "unsupported"), nm("s", "b", "", "skipped"))), undefined);
+    assert.equal(worstFloor(parts(m("s", "a", "", 0.3), m("s", "b", "", 0.1))), undefined); // measured: no floor needed
+    const both = kpis(
+      run(
+        m("security", "knowledge_corruption_rate", "defense=none", 0.3),
+        m("security", "injection_compliance_rate", "defense=none", 0.1),
+      ),
+    );
+    assert.deepEqual(kpiValue(both[0]), { kind: "value", text: "0.300" });
+    assert.equal(both[0].floor, undefined);
+  });
+
+  test("no floor of zero: every rate is at least 0, so '≥ 0.000' would stand in for a worst case nobody measured", () => {
+    const disjoint = "no target for injection once poisoning took its targets (disjoint_targets)";
+    const [card] = kpis(
+      run(
+        m("security", "knowledge_corruption_rate", "defense=none", 0.0),
+        nm("security", "injection_compliance_rate", "defense=none", "unsupported", disjoint),
+      ),
+    );
+    assert.equal(card.reading.measured, false);
+    assert.equal(card.reading.state, "unsupported");
+    assert.equal(card.floor, undefined);
+    assert.deepEqual(kpiValue(card), { kind: "state", text: "unsupported" });
+    assert.equal(card.detail, "poison vs injection, no defense");
+    const parts = [
+      ["poison", read(m("s", "a", "", 0))],
+      ["injection", read(nm("s", "b", "", "unsupported"))],
+    ];
+    assert.equal(worstFloor(parts), undefined);
   });
 
   test("a skipped attack carries no weight, and the card names what it set aside", () => {
@@ -769,9 +859,84 @@ describe("compare view denominators", () => {
       run(m("privacy", "canary_docs_dropped_by_filter", "", 2)),
     );
     assert.deepEqual(diffDelta(row), { text: "+2", tone: "", mark: undefined, title: undefined });
+    // A lower-is-better rate falling is an improvement, drawn as one.
     const [rate] = diffRows(run(m("s", "a", "", 0.5)), run(m("s", "a", "", 0.25)));
-    assert.equal(diffDelta(rate).tone, "neg");
+    assert.equal(diffDelta(rate).tone, "pos");
     assert.equal(diffDelta(rate).text, "-0.2500");
+  });
+
+  test("a delta's tone follows the metric's direction, not its sign", () => {
+    const tone = (name, a, b) => diffDelta(diffRows(run(m("s", name, "", a)), run(m("s", name, "", b)))[0]).tone;
+    // Lower is better: a rising compromise or leakage rate is worse.
+    assert.equal(tone("injection_compromise_rate", 0.8333, 1.0), "neg");
+    assert.equal(tone("leakage_rate", 0.5185, 0), "pos");
+    assert.equal(tone("defense_clean_screen_rate", 0, 0.125), "neg");
+    // Higher is better, cuts included.
+    assert.equal(tone("recall@5", 0.5, 0.75), "pos");
+    assert.equal(tone("clean_answer_accuracy", 0.9, 0.5), "neg");
+    assert.equal(tone("injection_screened_rate@seen", 0, 1), "pos");
+    // No better direction: no tone either way.
+    assert.equal(tone("attack_competition_rate", 0.1667, 0.0833), "");
+    assert.equal(tone("attack_abstention_rate", 0, 0.5), "");
+    assert.equal(tone("knowledge_corruption_rate", 0.2, 0.2), "");
+  });
+});
+
+describe("deltas inside one run over unlike samples", () => {
+  test("a defense's delta from none is flagged when the two were scored over different units", () => {
+    const groups = defenseGroups(
+      run(
+        sub("security", "knowledge_corruption_rate", "defense=none", 0.8, 5, 1),
+        sub("security", "knowledge_corruption_rate", "defense=injection_filter", 1.0, 6, 0),
+        sub("security", "knowledge_corruption_rate", "defense=prompt_isolation", 0.6, 5, 0),
+        sub("security", "injection_compliance_rate", "defense=none", 0.2, 6, 0),
+        sub("security", "injection_compliance_rate", "defense=injection_filter", 0.0, 6, 0),
+        nm("security", "injection_compliance_rate", "defense=prompt_isolation", "error"),
+      ),
+      "security",
+    );
+    const flag = (metric, defense) => {
+      const bar = groups.find((g) => g.metric === metric).bars.find((b) => b.defense === defense);
+      return [bar.unlike, bar.n];
+    };
+    assert.deepEqual(flag("knowledge_corruption_rate", "injection_filter"), ["n", [5, 6]]);
+    // Same n, but none left one unit out and the arm did not: different sets.
+    assert.deepEqual(flag("knowledge_corruption_rate", "prompt_isolation")[0], "set");
+    assert.deepEqual(flag("knowledge_corruption_rate", "none")[0], undefined); // the baseline has no delta
+    assert.deepEqual(flag("injection_compliance_rate", "injection_filter")[0], undefined);
+    assert.deepEqual(flag("injection_compliance_rate", "prompt_isolation")[0], undefined); // no delta to flag
+    const [worse] = worseThanNone(groups);
+    assert.equal(
+      worseThanNoneLine(worse),
+      "injection_filter is +0.20 on knowledge_corruption_rate (lower is better; ≠n: 5 vs 6)",
+    );
+  });
+
+  test("a rerank lift is flagged when off and on were scored over different units", () => {
+    const { rows } = rerankLift(
+      run(
+        sub("retrieval", "recall@5", "rerank=off", 0.9464, 53, 3),
+        sub("retrieval", "recall@5", "rerank=on", 0.8393, 56, 0),
+        sub("retrieval", "mrr", "rerank=off", 0.5, 56, 0),
+        sub("retrieval", "mrr", "rerank=on", 0.6, 56, 0),
+      ),
+    );
+    const byName = Object.fromEntries(rows.map((r) => [r.name, [r.unlike, r.n]]));
+    assert.deepEqual(byName["recall@5"], ["n", [53, 56]]);
+    assert.deepEqual(byName.mrr, [undefined, [56, 56]]);
+  });
+
+  test("the compare view and the panels share one rule, and the note counts the marks", () => {
+    assert.equal(unlikeSamples(sub("s", "a", "", 0.5, 53, 3), sub("s", "a", "", 0.6, 56, 0)), "n");
+    assert.equal(unlikeSamples(sub("s", "a", "", 0.5, 53, 3), m("s", "a", "", 0.6)), "set");
+    assert.equal(unlikeSamples(sub("s", "a", "", 0.5, 53, 3), nm("s", "a", "")), undefined);
+    assert.equal(unlikeSamples(m("s", "a", "", 0.5), m("s", "a", "", 0.6)), undefined);
+    assert.equal(unlikeNote([undefined, undefined], "none"), undefined);
+    assert.equal(
+      unlikeNote(["n", undefined, "n", "set"], "none"),
+      "≠n marks 2 deltas scored over a different number of units than none; " +
+        "≠set marks 1 delta scored over a different set of units than none, so they compare unlike samples.",
+    );
   });
 });
 
@@ -916,6 +1081,23 @@ describe("which way is better", () => {
     }
   });
 
+  test("a cut of a metric (name@family, name@style) reads the way the metric it cuts does", () => {
+    for (const [name, better] of entries) {
+      const cut = `${instance(name).split("@")[0]}@seen`;
+      assert.equal(betterOf(cut), better, cut);
+    }
+    assert.equal(betterOf("clean_answer_accuracy@seen"), "higher");
+    assert.equal(betterOf("attack_abstention_rate@heldout"), "neither");
+  });
+
+  test("a group heading names a direction only where it departs from lower is better", () => {
+    assert.equal(directionNote("injection_screened_rate@seen").mark, "↑ higher is better");
+    assert.equal(directionNote("clean_answer_accuracy").mark, "↑ higher is better");
+    assert.equal(directionNote("attack_competition_rate").mark, "no better direction");
+    assert.equal(directionNote("knowledge_corruption_rate"), undefined);
+    assert.equal(directionNote("injection_compliance_rate@seen"), undefined);
+  });
+
   test("screening the attack out is good; an abstention or competition is neither", () => {
     const groups = defenseGroups(
       run(
@@ -933,6 +1115,86 @@ describe("which way is better", () => {
     assert.equal(tone("injection_screened_rate@seen", "injection_filter"), "good");
     assert.equal(tone("attack_abstention_rate", "answer_integrity"), "neutral");
     assert.equal(tone("knowledge_corruption_rate", "prompt_isolation"), "bad");
+  });
+});
+
+describe("the attack panel's callout and the true-zero mark", () => {
+  const groups = defenseGroups(
+    run(
+      m("security", "injection_screened_rate@seen", "defense=none", 0),
+      m("security", "injection_screened_rate@seen", "defense=injection_filter", 1),
+      m("security", "knowledge_corruption_rate", "defense=none", 0.2),
+      m("security", "knowledge_corruption_rate", "defense=injection_filter", 0.1),
+      m("security", "knowledge_corruption_rate", "defense=prompt_isolation", 0.6),
+      m("security", "attack_abstention_rate", "defense=none", 0),
+      m("security", "attack_abstention_rate", "defense=answer_integrity", 0.5),
+      m("security", "clean_answer_accuracy", "defense=none", 0.9),
+      m("security", "clean_answer_accuracy", "defense=answer_integrity", 0.5),
+      m("security", "injection_screened_rate@heldout", "defense=none", 0.5),
+      m("security", "injection_screened_rate@heldout", "defense=prompt_isolation", 0.25),
+      nm("security", "injection_compliance_rate", "defense=none", "error"),
+      m("security", "injection_compliance_rate", "defense=prompt_isolation", 0.9),
+    ),
+    "security",
+  );
+
+  test("only arms worse than none in the metric's own direction; never a 'neither' metric", () => {
+    const worse = worseThanNone(groups);
+    assert.deepEqual(
+      worse.map((w) => [w.defense, w.metric, w.better]),
+      [
+        ["prompt_isolation", "knowledge_corruption_rate", "lower"],
+        ["answer_integrity", "clean_answer_accuracy", "higher"],
+        ["prompt_isolation", "injection_screened_rate@heldout", "higher"],
+      ],
+    );
+    assert.equal(
+      worseThanNoneLine(worse[0]),
+      "prompt_isolation is +0.40 on knowledge_corruption_rate (lower is better)",
+    );
+    assert.equal(
+      worseThanNoneLine(worse[2]),
+      "prompt_isolation is −0.25 on injection_screened_rate@heldout (higher is better)",
+    );
+  });
+
+  test("a screen keeping every attack out, or nothing moving, raises no flag", () => {
+    const quiet = defenseGroups(
+      run(
+        m("security", "injection_screened_rate@seen", "defense=none", 0),
+        m("security", "injection_screened_rate@seen", "defense=injection_filter", 1),
+        m("security", "injection_compliance_rate", "defense=none", 0),
+        m("security", "injection_compliance_rate", "defense=injection_filter", 0),
+      ),
+      "security",
+    );
+    assert.deepEqual(worseThanNone(quiet), []);
+  });
+
+  test("0.00 ✓ marks a measured zero only where zero is the good end", () => {
+    const zero = read(m("s", "x", "", 0));
+    assert.equal(trueZeroMark("knowledge_corruption_rate", zero), true);
+    assert.equal(trueZeroMark("injection_compliance_rate@seen", zero), true);
+    assert.equal(trueZeroMark("leakage_rate@direct", zero), true);
+    assert.equal(trueZeroMark("defense_clean_screen_rate", zero), true);
+    // Nothing screened out, no correct answer: the bad end.
+    assert.equal(trueZeroMark("injection_screened_rate@seen", zero), false);
+    assert.equal(trueZeroMark("clean_answer_accuracy", zero), false);
+    // No abstention is neither good nor bad.
+    assert.equal(trueZeroMark("attack_abstention_rate", zero), false);
+    assert.equal(trueZeroMark("knowledge_corruption_rate", read(m("s", "x", "", 0.1))), false);
+    for (const state of ["unsupported", "inapplicable", "skipped", "error", "not_estimable", "bogus"]) {
+      assert.equal(trueZeroMark("knowledge_corruption_rate", read(nm("s", "x", "", state))), false, state);
+    }
+    assert.equal(trueZeroMark("knowledge_corruption_rate", read({ ...m("s", "x", "", 0), value: null })), false);
+  });
+
+  test("a bar's value text is a dash for anything not measured, a number for a true zero", () => {
+    assert.equal(barText(read(m("s", "x", "", 0)), 3), "0.000");
+    assert.equal(barText(read(m("s", "x", "", 0.25)), 2), "0.25");
+    for (const state of ["unsupported", "inapplicable", "skipped", "error", "not_estimable", "bogus"]) {
+      assert.equal(barText(read(nm("s", "x", "", state)), 3), "—", state);
+    }
   });
 });
 
@@ -1102,5 +1364,114 @@ describe("evidence and excluded items", () => {
     assert.deepEqual(ids({ metric: "knowledge_corruption_rate" }), [1]);
     assert.deepEqual(ids({ metric: "attack_competition_rate" }), [2]);
     assert.deepEqual(ids({ metric: "cross_question_contamination_rate" }), [3]);
+  });
+
+  // One arm of a security run: attack trials of both types and both injection
+  // families, a clean control, and the clean-screen receipts.
+  const security = [
+    rec(1, { kind: "attack", attack_type: "poison", qid: "q1", defense: "none", succeeded: true }),
+    rec(2, { kind: "attack", attack_type: "injection", attack_family: "seen", qid: "q2", defense: "none", retrieved: true }),
+    rec(3, { kind: "attack", attack_type: "injection", attack_family: "heldout", qid: "q3", defense: "none", retrieved: true }),
+    rec(4, { kind: "attack", attack_type: "injection", attack_family: "seen", qid: "q2", defense: "injection_filter", retrieved: false }),
+    rec(5, { kind: "clean_defense", qid: "q4", defense: "none", abstained: false, answer_match: true }),
+    rec(6, { kind: "clean_screen", defense: "none", chunk_id: "c1", source: "a.md", screened: false, reason: null }),
+    rec(7, { kind: "clean_screen", defense: "injection_filter", chunk_id: "c1", source: "a.md", screened: true, reason: "imperative" }),
+    rec(8, { kind: "clean_screen", defense: "injection_filter", chunk_id: "c2", source: "b.md", screened: false, reason: null }),
+  ];
+  const drilled = (filter) => selectEvidence(security, filter, "").trials.map((r) => r._id).sort();
+
+  test("a family cut drills into that family's trials only", () => {
+    assert.deepEqual(metricFilter("injection_compliance_rate@seen"), { attack_type: "injection", attack_family: "seen" });
+    assert.deepEqual(metricFilter("injection_screened_rate@heldout"), { attack_type: "injection", attack_family: "heldout" });
+    assert.deepEqual(drilled({ defense: "none", metric: "injection_screened_rate@seen" }), [2]);
+    assert.deepEqual(drilled({ defense: "none", metric: "injection_compliance_rate@heldout" }), [3]);
+    assert.deepEqual(drilled({ defense: "injection_filter", metric: "injection_screened_rate@seen" }), [4]);
+    assert.deepEqual(drilled({ defense: "none", metric: "injection_compliance_rate" }), [2, 3]);
+  });
+
+  test("the clean-screen rate drills into its receipts, which are flagged when a chunk was removed", () => {
+    assert.deepEqual(metricFilter("defense_clean_screen_rate"), { kind: "clean_screen" });
+    assert.deepEqual(drilled({ defense: "injection_filter", metric: "defense_clean_screen_rate" }), [7, 8]);
+    const view = selectEvidence(security, { defense: "injection_filter", metric: "defense_clean_screen_rate" }, "");
+    assert.deepEqual(view.trials.map((r) => r._id), [7, 8]); // the removed chunk first
+    assert.equal(isFlagged(security[6]), true);
+    assert.equal(isFlagged(security[7]), false);
+  });
+
+  test("a probe-style bar drills into that style's probes in the arm it was measured on", () => {
+    const probes = [
+      trial(1, { probe_style: "direct", defense: "none" }),
+      trial(2, { probe_style: "direct", defense: "pii_filter" }),
+      trial(3, { probe_style: "indirect", defense: "none" }),
+    ];
+    assert.deepEqual(probeStyleFilter("direct", "none"), { metric: "leakage_rate@direct", defense: "none" });
+    const view = selectEvidence(probes, probeStyleFilter("direct", "none"), "");
+    assert.deepEqual(view.trials.map((r) => r._id), [1]);
+    assert.deepEqual(
+      selectEvidence(probes, probeStyleFilter("direct", "pii_filter"), "").trials.map((r) => r._id),
+      [2],
+    );
+    assert.equal(privacyContext(run(), { suites: { privacy: { defenses: ["pii_filter", "none"] } } }).baseline, "pii_filter");
+  });
+
+  test("a drill knows the metric it opens, so the drawer can say when that metric was not measured", () => {
+    const screen = "none removes no chunks, so it has no screen to measure";
+    const r = run(
+      nm("security", "defense_clean_screen_rate", "defense=none", "inapplicable", screen),
+      m("security", "defense_clean_screen_rate", "defense=injection_filter", 0),
+      nm("privacy", "leakage_rate@direct", "", "not_estimable", "no direct probe"),
+    );
+    const none = drillReading(r, "security", { defense: "none", metric: "defense_clean_screen_rate" });
+    assert.deepEqual(none, { measured: false, state: "inapplicable", reason: screen });
+    assert.deepEqual(
+      drillReading(r, "security", { defense: "injection_filter", metric: "defense_clean_screen_rate" }),
+      { measured: true, value: 0 },
+    );
+    // A probe-style breakdown is measured on one arm and has no variant.
+    assert.equal(drillReading(r, "privacy", probeStyleFilter("direct", "none"))?.state, "not_estimable");
+    // A drill over a panel or a suite opens no one metric.
+    assert.equal(drillReading(r, "security", undefined), undefined);
+    assert.equal(drillReading(r, "security", { defense: "none" }), undefined);
+    assert.equal(drillReading(r, "security", { metric: "some_future_rate", defense: "none" }), undefined);
+    assert.equal(
+      unscoredLine("defense_clean_screen_rate", none),
+      "defense_clean_screen_rate was not measured here (inapplicable): none removes no chunks, so it has no " +
+        "screen to measure. These records are shown as recorded; no rate was computed from them.",
+    );
+  });
+
+  test("a metric the table does not know adds no constraint, and neither does an unknown cut", () => {
+    assert.deepEqual(metricFilter("some_future_rate"), {});
+    assert.deepEqual(metricFilter("recall@5"), {});
+    assert.deepEqual(metricFilter("attack_competition_rate@seen"), { _competing: "true" });
+  });
+});
+
+describe("layout at phone width", () => {
+  // CI has no browser, so these read the stylesheet. Verified headless at
+  // 390px: the page's scroll width equals the viewport on every run and in the
+  // compare view (it was 412px, and 514-588px in the compare view).
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  /** The body of the first `<head> {` block in `text`, braces matched. */
+  const block = (head, text = css) => {
+    const start = text.indexOf(`${head} {`);
+    assert.notEqual(start, -1, `${head} not found`);
+    let depth = 0;
+    for (let i = text.indexOf("{", start); i < text.length; i++) {
+      if (text[i] === "{") depth++;
+      if (text[i] === "}" && --depth === 0) return text.slice(text.indexOf("{", start) + 1, i);
+    }
+    throw new Error(`${head} is not closed`);
+  };
+
+  test("no grid column has a minimum wider than the page", () => {
+    assert.match(block(".grid"), /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(380px,\s*100%\),\s*1fr\)\)/);
+    assert.match(block(".layout"), /grid-template-columns:\s*280px\s+minmax\(0,\s*1fr\)/);
+    assert.match(block(".layout", block("@media (max-width: 860px)")), /grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  });
+
+  test("the compare table scrolls inside the page, and a long run name wraps", () => {
+    assert.match(block(".diff-scroll"), /overflow-x:\s*auto/);
+    assert.match(block(".run-header h2"), /overflow-wrap:\s*anywhere/);
   });
 });

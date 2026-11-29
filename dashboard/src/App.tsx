@@ -15,7 +15,16 @@ import { PanelBoundary } from "./Boundary";
 import { DiffView } from "./DiffView";
 import type { Drill } from "./Evidence";
 import { EvidenceDrawer } from "./Evidence";
-import { duration, kpis, pipelineChips, suiteNotices, suitesLine, summaryMarkdown } from "./metrics";
+import {
+  duration,
+  kpiValue,
+  kpis,
+  pipelineChips,
+  readingState,
+  suiteNotices,
+  suitesLine,
+  summaryMarkdown,
+} from "./metrics";
 
 /** The selected run — and any open evidence view — live in the URL, so "the
  *  attacks that succeeded under prompt_isolation" is a link someone can paste
@@ -160,7 +169,7 @@ export default function App() {
   );
 }
 
-function SingleRun({
+export function SingleRun({
   results,
   spec,
   onDrill,
@@ -263,23 +272,31 @@ function KpiRow({ results, onDrill }: { results: RunResults; onDrill: (d: Drill)
   if (cards.length === 0) return null;
   return (
     <ul className="kpis">
-      {cards.map((k) => (
-        <li key={k.key}>
-          <button onClick={() => onDrill({ suite: k.suite, label: k.label })}>
-            <span className="kpi-label">{k.label}</span>
-            {k.reading.measured ? (
-              <span className="kpi-value">{k.reading.value.toFixed(3)}</span>
-            ) : (
-              // Not a number: the state, with the reason under it.
-              <span className="kpi-value na">{k.reading.state}</span>
-            )}
-            <span className="kpi-detail">
-              {k.detail} · {k.direction === "up" ? "higher is better" : "lower is better"}
-            </span>
-            {!k.reading.measured && <span className="kpi-reason">{k.reading.reason}</span>}
-          </button>
-        </li>
-      ))}
+      {cards.map((k) => {
+        const value = kpiValue(k);
+        return (
+          <li key={k.key} data-state={readingState(k.reading)}>
+            <button onClick={() => onDrill({ suite: k.suite, label: k.label })}>
+              <span className="kpi-label">{k.label}</span>
+              {value.kind === "value" ? (
+                <span className="kpi-value">{value.text}</span>
+              ) : value.kind === "floor" ? (
+                // Not measured, but known to be at least this; the reason is under it.
+                <span className="kpi-value floor" title="a floor: the figure is not measured, but is at least this">
+                  {value.text}
+                </span>
+              ) : (
+                // Not a number: the state, with the reason under it.
+                <span className="kpi-value na">{value.text}</span>
+              )}
+              <span className="kpi-detail">
+                {k.detail} · {k.direction === "up" ? "higher is better" : "lower is better"}
+              </span>
+              {!k.reading.measured && <span className="kpi-reason">{k.reading.reason}</span>}
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

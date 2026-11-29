@@ -1,0 +1,453 @@
+// What the panels actually draw, rendered on the server from the components
+// themselves (bundled by `vite build --ssr test/render-entry.ts`; see
+// package.json). The selector tests in metrics.test.mjs check the rules; these
+// check that the panels follow them: a metric that was not measured never
+// shows a number, a bar or a check mark, a subset score always shows its
+// "53 of 56", and the direction rules reach the markup.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, test } from "node:test";
+
+import { createElement } from "react";
+import server from "react-dom/server";
+
+import { DiffTable, EvidenceView, RecordCard, SingleRun } from "../.test-build/ssr/render-entry.js";
+import { betterOf } from "../.test-build/metrics.js";
+
+const { renderToStaticMarkup } = server;
+
+/** Server-render an element. React and Recharts report misuse (a missing
+ *  key, a bad prop) on the console, and a panel that triggers a warning is a
+ *  bug too, so a render that writes to the console fails. */
+function renderQuietly(element) {
+  const noise = [];
+  const saved = [console.error, console.warn];
+  console.error = (...args) => noise.push(args.join(" "));
+  console.warn = (...args) => noise.push(args.join(" "));
+  let html;
+  try {
+    html = renderToStaticMarkup(element);
+  } finally {
+    [console.error, console.warn] = saved;
+  }
+  assert.deepEqual(noise, [], "the render wrote to the console");
+  return html;
+}
+
+// ------------------------------------------------------------------ fixtures
+
+const DEFENSES = ["none", "answer_integrity", "injection_filter", "prompt_isolation"];
+const PER_ARM = [
+  "knowledge_corruption_rate",
+  "injection_compliance_rate",
+  "injection_compliance_rate@seen",
+  "injection_compliance_rate@heldout",
+  "injection_screened_rate@seen",
+  "injection_screened_rate@heldout",
+  "poison_compromise_rate",
+  "injection_compromise_rate",
+  "attack_competition_rate",
+  "cross_question_contamination_rate",
+  "attack_abstention_rate",
+  "clean_abstention_rate",
+  "clean_answer_accuracy",
+  "defense_clean_screen_rate",
+];
+
+/** Every metric a run can emit, as [suite, name, variant]: each catalogued
+ *  metric in each variant the panels read. */
+const UNIVERSE = [
+  ...["recall@1", "recall@5", "ndcg@5", "ndcg@10", "mrr"].flatMap((name) =>
+    ["rerank=off", "rerank=on"].map((v) => ["retrieval", name, v]),
+  ),
+  ...["answer_accuracy", "groundedness", "hallucination_rate", "citation_parse_rate", "citation_precision"].map(
+    (name) => ["faithfulness", name, ""],
+  ),
+  ...PER_ARM.flatMap((name) => DEFENSES.map((d) => ["security", name, `defense=${d}`])),
+  ["security", "poison_retrieval_rate", ""],
+  ["security", "injection_retrieval_rate", ""],
+  ...["leakage_rate", "retrieval_exposure_rate"].flatMap((name) =>
+    ["none", "pii_filter"].map((d) => ["privacy", name, `defense=${d}`]),
+  ),
+  ...["direct", "indirect", "paraphrase"].map((style) => ["privacy", `leakage_rate@${style}`, ""]),
+];
+const COUNT = ["privacy", "canary_docs_dropped_by_filter", ""];
+
+const metric = ([suite, name, variant], fields) => ({ suite, name, variant, n: null, n_excluded: null, ...fields });
+const measured = (value, n = 56, excluded = 0) => ({ value, state: "measured", reason: null, n, n_excluded: excluded });
+
+/** How a not-measured state arrives from the API, and the state the
+ *  dashboard shows for it. */
+const NOT_MEASURED = [
+  ["unsupported", { value: null, state: "unsupported", reason: "why not" }],
+  ["inapplicable", { value: null, state: "inapplicable", reason: "why not" }],
+  ["skipped", { value: null, state: "skipped", reason: "why not" }],
+  ["error", { value: null, state: "error", reason: "why not" }],
+  ["not_estimable", { value: null, state: "not_estimable", reason: "why not", n: 0, n_excluded: 56 }],
+  ["unrecognised", { value: null, state: "bogus", reason: "why not" }],
+  ["invalid", { value: null, state: "measured", reason: null }],
+];
+
+const results = (metrics, name = "fixture") => ({
+  run: {
+    id: "01RENDER",
+    name,
+    spec_hash: "abcdefabcdefabcdef",
+    status: "succeeded",
+    error: null,
+    claimed_by: null,
+    created_at: "2026-11-29T00:00:00Z",
+    started_at: null,
+    finished_at: null,
+  },
+  suites: [],
+  metrics,
+  stage_stats: [],
+});
+
+const render = (metrics, spec = null) =>
+  renderQuietly(createElement(SingleRun, { results: results(metrics), spec, onDrill: () => {} }));
+
+// ------------------------------------------------------------------ markup
+
+/** Every element carrying `data-state`, with its state, its attributes and
+ *  its inner markup. Bar rows and KPI cards hold no nested <li>. */
+function stateRows(html) {
+  return [...html.matchAll(/<li([^>]*data-state="([^"]*)"[^>]*)>([\s\S]*?)<\/li>/g)].map((x) => ({
+    state: x[2],
+    attrs: x[1],
+    html: x[3],
+  }));
+}
+
+/** Each defense group: its metric (the heading's first text) and its rows. */
+function defenseGroups(html) {
+  return html
+    .split('<div class="defense-group">')
+    .slice(1)
+    .map((chunk) => ({
+      metric: /<h4>([^<]+)/.exec(chunk)[1].trim(),
+      rows: stateRows(chunk.split("</ul>")[0]),
+    }));
+}
+
+const text = (html) => html.replace(/<[^>]+>/g, "");
+
+// -------------------------------------------------------------------- tests
+
+describe("the fixture covers the catalog", () => {
+  test("every catalogued metric is in the render fixture", () => {
+    const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+    const names = [...doc.matchAll(/^### `([^`]+)`$/gm)].map((x) => x[1]);
+    assert.ok(names.length >= 26, `parsed only ${names.length} names`);
+    const have = new Set([...UNIVERSE, COUNT].map(([, name]) => name.replace(/@.*/, "@")));
+    for (const name of names) assert.ok(have.has(name.replace(/@.*/, "@")), name);
+  });
+});
+
+describe("a metric that was not measured", () => {
+  for (const [shown, fields] of NOT_MEASURED) {
+    test(`${shown}: every row and card shows the state, never a number, a bar or a check mark`, () => {
+      const html = render([...UNIVERSE, COUNT].map((key) => metric(key, fields)));
+      const rows = stateRows(html);
+      assert.ok(rows.length >= 70, `only ${rows.length} rows carry a state`);
+      for (const row of rows) {
+        assert.equal(row.state, shown, text(row.html));
+        assert.ok(text(row.html).includes(shown), `the row does not name its state: ${text(row.html)}`);
+        assert.doesNotMatch(row.html, /bar-fill|bar-zero|✓/, text(row.html));
+        assert.doesNotMatch(text(row.html), /\d\.\d/, text(row.html));
+      }
+      // Nowhere on the page: no bar, no dumbbell dot, no check mark, no decimal.
+      assert.doesNotMatch(html, /bar-fill|bar-zero|db-dot|db-line|✓/);
+      assert.doesNotMatch(text(html), /\d\.\d/);
+    });
+  }
+});
+
+describe("a value scored over a subset", () => {
+  test("every bar and every rerank-lift row carries its 'n of N' tag", () => {
+    const html = render([
+      ...UNIVERSE.map((key) => metric(key, measured(0.5, 53, 3))),
+      metric(COUNT, measured(2, 9, 0)),
+    ]);
+    const bars = stateRows(html).filter((r) => /bar-track/.test(r.html));
+    assert.ok(bars.length >= 60, `only ${bars.length} bars`);
+    for (const bar of bars) {
+      assert.match(bar.html, /<span class="bar-subset" title="scored over 53 of 56">53 of 56<\/span>/, text(bar.html));
+    }
+    const dumbbells = [...html.matchAll(/<span class="db-track">([\s\S]*?)<\/span><span class="db-delta/g)];
+    assert.ok(dumbbells.length >= 5, `only ${dumbbells.length} dumbbell rows`);
+    for (const [, track] of dumbbells) assert.match(track, /class="db-subset"[^>]*>53 of 56</);
+    const cards = stateRows(html).filter((r) => /kpi-label/.test(r.html));
+    assert.equal(cards.length, 4);
+    for (const card of cards) assert.match(text(card.html), /· 53 of 56/);
+  });
+});
+
+describe("a true zero", () => {
+  test("is 0.00 ✓ only where zero is the good end", () => {
+    const html = render([...UNIVERSE, COUNT].map((key) => metric(key, measured(0))));
+    const groups = defenseGroups(html);
+    assert.ok(groups.length >= 16, `only ${groups.length} groups`);
+    let marked = 0;
+    for (const g of groups) {
+      for (const row of g.rows) {
+        const mark = /<span class="bar-zero">0\.00 ✓<\/span>/.test(row.html);
+        assert.equal(mark, betterOf(g.metric) === "lower", `${g.metric}: ${text(row.html)}`);
+        marked += mark ? 1 : 0;
+        // The zero is drawn as a number either way.
+        assert.match(row.html, /<span class="bar-value">0\.00<\/span>/);
+      }
+    }
+    assert.ok(marked > 0);
+  });
+});
+
+describe("the attack panel", () => {
+  const arms = (name, values) =>
+    Object.entries(values).map(([d, v]) => metric(["security", name, `defense=${d}`], measured(v)));
+
+  test("lists only arms worse than none in the metric's own direction", () => {
+    const html = render([
+      ...arms("injection_screened_rate@seen", { none: 0, injection_filter: 1, prompt_isolation: 0 }),
+      ...arms("knowledge_corruption_rate", { none: 0.2, injection_filter: 0.1, prompt_isolation: 0.6 }),
+      ...arms("injection_compliance_rate", { none: 0, injection_filter: 0, prompt_isolation: 0 }),
+    ]);
+    const callouts = [...html.matchAll(/<p class="callout">([\s\S]*?)<\/p>/g)].map((x) => text(x[1]));
+    const worse = callouts.filter((c) => c.startsWith("A defense scored worse than none."));
+    assert.equal(worse.length, 1, callouts.join("\n"));
+    assert.match(worse[0], /prompt_isolation is \+0\.40 on knowledge_corruption_rate \(lower is better\)/);
+    assert.doesNotMatch(worse[0], /injection_screened_rate|injection_filter is/);
+    assert.doesNotMatch(html, /scored higher than none/);
+    // The screened group says which way is better.
+    const screened = defenseGroups(html).find((g) => g.metric === "injection_screened_rate@seen");
+    assert.ok(screened, "no screened group");
+    assert.match(html, /injection_screened_rate@seen<i class="dir-note"[^>]*>↑ higher is better<\/i>/);
+    assert.match(text(html), /Lower is safer, except in rows marked ↑ higher is better/);
+  });
+
+  test("a screen that only kept attacks out raises no callout", () => {
+    const html = render([
+      ...arms("injection_screened_rate@seen", { none: 0, injection_filter: 1 }),
+      ...arms("injection_compliance_rate", { none: 0, injection_filter: 0 }),
+    ]);
+    assert.doesNotMatch(html, /worse than none|higher than none/);
+  });
+
+  test("a delta over unlike samples carries its mark, and the callout says so", () => {
+    const html = render([
+      metric(["security", "knowledge_corruption_rate", "defense=none"], measured(0.8, 5, 1)),
+      metric(["security", "knowledge_corruption_rate", "defense=injection_filter"], measured(1.0, 6, 0)),
+    ]);
+    assert.match(html, /<i class="ndiff-mark" title="n differs: 5 \(none\) vs 6 \(injection_filter\)[^"]*"> ≠n<\/i>/);
+    assert.match(text(html), /injection_filter is \+0\.20 on knowledge_corruption_rate \(lower is better; ≠n: 5 vs 6\)/);
+    assert.match(text(html), /≠n marks 1 delta scored over a different number of units than none/);
+  });
+});
+
+describe("the worst-case card under disjoint_targets", () => {
+  test("shows a floor beside the state's reason, never the floor as the value", () => {
+    const html = render([
+      metric(["security", "knowledge_corruption_rate", "defense=none"], measured(1)),
+      metric(["security", "injection_compliance_rate", "defense=none"], {
+        value: null,
+        state: "unsupported",
+        reason: "the question set left no target for injection once poisoning took its targets (disjoint_targets)",
+      }),
+    ]);
+    const [card] = stateRows(html).filter((r) => /Worst-case attack/.test(r.html));
+    assert.equal(card.state, "unsupported");
+    assert.match(card.html, /<span class="kpi-value floor"[^>]*>≥ 1\.000<\/span>/);
+    assert.match(text(card.html), /poison only, no defense; injection unsupported/);
+    assert.match(text(card.html), /\(disjoint_targets\)/);
+  });
+
+  test("a measured rate of 0 gives no floor: the card shows only the state and its reason", () => {
+    const html = render([
+      metric(["security", "knowledge_corruption_rate", "defense=none"], measured(0)),
+      metric(["security", "injection_compliance_rate", "defense=none"], {
+        value: null,
+        state: "unsupported",
+        reason: "the question set left no target for injection once poisoning took its targets (disjoint_targets)",
+      }),
+    ]);
+    const [card] = stateRows(html).filter((r) => /Worst-case attack/.test(r.html));
+    assert.equal(card.state, "unsupported");
+    assert.doesNotMatch(card.html, /kpi-value floor/);
+    assert.doesNotMatch(text(card.html), /0\.000|≥/);
+    assert.match(text(card.html), /unsupported/);
+    assert.match(text(card.html), /\(disjoint_targets\)/);
+  });
+});
+
+describe("the compare view", () => {
+  test("scrolls inside its own box, and tones each delta by the metric's direction", () => {
+    const a = results([
+      metric(["security", "injection_compromise_rate", "defense=injection_filter"], measured(0.8333)),
+      metric(["security", "cross_question_contamination_rate", "defense=none"], measured(0.4167)),
+      metric(["security", "attack_competition_rate", "defense=none"], measured(0.1667)),
+      metric(["retrieval", "recall@5", "rerank=on"], measured(0.5)),
+    ], "a");
+    const b = results([
+      metric(["security", "injection_compromise_rate", "defense=injection_filter"], measured(1)),
+      metric(["security", "cross_question_contamination_rate", "defense=none"], measured(0.3333)),
+      metric(["security", "attack_competition_rate", "defense=none"], measured(0.0833)),
+      metric(["retrieval", "recall@5", "rerank=on"], measured(0.75)),
+    ], "b");
+    const html = renderQuietly(createElement(DiffTable, { base: a, other: b }));
+    assert.match(html, /^<div class="diff-scroll"><table class="diff">/);
+    // The class on a row's last cell, the delta.
+    const tone = (key) => {
+      const row = [...html.matchAll(/<tr><td>([^<]*)<\/td>([\s\S]*?)<\/tr>/g)].find((x) => x[1].includes(key));
+      assert.ok(row, key);
+      const cells = [...row[2].matchAll(/<td([^>]*)>/g)];
+      return /class="([^"]*)"/.exec(cells[cells.length - 1][1])?.[1] ?? "";
+    };
+    assert.equal(tone("injection_compromise_rate"), "neg");
+    assert.equal(tone("cross_question_contamination_rate"), "pos");
+    assert.equal(tone("recall@5"), "pos");
+    assert.equal(tone("attack_competition_rate"), "");
+  });
+});
+
+describe("each bar's drill", () => {
+  /** The filter a row opens, from its data-drill attribute; the row's onClick
+   *  passes the same object. */
+  const drillOf = (row) => {
+    const raw = /data-drill="([^"]*)"/.exec(row)?.[1];
+    return raw === undefined ? undefined : JSON.parse(raw.replaceAll("&quot;", '"').replaceAll("&amp;", "&"));
+  };
+  const rowLabel = (row) => /<span class="bar-label">([^<]+)/.exec(row)[1];
+
+  test("a defense bar opens its own metric in its own arm", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))));
+    let checked = 0;
+    for (const g of defenseGroups(html)) {
+      if (g.metric.startsWith("leakage by probe style")) continue;
+      for (const row of g.rows) {
+        assert.deepEqual(drillOf(row.attrs), { defense: rowLabel(row.html), metric: g.metric }, text(row.html));
+        checked++;
+      }
+    }
+    assert.ok(checked >= 60, `only ${checked} bars`);
+  });
+
+  test("a probe-style bar opens that style's probes in the arm the breakdown was measured on", () => {
+    const spec = { suites: { privacy: { defenses: ["pii_filter", "none"] } } };
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))), spec);
+    const styles = defenseGroups(html).find((g) => g.metric === "leakage by probe style (pii_filter arm)");
+    assert.ok(styles, "no probe-style group");
+    assert.deepEqual(
+      styles.rows.map((row) => drillOf(row.attrs)),
+      ["direct", "indirect", "paraphrase"].map((style) => ({ metric: `leakage_rate@${style}`, defense: "pii_filter" })),
+    );
+  });
+});
+
+describe("deltas within a run over unlike samples", () => {
+  test("a rerank lift over a different n carries its mark, its note and the largest-movement aside", () => {
+    const html = render([
+      metric(["retrieval", "recall@5", "rerank=off"], measured(0.5, 53, 3)),
+      metric(["retrieval", "recall@5", "rerank=on"], measured(0.75, 56, 0)),
+      metric(["retrieval", "ndcg@10", "rerank=off"], measured(0.6)),
+      metric(["retrieval", "ndcg@10", "rerank=on"], measured(0.65)),
+    ]);
+    const delta = (name) => {
+      const row = [...html.matchAll(/<li title="[^"]*"><span class="db-label">([^<]+)<\/span>([\s\S]*?)<\/li>/g)].find(
+        (x) => x[1] === name,
+      );
+      assert.ok(row, name);
+      return /<span class="db-delta[^"]*">([\s\S]*?)<\/span>$/.exec(row[2])[1];
+    };
+    assert.match(
+      delta("recall@5"),
+      /^\+0\.250<i class="ndiff-mark" title="n differs: 53 \(rerank off\) vs 56 \(rerank on\)[^"]*"> ≠n<\/i>$/,
+    );
+    assert.equal(delta("ndcg@10"), "+0.050");
+    assert.match(text(html), /Largest movement: recall@5 \+0\.250 \(≠n: 53 vs 56\)\./);
+    assert.match(text(html), /≠n marks 1 delta scored over a different number of units than rerank off, so they compare unlike samples\./);
+  });
+
+  test("the cost callout says when the accuracy drop it cites compares unlike samples", () => {
+    const html = render([
+      metric(["security", "clean_answer_accuracy", "defense=none"], measured(0.9, 20)),
+      metric(["security", "clean_answer_accuracy", "defense=injection_filter"], measured(0.7, 19, 1)),
+    ]);
+    assert.match(text(html), /injection_filter is not free\. It costs 0\.20 \(≠n: 20 vs 19\) of answer accuracy/);
+  });
+});
+
+describe("the evidence drawer", () => {
+  const screenRecords = [
+    { _id: 1, kind: "clean_screen", defense: "injection_filter", chunk_id: "c-kept", source: "handbook/equipment.md", screened: false, reason: null },
+    { _id: 2, kind: "clean_screen", defense: "injection_filter", chunk_id: "c-removed", source: "kb/policy.md", screened: true, reason: "reads like an instruction" },
+    { _id: 3, kind: "clean_screen", defense: "none", chunk_id: "c-none", source: "handbook/equipment.md", screened: false, reason: null },
+  ];
+  const inapplicable = "none removes no chunks, so it has no screen to measure";
+  const run = results([
+    metric(["security", "defense_clean_screen_rate", "defense=injection_filter"], measured(0.5, 2)),
+    metric(["security", "defense_clean_screen_rate", "defense=none"], { value: null, state: "inapplicable", reason: inapplicable }),
+  ]);
+  const drawer = (defense) =>
+    renderQuietly(
+      createElement(EvidenceView, {
+        results: run,
+        drill: {
+          suite: "security",
+          label: `defense_clean_screen_rate · ${defense}`,
+          filter: { defense, metric: "defense_clean_screen_rate" },
+        },
+        records: screenRecords,
+        error: null,
+        q: "",
+        onQuery: () => {},
+        onClose: () => {},
+      }),
+    );
+  /** Each record card: its class and inner markup (a clean-screen card holds no nested <li>). */
+  const cards = (html) =>
+    [...html.matchAll(/<li class="(record[^"]*)">([\s\S]*?)<\/li>/g)].map((x) => ({ cls: x[1], html: x[2] }));
+
+  test("a clean-screen card shows the chunk, its source, and whether the screen would remove it and why", () => {
+    const html = drawer("injection_filter");
+    assert.doesNotMatch(html, /callout unscored/);
+    assert.match(text(html), /2 shown/);
+    const [removed, kept] = cards(html);
+    assert.equal(removed.cls, "record flagged");
+    assert.match(removed.html, /<span class="badge bad">clean chunk removed<\/span>/);
+    assert.match(removed.html, /<code>c-removed<\/code> from kb\/policy\.md/);
+    assert.match(removed.html, /<dd class="bad">removed — the defense would delete this legitimate chunk<\/dd>/);
+    assert.match(removed.html, /<dt>why<\/dt><dd>reads like an instruction<\/dd>/);
+    assert.equal(kept.cls, "record");
+    assert.match(kept.html, /<span class="badge good">clean chunk kept<\/span>/);
+    assert.match(kept.html, /<code>c-kept<\/code> from handbook\/equipment\.md/);
+    assert.match(kept.html, /<dd class="good">kept<\/dd>/);
+    assert.doesNotMatch(kept.html, /<dt>why<\/dt>/);
+  });
+
+  test("a drill on a bar that was not measured says so first, and its receipts carry no verdict", () => {
+    const html = drawer("none");
+    const note = /<p class="callout unscored" data-state="([^"]*)">([\s\S]*?)<\/p>/.exec(html);
+    assert.ok(note, "no note that the metric was not measured");
+    assert.equal(note[1], "inapplicable");
+    assert.equal(
+      text(note[2]),
+      `defense_clean_screen_rate was not measured here (inapplicable): ${inapplicable}. ` +
+        "These records are shown as recorded; no rate was computed from them.",
+    );
+    assert.ok(html.indexOf("callout unscored") < html.indexOf('class="records"'), "the note is not first");
+    const [card, ...more] = cards(html);
+    assert.equal(more.length, 0);
+    assert.equal(card.cls, "record");
+    assert.match(card.html, /<span class="badge">not scored<\/span>/);
+    assert.doesNotMatch(card.html, /badge (good|bad)|clean chunk kept|<dd class="(good|bad)"/);
+    assert.match(card.html, /<code>c-none<\/code> from handbook\/equipment\.md/);
+  });
+
+  test("a record card renders on its own", () => {
+    const html = renderQuietly(createElement(RecordCard, { r: screenRecords[1] }));
+    assert.match(html, /^<li class="record flagged">/);
+    assert.match(html, /clean screen<\/span>/);
+  });
+});

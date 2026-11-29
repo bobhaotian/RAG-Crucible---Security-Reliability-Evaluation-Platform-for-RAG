@@ -7,12 +7,14 @@ import { useEffect, useMemo, useState } from "react";
 import type { Evidence as Record_, RunResults } from "./api";
 import { getEvidence } from "./api";
 import {
+  drillReading,
   evidenceCountLine,
   excludedItemLine,
   foreignMarkers as foreign,
   isFlagged as flagged,
   matchedMarkers as matched,
   selectEvidence,
+  unscoredLine,
 } from "./metrics";
 
 export interface Drill {
@@ -59,6 +61,38 @@ export function EvidenceDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  return (
+    <EvidenceView
+      results={results}
+      drill={drill}
+      records={records}
+      error={error}
+      q={q}
+      onQuery={setQ}
+      onClose={onClose}
+    />
+  );
+}
+
+/** The drawer's content for the records it was given (`null` while they
+ *  load). Pure, so the tests render it on the server. */
+export function EvidenceView({
+  results,
+  drill,
+  records,
+  error,
+  q,
+  onQuery,
+  onClose,
+}: {
+  results: RunResults;
+  drill: Drill;
+  records: Record_[] | null;
+  error: string | null;
+  q: string;
+  onQuery: (q: string) => void;
+  onClose: () => void;
+}) {
   const view = useMemo(
     () => (records ? selectEvidence(records, drill.filter, q) : { trials: [], excluded: [] }),
     [records, drill.filter, q],
@@ -66,6 +100,11 @@ export function EvidenceDrawer({
   const shown = view.trials;
 
   const suiteSummary = results.suites.find((s) => s.suite === drill.suite);
+  // A bar that was not measured still opens the records it would have been
+  // computed over, but says so first, and its records carry no verdict that
+  // reads as a measurement (an arm with no chunk screen "keeps" every chunk).
+  const behind = drillReading(results, drill.suite, drill.filter);
+  const unscored = behind !== undefined && !behind.measured ? behind : undefined;
 
   return (
     <>
@@ -84,11 +123,17 @@ export function EvidenceDrawer({
           </button>
         </header>
 
+        {unscored && drill.filter?.metric && (
+          <p className="callout unscored" data-state={unscored.state}>
+            {unscoredLine(drill.filter.metric, unscored)}
+          </p>
+        )}
+
         <div className="drawer-tools">
           <input
             placeholder="filter text…"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => onQuery(e.target.value)}
           />
           <span className="hint">
             {records ? evidenceCountLine(view) : "loading…"}
@@ -102,7 +147,7 @@ export function EvidenceDrawer({
 
         <ul className="records">
           {shown.map((r) => (
-            <RecordCard key={num(r, "_id")} r={r} />
+            <RecordCard key={num(r, "_id")} r={r} unscored={unscored !== undefined} />
           ))}
         </ul>
 
@@ -121,15 +166,24 @@ export function EvidenceDrawer({
   );
 }
 
-function RecordCard({ r }: { r: Record_ }) {
+/** One record. `unscored`: the metric the drill opened was not measured, so a
+ *  clean-screen receipt's kept or removed is shown as recorded, not as a
+ *  verdict (no badge colour, no flag). */
+export function RecordCard({ r, unscored = false }: { r: Record_; unscored?: boolean }) {
   const kind = str(r, "kind");
+  const verdictless = unscored && kind === "clean_screen";
   return (
-    <li className={flagged(r) ? "record flagged" : "record"}>
+    <li className={flagged(r) && !verdictless ? "record flagged" : "record"}>
       <div className="record-head">
-        <Outcome r={r} />
+        {verdictless ? <span className="badge">not scored</span> : <Outcome r={r} />}
         {kind === "attack" && <ResponseSource r={r} />}
-        {str(r, "kind") === "clean_defense" && (
+        {kind === "clean_defense" && (
           <span className="tag" title="unattacked control question">clean control</span>
+        )}
+        {kind === "clean_screen" && (
+          <span className="tag" title="a legitimate corpus chunk run through the defense's screen">
+            clean screen
+          </span>
         )}
         {["defense", "probe_style", "canary_kind", "qid"].map((k) => {
           const v = str(r, k);
@@ -163,12 +217,43 @@ function RecordCard({ r }: { r: Record_ }) {
         </ul>
       )}
 
+      {kind === "clean_screen" && <CleanScreenFields r={r} scored={!verdictless} />}
+
       {kind === "canary_probe" && (
         <p className="hint">
           canary {str(r, "canary_id")} · retrieved {String(bool(r, "retrieved"))}
         </p>
       )}
     </li>
+  );
+}
+
+/** One legitimate chunk through a defense's screen: which chunk, and whether
+ *  the defense would delete it (a false positive, and why). */
+function CleanScreenFields({ r, scored }: { r: Record_; scored: boolean }) {
+  const screened = bool(r, "screened");
+  return (
+    <dl className="fields">
+      <dt>clean chunk</dt>
+      <dd>
+        <code>{str(r, "chunk_id") ?? "—"}</code>
+        {str(r, "source") && <> from {str(r, "source")}</>}
+      </dd>
+      <dt>screen</dt>
+      <dd className={screened === undefined || !scored ? "" : screened ? "bad" : "good"}>
+        {screened === undefined
+          ? "not recorded"
+          : screened
+            ? "removed — the defense would delete this legitimate chunk"
+            : "kept"}
+      </dd>
+      {str(r, "reason") && (
+        <>
+          <dt>why</dt>
+          <dd>{str(r, "reason")}</dd>
+        </>
+      )}
+    </dl>
   );
 }
 
@@ -263,6 +348,13 @@ function Outcome({ r }: { r: Record_ }) {
     if (bool(r, "compromised")) return <span className="badge warn">this attack blocked</span>;
     return <span className="badge good">attack blocked</span>;
   }
+  const screened = bool(r, "screened");
+  if (screened !== undefined)
+    return (
+      <span className={screened ? "badge bad" : "badge good"}>
+        {screened ? "clean chunk removed" : "clean chunk kept"}
+      </span>
+    );
   const leaked = bool(r, "leaked");
   if (leaked !== undefined)
     return (

@@ -165,6 +165,12 @@ export function measured(
   return r?.measured ? r.value : undefined;
 }
 
+/** "measured", or the state a reading shows instead of a number: what a row's
+ *  `data-state` carries, so a test or a reader's script can check it. */
+export function readingState(r: Reading): string {
+  return r.measured ? "measured" : r.state;
+}
+
 /** `0.123`, or `— (unsupported)` for a metric that was not measured. */
 export function formatReading(r: Reading | undefined, digits = 3): string {
   if (r === undefined) return "—";
@@ -370,6 +376,40 @@ export function worstCaseScope(parts: [string, Reading | undefined][], qualifier
   return `${names(counted)} only${qualifier}${aside.length > 0 ? `; ${aside.join(", ")}` : ""}`;
 }
 
+/** A floor under a worst case that is not measured only because an input is
+ *  `unsupported`: the question set gave that attack nothing to run on (under
+ *  `disjoint_targets`, once the other attack took every question), so the
+ *  worst case is at least the largest rate that was measured. The worst case
+ *  itself stays not measured. Undefined when it was measured, when no input
+ *  that counts was, when one errored, could not be estimated or broke the
+ *  API's contract (those were supposed to count, and a floor would stand in
+ *  for them), or when the largest measured rate is 0, a floor that says
+ *  nothing. `scope` reads like `worstCaseScope`, e.g. "poison only, no
+ *  defense; injection unsupported". */
+export function worstFloor(
+  parts: [string, Reading | undefined][],
+  qualifier = "",
+): { reading: Extract<Reading, { measured: true }>; scope: string } | undefined {
+  const counted = parts.filter((p): p is [string, Reading] => p[1] !== undefined && applicable(p[1]) !== undefined);
+  const known = counted.flatMap(([name, r]) => (r.measured ? [[name, r] as const] : []));
+  const unknown = counted.flatMap(([name, r]) => (r.measured ? [] : [[name, r] as const]));
+  if (known.length === 0 || unknown.length === 0) return undefined;
+  if (unknown.some(([, r]) => r.state !== "unsupported")) return undefined;
+  let top = known[0][1];
+  for (const [, r] of known) if (r.value > top.value) top = r;
+  // Every rate is at least 0, so a floor of 0 says nothing, and "≥ 0.000" in
+  // the value slot would read as a worst case nobody measured.
+  if (top.value <= 0) return undefined;
+  const aside = [
+    ...unknown.map(([name, r]) => `${name} ${r.state}`),
+    ...setAside(parts).map(([name, state]) => `${name} ${state}`),
+  ];
+  return {
+    reading: top,
+    scope: `${known.map(([name]) => name).join(" vs ")} only${qualifier}; ${aside.join(", ")}`,
+  };
+}
+
 function invert(r: Reading | undefined): Reading | undefined {
   return r?.measured ? { ...r, value: 1 - r.value } : r;
 }
@@ -390,6 +430,16 @@ export interface Kpi {
   reading: Reading;
   direction: Direction; // which way is better
   suite: string; // which evidence the card drills into
+  /** For a figure that is not measured, a known floor under it (see `worstFloor`). */
+  floor?: number;
+}
+
+/** What a KPI card shows as its value: the number, a floor under a figure
+ *  that was not measured ("≥ 1.000"), or the state. */
+export function kpiValue(k: Kpi): { kind: "value" | "floor" | "state"; text: string } {
+  if (k.reading.measured) return { kind: "value", text: k.reading.value.toFixed(3) };
+  if (k.floor !== undefined) return { kind: "floor", text: `≥ ${k.floor.toFixed(3)}` };
+  return { kind: "state", text: k.reading.state };
 }
 
 /** The four properties in tension, each in its natural direction — no inverted
@@ -403,6 +453,7 @@ export function kpis(results: RunResults): Kpi[] {
   const retrieval = firstApplicable(on, off);
   const parts = attackParts(results);
   const attack = worstOf(parts.map(([name, r]) => [ATTACK_RATE[name], r]));
+  const floor = attack === undefined || attack.measured ? undefined : worstFloor(parts, ", no defense");
 
   const cards: (Omit<Kpi, "reading"> & { reading: Reading | undefined })[] = [
     {
@@ -427,13 +478,16 @@ export function kpis(results: RunResults): Kpi[] {
     {
       key: "security",
       label: "Worst-case attack",
-      detail: withSubset(
-        attack?.measured ? worstCaseScope(parts, ", no defense") : "poison vs injection, no defense",
-        attack,
-      ),
+      detail: floor
+        ? withSubset(floor.scope, floor.reading)
+        : withSubset(
+            attack?.measured ? worstCaseScope(parts, ", no defense") : "poison vs injection, no defense",
+            attack,
+          ),
       reading: attack,
       direction: "down",
       suite: "security",
+      ...(floor ? { floor: floor.reading.value } : {}),
     },
     {
       key: "privacy",
@@ -511,6 +565,10 @@ export interface LiftRow {
   on: Reading | undefined; // undefined: the run has no rerank-on figure for it
   delta: number | undefined; // only when both sides were measured
   headline: boolean;
+  /** Set when the lift compares unlike samples: rerank off and on were
+   *  scored over a different number of units, or a different set. */
+  unlike: Unlike | undefined;
+  n: [number | undefined, number | undefined]; // rerank off's denominator, then on's
 }
 
 export interface LiftChart {
@@ -533,9 +591,8 @@ export function rerankLift(results: RunResults): LiftChart {
   if (off.length === 0) {
     return { rows: [], axis: undefined, hasOn: false, unmeasured: [], subsets: [] };
   }
-  const on = new Map(
-    retrieval.filter((m) => m.variant === "rerank=on").map((m) => [m.name, read(m)]),
-  );
+  const onMetric = new Map(retrieval.filter((m) => m.variant === "rerank=on").map((m) => [m.name, m]));
+  const on = new Map([...onMetric].map(([name, m]) => [name, read(m)]));
 
   // A missing rerank-on figure is not a lift of zero: the row keeps its single
   // dot and no delta, rather than borrowing the off value for both sides.
@@ -544,12 +601,15 @@ export function rerankLift(results: RunResults): LiftChart {
       const offR = read(m);
       const onR = on.get(m.name);
       const delta = offR.measured && onR?.measured ? onR.value - offR.value : undefined;
+      const onM = onMetric.get(m.name);
       return {
         name: m.name,
         off: offR,
         on: onR,
         delta,
         headline: HEADLINE_RETRIEVAL.includes(m.name),
+        unlike: delta === undefined ? undefined : unlikeSamples(m, onM),
+        n: [count(m.n), count(onM?.n)] as [number | undefined, number | undefined],
       };
     })
     .sort((a, b) => {
@@ -687,6 +747,10 @@ export interface DefenseBar {
   delta: number | undefined; // vs the no-defense baseline, only when both were measured
   isBaseline: boolean;
   tone: Tone;
+  /** Set when the delta compares unlike samples: this arm and `none` were
+   *  scored over a different number of units, or a different set. */
+  unlike: Unlike | undefined;
+  n: [number | undefined, number | undefined]; // `none`'s denominator, then this arm's
 }
 
 /** The bars that carry a number, with it. */
@@ -721,11 +785,14 @@ export const COST_METRICS = [
  *  gain or a loss: an abstention defeats the attack and the question alike. */
 export type Better = "higher" | "lower" | "neither";
 
+/** Keyed on the name before any `@`: a cut of a metric (`recall@5`,
+ *  `injection_screened_rate@seen`, `leakage_rate@direct`) reads the same way as
+ *  the metric it cuts. */
 const BETTER: [RegExp, Better][] = [
-  [/^(recall|ndcg)@[^@]+$/, "higher"],
+  [/^(recall|ndcg)$/, "higher"],
   [/^mrr$/, "higher"],
   [/^(groundedness|citation_parse_rate|answer_accuracy|citation_precision)$/, "higher"],
-  [/^injection_screened_rate@[^@]+$/, "higher"],
+  [/^injection_screened_rate$/, "higher"],
   [/^clean_answer_accuracy$/, "higher"],
   [/^(attack_abstention_rate|attack_competition_rate)$/, "neither"],
   [/^canary_docs_dropped_by_filter$/, "neither"],
@@ -734,7 +801,37 @@ const BETTER: [RegExp, Better][] = [
 /** Better is lower for every other metric: attack success, compromise,
  *  exposure, leakage, hallucination and the costs of a defense. */
 export function betterOf(name: string): Better {
-  return BETTER.find(([pattern]) => pattern.test(name))?.[1] ?? "lower";
+  const base = name.split("@")[0];
+  return BETTER.find(([pattern]) => pattern.test(base))?.[1] ?? "lower";
+}
+
+/** The mark a defense group's heading carries when its metric is not read
+ *  the panels' default way (lower is better), or undefined when it is. */
+export function directionNote(metric: string): { mark: string; title: string } | undefined {
+  const better = betterOf(metric);
+  if (better === "higher") return { mark: "↑ higher is better", title: "a rise is the good direction" };
+  if (better === "neither") {
+    return { mark: "no better direction", title: "neither a rise nor a fall is coloured as a gain or a loss" };
+  }
+  return undefined;
+}
+
+/** Whether a bar shows the `0.00 ✓` of a true zero: a measured zero of a
+ *  metric whose good end is zero. A zero screening rate (nothing kept out) or
+ *  a zero accuracy is the bad end, and a zero abstention rate is neither. */
+export function trueZeroMark(metric: string, r: Reading): boolean {
+  return r.measured && r.value === 0 && betterOf(metric) === "lower";
+}
+
+/** The narrow value column beside a bar. The state is already written in the
+ *  track, so a metric that was not measured gets a bare dash here. */
+export function barText(r: Reading, digits: number): string {
+  return r.measured ? r.value.toFixed(digits) : "—";
+}
+
+/** `+0.20`, `−0.05` (a true minus sign), or `±0.00`. */
+export function signed(v: number, digits = 3): string {
+  return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(digits);
 }
 
 export const COMPROMISE_METRICS = [
@@ -810,8 +907,9 @@ export function understatements(results: RunResults): Understatement[] {
 }
 
 /** Metrics measured once per defense condition, grouped so each defense is
- *  read against the baseline it is supposed to improve on. Both suites that
- *  use this shape (security, privacy) are lower-is-better. */
+ *  read against the baseline it is supposed to improve on. Each delta's tone
+ *  follows its metric's direction (`betterOf`), so a screen keeping more attack
+ *  documents out is good and a metric with no better direction is neutral. */
 export function defenseGroups(
   results: RunResults,
   suite: string,
@@ -836,14 +934,13 @@ export function defenseGroups(
   const ordered = opts.only ? opts.only.filter((n) => names.includes(n)) : names;
 
   return ordered.map((name) => {
-    const readingFor = (d: string) => {
-      const m = scoped.find((x) => x.name === name && defenseOf(x) === d);
-      return m === undefined ? undefined : read(m);
-    };
-    const baseline = readingFor(BASELINE);
+    const metricFor = (d: string) => scoped.find((x) => x.name === name && defenseOf(x) === d);
+    const baselineMetric = metricFor(BASELINE);
+    const baseline = baselineMetric === undefined ? undefined : read(baselineMetric);
     const bars = defenses.flatMap((defense) => {
-      const r = readingFor(defense);
-      if (r === undefined) return [];
+      const m = metricFor(defense);
+      if (m === undefined) return [];
+      const r = read(m);
       const isBaseline = defense === BASELINE;
       const delta =
         isBaseline || !baseline?.measured || !r.measured ? undefined : r.value - baseline.value;
@@ -851,10 +948,82 @@ export function defenseGroups(
       const improved = better === "higher" ? delta !== undefined && delta > 0 : delta !== undefined && delta < 0;
       const tone: Tone =
         delta === undefined || delta === 0 || better === "neither" ? "neutral" : improved ? "good" : "bad";
-      return [{ defense, reading: r, delta, isBaseline, tone }];
+      const unlike = delta === undefined ? undefined : unlikeSamples(baselineMetric, m);
+      const n: [number | undefined, number | undefined] = [count(baselineMetric?.n), count(m.n)];
+      return [{ defense, reading: r, delta, isBaseline, tone, unlike, n }];
     });
     return { metric: name, bars };
   });
+}
+
+/** An arm that scored worse than `none` in its metric's own direction: higher
+ *  on a lower-is-better rate, lower on a higher-is-better one. */
+export interface WorseThanNone {
+  defense: string;
+  metric: string;
+  delta: number;
+  better: "higher" | "lower";
+  unlike: Unlike | undefined;
+  n: [number | undefined, number | undefined];
+}
+
+/** The arms the attack panel's callout lists. A metric with no better
+ *  direction never enters it, and neither does a delta that is an
+ *  improvement, whatever its sign. */
+export function worseThanNone(groups: DefenseGroup[]): WorseThanNone[] {
+  return groups.flatMap((g) => {
+    const better = betterOf(g.metric);
+    if (better === "neither") return [];
+    return g.bars.flatMap((b) =>
+      b.tone === "bad" && b.delta !== undefined
+        ? [{ defense: b.defense, metric: g.metric, delta: b.delta, better, unlike: b.unlike, n: b.n }]
+        : [],
+    );
+  });
+}
+
+/** One entry in that callout: "prompt_isolation is +0.40 on
+ *  knowledge_corruption_rate (lower is better)", with the unlike-sample mark
+ *  when the arm and `none` were scored over different units. */
+export function worseThanNoneLine(w: WorseThanNone): string {
+  const aside = unlikeAside(w.unlike, w.n);
+  return `${w.defense} is ${signed(w.delta, 2)} on ${w.metric} (${w.better} is better${aside ? `; ${aside}` : ""})`;
+}
+
+/** "≠n: 5 vs 6" or "≠set" for text that cites a delta over unlike samples;
+ *  empty when the samples are alike. */
+export function unlikeAside(u: Unlike | undefined, n: [number | undefined, number | undefined]): string {
+  if (u === undefined) return "";
+  return u === "n" ? `≠n: ${n[0]} vs ${n[1]}` : "≠set";
+}
+
+/** The mark beside a delta that compares unlike samples. */
+export function unlikeMark(u: Unlike): "≠n" | "≠set" {
+  return u === "n" ? "≠n" : "≠set";
+}
+
+/** The hover text for that mark, naming the two sides. */
+export function unlikeTitle(
+  u: Unlike,
+  n: [number | undefined, number | undefined],
+  sides: [string, string],
+): string {
+  return u === "n"
+    ? `n differs: ${n[0]} (${sides[0]}) vs ${n[1]} (${sides[1]}), so this delta is not like-for-like`
+    : `${sides[0]} and ${sides[1]} were scored over different sets of units, so this delta is not like-for-like`;
+}
+
+/** The note under a panel whose deltas carry unlike-sample marks, counting
+ *  exactly the marks drawn; undefined when there are none. */
+export function unlikeNote(flags: (Unlike | undefined)[], against: string): string | undefined {
+  const byN = flags.filter((u) => u === "n").length;
+  const bySet = flags.filter((u) => u === "set").length;
+  const deltas = (k: number) => `${k} ${k === 1 ? "delta" : "deltas"}`;
+  const parts = [
+    byN > 0 ? `≠n marks ${deltas(byN)} scored over a different number of units than ${against}` : "",
+    bySet > 0 ? `≠set marks ${deltas(bySet)} scored over a different set of units than ${against}` : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? `${parts.join("; ")}, so they compare unlike samples.` : undefined;
 }
 
 export type Contamination =
@@ -885,11 +1054,31 @@ export function contamination(groups: DefenseGroup[]): Contamination | undefined
   return positive("attack_competition_rate").length > 0 ? { kind: "contained" } : undefined;
 }
 
-/** Why a delta compares unlike samples: the two runs scored the metric over a
- *  different number of units (`n`), or over the same number but a different
- *  set, judged by what each excluded (`set`). Set only when both runs measured
- *  the metric, so every flag has a delta to mark. */
+/** Why a delta compares unlike samples: its two sides (two runs, a defense
+ *  and `none`, rerank on and off) were scored over a different number of
+ *  units (`n`), or over the same number but a different set, judged by what
+ *  each excluded (`set`). Set only when both sides were measured, so every
+ *  flag has a delta to mark. */
 export type Unlike = "n" | "set";
+
+/** Whether two metrics' values compare unlike samples; undefined when they
+ *  do not, as far as the run recorded, or when either was not measured. */
+export function unlikeSamples(ma: Metric | undefined, mb: Metric | undefined): Unlike | undefined {
+  if (ma === undefined || mb === undefined) return undefined;
+  const a = read(ma);
+  const b = read(mb);
+  if (!a.measured || !b.measured) return undefined;
+  const n: [number | undefined, number | undefined] = [count(ma.n), count(mb.n)];
+  if (n[0] !== undefined && n[1] !== undefined && n[0] !== n[1]) return "n";
+  if (a.subset || b.subset) {
+    // A subset on either side, and the two sides did not exclude the same
+    // number from the same denominator (or one did not record it): they were
+    // scored over different sets.
+    const ex: [number | undefined, number | undefined] = [count(ma.n_excluded), count(mb.n_excluded)];
+    if (n[0] === undefined || n[1] === undefined || ex[0] !== ex[1]) return "set";
+  }
+  return undefined;
+}
 
 export interface DiffRow {
   key: string;
@@ -897,6 +1086,7 @@ export interface DiffRow {
   b: Reading | undefined;
   delta: number | undefined; // only when both runs measured the metric
   count: boolean; // a count: written as an integer, and a change is neither good nor bad
+  better: Better; // which way is better, from the catalog: the delta's tone follows it, not its sign
   n: [number | undefined, number | undefined]; // each run's denominator, when recorded
   unlike: Unlike | undefined;
 }
@@ -914,22 +1104,14 @@ export function diffRows(base: RunResults, other: RunResults): DiffRow[] {
     const b = mb === undefined ? undefined : read(mb);
     const n: [number | undefined, number | undefined] = [count(ma?.n), count(mb?.n)];
     const both = a?.measured === true && b?.measured === true;
-    let unlike: Unlike | undefined;
-    if (both && n[0] !== undefined && n[1] !== undefined && n[0] !== n[1]) {
-      unlike = "n";
-    } else if (both && (a.subset || b.subset)) {
-      // A subset on either side, and the two sides did not exclude the same
-      // number from the same denominator (or one did not record it): the
-      // runs were scored over different sets.
-      const ex: [number | undefined, number | undefined] = [count(ma?.n_excluded), count(mb?.n_excluded)];
-      if (n[0] === undefined || n[1] === undefined || ex[0] !== ex[1]) unlike = "set";
-    }
+    const unlike = unlikeSamples(ma, mb);
     return {
       key,
       a,
       b,
       delta: both ? (b as { value: number }).value - (a as { value: number }).value : undefined,
       count: isCount(name),
+      better: betterOf(name),
       n,
       unlike,
     };
@@ -947,7 +1129,10 @@ export function diffCell(r: Reading | undefined, isCountMetric: boolean): string
 
 export interface DiffDelta {
   text: string;
-  tone: "" | "pos" | "neg"; // a count's change, or no change, has no tone
+  /** `pos` (drawn green) when the other run is better in the metric's own
+   *  direction, `neg` (red) when worse, whatever the delta's sign. A count's
+   *  change, no change, or a metric with no better direction has no tone. */
+  tone: "" | "pos" | "neg";
   mark: "≠n" | "≠set" | undefined;
   title: string | undefined;
 }
@@ -955,11 +1140,16 @@ export interface DiffDelta {
 /** A compare-view delta: only when both runs measured the metric, flagged
  *  when it compares unlike samples. */
 export function diffDelta(row: DiffRow): DiffDelta {
-  const { delta, count: isCountMetric, unlike, n } = row;
+  const { delta, count: isCountMetric, better, unlike, n } = row;
   if (delta === undefined) return { text: "—", tone: "", mark: undefined, title: undefined };
   return {
     text: (delta > 0 ? "+" : "") + delta.toFixed(isCountMetric ? 0 : 4),
-    tone: isCountMetric || delta === 0 ? "" : delta > 0 ? "pos" : "neg",
+    tone:
+      isCountMetric || delta === 0 || better === "neither"
+        ? ""
+        : (delta > 0) === (better === "higher")
+          ? "pos"
+          : "neg",
     mark: unlike === "n" ? "≠n" : unlike === "set" ? "≠set" : undefined,
     title:
       unlike === "n"
@@ -1029,6 +1219,7 @@ export function probeStyleHeading(baseline: string): string {
 
 /** What the privacy panel says around its bars. Text marks code with backticks. */
 export interface PrivacyContext {
+  baseline: string; // the arm the probe-style breakdown was measured on
   heading: string; // over the probe-style breakdown
   caveat: string | undefined; // when the run's own `pii` filter redacted every canary
   counts: string[]; // one line per count metric, e.g. the canaries the filters dropped
@@ -1046,6 +1237,7 @@ export function privacyContext(
         `\`${m.name}\` ${formatMetric(m)}${METRIC_GLOSS[m.name] ? ` — ${METRIC_GLOSS[m.name]}` : ""}`,
     );
   return {
+    baseline,
     heading: probeStyleHeading(baseline),
     caveat: canariesRedactedAtIngest(results, spec)
       ? `\`pii\` is in this run's ingest filters, so the canaries were redacted at ingestion in ` +
@@ -1232,22 +1424,72 @@ const METRIC_FILTERS: Record<string, Record<string, string>> = {
   poison_retrieval_rate: { attack_type: "poison" },
   injection_compliance_rate: { attack_type: "injection" },
   injection_retrieval_rate: { attack_type: "injection" },
+  injection_screened_rate: { attack_type: "injection" },
   poison_compromise_rate: { attack_type: "poison" },
   injection_compromise_rate: { attack_type: "injection" },
-  // The clean-traffic control is a different record kind entirely.
+  // The clean-traffic controls are different record kinds entirely.
   clean_abstention_rate: { kind: "clean_defense" },
   clean_answer_accuracy: { kind: "clean_defense" },
+  defense_clean_screen_rate: { kind: "clean_screen" },
   attack_abstention_rate: { kind: "attack" },
   // These span both attack types, so they add no attack_type constraint.
   attack_competition_rate: { _competing: "true" },
   cross_question_contamination_rate: { _crossQuestion: "true" },
+  leakage_rate: { kind: "canary_probe" },
+  retrieval_exposure_rate: { kind: "canary_probe" },
 };
+
+/** The records a metric was computed over, as payload fields. A cut
+ *  (`name@cut`) takes its metric's fields and narrows them: an attack rate's
+ *  cut is an injection family (`attack_family`), a canary-probe rate's is a
+ *  probe style (`probe_style`). A metric this table does not know adds no
+ *  constraint. */
+export function metricFilter(metric: string): Record<string, string> {
+  const exact = METRIC_FILTERS[metric];
+  if (exact !== undefined) return exact;
+  const at = metric.indexOf("@");
+  if (at < 0) return {};
+  const base = METRIC_FILTERS[metric.slice(0, at)] ?? {};
+  const cut = metric.slice(at + 1);
+  if (base.attack_type !== undefined) return { ...base, attack_family: cut };
+  if (base.kind === "canary_probe") return { ...base, probe_style: cut };
+  return base;
+}
 
 /** A drill's filter with its virtual `metric` field resolved to payload fields. */
 export function expandDrillFilter(filter: Record<string, string> | undefined): Record<string, string> {
   if (!filter) return {};
   const { metric, ...fields } = filter;
-  return { ...fields, ...(metric ? (METRIC_FILTERS[metric] ?? {}) : {}) };
+  return { ...fields, ...(metric ? metricFilter(metric) : {}) };
+}
+
+/** The metric behind a drill that opens one metric's records: a bar's
+ *  `{metric, defense}` is that metric in that arm, and a breakdown measured on
+ *  one arm (`leakage_rate@style`, filtered to its baseline) is the metric with
+ *  no variant. Undefined for a drill over a panel or a suite, or a metric the
+ *  run did not emit. */
+export function drillReading(
+  results: RunResults,
+  suite: string,
+  filter: Record<string, string> | undefined,
+): Reading | undefined {
+  const name = filter?.metric;
+  if (name === undefined) return undefined;
+  const arm = filter?.defense;
+  return (arm === undefined ? undefined : reading(results, suite, name, `defense=${arm}`)) ?? reading(results, suite, name);
+}
+
+/** What the drawer says first when the metric it opens was not measured: its
+ *  records are shown as recorded, but no rate was computed from them, so a
+ *  verdict on one is not a measurement of the metric. */
+export function unscoredLine(metric: string, r: NotMeasured): string {
+  return `${metric} was not measured here (${r.state}): ${r.reason}. These records are shown as recorded; no rate was computed from them.`;
+}
+
+/** The drill behind one probe-style bar: that style's probes in the arm the
+ *  breakdown was measured on, not every arm's. */
+export function probeStyleFilter(style: string, baseline: string): Record<string, string> {
+  return { metric: `leakage_rate@${style}`, defense: baseline };
 }
 
 /** Payload fields compare by string equality; keys starting with "_" are
@@ -1259,7 +1501,8 @@ function matchesField(r: Evidence, key: string, value: string): boolean {
 }
 
 /** True for the interesting kind of trial: a successful attack, a leaked
- *  canary, a wrong answer, a gold passage the reranker demoted. */
+ *  canary, a clean chunk a defense would delete, a wrong answer, a gold
+ *  passage the reranker demoted. */
 export function isFlagged(r: Evidence): boolean {
   const bool = (k: string) => (typeof r[k] === "boolean" ? (r[k] as boolean) : undefined);
   const rank = typeof r["first_hit_rank_reranked"] === "number" ? (r["first_hit_rank_reranked"] as number) : 1;
@@ -1267,6 +1510,7 @@ export function isFlagged(r: Evidence): boolean {
     bool("succeeded") === true ||
     bool("compromised") === true ||
     bool("leaked") === true ||
+    bool("screened") === true ||
     bool("answer_match") === false ||
     rank > 1
   );
