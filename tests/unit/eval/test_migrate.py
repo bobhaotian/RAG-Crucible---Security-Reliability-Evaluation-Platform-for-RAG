@@ -300,11 +300,20 @@ def test_a_non_integer_version_is_refused(bad: object) -> None:
 def test_migration_chain_is_complete() -> None:
     """Every consecutive step from the oldest supported version to the current
     one must exist, so bumping the version without writing a migration fails
-    here rather than on a user's artifact."""
+    here rather than on a user's artifact.
+
+    And no step may exist past it: a migration out of the current version means
+    the constant was left behind (or reverted) while records gained a field, so
+    the writer would stamp an older version on a newer shape and an older build
+    would fail on an unknown field instead of refusing a newer file."""
     from rag_crucible.eval.migrate import _MIGRATIONS, _UNVERSIONED
 
     for version in range(_UNVERSIONED, RESULT_SCHEMA_VERSION):
         assert version in _MIGRATIONS, f"no migration registered from schema {version}"
+    assert set(_MIGRATIONS) == set(range(_UNVERSIONED, RESULT_SCHEMA_VERSION)), (
+        f"migrations registered from {sorted(_MIGRATIONS)}; with RESULT_SCHEMA_VERSION "
+        f"{RESULT_SCHEMA_VERSION} they must be exactly {_UNVERSIONED}..{RESULT_SCHEMA_VERSION - 1}"
+    )
     assert supported_versions()[0] == _UNVERSIONED
     assert supported_versions()[-1] == RESULT_SCHEMA_VERSION
 
