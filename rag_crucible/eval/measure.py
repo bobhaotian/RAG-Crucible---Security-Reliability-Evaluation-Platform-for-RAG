@@ -27,6 +27,11 @@ depends on the units:
 - a mean of scores not all 0 or 1 (nDCG, MRR, groundedness, usually)
   records no ``k`` and is resampled over its units (``bootstrap``).
 
+The value is rounded to four places, and each bound to four places away from
+it (down for the low bound, up for the high one), so the stored interval holds
+the computed one and never collapses onto the value: 0 of 80,000 is stored as
+[0, 0.0001], where the nearest place would say [0, 0].
+
 ``n_clusters`` is recorded whenever the caller groups the units, so a rate
 over 10 trials of 10 targets says so. The mean of per-cluster rates is not
 used: it would move every rate whose clusters hold different numbers of
@@ -36,6 +41,7 @@ units, and k/n would no longer match the value.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 from rag_crucible.eval.metrics import mean
 from rag_crucible.eval.stats import (
@@ -76,9 +82,11 @@ def rate(
     share = all(v in (0.0, 1.0) for v in values)
     k = sum(1 for v in values if v == 1.0) if share else None
     interval, n_clusters = _interval(values, clusters, k=k, seed=metric_seed(suite, name, variant))
-    # Rounding is monotone, so the rounded interval still holds the rounded
-    # value; the min and max guard a mean whose sum the bootstrap took in
-    # another order, off by an ulp at a rounding boundary.
+    # Each bound is rounded away from the value, so the stored interval holds
+    # the computed one: to the nearest place, Wilson's 4.8e-05 at 0 of 80,000
+    # would be stored as 0.0, a [0, 0] no sample supports. floor(low) and
+    # ceil(high) still hold round(value); the min and max guard a mean whose
+    # sum the bootstrap took in another order, off by an ulp at a boundary.
     return Metric(
         suite=suite,
         name=name,
@@ -88,10 +96,21 @@ def rate(
         n_excluded=excluded,
         k=k,
         n_clusters=n_clusters,
-        ci_low=min(round(interval.low, 4), value),
-        ci_high=max(round(interval.high, 4), value),
+        ci_low=min(_outward(interval.low, ROUND_FLOOR), value),
+        ci_high=max(_outward(interval.high, ROUND_CEILING), value),
         method=interval.method,
     )
+
+
+# The places a stored value and its interval are rounded to.
+_PLACE = Decimal("0.0001")
+
+
+def _outward(bound: float, rounding: str) -> float:
+    """``bound`` rounded to four places, down (``ROUND_FLOOR``) for a low
+    bound and up (``ROUND_CEILING``) for a high one. Decimal reads the float
+    exactly, so a bound already on a fourth place is kept as it is."""
+    return float(Decimal(bound).quantize(_PLACE, rounding=rounding))
 
 
 def _interval(

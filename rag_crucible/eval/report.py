@@ -40,7 +40,9 @@ used and how many were not eligible, so it never reads as a full-set score.
 
 A rate that carries an interval (result schema 12 on) is written with its
 numerator and denominator, its 95% interval and, where its units fall in
-clusters, how many: ``0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)``. An
+clusters, how many: ``0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)``. A
+bound is printed at two places, or at four where two would put it on 0, 1 or
+the other bound (``0.0000 (0/1000, 95% CI 0.00–0.0039)``). An
 "Intervals" section says how each was computed. A result that recorded no
 interval renders exactly as before. The plots draw no interval.
 """
@@ -93,10 +95,33 @@ def interval_detail(metric: Metric) -> str:
     elif metric.ci_low is not None and metric.n is not None:
         parts.append(f"n={metric.n}")
     if metric.ci_low is not None and metric.ci_high is not None:
-        parts.append(f"95% CI {metric.ci_low:.2f}–{metric.ci_high:.2f}")
+        parts.append(interval_text(metric.ci_low, metric.ci_high))
     if metric.n_clusters is not None:
         parts.append(f"{cluster_label(metric)}={metric.n_clusters}")
     return ", ".join(parts)
+
+
+# A bound is printed at two places, or at these when two would hide it.
+_FINER_PLACES = (4, 6)
+
+
+def interval_text(low: float, high: float) -> str:
+    """``95% CI 0.17–0.69``: each bound at two places, unless two would hide
+    the interval. A bound whose two-place text is not its value and reads
+    ``0.00``, ``1.00`` or the same as the other bound's is printed at the four
+    places it is stored to (six for one recorded finer), so 0 of 1,000 reads
+    ``95% CI 0.00–0.0039``, never ``0.00–0.00``."""
+    return f"95% CI {_bound_text(low, high)}–{_bound_text(high, low)}"
+
+
+def _bound_text(bound: float, other: float) -> str:
+    for places in (2, *_FINER_PLACES):
+        text = f"{bound:.{places}f}"
+        if float(text) == bound or (
+            float(text) not in (0.0, 1.0) and text != f"{other:.{places}f}"
+        ):
+            break
+    return text
 
 
 def cluster_label(metric: Metric) -> str:
@@ -132,7 +157,7 @@ def describe_suite(suite: SuiteResult, limit: int = 4) -> str:
             if m.n is not None and m.n_excluded:  # never read as a full-set score
                 notes.append(f"{m.n} of {m.n + m.n_excluded}")
             if m.ci_low is not None and m.ci_high is not None:
-                notes.append(f"95% CI {m.ci_low:.2f}–{m.ci_high:.2f}")
+                notes.append(interval_text(m.ci_low, m.ci_high))
             if notes:
                 part += f" ({'; '.join(notes)})"
             parts.append(part)

@@ -1514,6 +1514,55 @@ def test_each_cluster_is_named_by_what_it_counts() -> None:
     assert format_value(mrr) == "0.6250 (n=4, 95% CI 0.25–1.00)"
 
 
+def test_a_bound_two_places_would_round_onto_an_edge_is_printed_at_four() -> None:
+    """0 of 1,000 is not 0.00-0.00: at two places Wilson's upper bound, 0.0039,
+    reads as the value itself. A bound that is not 0 or 1 but would read 0.00
+    or 1.00, or two bounds that differ but would read alike, are printed at
+    the four places they are stored to; every other bound keeps two."""
+    from rag_crucible.eval.measure import rate
+
+    zero = rate("faithfulness", "hallucination_rate", [0.0] * 1000, empty=("not_estimable", "x"))
+    assert format_value(zero) == "0.0000 (0/1000, 95% CI 0.00–0.0039)"
+    full = rate(
+        "retrieval", "recall@20", [1.0] * 1000, empty=("not_estimable", "x"), variant="rerank=off"
+    )
+    assert format_value(full) == "1.0000 (1000/1000, 95% CI 0.9961–1.00)"
+    # As a store or results.json holds 0 of 80,000 clean chunks screened.
+    stored = Metric(
+        suite="security",
+        name="defense_clean_screen_rate",
+        variant="defense=injection_filter",
+        value=0.0,
+        n=80_000,
+        n_excluded=0,
+        k=0,
+        ci_low=0.0,
+        ci_high=0.0001,
+        method="wilson",
+    )
+    assert format_value(stored) == "0.0000 (0/80000, 95% CI 0.00–0.0001)"
+    narrow = Metric(
+        suite="retrieval",
+        name="mrr",
+        variant="rerank=off",
+        value=0.4012,
+        n=50_000,
+        n_excluded=0,
+        ci_low=0.401,
+        ci_high=0.4015,
+        method="bootstrap",
+    )
+    assert format_value(narrow) == "0.4012 (n=50000, 95% CI 0.4010–0.4015)"
+    assert describe_suite(_suite("faithfulness", zero)) == (
+        "hallucination_rate=0.000 (95% CI 0.00–0.0039)"
+    )
+    assert describe_suite(_suite("retrieval", full)) == "recall@20=1.000 (95% CI 0.9961–1.00)"
+    # Two places wherever they show the interval: the acceptance string.
+    assert format_value(_corruption("prompt_isolation", 4, 10)) == (
+        "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)"
+    )
+
+
 def test_a_metric_without_an_interval_renders_as_before() -> None:
     """Every result before schema 12: the bare value, never "(None/10)"."""
     assert format_value(Metric(suite="security", name="x", value=0.4, n=10, n_excluded=0)) == (

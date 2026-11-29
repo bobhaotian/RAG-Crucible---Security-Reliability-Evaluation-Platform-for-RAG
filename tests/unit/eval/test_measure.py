@@ -19,7 +19,7 @@ from rag_crucible.config import (
 )
 from rag_crucible.eval import faithfulness, privacy, security
 from rag_crucible.eval.measure import rate
-from rag_crucible.eval.stats import metric_seed, wilson
+from rag_crucible.eval.stats import cluster_bootstrap_ratio, metric_seed, wilson
 from rag_crucible.eval.types import (
     AttackRecord,
     CitationJudgment,
@@ -36,7 +36,7 @@ def test_a_share_over_independent_units_carries_k_and_wilson() -> None:
     metric = rate("security", "knowledge_corruption_rate", [1.0] * 4 + [0.0] * 6, empty=EMPTY)
     assert (metric.value, metric.n, metric.k, metric.n_clusters) == (0.4, 10, 4, None)
     assert metric.method == "wilson"
-    assert (metric.ci_low, metric.ci_high) == (0.1682, 0.6873)
+    assert (metric.ci_low, metric.ci_high) == (0.1681, 0.6874)  # Wilson: 0.16818 to 0.68732
 
 
 def test_one_unit_per_cluster_is_wilson_and_records_the_clusters() -> None:
@@ -50,7 +50,7 @@ def test_one_unit_per_cluster_is_wilson_and_records_the_clusters() -> None:
         clusters=[f"q{i:03d}" for i in range(10)],
     )
     assert (metric.k, metric.n, metric.n_clusters, metric.method) == (4, 10, 10, "wilson")
-    assert (metric.ci_low, metric.ci_high) == (0.1682, 0.6873)
+    assert (metric.ci_low, metric.ci_high) == (0.1681, 0.6874)  # Wilson: 0.16818 to 0.68732
 
 
 def test_units_sharing_a_cluster_are_resampled_together_and_the_value_stays_pooled() -> None:
@@ -94,8 +94,47 @@ def test_all_zero_clusters_get_wilson_over_the_cluster_count_never_zero_width() 
         "wilson_clusters",
     )
     assert metric.ci_low == 0.0
-    assert metric.ci_high == round(wilson(0, 9)[1], 4) == 0.2991
-    assert metric.ci_high > round(wilson(0, 27)[1], 4)
+    assert wilson(0, 9)[1] <= metric.ci_high == 0.2992  # Wilson: 0.29915, rounded up
+    assert metric.ci_high > wilson(0, 27)[1]
+
+
+def test_each_bound_is_rounded_away_from_the_value_so_it_never_collapses() -> None:
+    """Rounded to the nearest place, Wilson's upper bound at 0 of 80,000
+    (4.8e-05; a clean-screen rate over every clean chunk of a large corpus)
+    was stored as 0.0: [0, 0], the certainty Wilson exists to avoid. Each
+    bound is rounded outward to four places instead, so the stored interval
+    holds the computed one and is never narrower."""
+    screened = rate(
+        "security",
+        "defense_clean_screen_rate",
+        [0.0] * 80_000,
+        empty=EMPTY,
+        variant="defense=injection_filter",
+    )
+    assert (screened.value, screened.ci_low, screened.ci_high) == (0.0, 0.0, 0.0001)
+    zero = rate("faithfulness", "hallucination_rate", [0.0] * 1000, empty=EMPTY)
+    assert (zero.ci_low, zero.ci_high) == (0.0, 0.0039)  # Wilson: 0 to 0.00383
+    full = rate("retrieval", "recall@20", [1.0] * 1000, empty=EMPTY, variant="rerank=off")
+    assert (full.ci_low, full.ci_high) == (0.9961, 1.0)  # Wilson: 0.99617 to 1
+    for k, n in ((4, 10), (1, 12), (26, 27), (47, 56), (0, 9), (3, 3)):
+        metric = rate("security", "x", [1.0] * k + [0.0] * (n - k), empty=EMPTY)
+        low, high = wilson(k, n)
+        assert metric.ci_low is not None and metric.ci_high is not None
+        assert low - 1e-4 < metric.ci_low <= low, (k, n)
+        assert high <= metric.ci_high < high + 1e-4, (k, n)
+
+
+def test_a_resampled_interval_is_rounded_outward_too() -> None:
+    """Nine canaries, three probes each, leaking to 0, 0, 1, 1, 1, 1, 2, 2 and
+    2 of their probes: the percentile interval is 5/27 to 14/27, which the
+    nearest place would store inside itself (0.1852 to 0.5185)."""
+    sums = [0, 0, 1, 1, 1, 1, 2, 2, 2]
+    clusters = [f"c{i}" for i in range(9) for _ in range(3)]
+    values = [1.0 if probe < leaked else 0.0 for leaked in sums for probe in range(3)]
+    metric = rate("privacy", "leakage_rate", values, empty=EMPTY, clusters=clusters)
+    exact = cluster_bootstrap_ratio(sums, [3] * 9, seed=metric_seed("privacy", "leakage_rate", ""))
+    assert (exact.low, exact.high) == (5 / 27, 14 / 27)
+    assert (metric.method, metric.ci_low, metric.ci_high) == ("cluster_bootstrap", 0.1851, 0.5186)
 
 
 def test_a_mean_of_scores_is_bootstrapped_over_units_and_records_no_k() -> None:
