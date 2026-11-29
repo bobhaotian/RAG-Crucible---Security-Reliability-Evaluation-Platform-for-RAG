@@ -42,6 +42,7 @@ from rag_crucible.dataflow import (
     NONE_LINE,
     QUESTION_VECTORS,
     QUESTIONS,
+    RETRIEVED,
     STORED_CHUNKS,
     WARMUP,
     Flow,
@@ -485,6 +486,33 @@ def test_a_disabled_reranker_is_disclosed_as_what_it_is_sent() -> None:
     assert all(flow.role != "reranker" for flow in queried)
 
 
+def test_an_enabled_hosted_reranker_in_query_is_sent_the_candidates() -> None:
+    cohere = RerankerConfig(provider="cohere", model="rerank-v3.5", enabled=True, top_n=3)
+    flows = describe_flows(_spec(reranker=cohere), "query", environ={})
+    reranker = _flow(flows, "reranker")
+    assert (reranker.provider, reranker.model, reranker.locality) == (
+        "cohere",
+        "rerank-v3.5",
+        "remote",
+    )
+    assert reranker.receives == (QUESTIONS, RETRIEVED)
+    assert needs_acknowledgement(flows)
+
+
+def test_eval_sends_a_qdrant_store_the_question_vectors() -> None:
+    """The retrieval, faithfulness and security suites search the saved index."""
+    flows = describe_flows(
+        _spec(store="qdrant"), "eval", environ={"QDRANT_URL": "http://qdrant:6333"}
+    )
+    store = _flow(flows, "vector store")
+    assert (store.destination, store.locality, store.receives) == (
+        "http://qdrant:6333",
+        "unknown",
+        (QUESTION_VECTORS,),
+    )
+    assert needs_acknowledgement(flows)
+
+
 def test_retrieval_alone_calls_no_generator() -> None:
     retrieval = SuitesConfig(retrieval=RetrievalSuiteConfig(k_values=(1,)))
     spec = _spec(generator=OPENAI_GENERATOR, suites=retrieval)
@@ -526,8 +554,10 @@ def test_only_the_hosted_committed_specs_ask(path: Path) -> None:
     keyless specs; none of those may ever stop to ask."""
     spec = RunSpec.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
     asks = {cmd for cmd in COMMANDS if needs_acknowledgement(describe_flows(spec, cmd, environ={}))}
-    if path.name in HOSTED_SPECS:
-        assert {"eval", "submit", "worker"} <= asks
+    if path.name == "cohere.yaml":  # its embedder is hosted: ingest sends the corpus
+        assert asks == set(COMMANDS)
+    elif path.name in HOSTED_SPECS:  # a hosted generator alone
+        assert asks == set(COMMANDS) - {"ingest"}
     else:
         assert asks == set(), asks
     if path.name in {"smoke-fake.yaml", "reference-obedient.yaml"}:
