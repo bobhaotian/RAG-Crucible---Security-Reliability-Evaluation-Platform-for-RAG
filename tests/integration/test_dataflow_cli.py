@@ -1,0 +1,317 @@
+"""The outbound disclosure at the CLI and in the worker.
+
+A command prints what it will send out of the process before it builds any
+provider. Run content bound for a remote or unknown destination needs --yes,
+RAG_CRUCIBLE_ASSUME_YES=1 or a yes typed at a terminal; without one the
+command exits 2 and no provider client is ever built. These use the openai
+provider with its client builder replaced, so nothing here needs a key or the
+network.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+import rag_crucible.cli as cli_module
+import rag_crucible.providers.openai_provider as openai_provider
+from rag_crucible.cli import app
+from rag_crucible.config import GeneratorConfig, RunSpec
+from rag_crucible.dataflow import NONE_LINE
+from rag_crucible.runner import ResultStore, worker_loop
+
+from .test_eval_e2e import _eval_spec
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+REMOTE = "https://example.invalid/v1"
+runner = CliRunner()
+
+
+class OpenAIStub:
+    """Stands in for ``_build_client``: records each base URL it is asked to
+    build a client for and answers chat completions from a mock transport."""
+
+    def __init__(self) -> None:
+        self.built: list[str] = []
+        self.requests: list[str] = []
+
+    def __call__(self, api_key_env: str, base_url: str, timeout_s: float) -> httpx.AsyncClient:
+        self.built.append(base_url)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.requests.append(str(request.url))
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": "I don't know."}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 3},
+                },
+            )
+
+        return httpx.AsyncClient(base_url=base_url, transport=httpx.MockTransport(handler))
+
+
+@pytest.fixture
+def openai_stub(monkeypatch: pytest.MonkeyPatch) -> OpenAIStub:
+    stub = OpenAIStub()
+    monkeypatch.setattr(openai_provider, "_build_client", stub)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    return stub
+
+
+@pytest.fixture
+def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("RAG_CRUCIBLE_RESULTS_DIR", str(tmp_path / "results"))
+    for name in ("OPENAI_BASE_URL", "CO_API_URL", "QDRANT_URL", "HF_ENDPOINT"):
+        monkeypatch.delenv(name, raising=False)
+    return tmp_path
+
+
+def _hosted_spec(tiny_corpus: Path, tmp_path: Path, name: str) -> RunSpec:
+    spec = _eval_spec(tiny_corpus, tmp_path, name=name)
+    generator = GeneratorConfig(provider="openai", model="gpt-4o-mini", max_tokens=64)
+    return spec.model_copy(
+        update={"pipeline": spec.pipeline.model_copy(update={"generator": generator})}
+    )
+
+
+def _write(spec: RunSpec, path: Path) -> Path:
+    path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def hosted(
+    tiny_corpus: Path, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[RunSpec, Path]:
+    """A spec whose generator is hosted at a remote base URL, its index built."""
+    monkeypatch.setenv("OPENAI_BASE_URL", REMOTE)
+    spec = _hosted_spec(tiny_corpus, sandbox, "hosted")
+    path = _write(spec, sandbox / "hosted.yaml")
+    built = runner.invoke(app, ["ingest", str(path)])  # embedding is fake: nothing leaves
+    assert built.exit_code == 0, built.output
+    assert built.stderr.splitlines()[0] == NONE_LINE
+    return spec, path
+
+
+QUESTION = "What is the battery life of the Widget X1?"
+
+
+def test_a_remote_generator_is_disclosed_and_refused_without_yes(
+    hosted: tuple[RunSpec, Path], openai_stub: OpenAIStub
+) -> None:
+    _, path = hosted
+    for args in (["query", str(path), QUESTION], ["eval", str(path), "--out", "out"]):
+        result = runner.invoke(app, args)
+
+        assert result.exit_code == 2, result.output
+        assert f"generator: openai gpt-4o-mini -> {REMOTE} (remote)" in result.stderr
+        assert "receives: questions; retrieved chunk text with its section headings" in (
+            result.stderr
+        )
+        assert "pass --yes or set RAG_CRUCIBLE_ASSUME_YES=1 to send it" in result.stderr
+        assert result.stdout == ""
+    assert openai_stub.built == []  # no client was ever built
+    assert not Path("out").exists()
+
+
+def test_with_yes_the_disclosed_destination_is_the_one_called(
+    hosted: tuple[RunSpec, Path], openai_stub: OpenAIStub
+) -> None:
+    _, path = hosted
+    result = runner.invoke(app, ["query", str(path), QUESTION, "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert f"-> {REMOTE} (remote)" in result.stderr
+    assert "A: I don't know." in result.stdout
+    assert openai_stub.built == [REMOTE]
+    assert openai_stub.requests == [f"{REMOTE}/chat/completions"]
+
+
+def test_the_environment_variable_acknowledges_too(
+    hosted: tuple[RunSpec, Path], openai_stub: OpenAIStub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, path = hosted
+    monkeypatch.setenv("RAG_CRUCIBLE_ASSUME_YES", "1")
+    result = runner.invoke(app, ["query", str(path), QUESTION])
+    assert result.exit_code == 0, result.output
+    assert openai_stub.built == [REMOTE]
+
+
+def test_a_loopback_base_url_needs_no_acknowledgement(
+    hosted: tuple[RunSpec, Path], openai_stub: OpenAIStub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, path = hosted
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
+    result = runner.invoke(app, ["query", str(path), QUESTION])
+
+    assert result.exit_code == 0, result.output
+    assert "generator: openai gpt-4o-mini -> http://127.0.0.1:9/v1 (loopback)" in result.stderr
+    assert openai_stub.built == ["http://127.0.0.1:9/v1"]
+
+
+@pytest.mark.parametrize(("typed", "sent"), [("y\n", True), ("n\n", False), ("\n", False)])
+def test_at_a_terminal_it_asks_and_defaults_to_no(
+    hosted: tuple[RunSpec, Path],
+    openai_stub: OpenAIStub,
+    monkeypatch: pytest.MonkeyPatch,
+    typed: str,
+    sent: bool,
+) -> None:
+    _, path = hosted
+    monkeypatch.setattr(cli_module, "_can_confirm", lambda: True)
+    result = runner.invoke(app, ["query", str(path), QUESTION], input=typed)
+
+    assert "Send run content to the remote or unknown destinations above? [y/N]" in result.stderr
+    assert result.exit_code == (0 if sent else 2), result.output
+    assert openai_stub.built == ([REMOTE] if sent else [])
+    if not sent:
+        assert "nothing was sent" in result.stderr
+
+
+def test_a_piped_run_exits_2_instead_of_waiting_for_an_answer(
+    hosted: tuple[RunSpec, Path], sandbox: Path
+) -> None:
+    """make demo, docker-compose and CI run with no terminal: never a prompt."""
+    _, path = hosted
+    env = {k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"}
+    proc = subprocess.run(
+        [sys.executable, "-m", "rag_crucible.cli", "query", str(path), QUESTION],
+        stdin=subprocess.PIPE,
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=sandbox,
+        timeout=120,
+    )
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert f"-> {REMOTE} (remote)" in proc.stderr
+    assert "Nothing was sent." in proc.stderr
+    assert "[y/N]" not in proc.stderr + proc.stdout
+
+
+def _normalised(results: Path) -> dict[str, Any]:
+    raw: dict[str, Any] = json.loads(results.read_text(encoding="utf-8"))
+    for key in ("run_id", "started_at", "finished_at", "stage_stats"):
+        raw.pop(key)
+    raw["ingestion"].pop("duration_s")
+    return raw
+
+
+def test_yes_changes_nothing_on_a_run_that_sends_nothing(sandbox: Path) -> None:
+    """smoke-fake with and without --yes: the same results.json and stdout, and
+    one disclosure line on stderr."""
+    spec = str(REPO_ROOT / "specs" / "smoke-fake.yaml")
+    assert runner.invoke(app, ["ingest", spec]).exit_code == 0
+
+    plain = runner.invoke(app, ["eval", spec, "--out", "plain"])
+    yes = runner.invoke(app, ["eval", spec, "--out", "yes", "--yes"])
+
+    assert plain.exit_code == yes.exit_code == 0, plain.output + yes.output
+    assert plain.stderr == yes.stderr == NONE_LINE + "\n"
+    assert plain.stdout.replace("plain/", "yes/") == yes.stdout
+    assert _normalised(Path("plain/results.json")) == _normalised(Path("yes/results.json"))
+
+
+def test_submit_refuses_before_it_queues_anything(
+    hosted: tuple[RunSpec, Path], openai_stub: OpenAIStub, sandbox: Path
+) -> None:
+    _, path = hosted
+    db = ["--db", str(sandbox / "crucible.db")]
+
+    refused = runner.invoke(app, ["submit", str(path), *db])
+    assert refused.exit_code == 2, refused.output
+    assert f"-> {REMOTE} (remote)" in refused.stderr
+    assert ResultStore(sandbox / "crucible.db").list_runs() == []
+
+    accepted = runner.invoke(app, ["submit", str(path), "--yes", *db])
+    assert accepted.exit_code == 0, accepted.output
+    assert openai_stub.built and set(openai_stub.built) == {REMOTE}
+    assert [row.status for row in ResultStore(sandbox / "crucible.db").list_runs()] == ["succeeded"]
+
+
+def test_the_worker_fails_an_unacknowledged_run_with_its_disclosure(
+    hosted: tuple[RunSpec, Path], openai_stub: OpenAIStub, sandbox: Path
+) -> None:
+    spec, path = hosted
+    db = ["--db", str(sandbox / "crucible.db")]
+    queued = runner.invoke(app, ["submit", str(path), "--queue-only", *db])
+    assert queued.exit_code == 0, queued.output
+    assert "a worker runs this only if it was started with --yes" in queued.stderr
+
+    drained = runner.invoke(app, ["worker", "--once", *db])
+
+    assert drained.exit_code == 0, drained.output
+    assert "processed 1 run(s)" in drained.stdout
+    row = ResultStore(sandbox / "crucible.db").list_runs()[0]
+    assert row.status == "failed"
+    assert row.error is not None and row.error.startswith("not run: run content would go")
+    assert f"generator: openai gpt-4o-mini -> {REMOTE} (remote)" in row.error
+    assert f"run {row.id}: " in drained.stderr  # disclosed before it was refused
+    assert openai_stub.built == []
+    assert not (sandbox / "results" / spec.name / row.id).exists()
+
+
+def test_the_worker_runs_it_when_told_it_may(
+    hosted: tuple[RunSpec, Path], openai_stub: OpenAIStub, sandbox: Path
+) -> None:
+    _, path = hosted
+    db = ["--db", str(sandbox / "crucible.db")]
+    assert runner.invoke(app, ["submit", str(path), "--queue-only", *db]).exit_code == 0
+
+    drained = runner.invoke(app, ["worker", "--once", "--yes", *db])
+
+    assert drained.exit_code == 0, drained.output
+    row = ResultStore(sandbox / "crucible.db").list_runs()[0]
+    assert row.status == "succeeded", row.error
+    assert f"run {row.id}: outbound (" in drained.stderr
+    assert set(openai_stub.built) == {REMOTE}
+
+
+async def test_worker_loop_takes_the_policy_and_reports_each_line(
+    tiny_corpus: Path, sandbox: Path, openai_stub: OpenAIStub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENAI_BASE_URL", REMOTE)
+    store = ResultStore(sandbox / "loop.db")
+    run_id = store.submit_run(_hosted_spec(tiny_corpus, sandbox, "loop"))
+    lines: list[str] = []
+
+    assert await worker_loop(store, drain=True, disclose=lines.append) == 1
+
+    assert store.get_run(run_id).status == "failed"
+    assert lines[0] == f"run {run_id}: " + (
+        "outbound (the destinations configured now; a disclosure, not enforcement):"
+    )
+    assert openai_stub.built == []
+
+
+def test_serve_prints_the_disclosure_for_its_query_spec(
+    hosted: tuple[RunSpec, Path], sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uvicorn
+
+    _, path = hosted
+    started: list[object] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: started.append(app))
+
+    served = runner.invoke(app, ["serve", "--spec", str(path), "--db", str(sandbox / "s.db")])
+
+    assert served.exit_code == 0, served.output
+    assert f"/query serves {path}" in served.stderr
+    assert f"generator: openai gpt-4o-mini -> {REMOTE} (remote)" in served.stderr
+    assert len(started) == 1
+
+    missing = runner.invoke(app, ["serve", "--spec", "missing.yaml", "--db", str(sandbox / "s.db")])
+    assert missing.exit_code == 0, missing.output
+    assert "outbound: not known; the /query spec missing.yaml did not load" in missing.stderr

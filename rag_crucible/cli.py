@@ -9,6 +9,12 @@
 
 The API and runner (Phase 3) front the same core library; the CLI exists so
 the spine works and is demoable before any service does.
+
+Every command that builds providers prints what it will send out of the
+process first (rag_crucible/dataflow.py), on stderr. When run content would
+reach a remote or unknown destination it asks, at a terminal, and otherwise
+needs ``--yes`` or ``RAG_CRUCIBLE_ASSUME_YES=1``: without them it exits 2
+having sent nothing.
 """
 
 from __future__ import annotations
@@ -24,6 +30,14 @@ import yaml
 
 from rag_crucible import __version__
 from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
+from rag_crucible.dataflow import (
+    ACKNOWLEDGE_HINT,
+    Command,
+    assume_yes_from_env,
+    describe_flows,
+    needs_acknowledgement,
+    render_disclosure,
+)
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
 from rag_crucible.eval.report import describe_suite, read_plots_note, write_report
 from rag_crucible.eval.types import EvalRunResult
@@ -77,6 +91,16 @@ SpecPathArg = Annotated[Path, typer.Argument(help="Path to a RunSpec YAML file")
 DbOption = Annotated[
     Path | None, typer.Option("--db", help="Result-store path (default: $RAG_CRUCIBLE_DB)")
 ]
+YesOption = Annotated[
+    bool,
+    typer.Option(
+        "--yes",
+        help=(
+            "Send run content to the remote or unknown destinations the outbound "
+            "disclosure lists without asking (or set RAG_CRUCIBLE_ASSUME_YES=1)"
+        ),
+    ),
+]
 
 
 def _store(db: Path | None) -> ResultStore:
@@ -93,6 +117,39 @@ def _load_spec_or_exit(spec_path: Path) -> RunSpec:
     except SpecError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
+
+
+def _can_confirm() -> bool:
+    """Whether someone can answer the outbound question: stdin and stderr, where
+    the disclosure and the question are written, are both a terminal."""
+    return sys.stdin.isatty() and sys.stderr.isatty()
+
+
+def _disclose_or_exit(spec: RunSpec, command: Command, *, yes: bool) -> None:
+    """Print what ``command`` will send out of the process, before any provider
+    is built. When run content would reach a remote or unknown destination,
+    go on only with --yes, RAG_CRUCIBLE_ASSUME_YES=1 or a yes typed at a
+    terminal; otherwise exit 2 with nothing sent."""
+    flows = describe_flows(spec, command)
+    for line in render_disclosure(flows):
+        typer.echo(line, err=True)
+    if not needs_acknowledgement(flows) or yes or assume_yes_from_env():
+        return
+    if _can_confirm():
+        if typer.confirm(
+            "Send run content to the remote or unknown destinations above?",
+            default=False,
+            err=True,
+        ):
+            return
+        typer.echo("nothing was sent", err=True)
+        raise typer.Exit(code=2)
+    typer.echo(
+        "error: run content would go to a remote or unknown destination listed above; "
+        f"{ACKNOWLEDGE_HINT} to send it. Nothing was sent.",
+        err=True,
+    )
+    raise typer.Exit(code=2)
 
 
 def _require_runnable_suites_or_exit(spec: RunSpec) -> None:
@@ -127,6 +184,7 @@ def _load_index_or_exit(spec: RunSpec) -> tuple[VectorIndex, IndexMeta]:
 def ingest(
     spec_path: SpecPathArg,
     force: Annotated[bool, typer.Option("--force", help="Rebuild even if up to date")] = False,
+    yes: YesOption = False,
 ) -> None:
     """Build (or rebuild) the vector index for a spec."""
     spec = _load_spec_or_exit(spec_path)
@@ -137,12 +195,20 @@ def ingest(
         # Still build: `query` serves from the index without any questions.
         typer.echo(f"note: eval will fail: {exc}", err=True)
 
+    # Checking a saved Qdrant index asks its server for the collection, so a
+    # Qdrant spec is disclosed before that check; any other spec only when
+    # there is an index to build.
+    disclosed = spec.index.store == "qdrant"
+    if disclosed:
+        _disclose_or_exit(spec, "ingest", yes=yes)
     meta = None if force else _up_to_date_index(spec, out_dir)
     if meta is not None:
         typer.echo(
             f"index at {out_dir} is up to date ({meta.chunk_count} chunks); use --force to rebuild"
         )
         return
+    if not disclosed:
+        _disclose_or_exit(spec, "ingest", yes=yes)
     _print_ingest(spec, _build_index_or_exit(spec, out_dir), out_dir)
 
 
@@ -202,9 +268,11 @@ def _print_ingest(spec: RunSpec, report: IngestReport, out_dir: Path) -> None:
 def query(
     spec_path: SpecPathArg,
     question: Annotated[str, typer.Argument(help="The question to answer")],
+    yes: YesOption = False,
 ) -> None:
     """Answer one question through the configured pipeline, with citations."""
     spec = _load_spec_or_exit(spec_path)
+    _disclose_or_exit(spec, "query", yes=yes)  # a Qdrant index is opened over the network
     index, _ = _load_index_or_exit(spec)
 
     try:
@@ -245,10 +313,12 @@ def eval_command(
         Path | None,
         typer.Option("--out", help="Output directory (default: results/<spec name>)"),
     ] = None,
+    yes: YesOption = False,
 ) -> None:
     """Run the spec's evaluation suites; write results.json, summary.md, plots."""
     spec = _load_spec_or_exit(spec_path)
     _require_runnable_suites_or_exit(spec)
+    _disclose_or_exit(spec, "eval", yes=yes)
     index, _ = _load_index_or_exit(spec)
     try:
         ingestion = load_ingest_report(index_dir_for(spec.name))
@@ -481,15 +551,29 @@ def submit(
         ),
     ] = False,
     db: DbOption = None,
+    yes: YesOption = False,
 ) -> None:
     """Submit and complete an evaluation run; persist DB rows and reports.
 
     By default this command acts as an inline worker and returns only after the
     run reaches a terminal state. Use ``--queue-only`` when a long-running
-    worker service should execute the job asynchronously.
+    worker service should execute the job asynchronously: the worker that runs
+    it applies its own outbound policy, with its own environment.
     """
     spec = _load_spec_or_exit(spec_path)
     _require_runnable_suites_or_exit(spec)
+    if queue_only:
+        flows = describe_flows(spec, "submit")
+        for line in render_disclosure(flows):
+            typer.echo(line, err=True)
+        if needs_acknowledgement(flows):
+            typer.echo(
+                "note: a worker runs this only if it was started with --yes or "
+                "RAG_CRUCIBLE_ASSUME_YES=1, and reads the destinations from its own environment",
+                err=True,
+            )
+    else:
+        _disclose_or_exit(spec, "submit", yes=yes)  # before the run is queued
     store = _store(db)
     try:
         run_id = store.submit_run(spec, force=force)
@@ -509,7 +593,9 @@ def submit(
         return
 
     typer.echo("running evaluation…")
-    row = asyncio.run(execute_or_wait_for_run(store, run_id))
+    # Acknowledged above. A background worker that claims the run first
+    # applies its own policy instead.
+    row = asyncio.run(execute_or_wait_for_run(store, run_id, assume_yes=True))
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
@@ -526,11 +612,31 @@ def worker(
     once: Annotated[
         bool, typer.Option("--once", help="Drain the queue and exit instead of polling")
     ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            help=(
+                "Run claimed specs that send run content to a remote or unknown "
+                "destination (or set RAG_CRUCIBLE_ASSUME_YES=1); without it such a "
+                "run is marked failed with its disclosure and nothing is sent"
+            ),
+        ),
+    ] = False,
 ) -> None:
-    """Run the evaluation worker (claims queued runs and executes them)."""
+    """Run the evaluation worker (claims queued runs and executes them).
+
+    Before each run it prints what the run sends out of the process."""
     store = _store(db)
     typer.echo("worker started; polling for runs (ctrl-c to stop)" if not once else "draining…")
-    processed = asyncio.run(worker_loop(store, drain=once))
+    processed = asyncio.run(
+        worker_loop(
+            store,
+            drain=once,
+            assume_yes=yes or assume_yes_from_env(),
+            disclose=lambda line: typer.echo(line, err=True),
+        )
+    )
     if once:
         typer.echo(f"processed {processed} run(s)")
 
@@ -560,7 +666,7 @@ def serve(
     try:
         import uvicorn
 
-        from rag_crucible.api.main import create_app
+        from rag_crucible.api.main import create_app, serve_spec_path_for
     except ImportError as exc:
         if (exc.name or "").split(".")[0] not in _SERVE_MODULES:
             raise  # not a missing extra: a real import error, shown as one
@@ -575,7 +681,24 @@ def serve(
     # cannot open is reported the way every other command reports it, not as
     # a server traceback.
     _store(db)
+    _disclose_serving(serve_spec_path_for(spec_path))
     uvicorn.run(create_app(db_path=db, serve_spec_path=spec_path), host=host, port=port)
+
+
+def _disclose_serving(spec_path: Path) -> None:
+    """Print what /query sends out of the process for the spec it serves. It is
+    not asked: the operator who starts the server chose that spec. Runs
+    submitted to the API are disclosed, and refused or not, by the worker."""
+    try:
+        spec = load_spec(spec_path)
+    except (SpecError, ValueError, OSError) as exc:
+        typer.echo(
+            f"outbound: not known; the /query spec {spec_path} did not load: {exc}", err=True
+        )
+        return
+    typer.echo(f"/query serves {spec_path}", err=True)
+    for line in render_disclosure(describe_flows(spec, "serve")):
+        typer.echo(line, err=True)
 
 
 def _interactive() -> bool:

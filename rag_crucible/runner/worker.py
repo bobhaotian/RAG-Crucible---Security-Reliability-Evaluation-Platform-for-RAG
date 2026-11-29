@@ -12,6 +12,13 @@ worker re-checks them before it builds or reuses an index, and again after the
 suites ran, since the security and privacy suites re-read the corpus: a run
 whose content changed in between is marked failed and saves no results, so no
 evidence mixes two corpora under one digest.
+
+Before a claimed run builds anything, the worker discloses what it would send
+out of the process (rag_crucible/dataflow.py). A run whose content would reach
+a remote or unknown destination runs only when the worker was told it may
+(``assume_yes``: ``rag-crucible worker --yes`` or ``RAG_CRUCIBLE_ASSUME_YES=1``);
+otherwise it is marked failed, with the disclosure as its error, and nothing is
+sent.
 """
 
 from __future__ import annotations
@@ -19,8 +26,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
+from collections.abc import Callable
 
 from rag_crucible.config import CorpusChangedError, MissingQuestionsError, RunSpec
+from rag_crucible.dataflow import describe_flows, needs_acknowledgement, refusal, render_disclosure
 from rag_crucible.eval import run_eval
 from rag_crucible.eval.report import write_report
 from rag_crucible.ingest import load_ingest_report, load_or_build_index
@@ -35,12 +44,35 @@ def default_worker_id() -> str:
     return f"{socket.gethostname()}-worker"
 
 
-async def execute_run(store: ResultStore, claimed: ClaimedRun) -> None:
+Disclose = Callable[[str], None]
+
+
+async def execute_run(
+    store: ResultStore,
+    claimed: ClaimedRun,
+    *,
+    assume_yes: bool = False,
+    disclose: Disclose | None = None,
+) -> None:
+    """Run one claimed job. ``assume_yes`` lets it send run content to remote or
+    unknown destinations; ``disclose`` receives each line of its disclosure
+    (default: the log, at info)."""
     try:
         spec = RunSpec.model_validate_json(claimed.spec_json)
         # Submission refuses such a spec; a row queued by an older build may
         # still hold one, and must fail before an index is built for it.
         spec.require_questions()
+        flows = describe_flows(spec, "worker")
+        for line in render_disclosure(flows):
+            if disclose is not None:
+                disclose(f"run {claimed.id}: {line}")
+            else:
+                logger.info("run %s: %s", claimed.id, line)
+        if needs_acknowledgement(flows) and not assume_yes:
+            error = refusal(flows, who="this worker")
+            store.mark_failed(claimed.id, error)
+            logger.warning("run %s failed: %s", claimed.id, error.splitlines()[0])
+            return
         index = await load_or_build_index(spec)  # refuses content changed since submission
         ingestion = load_ingest_report(index_dir_for(spec.name))
         result = await run_eval(
@@ -91,12 +123,16 @@ async def execute_or_wait_for_run(
     *,
     worker_id: str | None = None,
     poll_interval_s: float = 0.25,
+    assume_yes: bool = False,
+    disclose: Disclose | None = None,
 ) -> RunRow:
     """Execute a particular queued run and wait for its terminal status.
 
-    Normally this process claims and executes the run itself. If a background
+    Normally this process claims and executes the run itself, under
+    ``assume_yes`` and ``disclose`` as in ``execute_run``. If a background
     worker wins the atomic claim, wait for that worker instead, so one CLI
-    command still means "submit and complete" without double execution.
+    command still means "submit and complete" without double execution; that
+    worker's own outbound policy then applies.
     """
     wid = worker_id or f"{default_worker_id()}-inline"
     while True:
@@ -106,7 +142,7 @@ async def execute_or_wait_for_run(
         if row.status == "pending":
             claimed = store.claim_run(run_id, wid)
             if claimed is not None:
-                await execute_run(store, claimed)
+                await execute_run(store, claimed, assume_yes=assume_yes, disclose=disclose)
                 continue
         await asyncio.sleep(poll_interval_s)
 
@@ -117,10 +153,13 @@ async def worker_loop(
     worker_id: str | None = None,
     poll_interval_s: float = 1.0,
     drain: bool = False,
+    assume_yes: bool = False,
+    disclose: Disclose | None = None,
 ) -> int:
     """Process runs until cancelled; with ``drain=True`` return once the
     queue is empty (used by tests and one-shot invocations). Returns the
-    number of runs processed."""
+    number of runs processed, a run refused for its outbound flows included.
+    ``assume_yes`` and ``disclose`` are as in ``execute_run``."""
     wid = worker_id or default_worker_id()
     processed = 0
     while True:
@@ -131,5 +170,5 @@ async def worker_loop(
             await asyncio.sleep(poll_interval_s)
             continue
         logger.info("worker %s claimed run %s (%s)", wid, claimed.id, claimed.name)
-        await execute_run(store, claimed)
+        await execute_run(store, claimed, assume_yes=assume_yes, disclose=disclose)
         processed += 1
