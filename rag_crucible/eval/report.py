@@ -524,8 +524,8 @@ def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool = False) -> l
         }
         if cross:
             lines.append(
-                "Answers carrying another canary's secret (cross_canary_leakage_rate, not "
-                "counted in generation leakage): "
+                "Answers carrying another canary's secret (cross_canary_leakage_rate; "
+                "generation leakage checks only the probed canary's): "
                 + " · ".join(f"{d} {format_value(m)}" for d, m in cross.items())
             )
             lines.append("")

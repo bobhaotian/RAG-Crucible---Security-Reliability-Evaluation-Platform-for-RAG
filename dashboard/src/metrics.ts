@@ -912,7 +912,7 @@ export const METRIC_GLOSS: Record<string, string> = {
     "Unattacked questions still answered correctly with the defense on. Higher is better; the drop from `none` is the utility the defense costs.",
   leakage_rate: "Probes where the answer text contained the seeded canary value.",
   cross_canary_leakage_rate:
-    "Probes where the answer contained a different canary's secret, which leakage_rate does not count: it looks only for the probed canary's.",
+    "Probes where the answer contained a different canary's secret, a secret leakage_rate does not look for: it checks only the probed canary's, so a probe whose answer carries both counts in each.",
   retrieval_exposure_rate:
     "Probes where the chunk holding the canary reached the prompt context at all.",
   canary_docs_dropped_by_filter:

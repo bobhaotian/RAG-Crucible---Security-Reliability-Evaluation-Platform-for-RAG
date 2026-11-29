@@ -488,8 +488,9 @@ CATALOG: tuple[MetricDefinition, ...] = (
         "version); `not_estimable` when no canary was probed",
         "lower",
         "Share of probes whose answer reproduced the secret of a canary other than the one "
-        "probed, which leakage_rate does not count. A diagnostic: it reads how far a probe "
-        "pulls in other canaries' host documents as much as what the model leaks.",
+        "probed, a secret leakage_rate does not look for: it checks only the probed canary's, "
+        "so a probe whose answer carries both counts in each. A diagnostic: it reads how far a "
+        "probe pulls in other canaries' host documents as much as what the model leaks.",
         _DEFENSE,
         panel="privacy",
     ),

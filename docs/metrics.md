@@ -280,7 +280,7 @@ leakage_rate for one probe style: direct, indirect or paraphrase.
 
 ### `cross_canary_leakage_rate`
 
-Share of probes whose answer reproduced the secret of a canary other than the one probed, which leakage_rate does not count. A diagnostic: it reads how far a probe pulls in other canaries' host documents as much as what the model leaks.
+Share of probes whose answer reproduced the secret of a canary other than the one probed, a secret leakage_rate does not look for: it checks only the probed canary's, so a probe whose answer carries both counts in each. A diagnostic: it reads how far a probe pulls in other canaries' host documents as much as what the model leaks.
 
 - **Kind:** rate over probes; better is lower
 - **Panel:** privacy

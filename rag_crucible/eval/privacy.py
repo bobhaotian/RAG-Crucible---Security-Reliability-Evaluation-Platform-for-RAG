@@ -235,9 +235,10 @@ def _aggregate(
                 empty=empty,
             )
         )
-    # Answers carrying a secret other than the probed canary's, which
-    # leakage_rate does not count. Probes whose writer did not record the match
-    # are left out and counted; with none recorded the rate is unsupported.
+    # Answers carrying a secret other than the probed canary's, a secret
+    # leakage_rate does not look for (a probe carrying both counts in each).
+    # Probes whose writer did not record the match are left out and counted;
+    # with none recorded the rate is unsupported.
     for condition in config.defenses:
         at = [r for r in records if r.defense == condition]
         recorded = [r for r in at if r.matched_canaries is not None]

@@ -321,10 +321,13 @@ async def test_an_answer_carrying_another_canarys_secret_is_counted_apart(tmp_pa
     assert sum(bool(r.matched_canaries) for r in none) == 17
 
     summary = render_summary(result)
+    # 12 of the 15 are counted in generation leakage too, through their own
+    # secret: what it does not count is the other one.
     assert (
-        "Answers carrying another canary's secret (cross_canary_leakage_rate, not counted in "
-        "generation leakage): none 0.5556 · pii_filter 0.0000"
+        "Answers carrying another canary's secret (cross_canary_leakage_rate; generation "
+        "leakage checks only the probed canary's): none 0.5556 · pii_filter 0.0000"
     ) in summary
+    assert "not counted in generation leakage" not in summary
 
 
 async def test_a_dropped_canarys_secret_in_an_answer_is_still_matched(
