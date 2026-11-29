@@ -1,4 +1,4 @@
-"""rag-crucible collects no telemetry, and this keeps it that way.
+"""rag-crucible collects no telemetry; this fails if one of the SDKs it names is added.
 
 The tool runs on people's own corpora, so it must not report anything about a
 run, a corpus or a user anywhere. Today nothing does: no analytics, tracing or
@@ -6,6 +6,10 @@ crash-reporting SDK is a dependency, a locked package, or an import. Any future
 telemetry would have to be opt-in, and it would have to leave out corpus content,
 prompts, answers, credentials, payloads and canary values (plan, L5); adding an
 SDK means changing this test on purpose.
+
+The limit: this matches the package and module names listed in ``_SDK_NAMES``,
+plus anything the dashboard's ``index.html`` loads from another origin. An SDK
+it does not name, or code that posts to an analytics endpoint by hand, passes.
 
 The optional Qdrant server in docker-compose.yml reports anonymous usage
 statistics to its developers unless told not to, so the compose file turns that
@@ -18,6 +22,7 @@ import ast
 import json
 import re
 import tomllib
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -26,14 +31,43 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD = REPO_ROOT / "dashboard"
 
-# Known telemetry SDKs, by the names their packages and modules carry:
+# Known telemetry SDKs, by the names their packages and modules carry, e.g.
 # sentry-sdk / sentry_sdk / @sentry/*, posthog / posthog-js, mixpanel(-browser),
 # @amplitude/*, @segment/* / segment-analytics-python, opentelemetry-* /
-# @opentelemetry/*, and Datadog's datadog / ddtrace / dd-trace / @datadog/*.
+# @opentelemetry/*, Datadog's datadog / ddtrace / dd-trace / @datadog/*, rollbar,
+# bugsnag / @bugsnag/*, newrelic / @newrelic/*, honeybadger, logfire, logrocket,
+# @fullstory/*, hotjar, plausible(-tracker), @vercel/analytics and
+# @vercel/speed-insights, and Google Analytics (react-ga, react-ga4, gtag,
+# googletagmanager, google-analytics). The list in the docs is this one.
+_SDK_NAMES = (
+    "posthog",
+    "sentry",
+    "mixpanel",
+    "amplitude",
+    "segment",
+    "opentelemetry",
+    "datadog",
+    "ddtrace",
+    "dd-trace",
+    "rollbar",
+    "bugsnag",
+    "newrelic",
+    "honeybadger",
+    "logfire",
+    "logrocket",
+    "fullstory",
+    "hotjar",
+    "plausible",
+    "vercel/analytics",
+    "vercel/speed-insights",
+    "react-ga",
+    "react-ga4",
+    "gtag",
+    "googletagmanager",
+    "google-analytics",
+)
 _SDK = re.compile(
-    r"(?<![a-z0-9])"
-    r"(?:posthog|sentry|mixpanel|amplitude|segment|opentelemetry|datadog|ddtrace|dd-trace)"
-    r"(?![a-z0-9])"
+    r"(?<![a-z0-9])(?:" + "|".join(re.escape(n) for n in _SDK_NAMES) + r")(?![a-z0-9])"
 )
 
 
@@ -104,6 +138,45 @@ def _dashboard_imports() -> list[str]:
     return specifiers
 
 
+class _PageAssets(HTMLParser):
+    """What a page loads (any ``src``, a ``<link>``'s ``href``) and its inline scripts."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.urls: list[str] = []
+        self.inline_scripts: list[str] = []
+        self._in_script = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        loads = {"src", "href"} if tag == "link" else {"src"}
+        self.urls += [value for key, value in attrs if key in loads and value]
+        self._in_script = tag == "script"
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self._in_script = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script and data.strip():
+            self.inline_scripts.append(data)
+
+
+def _page_assets(page: Path) -> _PageAssets:
+    parser = _PageAssets()
+    parser.feed(page.read_text(encoding="utf-8"))
+    parser.close()
+    return parser
+
+
+def _is_external(url: str) -> bool:
+    return re.match(r"(?:[a-z][a-z0-9+.-]*:)?//", url.strip().lower()) is not None
+
+
+def _dashboard_page() -> list[str]:
+    assets = _page_assets(DASHBOARD / "index.html")
+    return assets.urls + assets.inline_scripts
+
+
 SOURCES = {
     "pyproject.toml": _pyproject_dependencies,
     "uv.lock": _uv_lock_packages,
@@ -111,6 +184,7 @@ SOURCES = {
     "dashboard/package-lock.json": _package_lock_packages,
     "imports under rag_crucible/": _python_imports,
     "imports under dashboard/src/": _dashboard_imports,
+    "dashboard/index.html": _dashboard_page,
 }
 
 
@@ -120,6 +194,11 @@ def test_no_telemetry_sdk(where: str) -> None:
     assert names, f"found nothing to check in {where}; the parser is broken"
     found = sorted({name for name in names if is_telemetry_sdk(name)})
     assert not found, f"telemetry SDK in {where}: {found}"
+
+
+def test_the_dashboard_page_loads_nothing_from_another_origin() -> None:
+    external = [url for url in _page_assets(DASHBOARD / "index.html").urls if _is_external(url)]
+    assert not external, f"dashboard/index.html loads from another origin: {external}"
 
 
 def test_the_readme_says_so() -> None:
@@ -153,10 +232,67 @@ def test_compose_turns_off_qdrant_usage_statistics() -> None:
         "dd-trace",
         "@datadog/browser-rum",
         "datadog",
+        "rollbar",
+        "bugsnag",
+        "@bugsnag/js",
+        "newrelic",
+        "@newrelic/browser-agent",
+        "honeybadger",
+        "@honeybadger-io/js",
+        "logfire",
+        "logrocket",
+        "@fullstory/browser",
+        "@hotjar/browser",
+        "plausible-tracker",
+        "@vercel/analytics",
+        "@vercel/speed-insights",
+        "react-ga",
+        "react-ga4",
+        "https://www.googletagmanager.com/gtag/js?id=G-XXXX",
+        "gtag('config', 'G-XXXX')",
+        "https://www.google-analytics.com/analytics.js",
     ],
 )
 def test_the_guard_recognises_each_sdk(name: str) -> None:
     assert is_telemetry_sdk(name)
+
+
+def test_the_docs_name_the_sdks_the_guard_checks() -> None:
+    """README and CONTRIBUTING must not promise more than ``_SDK_NAMES`` covers."""
+    for doc in ("README.md", "CONTRIBUTING.md"):
+        text = (REPO_ROOT / doc).read_text(encoding="utf-8")
+        assert "tests/unit/test_no_telemetry.py" in text, doc
+        assert "SDKs it names" in text, f"{doc} must say the guard covers only named SDKs"
+
+
+@pytest.mark.parametrize(
+    ("page", "external"),
+    [
+        ('<script type="module" src="/src/main.tsx"></script>', []),
+        ('<link rel="icon" href="./favicon.svg">', []),
+        ('<a href="https://github.com/">source</a>', []),
+        (
+            '<link rel="stylesheet" href="https://fonts.example.com/a.css">',
+            ["https://fonts.example.com/a.css"],
+        ),
+        (
+            '<script async src="https://www.googletagmanager.com/gtag/js?id=G-1"></script>',
+            ["https://www.googletagmanager.com/gtag/js?id=G-1"],
+        ),
+        ('<script src="//cdn.example.com/a.js"></script>', ["//cdn.example.com/a.js"]),
+        ('<img src="HTTP://pixel.example.com/p.gif">', ["HTTP://pixel.example.com/p.gif"]),
+    ],
+)
+def test_the_page_check_finds_external_urls(tmp_path: Path, page: str, external: list[str]) -> None:
+    html = tmp_path / "index.html"
+    html.write_text(f"<!doctype html><html><head>{page}</head><body></body></html>")
+    assert [url for url in _page_assets(html).urls if _is_external(url)] == external
+
+
+def test_the_page_check_reads_inline_scripts(tmp_path: Path) -> None:
+    html = tmp_path / "index.html"
+    html.write_text("<script>window.dataLayer = []; gtag('js', new Date());</script>")
+    assert any(is_telemetry_sdk(text) for text in _page_assets(html).inline_scripts)
 
 
 @pytest.mark.parametrize(

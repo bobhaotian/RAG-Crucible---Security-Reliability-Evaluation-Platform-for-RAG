@@ -115,8 +115,10 @@ A committed `results.json` must not contain an absolute home path
 - Fill in the [pull request template](.github/pull_request_template.md).
   [docs/pull-request-workflow.md](docs/pull-request-workflow.md) describes review and
   merge.
-- The project collects no telemetry. Adding an analytics, tracing or crash-reporting
-  SDK fails `tests/unit/test_no_telemetry.py`, and needs a discussion first.
+- The project collects no telemetry. `tests/unit/test_no_telemetry.py` fails if one of
+  the SDKs it names becomes a dependency or an import, or if `dashboard/index.html`
+  loads anything from another origin. It cannot catch an SDK it does not name, so any
+  analytics, tracing or crash-reporting code needs a discussion first.
 
 ## Questions
 

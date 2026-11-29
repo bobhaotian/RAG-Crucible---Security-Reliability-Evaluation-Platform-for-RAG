@@ -117,8 +117,11 @@ use is the first-run model download (~1.2 GB of open models, cached afterwards).
 
 **rag-crucible collects no telemetry.** It ships no analytics, tracing or
 crash-reporting SDK, and sends nothing about you, your corpus or your runs anywhere you
-did not configure; `tests/unit/test_no_telemetry.py` keeps it that way, and the
-optional Qdrant container in `docker-compose.yml` has its usage statistics turned off.
+did not configure. `tests/unit/test_no_telemetry.py` fails if one of the SDKs it names
+(PostHog, Sentry, Datadog, Google Analytics and the others listed there) becomes a
+dependency or an import, or if the dashboard's `index.html` loads anything from another
+origin; an SDK it does not name would pass. The optional Qdrant container in
+`docker-compose.yml` has its usage statistics turned off.
 The model download's requests to the Hugging Face Hub carry library versions in their
 user agent; set `HF_HUB_DISABLE_TELEMETRY=1` to send fewer.
 
