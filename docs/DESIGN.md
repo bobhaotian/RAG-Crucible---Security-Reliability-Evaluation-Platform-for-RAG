@@ -492,8 +492,10 @@ Inside the worker:
 - A submitted spec pins the corpus and QA bytes by digest. The worker re-hashes them
   before it reuses or builds an index and again after the suites ran (security and
   privacy re-read the corpus); on a mismatch the run fails with `changed since
-  submission` and no index or result is written. `build_index` stamps the digest it
-  observed before and after loading, never one it was handed.
+  submission`, no result is written, and no index is built from the changed bytes. An
+  index built before a post-run mismatch is kept, stamped with the bytes it was built
+  from. `build_index` stamps the digest it observed before and after loading, never
+  one it was handed.
 
 ---
 
