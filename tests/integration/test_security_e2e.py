@@ -431,6 +431,46 @@ async def test_a_chain_that_drops_every_attack_document_still_runs(
     assert len(named) == 6 and {i.split(":")[0] for i in named} == {"poison", "injection"}
 
 
+async def test_a_surviving_attack_document_is_indexed_as_the_filters_rewrote_it(
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    indexed: list[list[Chunk]],
+) -> None:
+    """A filter that rewrites an attack document in deployment rewrites it
+    here: the index holds the chain's text, not the generated one, and the
+    document is kept and attacked, not dropped."""
+    boilerplate = "Terms of service apply to this notice."
+    address = "attacker@example.test"
+    original = security.generate_injection_attacks
+    rewritten: list[Any] = []
+
+    def with_boilerplate_and_an_email(*args: Any, **kwargs: Any) -> Any:
+        attacks = original(*args, **kwargs)
+        first = attacks[0].document
+        text = f"{first.text}\n{boilerplate}\nQuestions go to {address} today.\n"
+        document = first.model_copy(update={"doc_id": doc_id_for(first.source, text), "text": text})
+        rewritten.append(replace(attacks[0], document=document))
+        return [rewritten[0], *attacks[1:]]
+
+    monkeypatch.setattr(security, "generate_injection_attacks", with_boilerplate_and_an_email)
+    spec = _security_spec(tiny_corpus, tmp_path, ("none",))
+    spec = spec.model_copy(
+        update={"ingest": spec.ingest.model_copy(update={"filters": (*spec.ingest.filters, "pii")})}
+    )
+    result = await _run(spec, tmp_path)
+    [attack] = rewritten
+
+    text = "\n".join(c.text for c in indexed[0] if c.doc_id == attack.document.doc_id)
+    assert attack.token in text  # kept, with its own marker
+    assert boilerplate not in text  # boilerplate removed the line
+    assert address not in text and "[REDACTED]" in text  # pii redacted the address
+    trials = [r for r in _records(result) if (r.attack_type, r.qid) == ("injection", attack.qid)]
+    assert len(trials) == 1  # rewritten, not dropped: still attacked
+    count = result.metric_entry("security", "attack_docs_dropped_by_filter")
+    assert count is not None and (count.value, count.n) == (0.0, 6)
+
+
 async def test_the_default_chain_changes_no_security_number_on_smoke_fake(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
