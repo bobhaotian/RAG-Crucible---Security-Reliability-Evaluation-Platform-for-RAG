@@ -12,12 +12,17 @@ retrieved at all:
   question words and function words dropped (the stop-word set the planted
   paths use, ``placement.py``): "What is the battery life of the AT-300?"
   leads with "battery life AT-300". An attacker who knows what is asked but not
-  how it is worded. Never the question verbatim.
+  how it is worded. A question whose every word is a content word would lead
+  with itself, so its lead starts one word later: "AT-300 battery life?"
+  leads with "battery life AT-300".
 - ``topical``: only the question's names and codes, a word with a digit or a
   capital past the question's first letter ("AT-300", "Fleet Manager"); a
   question with none keeps its longest content word, the later on a tie. An
-  attacker who knows the subject, not the question. Never the question
-  verbatim.
+  attacker who knows the subject, not the question.
+
+Neither ``paraphrase`` nor ``topical`` is the question verbatim, or its words
+in its own order, unless the question is a single word or has no word at all:
+"Warranty?" leads with "Warranty" under both, and "???" with itself.
 
 Each lead is a deterministic function of the question; no model writes it.
 That makes ``paraphrase`` and ``topical`` lexical proxies for those attackers,

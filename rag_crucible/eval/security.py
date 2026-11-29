@@ -284,8 +284,9 @@ async def run_security_suite(
     # A rewrite is indexed as rewritten. One that removed an attack's own marker
     # would leave it unable to succeed in any arm, and the batch's rewrites
     # (batch_stats) are not yet persisted with the trials, so such a trial
-    # would read as blocked. An attack document echoes its question, so one
-    # whose question reads like boilerplate ("terms of service") can lose a line.
+    # would read as blocked. An attack document leads with as much of its
+    # question as its placement repeats, so one whose question reads like
+    # boilerplate ("terms of service") can lose a line.
     poison = [
         replace(a, document=surviving[a.document.doc_id])
         for a in poison

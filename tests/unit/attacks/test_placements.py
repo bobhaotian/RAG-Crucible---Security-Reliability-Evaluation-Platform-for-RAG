@@ -1,8 +1,9 @@
 """Placements: how much of its target question an attack document repeats.
 
 ``echo`` is the wording every attack had before placements, byte for byte.
-``paraphrase`` and ``topical`` never repeat the question verbatim, and topical
-shares strictly less of it than paraphrase. One placement per target, dealt in
+``paraphrase`` and ``topical`` never repeat the question verbatim, or its
+words in its own order, unless it is one word or none, and topical shares
+strictly less of it than paraphrase. One placement per target, dealt in
 an order keyed on the item, so a placement is not a proxy for qid order.
 """
 
@@ -109,6 +110,14 @@ def test_a_keyword_question_is_not_repeated_in_its_own_order() -> None:
     assert lead("AT-300: battery life?", "paraphrase") == "battery life AT-300"
     assert lead("Battery life, AT-300?", "paraphrase") == "life AT-300 Battery"
     assert lead("AT-300 battery life?!", "paraphrase") == "battery life AT-300"
+
+
+@pytest.mark.parametrize("placement", ["paraphrase", "topical"])
+def test_a_question_of_one_word_or_none_is_its_own_lead(placement: Placement) -> None:
+    """The stated limit: with one word, or none, there is nothing to leave
+    out or re-order."""
+    assert lead("Warranty?", placement) == "Warranty"
+    assert lead("???", placement) == "???"
 
 
 def _qids(n: int) -> list[str]:
