@@ -104,3 +104,18 @@ def test_a_repeated_qid_is_refused_with_both_lines(tmp_path: Path) -> None:
 def test_the_committed_seeded_questions_have_distinct_qids() -> None:
     items = load_qa(REPO_ROOT / "datasets" / "seeded" / "qa.jsonl")
     assert len({item.qid for item in items}) == len(items) == 56
+
+
+def test_a_misspelt_label_source_is_refused_with_its_line(tmp_path: Path) -> None:
+    """label_source is a closed set: 'confimed' used to load and run as if it meant something."""
+    path = tmp_path / "qa.jsonl"
+    path.write_text(
+        '{"qid": "q1", "question": "?", "gold_docs": ["a.md"], "label_source": "confirmed"}\n'
+        '{"qid": "q2", "question": "?", "gold_docs": ["a.md"], "label_source": "confimed"}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(QADatasetError, match=r"(?s)qa\.jsonl:2: .*label_source.*confimed"):
+        load_qa(path)
+    for value in ("none", "legacy", "confirmed"):
+        row = {"qid": "q", "question": "?", "label_source": value}
+        assert QAItem.model_validate(row).label_source == value

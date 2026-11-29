@@ -14,10 +14,17 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Literal
 
 from pydantic import model_validator
 
 from rag_crucible.types import Chunk, StrictModel
+
+# Where an item's labels came from: ``none`` (a question with no label),
+# ``legacy`` (labelled before this field existed, or by a script that does not
+# set it) and ``confirmed`` (a person wrote the question against the passage
+# it labels). A closed set, so a misspelling fails at load.
+LabelSource = Literal["none", "legacy", "confirmed"]
 
 
 class QAItem(StrictModel):
@@ -27,7 +34,7 @@ class QAItem(StrictModel):
     gold_doc: str | None = None  # informational; relevance uses gold_fact
     gold_fact: str | None = None
     gold_docs: tuple[str, ...] = ()
-    label_source: str
+    label_source: LabelSource
 
     @model_validator(mode="before")
     @classmethod
