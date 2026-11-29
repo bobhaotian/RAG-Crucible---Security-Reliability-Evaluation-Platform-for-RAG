@@ -422,7 +422,9 @@ def _intervals_note(result: EvalRunResult) -> list[str]:
         "it is Wilson's over the cluster count. A mean of scores not all 0 or 1 (nDCG, "
         "MRR, groundedness, usually) is bootstrapped over its units, or gets Wilson's at "
         "that mean when every unit scored the same. A bootstrap over few clusters is "
-        "coarse. The intervals describe this run's own questions, targets and canaries, "
+        "coarse: it can be narrower than Wilson's interval over the same units, and a bound "
+        "can reach 0 though a unit succeeded, or 1 though one failed. The intervals "
+        "describe this run's own questions, targets and canaries, "
         "and none is given for a difference between two arms. Each metric's method is in "
         "results.json.",
         "",

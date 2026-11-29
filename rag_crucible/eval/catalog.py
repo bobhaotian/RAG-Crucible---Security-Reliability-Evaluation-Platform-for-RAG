@@ -689,7 +689,9 @@ def render_markdown() -> str:
         "`1.00` or the other bound's text though the bound is not that: 0 of 1,000 reads "
         "`95% CI 0.00–0.0039`. A count carries no interval, "
         "and neither does a metric that was not measured. Limits: a bootstrap over a few "
-        "groups (9 canaries, 6 targets) is coarse and tends to be too narrow; an interval "
+        "groups (9 canaries, 6 targets) is coarse and tends to be too narrow, can be "
+        "narrower than Wilson's over the same units, and can put a bound at 0 though a unit "
+        "succeeded or at 1 though one failed; an interval "
         "describes the run's own questions, targets and canaries, not a population they "
         "were drawn from; and no interval is given yet for a difference between two arms "
         "or two runs, which needs a paired comparison.",

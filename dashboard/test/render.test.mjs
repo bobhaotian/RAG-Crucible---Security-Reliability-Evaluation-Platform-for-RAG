@@ -1177,6 +1177,13 @@ describe("a value with an interval", () => {
       assert.match(bar.html, /class="bar-value" title="4\/10 · 95% CI 0\.17–0\.69/);
     }
     assert.ok(html.includes("Whiskers are 95% intervals"), "no note says what a whisker is");
+    // and what a resampled one cannot be trusted to do.
+    assert.ok(
+      html.includes(
+        "can be narrower than Wilson&#x27;s over the same units, and can reach 0 though a unit succeeded, or 1 though one failed",
+      ),
+      "the note leaves out the cluster bootstrap's limit",
+    );
   });
 
   test("a run that recorded no interval draws no whisker and no note", () => {

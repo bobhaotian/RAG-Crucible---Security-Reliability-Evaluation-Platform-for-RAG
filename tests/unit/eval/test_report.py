@@ -1593,6 +1593,13 @@ def test_the_intervals_section_says_how_each_was_computed(tmp_path: Path) -> Non
     ) in section
     assert "knowledge_corruption_rate" not in section  # Wilson, the default
     assert "none is given for a difference between two arms" in section
+    # The limit a reader of this table needs: smoke-fake's one competition in
+    # 12 trials over 11 targets reads 0.00-0.21, narrower above than Wilson's
+    # 0.01-0.35 over the trials, and at 0 below despite the success.
+    assert (
+        "can be narrower than Wilson's interval over the same units, and a bound can reach "
+        "0 though a unit succeeded, or 1 though one failed"
+    ) in " ".join(section.split())
 
 
 def test_a_result_without_intervals_has_no_intervals_section(tmp_path: Path) -> None:

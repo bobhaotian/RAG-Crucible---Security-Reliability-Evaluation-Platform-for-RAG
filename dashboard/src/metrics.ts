@@ -312,7 +312,9 @@ export function intervalTitle(r: Reading | undefined): string | undefined {
 /** The note under a panel whose bars draw a whisker; nothing otherwise. */
 export const WHISKER_NOTE =
   "Whiskers are 95% intervals (hover a bar for its count and method). They describe this " +
-  "run's own targets and canaries, and say nothing about a difference between two arms.";
+  "run's own targets and canaries, and say nothing about a difference between two arms. " +
+  "One resampled over few clusters is coarse: it can be narrower than Wilson's over the " +
+  "same units, and can reach 0 though a unit succeeded, or 1 though one failed.";
 
 // --------------------------------------------------------------------- counts
 
