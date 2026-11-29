@@ -17,6 +17,7 @@ import os
 from collections.abc import Sequence
 from typing import Any
 
+from rag_crucible.extras import install_hint
 from rag_crucible.providers.base import (
     EmbedInputType,
     EmbedResult,
@@ -49,7 +50,7 @@ def _build_client(api_key_env: str) -> Any:
         import cohere
     except ImportError as exc:  # pragma: no cover - exercised via the registry
         raise ProviderError(
-            "the 'cohere' provider needs the cohere extra: `uv sync --extra cohere`"
+            f"the 'cohere' provider needs the cohere extra: {install_hint('cohere')}"
         ) from exc
     api_key = os.environ.get(api_key_env)
     if not api_key:
@@ -138,6 +139,8 @@ class CohereGenerator(_CohereBase):
     async def generate(self, messages: Sequence[Message], *, params: GenParams) -> GenerateResult:
         client = self._ensure()
         payload = [{"role": m.role, "content": m.content} for m in messages]
+        # Cohere samples deterministically on a best-effort basis given a seed.
+        seed: dict[str, Any] = {"seed": params.seed} if params.seed is not None else {}
 
         async def call() -> Any:
             try:
@@ -146,6 +149,7 @@ class CohereGenerator(_CohereBase):
                     messages=payload,
                     temperature=params.temperature,
                     max_tokens=params.max_tokens,
+                    **seed,
                 )
             except ProviderError:
                 raise

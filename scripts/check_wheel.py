@@ -1,10 +1,17 @@
-"""Assert a built wheel ships only the rag_crucible package and one console script.
+"""Assert a built wheel ships only the rag_crucible package and one console
+script, and carries the examples `rag-crucible init` copies out.
 
 The package was renamed because a published distribution (crucible-security)
 ships a top-level ``crucible/`` and a ``crucible`` entry point, and installing
 both overwrote this project's files. Nothing else stops a top-level
 ``crucible``, ``api`` or any other package from coming back, so CI builds the
 wheel and runs this.
+
+The examples (the specs and the seeded dataset, under
+``rag_crucible/examples/``) are force-included from outside the package, so a
+build-config slip drops them silently and leaves an install whose documented
+commands die on a missing file. A hidden file there (``.DS_Store``) would be
+copied into the user's corpus and change its digest, so none may ship.
 
 Usage: python scripts/check_wheel.py dist/rag_crucible-*.whl
 """
@@ -17,6 +24,15 @@ from pathlib import Path
 
 EXPECTED_PACKAGE = "rag_crucible"
 EXPECTED_SCRIPTS = {"rag-crucible": "rag_crucible.cli:app"}
+EXAMPLES = f"{EXPECTED_PACKAGE}/examples/"
+REQUIRED_EXAMPLES = (
+    f"{EXAMPLES}specs/smoke-fake.yaml",
+    f"{EXAMPLES}specs/demo.yaml",
+    f"{EXAMPLES}specs/injection-families.yaml",
+    f"{EXAMPLES}datasets/seeded/qa.jsonl",
+    f"{EXAMPLES}datasets/seeded/judgments.jsonl",
+)
+CORPUS = f"{EXAMPLES}datasets/seeded/corpus/"
 
 
 def _executables(entry_points: str) -> dict[str, str]:
@@ -35,10 +51,27 @@ def _executables(entry_points: str) -> dict[str, str]:
     return scripts
 
 
+def _example_errors(names: list[str]) -> list[str]:
+    present = set(names)
+    errors = [f"missing {path}" for path in REQUIRED_EXAMPLES if path not in present]
+    if not any(name.startswith(CORPUS) and not name.endswith("/") for name in names):
+        errors.append(f"no documents under {CORPUS}")
+    hidden = [
+        name
+        for name in names
+        if name.startswith(EXAMPLES)
+        and any(part.startswith(".") or part == "__pycache__" for part in name.split("/"))
+    ]
+    errors += [f"hidden or cache file {name} would be copied out by init" for name in hidden]
+    return errors
+
+
 def check(wheel: Path) -> list[str]:
     errors: list[str] = []
     with zipfile.ZipFile(wheel) as archive:
-        tops = {name.split("/", 1)[0] for name in archive.namelist()}
+        names = archive.namelist()
+        errors += _example_errors(names)
+        tops = {name.split("/", 1)[0] for name in names}
         dist_info = sorted(top for top in tops if top.endswith(".dist-info"))
         shipped = sorted(tops - set(dist_info))
         if shipped != [EXPECTED_PACKAGE]:
@@ -72,7 +105,7 @@ def main(argv: list[str]) -> int:
         if errors:
             failed = True
         else:
-            print(f"{arg}: ok (only {EXPECTED_PACKAGE}/, one entry point)")
+            print(f"{arg}: ok (only {EXPECTED_PACKAGE}/, one entry point, examples bundled)")
     return 1 if failed else 0
 
 

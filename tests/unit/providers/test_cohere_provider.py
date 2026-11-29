@@ -108,3 +108,15 @@ class _StatusError(Exception):
     def __init__(self, status_code: int) -> None:
         self.status_code = status_code
         super().__init__(f"http {status_code}")
+
+
+async def test_generate_passes_the_seed_and_omits_it_when_unset() -> None:
+    client = FakeCohereClient()
+    generator = CohereGenerator("command-r-08-2024", client=client)
+    messages = [Message(role="user", content="hi")]
+
+    await generator.generate(messages, params=GenParams(seed=42))
+    assert client.calls["chat"]["seed"] == 42
+
+    await generator.generate(messages, params=GenParams())
+    assert "seed" not in client.calls["chat"]

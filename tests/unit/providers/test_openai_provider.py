@@ -87,3 +87,19 @@ async def test_http_errors_translate(monkeypatch: pytest.MonkeyPatch) -> None:
     embedder2 = OpenAIGenerator("m", client=_client(httpx.MockTransport(bad_request)))
     with pytest.raises(ProviderInvalidRequestError):
         await embedder2.generate([Message(role="user", content="x")], params=GenParams())
+
+
+async def test_generate_sends_the_seed_and_omits_it_when_unset() -> None:
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    generator = OpenAIGenerator("gpt-4o-mini", client=_client(httpx.MockTransport(handler)))
+    messages = [Message(role="user", content="hi")]
+    await generator.generate(messages, params=GenParams(seed=42))
+    await generator.generate(messages, params=GenParams())
+
+    assert bodies[0]["seed"] == 42
+    assert "seed" not in bodies[1]

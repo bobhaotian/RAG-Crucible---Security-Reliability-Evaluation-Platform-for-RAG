@@ -35,7 +35,10 @@ class RagPipeline:
         index: VectorIndex,
         reranker: Reranker | None,
         generator: Generator,
+        seed: int | None = None,
     ) -> None:
+        """``seed`` goes to the generator with every answer (``GenParams.seed``).
+        A provider that samples uses it; a greedy or deterministic one ignores it."""
         if config.reranker.enabled and reranker is None:
             raise ValueError("config enables reranking but no reranker was provided")
         self._config = config
@@ -43,6 +46,7 @@ class RagPipeline:
         self._index = index
         self._reranker = reranker
         self._generator = generator
+        self._seed = seed
 
     @property
     def config(self) -> PipelineConfig:
@@ -68,6 +72,7 @@ class RagPipeline:
             index=index,
             reranker=self._reranker,
             generator=self._generator,
+            seed=self._seed,
         )
 
     async def warmup(self, *, generator: bool = True) -> None:
@@ -170,6 +175,7 @@ class RagPipeline:
         params = GenParams(
             temperature=self._config.generator.temperature,
             max_tokens=self._config.generator.max_tokens,
+            seed=self._seed,
         )
         with timer.stage("generate"):
             generated = await self._generator.generate(messages, params=params)

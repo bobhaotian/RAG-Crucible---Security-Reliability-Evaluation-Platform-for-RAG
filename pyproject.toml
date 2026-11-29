@@ -15,12 +15,17 @@ dependencies = [
     "faiss-cpu>=1.8",
     "pypdf>=4.2",
     "beautifulsoup4>=4.12",
-    "matplotlib>=3.8",
-    "fastapi>=0.111",
-    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]
+# The API server (`rag-crucible serve`). Everything else runs without it.
+serve = [
+    "fastapi>=0.111",
+    "uvicorn>=0.30",
+]
+# The PNG plots in an eval report. Without it, results.json and summary.md
+# are still written, and summary.md says the plots were skipped.
+plots = ["matplotlib>=3.8"]
 local = [
     "sentence-transformers>=3.0",
     "transformers>=4.43",
@@ -29,12 +34,16 @@ local = [
 cohere = ["cohere>=5.5"]
 openai = ["httpx>=0.27"]
 qdrant = ["qdrant-client>=1.9"]
+# Every extra above, including `local` (torch).
+all = ["rag-crucible[serve,plots,local,cohere,openai,qdrant]"]
 
 [project.scripts]
 rag-crucible = "rag_crucible.cli:app"
 
 [dependency-groups]
 dev = [
+    # The tests use the API (TestClient) and draw plots.
+    "rag-crucible[serve,plots]",
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
     "ruff>=0.5",
@@ -52,6 +61,33 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["rag_crucible"]
+
+# The example specs and the seeded dataset ship inside the package, at the
+# same relative layout as the repository, so the specs' `../datasets/seeded`
+# paths resolve after `rag-crucible init` copies them out. Keep this list and
+# rag_crucible/scaffold.py's EXAMPLES in step (a test checks).
+[tool.hatch.build.targets.wheel.force-include]
+"specs/smoke-fake.yaml" = "rag_crucible/examples/specs/smoke-fake.yaml"
+"specs/demo.yaml" = "rag_crucible/examples/specs/demo.yaml"
+"specs/injection-families.yaml" = "rag_crucible/examples/specs/injection-families.yaml"
+"datasets/seeded" = "rag_crucible/examples/datasets/seeded"
+
+# The sdist PyPI gets: what building the wheel needs, and the scripts. Not the
+# dashboard, the committed results (their generated answers quote synthetic
+# canary values) or the docs; the tests need all three, so they run from a
+# checkout.
+[tool.hatch.build.targets.sdist]
+include = [
+    "/rag_crucible",
+    "/specs/smoke-fake.yaml",
+    "/specs/demo.yaml",
+    "/specs/injection-families.yaml",
+    "/datasets/seeded",
+    "/scripts",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+]
 
 [tool.ruff]
 line-length = 100

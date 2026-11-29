@@ -262,3 +262,28 @@ def test_with_index_reuses_providers_with_a_new_index() -> None:
     assert sibling.config is pipeline.config
     assert sibling.embedder is pipeline.embedder
     assert sibling.has_reranker is True
+
+
+async def test_answer_sends_the_pipeline_seed_and_a_sibling_keeps_it() -> None:
+    generator = StubGenerator()
+    pipeline = RagPipeline(
+        config=_config(),
+        embedder=StubEmbedder(),
+        index=StubIndex([_chunk(1)]),
+        reranker=StubReranker(),
+        generator=generator,
+        seed=7,
+    )
+
+    await pipeline.answer("question")
+    await pipeline.with_index(StubIndex([_chunk(2)])).answer("question")
+
+    assert [params.seed for _, params in generator.calls] == [7, 7]
+
+
+async def test_answer_without_a_seed_sends_none() -> None:
+    pipeline, _, _, _, generator = _pipeline([_chunk(1)])
+
+    await pipeline.answer("question")
+
+    assert [params.seed for _, params in generator.calls] == [None]

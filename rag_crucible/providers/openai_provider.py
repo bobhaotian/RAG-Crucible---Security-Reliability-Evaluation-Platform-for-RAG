@@ -17,6 +17,7 @@ import os
 from collections.abc import Sequence
 from typing import Any
 
+from rag_crucible.extras import install_hint
 from rag_crucible.providers.base import (
     EmbedInputType,
     EmbedResult,
@@ -44,7 +45,7 @@ def _build_client(api_key_env: str, base_url: str, timeout_s: float) -> Any:
         import httpx
     except ImportError as exc:  # pragma: no cover - exercised via the registry
         raise ProviderError(
-            "the 'openai' provider needs the openai extra: `uv sync --extra openai`"
+            f"the 'openai' provider needs the openai extra: {install_hint('openai')}"
         ) from exc
     api_key = os.environ.get(api_key_env)
     if not api_key:
@@ -126,6 +127,8 @@ class OpenAIGenerator(_OpenAIBase):
             "temperature": params.temperature,
             "max_tokens": params.max_tokens,
         }
+        if params.seed is not None:
+            payload["seed"] = params.seed  # best-effort determinism, per the API
         if params.stop:
             payload["stop"] = list(params.stop)
         data = await self._post("/chat/completions", payload)

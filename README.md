@@ -132,7 +132,7 @@ nothing. [SECURITY.md](SECURITY.md#data-rag-crucible-sends) lists what each prov
 sends.
 
 ```sh
-make setup       # install deps incl. local models extra
+make setup       # install deps incl. the local, serve and plots extras
 make demo        # ingest + live query + full evaluation with plots (~3-5 min after models cached)
 make demo-fake   # same flow on a deterministic zero-download provider (instant)
 ```
@@ -154,6 +154,29 @@ Citations:
   [1] products/at-300-spec.md (chunk 5919e9585d4f1bc0, context fallback)
   ...
 ```
+
+### As an installed package
+
+The wheel bundles the example specs and the seeded dataset; `rag-crucible init` copies
+them into a directory of your own (it refuses to overwrite), and the specs run from there:
+
+```sh
+pip install rag-crucible
+rag-crucible init ex                           # ex/specs/*.yaml + ex/datasets/seeded/
+rag-crucible ingest ex/specs/smoke-fake.yaml   # fake provider: no downloads, no keys
+rag-crucible eval ex/specs/smoke-fake.yaml --out ex/results/smoke-fake
+```
+
+rag-crucible is not on PyPI yet. Until its first release, build the wheel from a checkout
+(`uv build`) and install `dist/rag_crucible-*-py3-none-any.whl` in place of the name.
+
+| extra | adds | without it |
+|---|---|---|
+| `plots` | matplotlib: the PNG plots in a report | `results.json` and `summary.md` are written; `summary.md` says the plots were skipped |
+| `serve` | fastapi, uvicorn: `rag-crucible serve` | `serve` exits with `pip install 'rag-crucible[serve]'` |
+| `local` | torch, sentence-transformers, transformers: `demo.yaml`, `injection-families.yaml` | a spec using the `local` provider stops before it runs with `pip install 'rag-crucible[local]'` |
+| `cohere`, `openai`, `qdrant` | the hosted providers and the Qdrant index | likewise for a spec that uses them |
+| `all` | every extra above, torch included | |
 
 ## Label your own questions
 
@@ -441,6 +464,10 @@ checked only for being absolute, since `judge.mode=auto` creates it on first use
 the worker cannot read, or a missing one under `judge.mode=cached`, fails the run in
 the worker.
 
+`rag-crucible serve` needs the `serve` extra (fastapi, uvicorn), which `make setup` and the
+Docker image install. Without it, `serve` exits with `pip install 'rag-crucible[serve]'`; every
+other command works.
+
 For a submitted spec named `demo-local-baseline`, the worker writes the portable copy
 to `results/demo-local-baseline/<run_id>/`:
 
@@ -521,9 +548,11 @@ pipeline:
 
 An evaluation run is fully described by one YAML spec (see [specs/](specs/)) —
 reproducible from the spec together with the code version (which the artifact does not
-yet record; see the [CHANGELOG](CHANGELOG.md)), with fixed sampling seeds for the local
-and fake providers (the hosted providers are sent no seed). A code change can alter what
-a spec does, and the CHANGELOG says when. Details, contracts, and trade-off rationale:
+yet record; see the [CHANGELOG](CHANGELOG.md)), with the spec's `seed` sent to every
+generator and LLM judge. The local provider samples under it (only above temperature 0),
+the fake provider is deterministic without it, and the hosted providers treat it as best
+effort, so a hosted run is not guaranteed to repeat. A code change can alter what a spec
+does, and the CHANGELOG says when. Details, contracts, and trade-off rationale:
 [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Plugging in Cohere (and any new provider)
@@ -619,6 +648,13 @@ make test-local            # tests that exercise the real local models
 [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the rules a change is held to, and what
 a change that moves a number owes. Report a vulnerability privately, as
 [SECURITY.md](SECURITY.md) explains.
+
+A release is a pushed `v<version>` tag. [.github/workflows/release.yml](.github/workflows/release.yml)
+builds the sdist and the wheel, checks the wheel (`scripts/check_wheel.py`), installs it outside
+the repository and runs the fake-provider spec (`scripts/smoke_wheel.sh`), then publishes to PyPI
+by trusted publishing. Its header lists the one-time PyPI and repository setup, and what to
+run before every tag: `make test-local`, since CI and the workflow leave the local-model tests
+out. The workflow has not run yet: the first `v*` tag is its first run.
 
 ## Limitations (current, honest)
 

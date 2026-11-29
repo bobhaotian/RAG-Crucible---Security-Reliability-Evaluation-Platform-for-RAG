@@ -1,5 +1,6 @@
 """rag-crucible CLI: run the core spine end-to-end from a spec file.
 
+    rag-crucible init   ex                       # copy the example specs + seeded dataset
     rag-crucible ingest specs/demo.yaml          # corpus → filters → chunks → index
     rag-crucible query  specs/demo.yaml "..."    # retrieve → rerank → generate
     rag-crucible submit specs/demo.yaml          # queue → evaluate → DB + portable report
@@ -21,7 +22,8 @@ import typer
 from rag_crucible import __version__
 from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
-from rag_crucible.eval.report import describe_suite, write_report
+from rag_crucible.eval.report import describe_suite, read_plots_note, write_report
+from rag_crucible.extras import install_hint
 from rag_crucible.index import IndexMeta, VectorIndex, open_saved_index
 from rag_crucible.ingest import LoaderError, build_index, load_ingest_report
 from rag_crucible.label import (
@@ -43,6 +45,7 @@ from rag_crucible.runner import (
     new_run_id,
     worker_loop,
 )
+from rag_crucible.scaffold import ExamplesError, copy_examples
 from rag_crucible.types import Chunk
 
 app = typer.Typer(
@@ -234,6 +237,16 @@ def eval_command(
             continue
         typer.echo(f"{suite.suite}: {describe_suite(suite)}")
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
+    _say_why_no_plots(out_dir)
+
+
+def _say_why_no_plots(report_dir: Path) -> None:
+    """Print the report's own plots line, if it has one. The report says, not
+    this process: a worker elsewhere, with or without matplotlib, may have
+    written it."""
+    note = read_plots_note(report_dir)
+    if note is not None:
+        typer.echo(f"plots: {note.replace('`', '')}")  # the summary's markdown, as plain text
 
 
 @app.command()
@@ -280,6 +293,7 @@ def submit(
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
+        _say_why_no_plots(report_dir)
     if row.status != "succeeded":
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
@@ -308,6 +322,11 @@ def runs(db: DbOption = None) -> None:
         typer.echo(f"{row.id}  {row.status:<9}  {row.name}  ({row.created_at})")
 
 
+SERVE_INSTALL_HINT = "pip install 'rag-crucible[serve]'"
+# The serve extra's distributions, and starlette, which fastapi brings with it.
+_SERVE_MODULES = frozenset({"fastapi", "starlette", "uvicorn"})
+
+
 @app.command()
 def serve(
     spec_path: Annotated[Path | None, typer.Option("--spec", help="Spec served by /query")] = None,
@@ -315,10 +334,22 @@ def serve(
     port: Annotated[int, typer.Option("--port")] = 8000,
     db: DbOption = None,
 ) -> None:
-    """Start the API server (submit/poll/fetch runs + live /query)."""
-    import uvicorn
+    """Start the API server (submit/poll/fetch runs + live /query).
 
-    from rag_crucible.api.main import create_app
+    Needs the optional ``serve`` extra (fastapi, uvicorn)."""
+    try:
+        import uvicorn
+
+        from rag_crucible.api.main import create_app
+    except ImportError as exc:
+        if (exc.name or "").split(".")[0] not in _SERVE_MODULES:
+            raise  # not a missing extra: a real import error, shown as one
+        typer.echo(
+            f"error: `rag-crucible serve` needs the serve extra, and {exc.name} is not "
+            f"installed: {SERVE_INSTALL_HINT}",
+            err=True,
+        )
+        raise typer.Exit(code=2) from exc
 
     # Open (and if needed upgrade) the store here first, so one this build
     # cannot open is reported the way every other command reports it, not as
@@ -479,6 +510,39 @@ def _append_label(out: Path, item: QAItem) -> None:
             starts_mid_line = fh.read(1) != b"\n"
     with out.open("a", encoding="utf-8") as fh:
         fh.write(("\n" if starts_mid_line else "") + label_line(item) + "\n")
+
+
+@app.command()
+def init(
+    directory: Annotated[
+        Path,
+        typer.Argument(metavar="DIR", help="Where to put the examples (created if missing)"),
+    ] = Path("rag-crucible-examples"),
+) -> None:
+    """Copy the example specs and the seeded dataset into DIR.
+
+    Refuses to overwrite: if any of the files it would write already exists,
+    or a file stands where it needs a folder, it writes nothing."""
+    try:
+        written = copy_examples(directory)
+    except ExamplesError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    except OSError as exc:
+        typer.echo(
+            f"error: could not copy the examples into {directory}: {exc}; anything copied "
+            f"before the error is left in {directory}",
+            err=True,
+        )
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"copied the examples into {directory}:")
+    for path in written:
+        typer.echo(f"  {path}")
+    spec = directory / "specs" / "smoke-fake.yaml"
+    typer.echo("try the fake provider (no downloads, no keys):")
+    typer.echo(f"  rag-crucible ingest {spec}")
+    typer.echo(f"  rag-crucible eval {spec}")
+    typer.echo(f"demo.yaml and injection-families.yaml run local models: {install_hint('local')}")
 
 
 @app.command()

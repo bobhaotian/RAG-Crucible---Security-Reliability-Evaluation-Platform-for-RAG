@@ -106,6 +106,11 @@ Import name is `rag_crucible`; the distribution and the executable are both `rag
 ships the same top-level `crucible/` and the same `crucible` entry point, and installing both
 overwrote this project's files.)
 
+The wheel also carries `specs/smoke-fake.yaml`, `specs/demo.yaml`,
+`specs/injection-families.yaml` and `datasets/seeded/` under `rag_crucible/examples/`, in the
+repository's layout, and `rag-crucible init DIR` copies them out (`rag_crucible/scaffold.py`).
+They are copied rather than read in place because the demo spec's judge cache writes.
+
 ### Module dependency rules
 
 Strictly acyclic, enforced by review (and import-linter if it earns its keep):
@@ -677,7 +682,9 @@ diff view (e.g. Cohere vs local provider) driven entirely by the `metrics` table
 - CI (GitHub Actions): lint → type-check → test → docker build, on every push. Target
   < 5 minutes. A separate manual/nightly workflow may exercise real local models.
 - Heavy deps are extras: `rag-crucible[local]` pulls torch/sentence-transformers;
-  `[cohere]`, `[openai]` pull SDKs; the base install stays light.
+  `[cohere]`, `[openai]` pull SDKs; `[serve]` (fastapi, uvicorn) is needed only by
+  `rag-crucible serve`, and `[plots]` (matplotlib) only for a report's PNGs, which are
+  skipped, and said to be, without it; `[all]` is every extra. The base install stays light.
 - Secrets only via env vars; `.env` git-ignored, `.env.example` committed; missing
   keys fail loudly at startup naming the variable.
 - Conventional commits; each phase ends with tests green, CI green, README section

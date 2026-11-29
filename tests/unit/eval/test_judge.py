@@ -102,3 +102,38 @@ async def test_cache_key_separates_models_and_inputs(tmp_path: Path) -> None:
     judge_b = LlmJudge(StubGenerator("NO"), model="model-b", mode="auto", cache=cache)
     assert (await judge_a.supports("claim", CONTEXT)).supported
     assert not (await judge_b.supports("claim", CONTEXT)).supported
+
+
+class RecordingGenerator(StubGenerator):
+    def __init__(self, reply: str) -> None:
+        super().__init__(reply)
+        self.params: list[GenParams] = []
+
+    async def generate(self, messages: Sequence[Message], *, params: GenParams) -> GenerateResult:
+        self.params.append(params)
+        return await super().generate(messages, params=params)
+
+
+async def test_llm_judge_passes_its_seed_to_the_model() -> None:
+    seeded = RecordingGenerator("YES")
+    unseeded = RecordingGenerator("YES")
+    await LlmJudge(seeded, model="m", mode="live", cache=None, seed=7).supports("c", CONTEXT)
+    await LlmJudge(unseeded, model="m", mode="live", cache=None).supports("c", CONTEXT)
+
+    assert [p.seed for p in seeded.params] == [7]
+    assert [p.seed for p in unseeded.params] == [None]
+    assert seeded.params[0].temperature == 0.0  # still greedy
+
+
+async def test_the_seed_is_not_part_of_the_cache_key(tmp_path: Path) -> None:
+    """A committed cache stays valid whatever seed a run uses."""
+    cache = JudgeCache(tmp_path / "judgments.jsonl")
+    first = LlmJudge(RecordingGenerator("YES"), model="m", mode="auto", cache=cache, seed=1)
+    later = RecordingGenerator("NO")
+    second = LlmJudge(later, model="m", mode="auto", cache=cache, seed=2)
+
+    await first.supports("claim", CONTEXT)
+    verdict = await second.supports("claim", CONTEXT)
+
+    assert verdict.cached and verdict.supported
+    assert later.params == []

@@ -1860,17 +1860,25 @@ source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
     { name = "faiss-cpu" },
-    { name = "fastapi" },
-    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pydantic" },
     { name = "pypdf" },
     { name = "pyyaml" },
     { name = "typer" },
-    { name = "uvicorn" },
 ]
 
 [package.optional-dependencies]
+all = [
+    { name = "cohere" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "matplotlib" },
+    { name = "qdrant-client" },
+    { name = "sentence-transformers" },
+    { name = "torch" },
+    { name = "transformers" },
+    { name = "uvicorn" },
+]
 cohere = [
     { name = "cohere" },
 ]
@@ -1882,8 +1890,15 @@ local = [
 openai = [
     { name = "httpx" },
 ]
+plots = [
+    { name = "matplotlib" },
+]
 qdrant = [
     { name = "qdrant-client" },
+]
+serve = [
+    { name = "fastapi" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -1894,6 +1909,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "qdrant-client" },
+    { name = "rag-crucible", extra = ["plots", "serve"] },
     { name = "ruff" },
     { name = "types-beautifulsoup4" },
     { name = "types-pyyaml" },
@@ -1904,21 +1920,22 @@ requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12" },
     { name = "cohere", marker = "extra == 'cohere'", specifier = ">=5.5" },
     { name = "faiss-cpu", specifier = ">=1.8" },
-    { name = "fastapi", specifier = ">=0.111" },
+    { name = "fastapi", marker = "extra == 'serve'", specifier = ">=0.111" },
     { name = "httpx", marker = "extra == 'openai'", specifier = ">=0.27" },
-    { name = "matplotlib", specifier = ">=3.8" },
+    { name = "matplotlib", marker = "extra == 'plots'", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pypdf", specifier = ">=4.2" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "qdrant-client", marker = "extra == 'qdrant'", specifier = ">=1.9" },
+    { name = "rag-crucible", extras = ["serve", "plots", "local", "cohere", "openai", "qdrant"], marker = "extra == 'all'" },
     { name = "sentence-transformers", marker = "extra == 'local'", specifier = ">=3.0" },
     { name = "torch", marker = "extra == 'local'", specifier = ">=2.3" },
     { name = "transformers", marker = "extra == 'local'", specifier = ">=4.43" },
     { name = "typer", specifier = ">=0.12" },
-    { name = "uvicorn", specifier = ">=0.30" },
+    { name = "uvicorn", marker = "extra == 'serve'", specifier = ">=0.30" },
 ]
-provides-extras = ["local", "cohere", "openai", "qdrant"]
+provides-extras = ["serve", "plots", "local", "cohere", "openai", "qdrant", "all"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1928,6 +1945,7 @@ dev = [
     { name = "pytest", specifier = ">=8.2" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "qdrant-client", specifier = ">=1.9" },
+    { name = "rag-crucible", extras = ["serve", "plots"] },
     { name = "ruff", specifier = ">=0.5" },
     { name = "types-beautifulsoup4" },
     { name = "types-pyyaml" },

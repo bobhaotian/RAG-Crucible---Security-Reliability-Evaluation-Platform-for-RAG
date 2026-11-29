@@ -18,6 +18,10 @@ earlier run left there, so the folder never holds a chart of numbers its
 summary says were not measured. A plot for a suite this run did not include is
 left untouched, as it always was: the report deletes nothing.
 
+Plots need the optional ``plots`` extra (matplotlib). Without it the report is
+written without them, and summary.md says so, naming any plot an earlier run
+left in the folder. `eval` and `submit` print that line (read_plots_note).
+
 A suite that failed is shown as failed, with its error, in place of its
 tables; a skipped one says so and lists its metrics' reasons. A measured
 metric computed over part of its scope (a partially labelled question set,
@@ -211,24 +215,82 @@ def _lift(off: Metric | None, on: Metric | None) -> tuple[str, str | None]:
     return (f"{lift} (≠ {unlike})", unlike) if unlike else (lift, None)
 
 
+PLOTS_INSTALL_HINT = "pip install 'rag-crucible[plots]'"
+
+# Every plot write_report can draw, so a run that draws none can name the ones
+# an earlier run left behind.
+_PLOT_FILES = ("retrieval.png", "security.png", "privacy.png", "latency.png")
+
+# summary.md's header line saying why the plots were not drawn.
+_PLOTS_LINE = "- plots: "
+
+
+def plots_available() -> bool:
+    """Whether this installation can draw plots: they need the optional
+    ``plots`` extra (matplotlib). Only a missing matplotlib counts. One that is
+    installed but fails to load still raises when the plots are drawn."""
+    try:
+        import matplotlib  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def write_report(result: EvalRunResult, out_dir: Path) -> list[Path]:
-    """Write all artifacts; returns the paths written."""
+    """Write all artifacts; returns the paths written.
+
+    Without matplotlib, results.json and summary.md are written and the plots
+    are not. summary.md says so, and names any plot in ``out_dir`` that an
+    earlier run left there, since this run did not draw it.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     written = [out_dir / "results.json", out_dir / "summary.md"]
+    plots = plots_available()
+    plots_note = None
+    if not plots:
+        plots_note = f"not drawn, because matplotlib is not installed (`{PLOTS_INSTALL_HINT}`)"
+        stale = [f"`{name}`" for name in _PLOT_FILES if (out_dir / name).is_file()]
+        if stale:
+            verb = "was" if len(stale) == 1 else "were"
+            plots_note += f"; {', '.join(stale)} in this folder {verb} drawn by an earlier run"
     written[0].write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    written[1].write_text(render_summary(result), encoding="utf-8")
-    written += _write_plots(result, out_dir)
+    written[1].write_text(render_summary(result, plots_note=plots_note), encoding="utf-8")
+    if plots:
+        written += _write_plots(result, out_dir)
     return written
 
 
-def render_summary(result: EvalRunResult) -> str:
+def read_plots_note(out_dir: Path) -> str | None:
+    """The plots note in the header of ``out_dir``'s summary.md, as markdown:
+    why that report's plots were not drawn. None when the header has none,
+    because they were drawn, or when there is no summary.md.
+
+    It reads the report, not this installation, because the process that
+    wrote the report may not be this one: `submit` can wait on a run that a
+    worker elsewhere executes, with or without matplotlib."""
+    try:
+        text = (out_dir / "summary.md").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    header = text.split("\n## ", 1)[0]
+    for line in header.splitlines():
+        if line.startswith(_PLOTS_LINE):
+            return line.removeprefix(_PLOTS_LINE)
+    return None
+
+
+def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> str:
+    """The summary.md text. ``plots_note`` is markdown for a header line saying
+    why the plots were not drawn; without it the header is unchanged."""
     lines = [
         f"# Evaluation summary — `{result.name}`",
         "",
         f"- spec hash: `{result.spec_hash[:12]}` · seed: {result.seed}",
         f"- started {result.started_at} · finished {result.finished_at}",
-        "",
     ]
+    if plots_note is not None:
+        lines.append(f"{_PLOTS_LINE}{plots_note}")
+    lines.append("")
     for name, table in (
         ("retrieval", _retrieval_table),
         ("faithfulness", _faithfulness_table),
