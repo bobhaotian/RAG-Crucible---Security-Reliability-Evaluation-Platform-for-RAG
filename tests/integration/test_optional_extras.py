@@ -107,3 +107,13 @@ def test_an_unrelated_import_error_in_serve_is_not_blamed_on_the_extra(
 
     assert isinstance(result.exception, ImportError)
     assert "rag-crucible[serve]" not in result.output
+
+
+def test_a_spec_needing_a_missing_extra_names_the_pip_command(tmp_path: Path) -> None:
+    # What a user set up by `pip install` and `rag-crucible init` meets on demo.yaml.
+    demo = Path(__file__).resolve().parents[2] / "specs" / "demo.yaml"
+    done = _cli_without(("sentence_transformers",), "ingest", str(demo), cwd=tmp_path)
+
+    assert done.returncode == 1, done.stderr
+    assert "pip install 'rag-crucible[local]'" in done.stderr
+    assert "Traceback" not in done.stderr

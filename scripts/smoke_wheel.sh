@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Install a built wheel into a fresh virtualenv outside the repository and run
 # what a new user runs: `init`, then `ingest` and `eval` on the fake-provider
-# spec, first with no extras (no plots, and `serve` prints its install hint)
-# and then with [plots] (plots are drawn). CI and the release workflow run it.
+# spec, first with no extras (no plots; `serve` and a local-model spec print
+# their install hints) and then with [plots] (plots are drawn). CI and the
+# release workflow run it.
 #
 # Usage: scripts/smoke_wheel.sh dist/rag_crucible-*.whl
 # PYTHON picks the interpreter for the virtualenv (default: python3). The work
@@ -40,6 +41,13 @@ $limit "$bin/rag-crucible" serve 2> serve.log || status=$?
 cat serve.log
 test "$status" -eq 2
 grep -q "pip install 'rag-crucible\[serve\]'" serve.log
+
+# Without [local], a local-model spec must stop with the pip command.
+status=0
+"$bin/rag-crucible" ingest ex/specs/demo.yaml 2> local.log || status=$?
+cat local.log
+test "$status" -eq 1
+grep -q "pip install 'rag-crucible\[local\]'" local.log
 
 "$bin/python" -m pip install --quiet --disable-pip-version-check "$wheel[plots]"
 "$bin/rag-crucible" eval ex/specs/smoke-fake.yaml --out out-plots

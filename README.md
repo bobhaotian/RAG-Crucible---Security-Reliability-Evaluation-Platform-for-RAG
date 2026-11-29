@@ -174,7 +174,7 @@ rag-crucible is not on PyPI yet. Until its first release, build the wheel from a
 |---|---|---|
 | `plots` | matplotlib: the PNG plots in a report | `results.json` and `summary.md` are written; `summary.md` says the plots were skipped |
 | `serve` | fastapi, uvicorn: `rag-crucible serve` | `serve` exits with `pip install 'rag-crucible[serve]'` |
-| `local` | torch, sentence-transformers, transformers: `demo.yaml`, `injection-families.yaml` | a spec using the `local` provider stops before it runs, naming the extra |
+| `local` | torch, sentence-transformers, transformers: `demo.yaml`, `injection-families.yaml` | a spec using the `local` provider stops before it runs with `pip install 'rag-crucible[local]'` |
 | `cohere`, `openai`, `qdrant` | the hosted providers and the Qdrant index | likewise for a spec that uses them |
 | `all` | every extra above, torch included | |
 

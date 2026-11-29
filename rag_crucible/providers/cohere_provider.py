@@ -17,6 +17,7 @@ import os
 from collections.abc import Sequence
 from typing import Any
 
+from rag_crucible.extras import install_hint
 from rag_crucible.providers.base import (
     EmbedInputType,
     EmbedResult,
@@ -49,7 +50,7 @@ def _build_client(api_key_env: str) -> Any:
         import cohere
     except ImportError as exc:  # pragma: no cover - exercised via the registry
         raise ProviderError(
-            "the 'cohere' provider needs the cohere extra: `uv sync --extra cohere`"
+            f"the 'cohere' provider needs the cohere extra: {install_hint('cohere')}"
         ) from exc
     api_key = os.environ.get(api_key_env)
     if not api_key:

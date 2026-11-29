@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from rag_crucible.extras import install_hint
 from rag_crucible.index.base import VectorIndex
 from rag_crucible.index.faiss_index import FaissIndex, IndexMeta
 
@@ -30,7 +31,7 @@ def connect_qdrant(location: str) -> Any:
         from qdrant_client import QdrantClient
     except ImportError as exc:  # pragma: no cover - exercised via the registry path
         raise RuntimeError(
-            "the qdrant store needs the qdrant extra: `uv sync --extra qdrant`"
+            f"the qdrant store needs the qdrant extra: {install_hint('qdrant')}"
         ) from exc
     if location == ":memory:":
         return QdrantClient(location=":memory:")

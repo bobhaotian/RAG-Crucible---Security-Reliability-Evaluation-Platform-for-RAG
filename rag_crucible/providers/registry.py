@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 
 from rag_crucible.config import ProviderRef
+from rag_crucible.extras import install_hint
 from rag_crucible.providers.base import Embedder, Generator, Reranker
 from rag_crucible.providers.errors import (
     CapabilityNotSupportedError,
@@ -18,15 +19,15 @@ from rag_crucible.providers.errors import (
 )
 
 _LOCAL_EXTRA_HINT = (
-    "the 'local' provider needs the local-model extra: run `uv sync --extra local` "
-    "(installs sentence-transformers / transformers / torch)"
+    "the 'local' provider needs the local extra (sentence-transformers, transformers, "
+    f"torch): {install_hint('local')}"
 )
 
 
 def _require(spec_name: str, extra: str, provider: str) -> None:
     if importlib.util.find_spec(spec_name) is None:
         raise ProviderDependencyError(
-            f"the '{provider}' provider needs the {extra} extra: `uv sync --extra {extra}`"
+            f"the '{provider}' provider needs the {extra} extra: {install_hint(extra)}"
         )
 
 
