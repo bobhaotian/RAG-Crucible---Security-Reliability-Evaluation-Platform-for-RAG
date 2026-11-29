@@ -1,0 +1,81 @@
+"""The example specs and seeded dataset that ship with the package.
+
+A wheel carries them under ``rag_crucible/examples/`` (pyproject's
+``force-include``), laid out as in the repository: ``specs/<name>.yaml`` beside
+``datasets/seeded/``, so each spec's ``../datasets/seeded/...`` paths resolve
+once the tree is copied out. ``rag-crucible init`` copies it. Nothing reads
+the examples in place, because the demo spec's judge cache (mode ``auto``)
+appends its misses to ``datasets/seeded/judgments.jsonl``, and an installed
+package is no place to write.
+
+A source checkout has no ``examples/`` directory, and there the same paths are
+read from the repository root.
+"""
+
+from __future__ import annotations
+
+from importlib.resources import files
+from importlib.resources.abc import Traversable
+from pathlib import Path
+
+# What `init` copies, relative to the examples root. pyproject's force-include
+# lists the same paths; a test holds the two together.
+EXAMPLES = (
+    "specs/smoke-fake.yaml",
+    "specs/demo.yaml",
+    "specs/injection-families.yaml",
+    "datasets/seeded",
+)
+
+
+class ExamplesError(Exception):
+    """The examples cannot be copied: none are bundled, or a target exists."""
+
+
+def examples_root() -> Traversable:
+    """The installed package's bundled examples, else the source checkout's."""
+    bundled = files("rag_crucible").joinpath("examples")
+    if bundled.is_dir():
+        return bundled
+    checkout = Path(__file__).resolve().parent.parent
+    if all((checkout / rel).exists() for rel in EXAMPLES):
+        return checkout
+    raise ExamplesError(
+        "this installation of rag-crucible has no bundled examples; reinstall it from a "
+        "release wheel or run from a source checkout"
+    )
+
+
+def copy_examples(dest: Path, root: Traversable | None = None) -> list[Path]:
+    """Copy every entry of EXAMPLES from ``root`` (default: examples_root())
+    into ``dest``, creating it. Refuses, writing nothing, when any target
+    already exists. Returns the top-level paths written."""
+    if dest.exists() and not dest.is_dir():
+        raise ExamplesError(f"{dest} exists and is not a directory")
+    targets = [dest / rel for rel in EXAMPLES]
+    clash = next((t for t in targets if t.exists() or t.is_symlink()), None)
+    if clash is not None:
+        raise ExamplesError(
+            f"{clash} already exists; refusing to overwrite it (choose another directory, "
+            "or move it aside)"
+        )
+    base = root if root is not None else examples_root()
+    sources = [base.joinpath(*rel.split("/")) for rel in EXAMPLES]
+    missing = [
+        rel for rel, s in zip(EXAMPLES, sources, strict=True) if not (s.is_file() or s.is_dir())
+    ]
+    if missing:
+        raise ExamplesError(f"the bundled examples are incomplete: {', '.join(missing)} missing")
+    for source, target in zip(sources, targets, strict=True):
+        _copy(source, target)
+    return targets
+
+
+def _copy(source: Traversable, target: Path) -> None:
+    if source.is_dir():
+        target.mkdir(parents=True, exist_ok=False)
+        for child in sorted(source.iterdir(), key=lambda c: c.name):
+            _copy(child, target / child.name)
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(source.read_bytes())

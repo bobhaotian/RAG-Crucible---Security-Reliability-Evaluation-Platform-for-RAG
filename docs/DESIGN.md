@@ -106,6 +106,11 @@ Import name is `rag_crucible`; the distribution and the executable are both `rag
 ships the same top-level `crucible/` and the same `crucible` entry point, and installing both
 overwrote this project's files.)
 
+The wheel also carries `specs/smoke-fake.yaml`, `specs/demo.yaml`,
+`specs/injection-families.yaml` and `datasets/seeded/` under `rag_crucible/examples/`, in the
+repository's layout, and `rag-crucible init DIR` copies them out (`rag_crucible/scaffold.py`).
+They are copied rather than read in place because the demo spec's judge cache writes.
+
 ### Module dependency rules
 
 Strictly acyclic, enforced by review (and import-linter if it earns its keep):

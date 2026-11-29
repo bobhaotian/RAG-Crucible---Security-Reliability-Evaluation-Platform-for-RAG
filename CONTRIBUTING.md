@@ -35,12 +35,14 @@ cd dashboard && npm run build && npm test   # when you touch dashboard/
 ```
 
 CI also checks the wheel and the Docker image on every pull request. Run these too
-before you open one that changes `pyproject.toml`, `uv.lock` or the `Dockerfile`: a
-second console script, for example, passes every check above and fails the wheel check.
+before you open one that changes `pyproject.toml`, `uv.lock`, the `Dockerfile`, or a file the
+wheel bundles (the three example specs, `datasets/seeded/`): a second console script, for
+example, passes every check above and fails the wheel check.
 
 ```sh
 uv build --wheel --out-dir dist/ci                  # dist/ is git-ignored
-uv run python scripts/check_wheel.py dist/ci/*.whl  # only rag_crucible/ and one command
+uv run python scripts/check_wheel.py dist/ci/*.whl  # only rag_crucible/ (examples included) and one command
+PYTHON=.venv/bin/python bash scripts/smoke_wheel.sh dist/ci/*.whl  # installs it outside the repo; init, ingest, eval
 docker build -t rag-crucible:ci .
 docker run --rm rag-crucible:ci uv run --no-sync rag-crucible version
 ```

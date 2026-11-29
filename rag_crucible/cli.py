@@ -1,5 +1,6 @@
 """rag-crucible CLI: run the core spine end-to-end from a spec file.
 
+    rag-crucible init   ex                       # copy the example specs + seeded dataset
     rag-crucible ingest specs/demo.yaml          # corpus → filters → chunks → index
     rag-crucible query  specs/demo.yaml "..."    # retrieve → rerank → generate
     rag-crucible submit specs/demo.yaml          # queue → evaluate → DB + portable report
@@ -48,6 +49,7 @@ from rag_crucible.runner import (
     new_run_id,
     worker_loop,
 )
+from rag_crucible.scaffold import ExamplesError, copy_examples
 from rag_crucible.types import Chunk
 
 app = typer.Typer(
@@ -508,6 +510,37 @@ def _append_label(out: Path, item: QAItem) -> None:
             starts_mid_line = fh.read(1) != b"\n"
     with out.open("a", encoding="utf-8") as fh:
         fh.write(("\n" if starts_mid_line else "") + label_line(item) + "\n")
+
+
+@app.command()
+def init(
+    directory: Annotated[
+        Path,
+        typer.Argument(metavar="DIR", help="Where to put the examples (created if missing)"),
+    ] = Path("rag-crucible-examples"),
+) -> None:
+    """Copy the example specs and the seeded dataset into DIR.
+
+    Refuses to overwrite: if any of the files it would write already exists,
+    it writes nothing."""
+    try:
+        written = copy_examples(directory)
+    except ExamplesError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    except OSError as exc:
+        typer.echo(f"error: could not copy the examples into {directory}: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"copied the examples into {directory}:")
+    for path in written:
+        typer.echo(f"  {path}")
+    spec = directory / "specs" / "smoke-fake.yaml"
+    typer.echo("try the fake provider (no downloads, no keys):")
+    typer.echo(f"  rag-crucible ingest {spec}")
+    typer.echo(f"  rag-crucible eval {spec}")
+    typer.echo(
+        "demo.yaml and injection-families.yaml run local models: pip install 'rag-crucible[local]'"
+    )
 
 
 @app.command()

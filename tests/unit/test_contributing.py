@@ -9,7 +9,9 @@ The limit: this compares command text and runs nothing. A CI command counts as
 listed when, whitespace collapsed, it is one of the shell commands in that
 section's code blocks, or a recipe line of a make target they run. Installing
 (`uv sync --frozen --extra serve --extra plots`, `npm install`) belongs to "Set up",
-so it is not compared.
+so it is not compared. Leading `NAME=value` assignments are cut on both sides: CI
+gives the wheel smoke test its matrix interpreter that way, which a contributor
+cannot copy.
 """
 
 from __future__ import annotations
@@ -29,10 +31,16 @@ _FENCE = re.compile(r"^```[A-Za-z]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 _ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\?=|:=|::=|=)\s*(.*?)\s*$")
 _TARGET = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?!=)")
 _REF = re.compile(r"\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]")
+_ENV_PREFIX = re.compile(r"""^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)+""")
 
 
 def _collapse(command: str) -> str:
     return " ".join(command.split())
+
+
+def _command(line: str) -> str:
+    """The command a line runs, whitespace collapsed and leading assignments cut."""
+    return _ENV_PREFIX.sub("", _collapse(line))
 
 
 def _ci_commands() -> list[tuple[str, str]]:
@@ -42,7 +50,7 @@ def _ci_commands() -> list[tuple[str, str]]:
     for job_name, job in workflow["jobs"].items():
         for step in job.get("steps", []):
             for line in str(step.get("run", "")).splitlines():
-                command = _collapse(line)
+                command = _command(line)
                 if command and not command.startswith("#") and command not in _INSTALL:
                     commands.append((job_name, command))
     return commands
@@ -60,7 +68,7 @@ def _section_commands(section: str) -> set[str]:
     for block in _FENCE.findall(section):
         for line in block.splitlines():
             for part in re.sub(r"(^|\s)#.*$", "", line).split("&&"):
-                command = _collapse(part)
+                command = _command(part)
                 if command and not command.startswith("cd "):
                     commands.add(command)
     return commands
@@ -113,6 +121,10 @@ def test_contributing_lists_every_check_ci_runs() -> None:
         ("```sh\nmake lint\n```\n", "uv run ruff format --check ."),
         ("```sh\nmake typecheck   # mypy\n```\n", "uv run mypy"),
         ("```sh\ncd dashboard && npm run build && npm test   # dashboard\n```\n", "npm test"),
+        (
+            "```sh\nPYTHON=.venv/bin/python bash scripts/smoke_wheel.sh w.whl\n```\n",
+            "bash scripts/smoke_wheel.sh w.whl",
+        ),
         ("Run `uv run mypy` in prose.\n", None),
     ],
 )

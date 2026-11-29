@@ -40,10 +40,13 @@ jobs:
       - name: Test
         run: uv run pytest -q
 
-      - name: Wheel ships only rag_crucible
+      - name: Wheel ships only rag_crucible, with its examples
         run: |
           uv build --wheel --out-dir dist/ci
           uv run python scripts/check_wheel.py dist/ci/*.whl
+
+      - name: Wheel installs and runs outside the repo, with and without extras
+        run: PYTHON="$(uv python find ${{ matrix.python-version }})" bash scripts/smoke_wheel.sh dist/ci/*.whl
 
   dashboard:
     runs-on: ubuntu-latest

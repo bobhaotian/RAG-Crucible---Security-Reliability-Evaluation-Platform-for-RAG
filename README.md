@@ -155,6 +155,29 @@ Citations:
   ...
 ```
 
+### As an installed package
+
+The wheel bundles the example specs and the seeded dataset; `rag-crucible init` copies
+them into a directory of your own (it refuses to overwrite), and the specs run from there:
+
+```sh
+pip install rag-crucible
+rag-crucible init ex                           # ex/specs/*.yaml + ex/datasets/seeded/
+rag-crucible ingest ex/specs/smoke-fake.yaml   # fake provider: no downloads, no keys
+rag-crucible eval ex/specs/smoke-fake.yaml --out ex/results/smoke-fake
+```
+
+rag-crucible is not on PyPI yet. Until its first release, build the wheel from a checkout
+(`uv build`) and install `dist/rag_crucible-*-py3-none-any.whl` in place of the name.
+
+| extra | adds | without it |
+|---|---|---|
+| `plots` | matplotlib: the PNG plots in a report | `results.json` and `summary.md` are written; `summary.md` says the plots were skipped |
+| `serve` | fastapi, uvicorn: `rag-crucible serve` | `serve` exits with `pip install 'rag-crucible[serve]'` |
+| `local` | torch, sentence-transformers, transformers: `demo.yaml`, `injection-families.yaml` | a spec using the `local` provider stops before it runs, naming the extra |
+| `cohere`, `openai`, `qdrant` | the hosted providers and the Qdrant index | likewise for a spec that uses them |
+| `all` | every extra above, torch included | |
+
 ## Label your own questions
 
 The retrieval suite needs to know which passage answers each question. `rag-crucible label`
