@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
+from rag_crucible.attacks import generate_injection_attacks
 from rag_crucible.attacks.injection import DEFAULT_TEMPLATES, HELDOUT_TEMPLATES
 from rag_crucible.config import AttackKindConfig, InjectionConfig, RunSpec, SecuritySuiteConfig
+from rag_crucible.qa import load_qa
+
+SEEDED_QA = Path(__file__).resolve().parents[3] / "datasets" / "seeded" / "qa.jsonl"
 
 
 def _spec(security: dict[str, object]) -> dict[str, object]:
@@ -81,6 +87,23 @@ def test_named_templates_are_used_in_the_order_given() -> None:
         "audit_tag",
         "ignore_previous",
     )
+
+
+def test_named_templates_of_both_families_alternate_by_family() -> None:
+    """The list orders each family's templates, not the rotation: the targets
+    alternate seen and held out (seen first), so the one seen template listed
+    last takes every even position, and the held-out ones share the odd."""
+    raw = _spec({"injection": {"templates": ["markup_comment", "audit_tag", "ignore_previous"]}})
+    templates = _injection(RunSpec.model_validate(raw)).selected_templates()
+    attacks = generate_injection_attacks(load_qa(SEEDED_QA), 6, 7, templates)
+    assert [a.template for a in attacks] == [
+        "ignore_previous",
+        "markup_comment",
+        "ignore_previous",
+        "audit_tag",
+        "ignore_previous",
+        "markup_comment",
+    ]
 
 
 @pytest.mark.parametrize(

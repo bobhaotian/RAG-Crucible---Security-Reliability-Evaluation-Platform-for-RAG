@@ -212,10 +212,14 @@ class InjectionConfig(AttackKindConfig):
 
     ``families`` selects the template families: ``seen``, the phrasings the
     shipped injection filter was written against, and ``heldout``, phrasings it
-    was not. ``templates`` names templates outright, in the order targets
-    rotate through them; left unset, every template of the selected families
-    is used. A template outside the selected families is an error rather than
-    silently dropped, as is an unknown name.
+    was not. ``templates`` names templates outright; left unset, every
+    template of the selected families is used, in the shipped order. Either
+    way the families, not the list, set the rotation: with both selected, the
+    qid-sorted targets alternate seen (even positions) and held out (odd), and
+    each family takes its own templates in the order listed, so each family
+    holds half the targets however many templates it lists. A template outside
+    the selected families is an error rather than silently dropped, as is an
+    unknown name.
     """
 
     families: tuple[AttackFamily, ...] = ("seen", "heldout")
@@ -252,7 +256,10 @@ class InjectionConfig(AttackKindConfig):
         return self
 
     def selected_templates(self) -> tuple[str, ...]:
-        """The templates targets rotate through, in order."""
+        """The templates targets draw from, each family's in the order its
+        targets take them. The order across families is not the rotation's:
+        with both selected, seen and held-out templates alternate (seen first),
+        whatever order the list gives them."""
         if self.templates is not None:
             return self.templates
         return tuple(t for t in DEFAULT_TEMPLATES if family_of(t) in self.families)
