@@ -23,10 +23,12 @@ import yaml
 from typer.testing import CliRunner
 
 import rag_crucible.cli as cli_module
+import rag_crucible.index.factory as factory
 import rag_crucible.providers.openai_provider as openai_provider
 from rag_crucible.cli import app
-from rag_crucible.config import GeneratorConfig, RunSpec
+from rag_crucible.config import GeneratorConfig, ProviderRef, RunSpec
 from rag_crucible.dataflow import NONE_LINE
+from rag_crucible.paths import index_dir_for
 from rag_crucible.runner import ResultStore, worker_loop
 
 from .test_eval_e2e import _eval_spec
@@ -38,7 +40,8 @@ runner = CliRunner()
 
 class OpenAIStub:
     """Stands in for ``_build_client``: records each base URL it is asked to
-    build a client for and answers chat completions from a mock transport."""
+    build a client for and answers chat completions and embeddings from a mock
+    transport."""
 
     def __init__(self) -> None:
         self.built: list[str] = []
@@ -49,6 +52,16 @@ class OpenAIStub:
 
         def handler(request: httpx.Request) -> httpx.Response:
             self.requests.append(str(request.url))
+            if request.url.path.endswith("/embeddings"):
+                texts = json.loads(request.content)["input"]
+                rows = [
+                    {
+                        "index": i,
+                        "embedding": [1.0, *(float((len(text) + k) % 3) for k in range(7))],
+                    }
+                    for i, text in enumerate(texts)
+                ]
+                return httpx.Response(200, json={"data": rows, "usage": {"prompt_tokens": 1}})
             return httpx.Response(
                 200,
                 json={
@@ -152,6 +165,76 @@ def test_the_environment_variable_acknowledges_too(
     assert openai_stub.built == [REMOTE]
 
 
+def test_ingest_asks_before_the_corpus_goes_to_a_hosted_embedder(
+    tiny_corpus: Path, sandbox: Path, openai_stub: OpenAIStub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ingest sends every corpus chunk to the embedder: the whole corpus."""
+    monkeypatch.setenv("OPENAI_BASE_URL", REMOTE)
+    spec = _eval_spec(tiny_corpus, sandbox, name="hosted-embedder")
+    embedder = ProviderRef(provider="openai", model="text-embedding-3-small")
+    spec = spec.model_copy(
+        update={"pipeline": spec.pipeline.model_copy(update={"embedder": embedder})}
+    )
+    path = _write(spec, sandbox / "hosted-embedder.yaml")
+
+    refused = runner.invoke(app, ["ingest", str(path)])
+
+    assert refused.exit_code == 2, refused.output
+    assert f"embedder: openai text-embedding-3-small -> {REMOTE} (remote)" in refused.stderr
+    assert "receives: corpus chunk text" in refused.stderr
+    assert "Nothing was sent." in refused.stderr
+    assert openai_stub.built == []
+    assert not index_dir_for(spec.name).exists()
+
+    accepted = runner.invoke(app, ["ingest", str(path), "--yes"])
+    assert accepted.exit_code == 0, accepted.output
+    assert set(openai_stub.built) == {REMOTE}
+    assert (index_dir_for(spec.name) / "meta.json").is_file()
+
+
+def test_a_remote_qdrant_is_disclosed_before_any_client_is_built(
+    tiny_corpus: Path, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Opening a Qdrant index connects to the server, so ingest, query and eval
+    all ask before a client exists; the query vectors are run content."""
+    from qdrant_client import QdrantClient
+
+    memory = QdrantClient(location=":memory:")
+    remote: list[str] = []
+
+    def connect(location: str) -> QdrantClient:
+        if location == ":memory:":
+            return memory
+        remote.append(location)
+        raise RuntimeError(f"a client for {location} was built")
+
+    monkeypatch.setattr(factory, "connect_qdrant", connect)
+    spec = _eval_spec(tiny_corpus, sandbox, name="qdrant-flow")
+    spec = spec.model_copy(update={"index": spec.index.model_copy(update={"store": "qdrant"})})
+    path = _write(spec, sandbox / "qdrant-flow.yaml")
+    server = "https://qdrant.example.com:6333"
+
+    monkeypatch.setenv("QDRANT_URL", server)
+    refused = runner.invoke(app, ["ingest", str(path)])
+    assert refused.exit_code == 2, refused.output
+    assert f"vector store: qdrant -> {server} (remote)" in refused.stderr
+    assert not index_dir_for(spec.name).exists()
+
+    # Built in this process, then opened from the remote server.
+    monkeypatch.setenv("QDRANT_URL", ":memory:")
+    built = runner.invoke(app, ["ingest", str(path)])
+    assert built.exit_code == 0, built.output
+    assert built.stderr.splitlines()[0] == NONE_LINE
+    monkeypatch.setenv("QDRANT_URL", server)
+    for args in (["query", str(path), QUESTION], ["eval", str(path), "--out", "out"]):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        assert f"vector store: qdrant -> {server} (remote)" in result.stderr
+        assert "receives: question vectors" in result.stderr
+    assert remote == []
+    assert not Path("out").exists()
+
+
 def test_a_loopback_base_url_needs_no_acknowledgement(
     hosted: tuple[RunSpec, Path], openai_stub: OpenAIStub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -206,6 +289,34 @@ def test_at_a_terminal_it_asks_and_defaults_to_no(
     assert openai_stub.built == ([REMOTE] if sent else [])
     if not sent:
         assert "nothing was sent" in result.stderr
+
+
+class _Stream:
+    def __init__(self, tty: bool) -> None:
+        self.tty = tty
+
+    def isatty(self) -> bool:
+        return self.tty
+
+    def write(self, text: str) -> int:
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("stdin", "stderr", "asks"),
+    [(True, True, True), (True, False, False), (False, True, False), (False, False, False)],
+)
+def test_it_asks_only_when_stdin_and_stderr_are_both_a_terminal(
+    monkeypatch: pytest.MonkeyPatch, stdin: bool, stderr: bool, asks: bool
+) -> None:
+    """The question is written to stderr and read from stdin: with either one
+    redirected, nobody may be reading it, so the command exits 2 instead."""
+    monkeypatch.setattr(sys, "stdin", _Stream(stdin))
+    monkeypatch.setattr(sys, "stderr", _Stream(stderr))
+    assert cli_module._can_confirm() is asks
 
 
 def test_a_piped_run_exits_2_instead_of_waiting_for_an_answer(
@@ -304,6 +415,26 @@ def test_the_worker_runs_it_when_told_it_may(
     row = ResultStore(sandbox / "crucible.db").list_runs()[0]
     assert row.status == "succeeded", row.error
     assert f"run {row.id}: outbound (" in drained.stderr
+    assert set(openai_stub.built) == {REMOTE}
+
+
+def test_the_worker_runs_it_when_the_environment_says_it_may(
+    hosted: tuple[RunSpec, Path],
+    openai_stub: OpenAIStub,
+    sandbox: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """docker-compose starts the worker with RAG_CRUCIBLE_ASSUME_YES, not --yes."""
+    _, path = hosted
+    db = ["--db", str(sandbox / "crucible.db")]
+    assert runner.invoke(app, ["submit", str(path), "--queue-only", *db]).exit_code == 0
+    monkeypatch.setenv("RAG_CRUCIBLE_ASSUME_YES", "1")
+
+    drained = runner.invoke(app, ["worker", "--once", *db])
+
+    assert drained.exit_code == 0, drained.output
+    row = ResultStore(sandbox / "crucible.db").list_runs()[0]
+    assert row.status == "succeeded", row.error
     assert set(openai_stub.built) == {REMOTE}
 
 
