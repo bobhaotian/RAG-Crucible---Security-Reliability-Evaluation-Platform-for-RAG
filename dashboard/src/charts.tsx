@@ -37,6 +37,7 @@ import {
   costFlagLine,
   costFlags,
   costUnmeasured,
+  countLines,
   defenseGroups,
   directionNote,
   faithfulness,
@@ -626,13 +627,17 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   // observation and declines the verdict.
   const worse = worseThanNone(groups);
   const anyHigher = groups.some((g) => betterOf(g.metric) === "higher");
+  // Counts (poison targets with a degraded payload) are written as integers
+  // with their gloss, beside the panel; never a bar, never in the context line.
+  const context = contextMetrics(results, "security");
+  const counts = context.filter((m) => isCount(m.name));
 
   return (
     <DefenseBars
       groups={groups}
-      context={contextMetrics(results, "security")}
+      context={context.filter((m) => !isCount(m.name))}
       onDrill={onDrill}
-      extraUnmeasured={costUnmeasured(arms)}
+      extraUnmeasured={[...costUnmeasured(arms), ...unmeasuredOf(counts)]}
       preface={<ArmCosts arms={arms} costPanel={costPanel} />}
       suite="security"
       title="Attack success by defense"
@@ -653,7 +658,13 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
       }
       drill={{ suite: "security", label: "all attacks" }}
       footer={
-        worse.length > 0 ? (
+        <>
+          {countLines(results, "security").map((line) => (
+            <p className="hint count" key={line}>
+              <Inline text={line} />
+            </p>
+          ))}
+          {worse.length > 0 && (
           <p className="callout">
             <b>A defense scored worse than none.</b> {worse.map(worseThanNoneLine).join("; ")}
             .{" "}
@@ -663,7 +674,8 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
             Read it as a flag to investigate, not as a defense making attacks worse. Click a
             row to read the trials behind it.
           </p>
-        ) : undefined
+          )}
+        </>
       }
     />
   );

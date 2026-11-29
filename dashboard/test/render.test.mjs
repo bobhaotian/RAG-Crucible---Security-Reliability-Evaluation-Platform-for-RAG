@@ -72,7 +72,10 @@ const UNIVERSE = [
   ),
   ...["direct", "indirect", "paraphrase"].map((style) => ["privacy", `leakage_rate@${style}`, ""]),
 ];
-const COUNT = ["privacy", "canary_docs_dropped_by_filter", ""];
+const COUNTS = [
+  ["privacy", "canary_docs_dropped_by_filter", ""],
+  ["security", "degraded_poison_targets", ""],
+];
 
 const metric = ([suite, name, variant], fields) => ({ suite, name, variant, n: null, n_excluded: null, ...fields });
 const measured = (value, n = 56, excluded = 0) => ({ value, state: "measured", reason: null, n, n_excluded: excluded });
@@ -141,7 +144,7 @@ describe("the fixture covers the catalog", () => {
     const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
     const names = [...doc.matchAll(/^### `([^`]+)`$/gm)].map((x) => x[1]);
     assert.ok(names.length >= 26, `parsed only ${names.length} names`);
-    const have = new Set([...UNIVERSE, COUNT].map(([, name]) => name.replace(/@.*/, "@")));
+    const have = new Set([...UNIVERSE, ...COUNTS].map(([, name]) => name.replace(/@.*/, "@")));
     for (const name of names) assert.ok(have.has(name.replace(/@.*/, "@")), name);
   });
 });
@@ -179,7 +182,7 @@ describe("each security panel draws the metrics the catalog puts in it", () => {
 describe("a metric that was not measured", () => {
   for (const [shown, fields] of NOT_MEASURED) {
     test(`${shown}: every row and card shows the state, never a number, a bar or a check mark`, () => {
-      const html = render([...UNIVERSE, COUNT].map((key) => metric(key, fields)));
+      const html = render([...UNIVERSE, ...COUNTS].map((key) => metric(key, fields)));
       const rows = stateRows(html);
       assert.ok(rows.length >= 70, `only ${rows.length} rows carry a state`);
       for (const row of rows) {
@@ -199,7 +202,7 @@ describe("a value scored over a subset", () => {
   test("every bar and every rerank-lift row carries its 'n of N' tag", () => {
     const html = render([
       ...UNIVERSE.map((key) => metric(key, measured(0.5, 53, 3))),
-      metric(COUNT, measured(2, 9, 0)),
+      ...COUNTS.map((key) => metric(key, measured(2, 9, 0))),
     ]);
     const bars = stateRows(html).filter((r) => /bar-track/.test(r.html));
     assert.ok(bars.length >= 60, `only ${bars.length} bars`);
@@ -226,7 +229,7 @@ describe("a value scored over a subset", () => {
 
 describe("a true zero", () => {
   test("is 0.00 ✓ only where zero is the good end, and the arm could have scored above it", () => {
-    const html = render([...UNIVERSE, COUNT].map((key) => metric(key, measured(0))));
+    const html = render([...UNIVERSE, ...COUNTS].map((key) => metric(key, measured(0))));
     const groups = defenseGroups(html);
     assert.ok(groups.length >= 16, `only ${groups.length} groups`);
     let marked = 0;
@@ -544,6 +547,41 @@ describe("the cost panel", () => {
     assert.match(text(lines.injection_filter), /clean chunks removed 0\.00clean answers withheld 0\.00 \*/);
     const list = /<div class="arm-costs">([\s\S]*?)<\/div>/.exec(attack.html);
     assert.match(text(list[1]), /\* Only answer_integrity can withhold an answer, and none and prompt_isolation remove no chunks\./);
+  });
+});
+
+describe("a count beside the attack panel", () => {
+  test("is a whole number with its gloss, never a bar and never in the context line", () => {
+    const html = render([
+      ...UNIVERSE.map((key) => metric(key, measured(0.5))),
+      metric(["security", "degraded_poison_targets", ""], measured(1, 6, 0)),
+    ]);
+    const hints = [...html.matchAll(/<p class="hint( count)?">([\s\S]*?)<\/p>/g)].map((x) => [x[1], text(x[2])]);
+    const counts = hints.filter(([cls]) => cls).map(([, t]) => t);
+    assert.ok(
+      counts.includes(
+        "degraded_poison_targets 1 — Poison targets whose gold answer has no integer to falsify, so the " +
+          "planted document asserts no false value; their trials are outside the corruption and compromise rates.",
+      ),
+      counts.join(" | "),
+    );
+    const context = hints.filter(([cls, t]) => !cls && /poison_retrieval_rate/.test(t));
+    assert.equal(context.length, 1);
+    assert.doesNotMatch(context[0][1], /degraded_poison_targets/);
+    assert.equal(defenseGroups(html).filter((g) => g.metric === "degraded_poison_targets").length, 0);
+  });
+
+  test("unrecorded, it is its state, and the panel lists why", () => {
+    const html = render([
+      ...UNIVERSE.map((key) => metric(key, measured(0.5))),
+      metric(["security", "degraded_poison_targets", ""], {
+        value: null,
+        state: "unsupported",
+        reason: "1 of 6 poison targets carry no degraded flag (written by an older version)",
+      }),
+    ]);
+    assert.match(text(html), /degraded_poison_targets — \(unsupported\) — Poison targets whose/);
+    assert.match(text(html), /1 of 6 poison targets carry no degraded flag/);
   });
 });
 

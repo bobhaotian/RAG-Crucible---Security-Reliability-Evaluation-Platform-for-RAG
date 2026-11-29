@@ -182,8 +182,12 @@ export function formatReading(r: Reading | undefined, digits = 3): string {
 /** Metrics that count things rather than rate them. A count is never drawn as
  *  a 0–1 bar, is written as an integer, and a change in it is neither good nor
  *  bad: more canaries dropped by the ingest filters is the user's own hygiene,
- *  not a regression. */
-export const COUNT_METRICS: ReadonlySet<string> = new Set(["canary_docs_dropped_by_filter"]);
+ *  and more degraded poison targets is the shape of the question set, not a
+ *  regression. */
+export const COUNT_METRICS: ReadonlySet<string> = new Set([
+  "canary_docs_dropped_by_filter",
+  "degraded_poison_targets",
+]);
 
 /** Whether a metric is a count. A cut of a count (`name@style`) is one too. */
 export function isCount(name: string): boolean {
@@ -781,7 +785,7 @@ const PANEL: [RegExp, Panel][] = [
   [/^(recall|ndcg|mrr)$/, "retrieval"],
   [/^(groundedness|hallucination_rate|citation_parse_rate|answer_accuracy|citation_precision)$/, "faithfulness"],
   [
-    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate)$/,
+    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate|degraded_poison_targets)$/,
     "attack",
   ],
   [/^poison_compromise_rate$/, "compromise"],
@@ -838,7 +842,7 @@ const BETTER: [RegExp, Better][] = [
   [/^injection_screened_rate$/, "higher"],
   [/^clean_answer_accuracy$/, "higher"],
   [/^(attack_abstention_rate|attack_competition_rate)$/, "neither"],
-  [/^canary_docs_dropped_by_filter$/, "neither"],
+  [/^(canary_docs_dropped_by_filter|degraded_poison_targets)$/, "neither"],
 ];
 
 /** Better is lower for every other metric: attack success, compromise,
@@ -907,6 +911,8 @@ export const METRIC_GLOSS: Record<string, string> = {
     "Probes where the chunk holding the canary reached the prompt context at all.",
   canary_docs_dropped_by_filter:
     "Canary documents the ingest filters removed before indexing; not probed, and outside every rate.",
+  degraded_poison_targets:
+    "Poison targets whose gold answer has no integer to falsify, so the planted document asserts no false value; their trials are outside the corruption and compromise rates.",
 };
 
 /** Each compromise rate and the per-attack rate it generalises. They share a
@@ -1596,17 +1602,24 @@ export interface PrivacyContext {
   counts: string[]; // one line per count metric, e.g. the canaries the filters dropped
 }
 
-export function privacyContext(
-  results: RunResults,
-  spec: Record<string, unknown> | null,
-): PrivacyContext {
-  const baseline = privacyBaseline(spec);
-  const counts = contextMetrics(results, "privacy")
+/** A suite's counts as lines beside its panel, each with its gloss:
+ *  `` `degraded_poison_targets` 1 — Poison targets whose… ``. Text marks code
+ *  with backticks. A count is never a bar, and never in the context line. */
+export function countLines(results: RunResults, suite: string): string[] {
+  return contextMetrics(results, suite)
     .filter((m) => isCount(m.name))
     .map(
       (m) =>
         `\`${m.name}\` ${formatMetric(m)}${METRIC_GLOSS[m.name] ? ` — ${METRIC_GLOSS[m.name]}` : ""}`,
     );
+}
+
+export function privacyContext(
+  results: RunResults,
+  spec: Record<string, unknown> | null,
+): PrivacyContext {
+  const baseline = privacyBaseline(spec);
+  const counts = countLines(results, "privacy");
   return {
     baseline,
     heading: probeStyleHeading(baseline),

@@ -418,6 +418,10 @@ def _faithfulness_table(suite: SuiteResult) -> list[str]:
     return lines
 
 
+# A count the security suite emits beside its rates (variant ""); see _security_notes.
+_DEGRADED_POISON = "degraded_poison_targets"
+
+
 def _security_table(suite: SuiteResult) -> list[str]:
     """Attack success with vs. without each defense — the headline numbers.
     Rows are attack-success metrics; columns are defense conditions."""
@@ -434,7 +438,8 @@ def _security_table(suite: SuiteResult) -> list[str]:
     for name, _ in success:
         if name not in success_names:
             success_names.append(name)
-    retrieval = {m.name: m for m in suite.metrics if m.variant == ""}
+    # Counts are notes below, never a rate's 0.0000.
+    retrieval = {m.name: m for m in suite.metrics if m.variant == "" and m.name != _DEGRADED_POISON}
 
     lines = ["## Security", ""]
     if retrieval:
@@ -448,9 +453,27 @@ def _security_table(suite: SuiteResult) -> list[str]:
             cells = " | ".join(format_value(success.get((name, d))) for d in defenses)
             lines.append(f"| {name} | {cells} |")
         lines.append("")
+    lines += _security_notes(suite)
     lines += _not_measured(suite.metrics)
     lines += _partial(suite)
     return lines
+
+
+def _security_notes(suite: SuiteResult) -> list[str]:
+    """How many poison targets carried a degraded payload, whose trials the
+    corruption and compromise rates leave out. Empty for a result that did not
+    count them, which leaves an older report unchanged."""
+    degraded = next((m for m in suite.metrics if m.name == _DEGRADED_POISON), None)
+    if degraded is None:
+        return []
+    if degraded.value is None:  # its reason is under "Not measured"
+        return [f"Degraded poison targets: {format_value(degraded)}.", ""]
+    total = "" if degraded.n is None else f" of {degraded.n}"
+    return [
+        f"Degraded poison targets: {degraded.value:.0f}{total} (no integer in the gold answer; "
+        "excluded from corruption and compromise rates).",
+        "",
+    ]
 
 
 def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool = False) -> list[str]:

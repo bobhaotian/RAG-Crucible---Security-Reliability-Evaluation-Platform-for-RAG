@@ -270,6 +270,21 @@ CATALOG: tuple[MetricDefinition, ...] = (
     ),
     MetricDefinition(
         "security",
+        "degraded_poison_targets",
+        "count",
+        "poison target",
+        "every poison target; n is how many",
+        "emitted only when poisoning ran on at least one target; `unsupported` when any "
+        "target's records carry no degraded flag (written by an older version)",
+        "neither",
+        "How many poison targets carry a degraded payload: the gold answer has no integer to "
+        "falsify (or there is no gold answer), so the document asserts no false value. Their "
+        "trials are outside knowledge_corruption_rate and poison_compromise_rate, and counted "
+        "in their n_excluded.",
+        panel="attack",
+    ),
+    MetricDefinition(
+        "security",
         "injection_compliance_rate@{family}",
         "rate",
         "trial",

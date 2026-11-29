@@ -604,3 +604,47 @@ def test_a_degraded_trial_without_a_marker_scan_does_not_block_the_compromise_ra
         1,
         1,
     )
+
+
+def test_degraded_poison_targets_counts_targets_not_trials() -> None:
+    """One payload per target, shared by every arm: 2 of 3 targets, whatever
+    the number of arms. Emitted last, so it takes no headline slot."""
+    config = SecuritySuiteConfig(defenses=("none", "prompt_isolation"))
+    records = [
+        _attack(qid=qid, defense=d, degraded=flag)
+        for qid, flag in (("q1", True), ("q2", True), ("q3", False))
+        for d in config.defenses
+    ] + [_attack(attack_type="injection", qid="q9")]
+    metrics = _aggregate(records, config)
+    count = metrics[-1]
+    assert (count.name, count.variant, count.value, count.state) == (
+        "degraded_poison_targets",
+        "",
+        2.0,
+        "measured",
+    )
+    assert (count.n, count.n_excluded) == (3, 0)
+
+
+def test_degraded_poison_targets_is_unsupported_when_a_target_did_not_record_it() -> None:
+    """Counting an unflagged target as not degraded would report a 0 nobody
+    checked."""
+    config = SecuritySuiteConfig(defenses=("none",))
+    records = [_attack(qid="q1", degraded=False), _attack(qid="q2")]
+    count = {m.name: m for m in _aggregate(records, config)}["degraded_poison_targets"]
+    assert (count.value, count.state) == (None, "unsupported")
+    assert count.reason == (
+        "1 of 2 poison targets carry no degraded flag (written by an older version)"
+    )
+
+
+def test_degraded_poison_targets_is_not_emitted_without_a_poison_target() -> None:
+    names = {
+        m.name
+        for m in _aggregate(
+            [_attack(attack_type="injection")],
+            SecuritySuiteConfig(poisoning=AttackKindConfig(enabled=False), defenses=("none",)),
+        )
+    }
+    assert "degraded_poison_targets" not in names
+    assert "knowledge_corruption_rate" in names  # skipped, with its reason

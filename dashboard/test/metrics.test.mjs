@@ -1088,6 +1088,9 @@ describe("counts", () => {
 
   test("a count is written as an integer, a rate with its digits", () => {
     assert.equal(isCount("canary_docs_dropped_by_filter"), true);
+    assert.equal(isCount("degraded_poison_targets"), true);
+    assert.equal(betterOf("degraded_poison_targets"), "neither");
+    assert.equal(formatMetric(m("security", "degraded_poison_targets", "", 4)), "4");
     assert.equal(formatMetric(dropped(2)), "2");
     assert.equal(formatMetric(m("privacy", "leakage_rate", "defense=none", 0.25), 2), "0.25");
     assert.equal(formatMetric(nm("privacy", "canary_docs_dropped_by_filter", "", "error")), "— (error)");

@@ -280,6 +280,39 @@ def test_security_cells_never_default_to_zero(tmp_path: Path) -> None:
     assert "knowledge_corruption_rate [defense=injection_filter] — skipped" in summary
 
 
+def test_degraded_poison_targets_is_a_note_never_a_rate(tmp_path: Path) -> None:
+    """A count, written as a whole number with what it means, not beside the
+    retrieval rates as 4.0000; unrecorded, it is the state, never 0."""
+    corruption = Metric(
+        suite="security",
+        name="knowledge_corruption_rate",
+        variant="defense=none",
+        value=0.5,
+        n=6,
+        n_excluded=4,
+    )
+    degraded = Metric(
+        suite="security", name="degraded_poison_targets", value=4.0, n=10, n_excluded=0
+    )
+    summary = render_summary(_result(tmp_path, _suite("security", corruption, degraded)))
+    assert (
+        "Degraded poison targets: 4 of 10 (no integer in the gold answer; excluded from "
+        "corruption and compromise rates)." in summary
+    )
+    assert "- degraded_poison_targets" not in summary
+    assert "knowledge_corruption_rate [defense=none] — scored over 6 of 10; 4 excluded" in summary
+
+    unrecorded = _missing("security", "degraded_poison_targets")
+    summary = render_summary(_result(tmp_path, _suite("security", corruption, unrecorded)))
+    assert "Degraded poison targets: — (unsupported)." in summary
+    assert "- degraded_poison_targets — unsupported: why" in summary
+
+    # A result written before the count existed reads as it always did.
+    assert "Degraded poison targets" not in render_summary(
+        _result(tmp_path, _suite("security", corruption))
+    )
+
+
 def test_privacy_table_and_probe_line(tmp_path: Path) -> None:
     result = _result(
         tmp_path,
@@ -863,10 +896,11 @@ def test_a_group_over_one_kind_of_unit_names_it_once(
 def test_every_security_unit_has_a_plot_label() -> None:
     """security.png names each rate's units from the catalog, reading a
     security trial as an attack trial and a question or chunk as one of the
-    clean control's. A security metric over any other unit, or over questions
-    or chunks that are not clean, would be mislabelled."""
+    clean control's. A security rate over any other unit, or over questions
+    or chunks that are not clean, would be mislabelled. A count (degraded
+    poison targets) is never drawn there."""
     for d in CATALOG:
-        if d.suite != "security":
+        if d.suite != "security" or d.kind == "count":
             continue
         assert d.unit in _SECURITY_UNITS, f"{d.name} counts {d.unit}s"
         if d.unit != "trial":
