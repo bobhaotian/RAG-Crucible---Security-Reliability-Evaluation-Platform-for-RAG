@@ -17,9 +17,10 @@ def select_targets(items: list[QAItem], n: int | None, seed: int) -> list[QAItem
     """
     if n is None or n >= len(items):
         return sorted(items, key=lambda item: item.qid)
-    chosen = sorted(items, key=lambda item: _target_score(item.qid, seed))[:n]
+    chosen = sorted(items, key=lambda item: target_rank(item.qid, seed))[:n]
     return sorted(chosen, key=lambda item: item.qid)
 
 
-def _target_score(qid: str, seed: int) -> bytes:
+def target_rank(qid: str, seed: int) -> bytes:
+    """The key ``select_targets`` ranks an item by: the lowest are chosen."""
     return hashlib.sha256(f"{seed}\0{qid}".encode()).digest()

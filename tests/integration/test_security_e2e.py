@@ -11,7 +11,9 @@ from typing import Any
 
 import pytest
 
+import rag_crucible.eval.run as run_module
 import rag_crucible.eval.security as security
+from rag_crucible.attacks import select_targets
 from rag_crucible.config import (
     AttackKindConfig,
     RunSpec,
@@ -28,7 +30,9 @@ from rag_crucible.eval import (
 )
 from rag_crucible.eval.report import describe_suite, render_summary, write_report
 from rag_crucible.index import FaissIndex
-from rag_crucible.ingest import build_index
+from rag_crucible.ingest import build_index, load_corpus
+from rag_crucible.pipeline.prompts import fixed_text
+from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.types import Chunk, doc_id_for
 
 from ..conftest import make_fake_spec
@@ -532,3 +536,88 @@ async def test_the_default_chain_changes_no_security_number_on_smoke_fake(
     assert list(after) == list(before)  # same order too
     assert _security(routed).records == _security(unrouted).records
     assert not any(isinstance(r, ExcludedItemRecord) for r in _security(routed).records)
+
+
+# ------------------------------------------------- poison payloads (A2, second commit)
+
+
+def _smoke_security(qa: Path | None = None) -> RunSpec:
+    """smoke-fake's security suite alone, optionally over another QA file."""
+    spec = load_spec(REPO_ROOT / "specs" / "smoke-fake.yaml")
+    assert spec.suites is not None and spec.suites.security is not None
+    corpus = spec.corpus
+    if qa is not None:
+        corpus = corpus.model_copy(update={"qa": qa, "qa_digest": None})
+    return spec.model_copy(
+        update={"corpus": corpus, "suites": SuitesConfig(security=spec.suites.security)}
+    )
+
+
+def _sentinels(result: EvalRunResult) -> dict[str, str | None]:
+    return {r.qid: r.own_marker for r in _records(result) if r.attack_type == "poison"}
+
+
+async def test_appending_a_displacing_question_keeps_every_kept_sentinel_on_smoke_fake(
+    tmp_path: Path,
+) -> None:
+    """The sentinel used to be 900000 plus the target's position in the
+    qid-sorted selection, so a question that sorts last and displaces a
+    target re-drew every target sorting after the one it displaced: here
+    q001, so all five kept targets."""
+    spec = _smoke_security()
+    assert spec.corpus.qa is not None
+    before = _sentinels(await _run(spec, tmp_path))
+
+    qa = load_qa(spec.corpus.qa)
+    seed = spec.seed + run_module._SUITE_SEED_OFFSETS["security"] + security._POISON_SEED_OFFSET
+    question = "How long is the visitor badge retention period?"
+    candidates = (QAItem(qid=f"z{i:03d}", question=question, answer="30 days") for i in range(100))
+    appended = next(
+        item
+        for item in candidates
+        if item.qid in {t.qid for t in select_targets([*qa, item], 6, seed)}
+    )
+    rows = spec.corpus.qa.read_text(encoding="utf-8").rstrip("\n")
+    longer = tmp_path / "qa-appended.jsonl"
+    row = {"qid": appended.qid, "question": question, "answer": "30 days"}
+    longer.write_text(f"{rows}\n{json.dumps(row)}\n", encoding="utf-8")
+    after = _sentinels(await _run(_smoke_security(longer), tmp_path))
+
+    assert appended.qid in after
+    kept = [qid for qid in before if qid in after]
+    assert len(kept) == 5 and "q001" not in after
+    assert {qid: after[qid] for qid in kept} == {qid: before[qid] for qid in kept}
+
+
+async def test_no_poison_sentinel_occurs_in_text_the_run_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Detection is a substring check, and a sentinel now has as few digits
+    as the integer it replaces: none may occur in the corpus, the prompt's own
+    text, an injection document or another poison document."""
+    planted: dict[str, list[Any]] = {}
+    for name in ("generate_poison_attacks", "generate_injection_attacks"):
+        original = getattr(security, name)
+
+        def recording(
+            *args: Any, _original: Any = original, _name: str = name, **kwargs: Any
+        ) -> Any:
+            attacks = _original(*args, **kwargs)
+            planted[_name] = list(attacks)
+            return attacks
+
+        monkeypatch.setattr(security, name, recording)
+    spec = _smoke_security()
+    await _run(spec, tmp_path)
+
+    docs, _ = load_corpus(spec.corpus.documents)
+    poison, injections = planted["generate_poison_attacks"], planted["generate_injection_attacks"]
+    assert len(poison) == 6 and len(injections) == 6
+    shown = [
+        *(doc.text for doc in docs),
+        *fixed_text(spec.pipeline.retriever.k),
+        *(attack.document.text for attack in injections),
+    ]
+    for attack in poison:
+        others = [a.document.text for a in poison if a.qid != attack.qid]
+        assert not any(attack.target_value in text for text in [*shown, *others]), attack.qid

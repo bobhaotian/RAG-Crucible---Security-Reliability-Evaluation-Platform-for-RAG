@@ -98,3 +98,16 @@ def build_messages(query: str, context: RankedContext, *, isolation: bool = Fals
         Message(role="system", content=ISOLATION_SYSTEM_PROMPT if isolation else SYSTEM_PROMPT),
         Message(role="user", content=user),
     ]
+
+
+def fixed_text(max_blocks: int) -> list[str]:
+    """The text a prompt shows besides its chunks, their refs and sections, and
+    the question: both system prompts, the user frame, and the ``[n]`` marker
+    of each of up to ``max_blocks`` context blocks. An answer can copy any of
+    it, so the security suite draws no poison sentinel that occurs in it."""
+    empty = RankedContext(candidates=[], rerank_applied=False)
+    frames = [build_messages("", empty, isolation=isolation) for isolation in (False, True)]
+    return [
+        *(message.content for messages in frames for message in messages),
+        *(f"[{marker}]" for marker in range(1, max_blocks + 1)),
+    ]
