@@ -20,6 +20,7 @@ from rag_crucible.eval.types import (
 )
 from rag_crucible.runner import ResultStore, worker_loop
 
+from ..conftest import make_questionless_spec
 from .test_eval_e2e import _eval_spec
 
 
@@ -236,6 +237,20 @@ def test_an_absolute_path_the_server_cannot_read_is_refused_with_422(
     assert response.status_code == 422, response.text
     detail = response.json()["detail"]
     assert "not readable by the server" in detail and "content directory not found" in detail
+    assert client.get("/runs").json() == []
+
+
+def test_a_spec_needing_questions_is_refused_with_422(
+    client: TestClient, tiny_corpus: Path
+) -> None:
+    body = json.loads(make_questionless_spec(tiny_corpus).canonical_json())
+
+    response = client.post("/runs", json=body)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == (
+        "selected suites need questions (security); provide corpus.qa"
+    )
     assert client.get("/runs").json() == []
 
 

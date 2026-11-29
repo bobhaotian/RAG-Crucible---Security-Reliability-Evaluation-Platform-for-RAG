@@ -17,7 +17,7 @@ from typing import Annotated
 import typer
 
 from rag_crucible import __version__
-from rag_crucible.config import RunSpec, SpecError, load_spec
+from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
 from rag_crucible.eval.report import describe_suite, write_report
 from rag_crucible.index import IndexMeta, VectorIndex, open_saved_index
@@ -63,6 +63,17 @@ def _load_spec_or_exit(spec_path: Path) -> RunSpec:
         raise typer.Exit(code=2) from exc
 
 
+def _require_runnable_suites_or_exit(spec: RunSpec) -> None:
+    if spec.suites is None:
+        typer.echo(f"error: spec {spec.name!r} configures no `suites:`", err=True)
+        raise typer.Exit(code=2)
+    try:
+        spec.require_questions()
+    except MissingQuestionsError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+
 def _load_index_or_exit(spec: RunSpec) -> tuple[VectorIndex, IndexMeta]:
     directory = index_dir_for(spec.name)
     try:
@@ -88,6 +99,11 @@ def ingest(
     """Build (or rebuild) the vector index for a spec."""
     spec = _load_spec_or_exit(spec_path)
     out_dir = index_dir_for(spec.name)
+    try:
+        spec.require_questions()
+    except MissingQuestionsError as exc:
+        # Still build: `query` serves from the index without any questions.
+        typer.echo(f"note: eval will fail: {exc}", err=True)
 
     if (
         not force
@@ -175,9 +191,7 @@ def eval_command(
 ) -> None:
     """Run the spec's evaluation suites; write results.json, summary.md, plots."""
     spec = _load_spec_or_exit(spec_path)
-    if spec.suites is None:
-        typer.echo(f"error: spec {spec.name!r} configures no `suites:`", err=True)
-        raise typer.Exit(code=2)
+    _require_runnable_suites_or_exit(spec)
     index, _ = _load_index_or_exit(spec)
     try:
         ingestion = load_ingest_report(index_dir_for(spec.name))
@@ -231,9 +245,7 @@ def submit(
     worker service should execute the job asynchronously.
     """
     spec = _load_spec_or_exit(spec_path)
-    if spec.suites is None:
-        typer.echo(f"error: spec {spec.name!r} configures no `suites:`", err=True)
-        raise typer.Exit(code=2)
+    _require_runnable_suites_or_exit(spec)
     store = _store(db)
     try:
         run_id = store.submit_run(spec, force=force)

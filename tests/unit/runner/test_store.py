@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 import rag_crucible.runner.store as store_module
-from rag_crucible.config import RunSpec, load_spec
+from rag_crucible.config import MissingQuestionsError, RunSpec, load_spec
 from rag_crucible.eval.types import (
     RESULT_SCHEMA_VERSION,
     EvalRunResult,
@@ -20,7 +20,7 @@ from rag_crucible.eval.types import (
 from rag_crucible.runner import DuplicateRunError, ResultStore, RunNotFoundError
 from rag_crucible.runner.ids import new_run_id
 
-from ...conftest import make_fake_spec
+from ...conftest import make_fake_spec, make_questionless_spec
 
 
 @pytest.fixture
@@ -175,6 +175,18 @@ def test_a_judge_cache_moved_alone_is_still_the_same_run(
     with pytest.raises(DuplicateRunError) as excinfo:
         store.submit_run(load_spec(tree))
     assert excinfo.value.existing_run_id == existing
+
+
+def test_a_spec_needing_questions_is_never_queued(store: ResultStore, tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "document.txt").write_text("no questions", encoding="utf-8")
+
+    with pytest.raises(MissingQuestionsError) as excinfo:
+        store.submit_run(make_questionless_spec(corpus))
+
+    assert excinfo.value.suites == ("security",)
+    assert store.list_runs() == []
 
 
 def test_claim_is_fifo(store: ResultStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

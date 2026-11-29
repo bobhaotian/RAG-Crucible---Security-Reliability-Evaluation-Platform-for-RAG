@@ -28,6 +28,14 @@ class CorpusChangedError(ValueError):
     """The corpus or QA bytes on disk are not the ones the spec was pinned to."""
 
 
+class MissingQuestionsError(ValueError):
+    """A configured suite needs questions and the spec supplies no ``corpus.qa``."""
+
+    def __init__(self, suites: tuple[str, ...]) -> None:
+        self.suites = suites
+        super().__init__(f"selected suites need questions ({', '.join(suites)}); provide corpus.qa")
+
+
 class StrictConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -314,6 +322,22 @@ class RunSpec(StrictConfig):
                     f"{pinned[:12]} and is now {found}; resubmit the spec"
                 )
         return live
+
+    def require_questions(self) -> None:
+        """Raise ``MissingQuestionsError`` when a configured suite needs
+        questions and ``corpus.qa`` supplies none.
+
+        A runnability check, not a schema rule: such a spec validates (a
+        security-only spec without ``corpus.qa`` is valid), but cannot be
+        evaluated until questions have a source. Callers run it before any
+        index is built, so the misconfiguration fails fast.
+        """
+        if self.suites is None or self.corpus.qa is not None:
+            return
+        needing = ("retrieval", "faithfulness", "security")
+        missing = tuple(name for name in needing if getattr(self.suites, name) is not None)
+        if missing:
+            raise MissingQuestionsError(missing)
 
     def ingest_fingerprint(self) -> str:
         """Hash of everything that shapes the index (corpus, filters, chunker,

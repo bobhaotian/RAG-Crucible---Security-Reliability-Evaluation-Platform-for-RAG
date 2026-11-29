@@ -13,6 +13,7 @@ from rag_crucible.config import (
     CorpusConfig,
     DefensesConfig,
     GeneratorConfig,
+    MissingQuestionsError,
     PipelineConfig,
     ProviderRef,
     RerankerConfig,
@@ -225,6 +226,37 @@ def test_identity_keeps_a_path_whose_content_was_never_pinned() -> None:
     second = {"name": "x", "corpus": {"documents": "/b/corpus"}}
 
     assert identity_json_of(first) != identity_json_of(second)
+
+
+@pytest.mark.parametrize(
+    ("suites", "missing"),
+    [
+        ({"security": {}}, ("security",)),
+        ({"faithfulness": {"judge": {"kind": "heuristic"}}, "privacy": {}}, ("faithfulness",)),
+        ({"privacy": {}}, ()),  # privacy probes its own canaries, no questions
+    ],
+)
+def test_require_questions_names_the_suites_that_need_them(
+    suites: dict[str, object], missing: tuple[str, ...]
+) -> None:
+    raw = _minimal_spec_dict()
+    raw["suites"] = suites
+    spec = RunSpec.model_validate(raw)  # valid: a runnability check, not a schema rule
+
+    if missing:
+        with pytest.raises(MissingQuestionsError) as excinfo:
+            spec.require_questions()
+        assert excinfo.value.suites == missing
+    else:
+        spec.require_questions()
+    with_qa = RunSpec.model_validate({**raw, "corpus": {**_corpus(raw), "qa": "qa.jsonl"}})
+    with_qa.require_questions()
+
+
+def _corpus(raw: dict[str, object]) -> dict[str, object]:
+    corpus = raw["corpus"]
+    assert isinstance(corpus, dict)
+    return corpus
 
 
 def test_committed_specs_are_valid() -> None:

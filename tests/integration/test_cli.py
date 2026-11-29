@@ -16,7 +16,7 @@ from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult
 from rag_crucible.runner import STORE_SCHEMA_VERSION, ResultStore
 
-from ..conftest import make_fake_spec
+from ..conftest import make_fake_spec, make_questionless_spec
 from .test_eval_e2e import _eval_spec
 
 runner = CliRunner()
@@ -215,6 +215,49 @@ def test_eval_writes_nothing_when_the_corpus_changes_during_the_run(
     assert "corpus.documents changed since submission" in result.output
     assert "nothing was written" in result.output
     assert not out.exists()
+
+
+@pytest.fixture
+def questionless_spec_file(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "no-questions.yaml"
+    spec = make_questionless_spec(tiny_corpus)
+    path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    return path
+
+
+def test_submit_refuses_a_spec_needing_questions_before_building_an_index(
+    questionless_spec_file: Path, tmp_path: Path
+) -> None:
+    db_path = tmp_path / "no-questions.db"
+    result = runner.invoke(app, ["submit", str(questionless_spec_file), "--db", str(db_path)])
+
+    assert result.exit_code == 2, result.output
+    assert "selected suites need questions (security); provide corpus.qa" in result.output
+    assert not (tmp_path / "artifacts" / "indexes" / "no-questions").exists()
+    assert ResultStore(db_path).list_runs() == []
+
+
+def test_eval_refuses_a_spec_needing_questions_before_opening_the_index(
+    questionless_spec_file: Path,
+) -> None:
+    result = runner.invoke(app, ["eval", str(questionless_spec_file)])
+
+    assert result.exit_code == 2, result.output
+    assert "selected suites need questions (security); provide corpus.qa" in result.output
+    assert "rag-crucible ingest" not in result.output  # not the missing-index error
+
+
+def test_ingest_warns_that_eval_will_need_questions_and_still_builds(
+    questionless_spec_file: Path, tmp_path: Path
+) -> None:
+    result = runner.invoke(app, ["ingest", str(questionless_spec_file)])
+
+    assert result.exit_code == 0, result.output
+    assert "note: eval will fail: selected suites need questions (security)" in result.output
+    assert (tmp_path / "artifacts" / "indexes" / "no-questions" / "meta.json").is_file()
 
 
 def test_version_runs() -> None:

@@ -12,10 +12,13 @@ from rag_crucible.config import (
     GeneratorConfig,
     IngestConfig,
     PipelineConfig,
+    PrivacySuiteConfig,
     ProviderRef,
     RerankerConfig,
     RetrieverConfig,
     RunSpec,
+    SecuritySuiteConfig,
+    SuitesConfig,
 )
 
 TINY_DOCS = {
@@ -71,4 +74,14 @@ def make_fake_spec(
             ),
             generator=GeneratorConfig(provider="fake", model="extractive"),
         ),
+    )
+
+
+def make_questionless_spec(corpus_dir: Path, *, name: str = "no-questions") -> RunSpec:
+    """Security and privacy with no ``corpus.qa``: valid, but security needs
+    questions, so it cannot run."""
+    return make_fake_spec(corpus_dir, name=name).model_copy(
+        update={
+            "suites": SuitesConfig(security=SecuritySuiteConfig(), privacy=PrivacySuiteConfig())
+        }
     )

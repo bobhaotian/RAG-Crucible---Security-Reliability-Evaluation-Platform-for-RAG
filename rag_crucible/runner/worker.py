@@ -20,7 +20,7 @@ import asyncio
 import logging
 import socket
 
-from rag_crucible.config import CorpusChangedError, RunSpec
+from rag_crucible.config import CorpusChangedError, MissingQuestionsError, RunSpec
 from rag_crucible.eval import run_eval
 from rag_crucible.eval.report import write_report
 from rag_crucible.ingest import load_ingest_report, load_or_build_index
@@ -38,6 +38,9 @@ def default_worker_id() -> str:
 async def execute_run(store: ResultStore, claimed: ClaimedRun) -> None:
     try:
         spec = RunSpec.model_validate_json(claimed.spec_json)
+        # Submission refuses such a spec; a row queued by an older build may
+        # still hold one, and must fail before an index is built for it.
+        spec.require_questions()
         index = await load_or_build_index(spec)  # refuses content changed since submission
         ingestion = load_ingest_report(index_dir_for(spec.name))
         result = await run_eval(
@@ -74,7 +77,7 @@ async def execute_run(store: ResultStore, claimed: ClaimedRun) -> None:
         else:
             store.mark_succeeded(claimed.id)
             logger.info("run %s succeeded", claimed.id)
-    except CorpusChangedError as exc:  # a refusal: no traceback
+    except (CorpusChangedError, MissingQuestionsError) as exc:  # refusals: no traceback
         store.mark_failed(claimed.id, str(exc))
         logger.warning("run %s failed: %s", claimed.id, exc)
     except Exception as exc:  # the worker must survive any single run crashing

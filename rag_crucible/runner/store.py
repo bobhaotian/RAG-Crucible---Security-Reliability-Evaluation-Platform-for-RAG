@@ -411,7 +411,12 @@ class ResultStore:
         refused. "Already" means the same ``spec_hash``, or the same identity
         (``identity_json_of``): the same options over the same content, so a
         spec directory moved or copied unchanged is still a duplicate.
+
+        Raises ``MissingQuestionsError`` for a spec whose suites need questions
+        it does not supply. That is a runnability check, not a schema rule (the
+        spec validates), made here so such a run is never queued.
         """
+        spec.require_questions()
         spec = spec.with_content_digests()
         spec_hash = spec.spec_hash()
         spec_json = spec.canonical_json()

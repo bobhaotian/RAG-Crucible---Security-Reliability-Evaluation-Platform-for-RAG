@@ -41,7 +41,7 @@ from rag_crucible.api.schemas import (
     RecordsPage,
     SubmitRunResponse,
 )
-from rag_crucible.config import RunSpec, load_spec
+from rag_crucible.config import MissingQuestionsError, RunSpec, load_spec
 from rag_crucible.ingest import load_or_build_index
 from rag_crucible.paths import default_db_path
 from rag_crucible.pipeline import RagPipeline, build_pipeline
@@ -118,6 +118,10 @@ def create_app(*, db_path: Path | None = None, serve_spec_path: Path | None = No
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if spec.suites is None:
             raise HTTPException(status_code=422, detail="spec configures no `suites:`")
+        try:
+            spec.require_questions()
+        except MissingQuestionsError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         relative = _relative_paths(spec)
         if relative:
             raise HTTPException(

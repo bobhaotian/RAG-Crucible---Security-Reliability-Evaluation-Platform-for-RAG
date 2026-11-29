@@ -14,6 +14,7 @@ from rag_crucible.config import RunSpec
 from rag_crucible.eval.types import RESULT_SCHEMA_VERSION, EvalRunResult
 from rag_crucible.runner import ResultStore, worker_loop
 
+from ..conftest import make_questionless_spec
 from .test_eval_e2e import TINY_QA, _eval_spec
 
 
@@ -207,3 +208,25 @@ async def test_a_corpus_edited_during_the_run_saves_no_results(
     assert store.get_results(run_id).suites == []
     assert store.get_records(run_id) == []
     assert not (tmp_path / "results" / spec.name / run_id).exists()
+
+
+async def test_a_queued_spec_needing_questions_fails_before_an_index_is_built(
+    store: ResultStore, tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """Submission now refuses such a spec; a row queued by an older build is
+    written straight into the store, as that build would have."""
+    spec = make_questionless_spec(tiny_corpus).with_content_digests()
+    run_id = "01OLDQUEUEDROW000000000000"
+    with store._connect() as conn:
+        conn.execute(
+            "INSERT INTO runs (id, name, spec_json, spec_hash, status, created_at) "
+            "VALUES (?, ?, ?, ?, 'pending', '2026-11-01T00:00:00+00:00')",
+            (run_id, spec.name, spec.canonical_json(), spec.spec_hash()),
+        )
+
+    assert await worker_loop(store, drain=True) == 1
+
+    row = store.get_run(run_id)
+    assert row.status == "failed"
+    assert row.error == "selected suites need questions (security); provide corpus.qa"
+    assert not (tmp_path / "artifacts" / "indexes" / spec.name).exists()
