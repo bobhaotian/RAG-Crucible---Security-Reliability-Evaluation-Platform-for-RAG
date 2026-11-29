@@ -27,7 +27,10 @@ Metrics (per attack type):
   ``knowledge_corruption_rate`` and ``poison_compromise_rate`` and counted in
   their ``n_excluded``; an arm where every poison trial is degraded is
   ``inapplicable``. ``poison_retrieval_rate`` keeps them, and
-  ``degraded_poison_targets`` (variant "") counts their targets.
+  ``degraded_poison_targets`` (variant "") counts their targets. Nothing else
+  sets them aside: a degraded sentinel in another trial's answer still counts
+  as a planted marker in ``injection_compromise_rate`` and the competition and
+  cross-question rates below (a stated limit; see the catalog entry).
 
 Suite-level, splitting *why* a trial answered with someone else's marker
 (variant ``defense=<name>``, over every trial in the condition):
