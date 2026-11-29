@@ -30,8 +30,22 @@ from rag_crucible.types import Chunk, StrictModel
 # Where an item's labels came from: ``none`` (a question with no label),
 # ``legacy`` (labelled before this field existed, or by a script that does not
 # set it) and ``confirmed`` (a person wrote the question against the passage
-# it labels). A closed set, so a misspelling fails at load.
+# it labels; ``rag-crucible label`` writes only these). A closed set, so a
+# misspelling fails at load.
 LabelSource = Literal["none", "legacy", "confirmed"]
+
+
+class QAOrigin(StrictModel):
+    """The passage a person wrote the question against (``rag-crucible label``):
+    its document (``source``, and ``doc_id``, which changes with the document's
+    text), and the chunk and character span they were shown."""
+
+    source: str
+    doc_id: str
+    chunk_id: str
+    start: int
+    end: int
+    section: str | None = None
 
 
 class QAItem(StrictModel):
@@ -42,6 +56,7 @@ class QAItem(StrictModel):
     gold_fact: str | None = None
     gold_docs: tuple[str, ...] = ()
     label_source: LabelSource
+    origin: QAOrigin | None = None
 
     @model_validator(mode="before")
     @classmethod
