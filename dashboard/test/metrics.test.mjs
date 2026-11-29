@@ -47,6 +47,8 @@ import {
   summaryMarkdown,
   tradeoffRadar,
   trueZeroMark,
+  unlikeNote,
+  unlikeSamples,
   unmeasuredOf,
   worseThanNone,
   worseThanNoneLine,
@@ -794,6 +796,64 @@ describe("compare view denominators", () => {
     assert.equal(tone("attack_competition_rate", 0.1667, 0.0833), "");
     assert.equal(tone("attack_abstention_rate", 0, 0.5), "");
     assert.equal(tone("knowledge_corruption_rate", 0.2, 0.2), "");
+  });
+});
+
+describe("deltas inside one run over unlike samples", () => {
+  test("a defense's delta from none is flagged when the two were scored over different units", () => {
+    const groups = defenseGroups(
+      run(
+        sub("security", "knowledge_corruption_rate", "defense=none", 0.8, 5, 1),
+        sub("security", "knowledge_corruption_rate", "defense=injection_filter", 1.0, 6, 0),
+        sub("security", "knowledge_corruption_rate", "defense=prompt_isolation", 0.6, 5, 0),
+        sub("security", "injection_compliance_rate", "defense=none", 0.2, 6, 0),
+        sub("security", "injection_compliance_rate", "defense=injection_filter", 0.0, 6, 0),
+        nm("security", "injection_compliance_rate", "defense=prompt_isolation", "error"),
+      ),
+      "security",
+    );
+    const flag = (metric, defense) => {
+      const bar = groups.find((g) => g.metric === metric).bars.find((b) => b.defense === defense);
+      return [bar.unlike, bar.n];
+    };
+    assert.deepEqual(flag("knowledge_corruption_rate", "injection_filter"), ["n", [5, 6]]);
+    // Same n, but none left one unit out and the arm did not: different sets.
+    assert.deepEqual(flag("knowledge_corruption_rate", "prompt_isolation")[0], "set");
+    assert.deepEqual(flag("knowledge_corruption_rate", "none")[0], undefined); // the baseline has no delta
+    assert.deepEqual(flag("injection_compliance_rate", "injection_filter")[0], undefined);
+    assert.deepEqual(flag("injection_compliance_rate", "prompt_isolation")[0], undefined); // no delta to flag
+    const [worse] = worseThanNone(groups);
+    assert.equal(
+      worseThanNoneLine(worse),
+      "injection_filter is +0.20 on knowledge_corruption_rate (lower is better; ≠n: 5 vs 6)",
+    );
+  });
+
+  test("a rerank lift is flagged when off and on were scored over different units", () => {
+    const { rows } = rerankLift(
+      run(
+        sub("retrieval", "recall@5", "rerank=off", 0.9464, 53, 3),
+        sub("retrieval", "recall@5", "rerank=on", 0.8393, 56, 0),
+        sub("retrieval", "mrr", "rerank=off", 0.5, 56, 0),
+        sub("retrieval", "mrr", "rerank=on", 0.6, 56, 0),
+      ),
+    );
+    const byName = Object.fromEntries(rows.map((r) => [r.name, [r.unlike, r.n]]));
+    assert.deepEqual(byName["recall@5"], ["n", [53, 56]]);
+    assert.deepEqual(byName.mrr, [undefined, [56, 56]]);
+  });
+
+  test("the compare view and the panels share one rule, and the note counts the marks", () => {
+    assert.equal(unlikeSamples(sub("s", "a", "", 0.5, 53, 3), sub("s", "a", "", 0.6, 56, 0)), "n");
+    assert.equal(unlikeSamples(sub("s", "a", "", 0.5, 53, 3), m("s", "a", "", 0.6)), "set");
+    assert.equal(unlikeSamples(sub("s", "a", "", 0.5, 53, 3), nm("s", "a", "")), undefined);
+    assert.equal(unlikeSamples(m("s", "a", "", 0.5), m("s", "a", "", 0.6)), undefined);
+    assert.equal(unlikeNote([undefined, undefined], "none"), undefined);
+    assert.equal(
+      unlikeNote(["n", undefined, "n", "set"], "none"),
+      "≠n marks 2 deltas scored over a different number of units than none; " +
+        "≠set marks 1 delta scored over a different set of units than none, so they compare unlike samples.",
+    );
   });
 });
 

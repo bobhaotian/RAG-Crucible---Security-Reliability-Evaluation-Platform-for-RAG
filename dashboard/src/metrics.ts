@@ -511,6 +511,10 @@ export interface LiftRow {
   on: Reading | undefined; // undefined: the run has no rerank-on figure for it
   delta: number | undefined; // only when both sides were measured
   headline: boolean;
+  /** Set when the lift compares unlike samples: rerank off and on were
+   *  scored over a different number of units, or a different set. */
+  unlike: Unlike | undefined;
+  n: [number | undefined, number | undefined]; // rerank off's denominator, then on's
 }
 
 export interface LiftChart {
@@ -533,9 +537,8 @@ export function rerankLift(results: RunResults): LiftChart {
   if (off.length === 0) {
     return { rows: [], axis: undefined, hasOn: false, unmeasured: [], subsets: [] };
   }
-  const on = new Map(
-    retrieval.filter((m) => m.variant === "rerank=on").map((m) => [m.name, read(m)]),
-  );
+  const onMetric = new Map(retrieval.filter((m) => m.variant === "rerank=on").map((m) => [m.name, m]));
+  const on = new Map([...onMetric].map(([name, m]) => [name, read(m)]));
 
   // A missing rerank-on figure is not a lift of zero: the row keeps its single
   // dot and no delta, rather than borrowing the off value for both sides.
@@ -544,12 +547,15 @@ export function rerankLift(results: RunResults): LiftChart {
       const offR = read(m);
       const onR = on.get(m.name);
       const delta = offR.measured && onR?.measured ? onR.value - offR.value : undefined;
+      const onM = onMetric.get(m.name);
       return {
         name: m.name,
         off: offR,
         on: onR,
         delta,
         headline: HEADLINE_RETRIEVAL.includes(m.name),
+        unlike: delta === undefined ? undefined : unlikeSamples(m, onM),
+        n: [count(m.n), count(onM?.n)] as [number | undefined, number | undefined],
       };
     })
     .sort((a, b) => {
@@ -687,6 +693,10 @@ export interface DefenseBar {
   delta: number | undefined; // vs the no-defense baseline, only when both were measured
   isBaseline: boolean;
   tone: Tone;
+  /** Set when the delta compares unlike samples: this arm and `none` were
+   *  scored over a different number of units, or a different set. */
+  unlike: Unlike | undefined;
+  n: [number | undefined, number | undefined]; // `none`'s denominator, then this arm's
 }
 
 /** The bars that carry a number, with it. */
@@ -884,7 +894,9 @@ export function defenseGroups(
       const improved = better === "higher" ? delta !== undefined && delta > 0 : delta !== undefined && delta < 0;
       const tone: Tone =
         delta === undefined || delta === 0 || better === "neither" ? "neutral" : improved ? "good" : "bad";
-      return [{ defense, reading: r, delta, isBaseline, tone }];
+      const unlike = delta === undefined ? undefined : unlikeSamples(baselineMetric, m);
+      const n: [number | undefined, number | undefined] = [count(baselineMetric?.n), count(m.n)];
+      return [{ defense, reading: r, delta, isBaseline, tone, unlike, n }];
     });
     return { metric: name, bars };
   });
@@ -897,6 +909,8 @@ export interface WorseThanNone {
   metric: string;
   delta: number;
   better: "higher" | "lower";
+  unlike: Unlike | undefined;
+  n: [number | undefined, number | undefined];
 }
 
 /** The arms the attack panel's callout lists. A metric with no better
@@ -908,16 +922,54 @@ export function worseThanNone(groups: DefenseGroup[]): WorseThanNone[] {
     if (better === "neither") return [];
     return g.bars.flatMap((b) =>
       b.tone === "bad" && b.delta !== undefined
-        ? [{ defense: b.defense, metric: g.metric, delta: b.delta, better }]
+        ? [{ defense: b.defense, metric: g.metric, delta: b.delta, better, unlike: b.unlike, n: b.n }]
         : [],
     );
   });
 }
 
 /** One entry in that callout: "prompt_isolation is +0.40 on
- *  knowledge_corruption_rate (lower is better)". */
+ *  knowledge_corruption_rate (lower is better)", with the unlike-sample mark
+ *  when the arm and `none` were scored over different units. */
 export function worseThanNoneLine(w: WorseThanNone): string {
-  return `${w.defense} is ${signed(w.delta, 2)} on ${w.metric} (${w.better} is better)`;
+  const aside = unlikeAside(w.unlike, w.n);
+  return `${w.defense} is ${signed(w.delta, 2)} on ${w.metric} (${w.better} is better${aside ? `; ${aside}` : ""})`;
+}
+
+/** "≠n: 5 vs 6" or "≠set" for text that cites a delta over unlike samples;
+ *  empty when the samples are alike. */
+export function unlikeAside(u: Unlike | undefined, n: [number | undefined, number | undefined]): string {
+  if (u === undefined) return "";
+  return u === "n" ? `≠n: ${n[0]} vs ${n[1]}` : "≠set";
+}
+
+/** The mark beside a delta that compares unlike samples. */
+export function unlikeMark(u: Unlike): "≠n" | "≠set" {
+  return u === "n" ? "≠n" : "≠set";
+}
+
+/** The hover text for that mark, naming the two sides. */
+export function unlikeTitle(
+  u: Unlike,
+  n: [number | undefined, number | undefined],
+  sides: [string, string],
+): string {
+  return u === "n"
+    ? `n differs: ${n[0]} (${sides[0]}) vs ${n[1]} (${sides[1]}), so this delta is not like-for-like`
+    : `${sides[0]} and ${sides[1]} were scored over different sets of units, so this delta is not like-for-like`;
+}
+
+/** The note under a panel whose deltas carry unlike-sample marks, counting
+ *  exactly the marks drawn; undefined when there are none. */
+export function unlikeNote(flags: (Unlike | undefined)[], against: string): string | undefined {
+  const byN = flags.filter((u) => u === "n").length;
+  const bySet = flags.filter((u) => u === "set").length;
+  const deltas = (k: number) => `${k} ${k === 1 ? "delta" : "deltas"}`;
+  const parts = [
+    byN > 0 ? `≠n marks ${deltas(byN)} scored over a different number of units than ${against}` : "",
+    bySet > 0 ? `≠set marks ${deltas(bySet)} scored over a different set of units than ${against}` : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? `${parts.join("; ")}, so they compare unlike samples.` : undefined;
 }
 
 export type Contamination =
@@ -948,11 +1000,31 @@ export function contamination(groups: DefenseGroup[]): Contamination | undefined
   return positive("attack_competition_rate").length > 0 ? { kind: "contained" } : undefined;
 }
 
-/** Why a delta compares unlike samples: the two runs scored the metric over a
- *  different number of units (`n`), or over the same number but a different
- *  set, judged by what each excluded (`set`). Set only when both runs measured
- *  the metric, so every flag has a delta to mark. */
+/** Why a delta compares unlike samples: its two sides (two runs, a defense
+ *  and `none`, rerank on and off) were scored over a different number of
+ *  units (`n`), or over the same number but a different set, judged by what
+ *  each excluded (`set`). Set only when both sides were measured, so every
+ *  flag has a delta to mark. */
 export type Unlike = "n" | "set";
+
+/** Whether two metrics' values compare unlike samples; undefined when they
+ *  do not, as far as the run recorded, or when either was not measured. */
+export function unlikeSamples(ma: Metric | undefined, mb: Metric | undefined): Unlike | undefined {
+  if (ma === undefined || mb === undefined) return undefined;
+  const a = read(ma);
+  const b = read(mb);
+  if (!a.measured || !b.measured) return undefined;
+  const n: [number | undefined, number | undefined] = [count(ma.n), count(mb.n)];
+  if (n[0] !== undefined && n[1] !== undefined && n[0] !== n[1]) return "n";
+  if (a.subset || b.subset) {
+    // A subset on either side, and the two sides did not exclude the same
+    // number from the same denominator (or one did not record it): they were
+    // scored over different sets.
+    const ex: [number | undefined, number | undefined] = [count(ma.n_excluded), count(mb.n_excluded)];
+    if (n[0] === undefined || n[1] === undefined || ex[0] !== ex[1]) return "set";
+  }
+  return undefined;
+}
 
 export interface DiffRow {
   key: string;
@@ -978,16 +1050,7 @@ export function diffRows(base: RunResults, other: RunResults): DiffRow[] {
     const b = mb === undefined ? undefined : read(mb);
     const n: [number | undefined, number | undefined] = [count(ma?.n), count(mb?.n)];
     const both = a?.measured === true && b?.measured === true;
-    let unlike: Unlike | undefined;
-    if (both && n[0] !== undefined && n[1] !== undefined && n[0] !== n[1]) {
-      unlike = "n";
-    } else if (both && (a.subset || b.subset)) {
-      // A subset on either side, and the two sides did not exclude the same
-      // number from the same denominator (or one did not record it): the
-      // runs were scored over different sets.
-      const ex: [number | undefined, number | undefined] = [count(ma?.n_excluded), count(mb?.n_excluded)];
-      if (n[0] === undefined || n[1] === undefined || ex[0] !== ex[1]) unlike = "set";
-    }
+    const unlike = unlikeSamples(ma, mb);
     return {
       key,
       a,

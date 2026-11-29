@@ -47,6 +47,10 @@ import {
   subsettedOf,
   tradeoffRadar,
   trueZeroMark,
+  unlikeAside,
+  unlikeMark,
+  unlikeNote,
+  unlikeTitle,
   unmeasured,
   unmeasuredOf,
   worseThanNone,
@@ -254,6 +258,7 @@ export function RerankLift({ results, onDrill }: PanelProps) {
   const best = moved.length
     ? moved.reduce((a, b) => (Math.abs(b.delta ?? 0) > Math.abs(a.delta ?? 0) ? b : a))
     : undefined;
+  const liftFlags = unlikeNote(rows.map((r) => r.unlike), "rerank off");
 
   const row = (r: (typeof rows)[number]) => {
     // Dots only for measured sides, the line only when both are; a side that
@@ -290,6 +295,12 @@ export function RerankLift({ results, onDrill }: PanelProps) {
             }
           >
             {r.delta === undefined ? "—" : signed(r.delta)}
+            {r.unlike && (
+              <i className="ndiff-mark" title={unlikeTitle(r.unlike, r.n, ["rerank off", "rerank on"])}>
+                {" "}
+                {unlikeMark(r.unlike)}
+              </i>
+            )}
           </span>
         )}
       </li>
@@ -333,12 +344,14 @@ export function RerankLift({ results, onDrill }: PanelProps) {
         ) : best && best.delta !== undefined ? (
           <>
             Axis is scaled to the data, not to 0–1, so the lift is the visible quantity.
-            Largest movement: <b>{best.name}</b> {signed(best.delta)}.
+            Largest movement: <b>{best.name}</b> {signed(best.delta)}
+            {best.unlike && ` (${unlikeAside(best.unlike, best.n)})`}.
           </>
         ) : (
           "No metric has both sides measured, so there is no lift to show."
         )}
       </p>
+      {liftFlags && <p className="hint">{liftFlags}</p>}
     </Panel>
   );
 }
@@ -434,6 +447,7 @@ function DefenseBars({
     ...subsettedOf(context),
     ...extraSubsets,
   ];
+  const unlikeFlags = unlikeNote(groups.flatMap((g) => g.bars.map((b) => b.unlike)), "none");
 
   return (
     <Panel title={title} drill={drill} onDrill={onDrill} notMeasured={missing} subsets={subsets}>
@@ -483,12 +497,19 @@ function DefenseBars({
                 <span className="bar-value">{barText(b.reading, 2)}</span>
                 <span className={`bar-delta ${b.tone}`}>
                   {b.delta === undefined ? "" : `${b.delta > 0 ? "▲" : b.delta < 0 ? "▼" : ""} ${signed(b.delta, 2)}`}
+                  {b.unlike && (
+                    <i className="ndiff-mark" title={unlikeTitle(b.unlike, b.n, ["none", b.defense])}>
+                      {" "}
+                      {unlikeMark(b.unlike)}
+                    </i>
+                  )}
                 </span>
               </li>
             ))}
           </ul>
         </div>
       ))}
+      {unlikeFlags && <p className="hint">{unlikeFlags}</p>}
       {context.length > 0 && (
         <p className="hint">
           {context.map((m) => `${m.name} ${formatMetric(m, 2)}`).join(" · ")}
@@ -736,8 +757,9 @@ export function DefenseCost({ results, onDrill }: PanelProps) {
         worst ? (
           <p className="callout bad">
             <b>{worst.defense} is not free.</b> It costs{" "}
-            {Math.abs(worst.delta as number).toFixed(2)} of answer accuracy on questions
-            nobody attacked — read its attack-success row against that, not on its own.
+            {Math.abs(worst.delta as number).toFixed(2)}
+            {worst.unlike && ` (${unlikeAside(worst.unlike, worst.n)})`} of answer accuracy on
+            questions nobody attacked — read its attack-success row against that, not on its own.
           </p>
         ) : undefined
       }
