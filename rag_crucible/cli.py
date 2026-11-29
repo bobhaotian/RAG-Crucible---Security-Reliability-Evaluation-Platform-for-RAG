@@ -1,5 +1,6 @@
 """rag-crucible CLI: run the core spine end-to-end from a spec file.
 
+    rag-crucible scan   ./docs --questions q.txt # no spec: one folder, one file of questions
     rag-crucible init   ex                       # copy the example specs + seeded dataset
     rag-crucible ingest specs/demo.yaml          # corpus → filters → chunks → index
     rag-crucible query  specs/demo.yaml "..."    # retrieve → rerank → generate
@@ -18,11 +19,13 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
+import yaml
 
 from rag_crucible import __version__
 from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
 from rag_crucible.eval.report import describe_suite, read_plots_note, write_report
+from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.extras import install_hint
 from rag_crucible.index import (
     IndexMeta,
@@ -32,7 +35,7 @@ from rag_crucible.index import (
     open_saved_index,
 )
 from rag_crucible.index.factory import require_saved_collection
-from rag_crucible.ingest import LoaderError, build_index, load_ingest_report
+from rag_crucible.ingest import IngestReport, LoaderError, build_index, load_ingest_report
 from rag_crucible.label import (
     confirmed_label,
     label_line,
@@ -40,7 +43,12 @@ from rag_crucible.label import (
     propose_passages,
     question_key,
 )
-from rag_crucible.paths import default_db_path, index_dir_for, submitted_run_results_dir
+from rag_crucible.paths import (
+    default_db_path,
+    index_dir_for,
+    results_dir,
+    submitted_run_results_dir,
+)
 from rag_crucible.pipeline import Answer, build_pipeline
 from rag_crucible.providers import ProviderError
 from rag_crucible.qa import QAItem, load_qa
@@ -53,6 +61,7 @@ from rag_crucible.runner import (
     worker_loop,
 )
 from rag_crucible.scaffold import ExamplesError, copy_examples
+from rag_crucible.scan import ScanPreset, scan_spec
 from rag_crucible.types import Chunk
 
 app = typer.Typer(
@@ -126,33 +135,50 @@ def ingest(
         # Still build: `query` serves from the index without any questions.
         typer.echo(f"note: eval will fail: {exc}", err=True)
 
-    if (
-        not force
-        and (out_dir / "meta.json").is_file()
-        and (out_dir / "ingest-report.json").is_file()
-    ):
-        meta = IndexMeta.model_validate_json((out_dir / "meta.json").read_text(encoding="utf-8"))
-        if meta.fingerprint == spec.ingest_fingerprint():
-            try:
-                require_saved_collection(meta, out_dir)
-            except IndexPointerError as exc:
-                typer.echo(f"note: {exc.problem}; rebuilding", err=True)
-            except QdrantUnreachableError as exc:  # not known to be up to date, or gone
-                typer.echo(f"error: {exc}", err=True)
-                raise typer.Exit(code=2) from exc
-            else:
-                typer.echo(
-                    f"index at {out_dir} is up to date ({meta.chunk_count} chunks); "
-                    "use --force to rebuild"
-                )
-                return
+    meta = None if force else _up_to_date_index(spec, out_dir)
+    if meta is not None:
+        typer.echo(
+            f"index at {out_dir} is up to date ({meta.chunk_count} chunks); use --force to rebuild"
+        )
+        return
+    _print_ingest(spec, _build_index_or_exit(spec, out_dir), out_dir)
 
+
+def _up_to_date_index(spec: RunSpec, out_dir: Path) -> IndexMeta | None:
+    """The saved index's meta when ``out_dir`` holds one, with its ingestion
+    audit, built from ``spec``'s ingest configuration and, for a Qdrant index,
+    held by the server as built; None when it must be built, after a note when
+    the server's collection is missing or short. Exits 2 when the Qdrant server
+    does not answer."""
+    if not ((out_dir / "meta.json").is_file() and (out_dir / "ingest-report.json").is_file()):
+        return None
+    meta = IndexMeta.model_validate_json((out_dir / "meta.json").read_text(encoding="utf-8"))
+    if meta.fingerprint != spec.ingest_fingerprint():
+        return None
     try:
-        report = asyncio.run(build_index(spec, out_dir))
+        require_saved_collection(meta, out_dir)
+    except IndexPointerError as exc:
+        typer.echo(f"note: {exc.problem}; rebuilding", err=True)
+        return None
+    except QdrantUnreachableError as exc:  # not known to be up to date, or gone
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    return meta
+
+
+def _build_index_or_exit(spec: RunSpec, out_dir: Path, hint: str | None = None) -> IngestReport:
+    """Build the index; on failure print the error, then ``hint`` under a
+    provider error, and exit 1."""
+    try:
+        return asyncio.run(build_index(spec, out_dir))
     except (ProviderError, NotImplementedError, ValueError) as exc:
         typer.echo(f"error: {exc}", err=True)
+        if hint is not None and isinstance(exc, ProviderError):
+            typer.echo(hint, err=True)
         raise typer.Exit(code=1) from exc
 
+
+def _print_ingest(spec: RunSpec, report: IngestReport, out_dir: Path) -> None:
     typer.echo(f"ingested corpus {spec.corpus.documents}")
     typer.echo(f"  documents loaded : {report.docs_loaded} ({report.files_skipped} skipped)")
     for suffix, count in sorted(report.files_skipped_by_suffix.items()):
@@ -229,12 +255,27 @@ def eval_command(
         raise typer.Exit(code=2) from exc
     out_dir = out if out is not None else Path("results") / spec.name
 
+    result = _evaluate_or_exit(spec, index, ingestion)
+    written = write_report(result, out_dir)
+    _print_suites(result)
+    typer.echo("wrote: " + ", ".join(str(p) for p in written))
+    _say_why_no_plots(out_dir)
+
+
+def _evaluate_or_exit(
+    spec: RunSpec, index: VectorIndex, ingestion: IngestReport, hint: str | None = None
+) -> EvalRunResult:
+    """Run the spec's suites over ``index``; on failure print the error, then
+    ``hint`` under a provider error, and exit 1. Exits 1 as well when the
+    corpus or QA file changed while the suites ran."""
     # Mint an id even outside the queue, so a results.json identifies itself
     # rather than relying on the directory someone happened to write it to.
     try:
         result = asyncio.run(run_eval(spec, index, run_id=new_run_id(), ingestion=ingestion))
     except (ProviderError, QADatasetError, JudgeCacheMissError, ValueError) as exc:
         typer.echo(f"error: {exc}", err=True)
+        if hint is not None and isinstance(exc, ProviderError):
+            typer.echo(hint, err=True)
         raise typer.Exit(code=1) from exc
     # The security and privacy suites re-read the corpus, and the QA file is
     # read after the index check: results over content that changed while the
@@ -244,15 +285,15 @@ def eval_command(
     except ValueError as exc:
         typer.echo(f"error: {exc}; it changed during the run, so nothing was written", err=True)
         raise typer.Exit(code=1) from exc
+    return result
 
-    written = write_report(result, out_dir)
+
+def _print_suites(result: EvalRunResult) -> None:
     for suite in result.suites:
         if suite.status == "failed":
             typer.echo(f"{suite.suite}: FAILED ({suite.error})")
             continue
         typer.echo(f"{suite.suite}: {describe_suite(suite)}")
-    typer.echo("wrote: " + ", ".join(str(p) for p in written))
-    _say_why_no_plots(out_dir)
 
 
 def _say_why_no_plots(report_dir: Path) -> None:
@@ -262,6 +303,130 @@ def _say_why_no_plots(report_dir: Path) -> None:
     note = read_plots_note(report_dir)
     if note is not None:
         typer.echo(f"plots: {note.replace('`', '')}")  # the summary's markdown, as plain text
+
+
+_FAKE_PRESET_HINT = "or pass --preset fake, which runs with no model and no download"
+
+# Heads the spec.yaml a scan writes beside its report.
+_SCAN_SPEC_HEADER = """\
+# The spec `rag-crucible scan` built and ran. `rag-crucible eval` on this file
+# runs it again; run `rag-crucible ingest` on it first if its index is gone.
+"""
+
+
+@app.command()
+def scan(
+    docs: Annotated[
+        Path,
+        typer.Argument(
+            help="Folder of documents to scan", exists=True, file_okay=False, dir_okay=True
+        ),
+    ],
+    questions: Annotated[
+        Path,
+        typer.Option(
+            "--questions",
+            help="Questions to ask: a .txt file, one per line, or a qa.jsonl",
+            exists=True,
+            file_okay=True,
+            dir_okay=False,
+        ),
+    ],
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="Report directory (default: <results dir>/scan-<folder name>)"),
+    ] = None,
+    preset: Annotated[
+        ScanPreset,
+        typer.Option(
+            "--preset",
+            help="Pipeline: local runs open models on CPU (the local extra); fake runs "
+            "deterministic stand-ins with no model, whose numbers describe no real model",
+        ),
+    ] = ScanPreset.local,
+    seed: Annotated[int, typer.Option("--seed", help="The run's seed")] = 42,
+) -> None:
+    """Scan a folder of documents with a file of questions: no spec to write.
+
+    Builds the run in memory (rag_crucible/scan.py), indexes DOCS, runs every
+    suite, and writes results.json, summary.md, the plots and the spec.yaml it
+    ran to --out. A suite or metric the questions cannot support, such as
+    retrieval with no labels, is reported with the reason, not left out.
+    """
+    try:
+        spec = scan_spec(docs, questions, preset, seed)
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    index_dir = index_dir_for(spec.name)
+    out_dir = out if out is not None else results_dir() / spec.name
+    _refuse_inside_docs(docs, questions, index_dir, out_dir)
+    try:
+        items = load_qa(questions)  # a malformed file fails before the index is built
+    except QADatasetError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    labelled = sum(item.scores_retrieval for item in items)
+    typer.echo(
+        f"scan {spec.name}: {len(items)} question(s) from {questions}, {labelled} with a "
+        f"retrieval label · preset {preset.value} · faithfulness judged by the heuristic "
+        "judge (token containment, no model)"
+    )
+
+    hint = _FAKE_PRESET_HINT if preset is ScanPreset.local else None
+    meta = _up_to_date_index(spec, index_dir)
+    if meta is not None:
+        typer.echo(f"index at {index_dir} is up to date ({meta.chunk_count} chunks)")
+    else:
+        _print_ingest(spec, _build_index_or_exit(spec, index_dir, hint), index_dir)
+    index, _ = _load_index_or_exit(spec)
+    result = _evaluate_or_exit(spec, index, load_ingest_report(index_dir), hint)
+
+    written = write_report(result, out_dir)
+    spec_path = out_dir / "spec.yaml"
+    spec_path.write_text(
+        _SCAN_SPEC_HEADER + yaml.safe_dump(spec.model_dump(mode="json"), sort_keys=False),
+        encoding="utf-8",
+    )
+    _print_suites(result)
+    typer.echo("wrote: " + ", ".join(str(p) for p in [*written, spec_path]))
+    _say_why_no_plots(out_dir)
+    typer.echo(f"to run it again: rag-crucible eval {spec_path}")
+
+
+def _refuse_inside_docs(docs: Path, questions: Path, index_dir: Path, out_dir: Path) -> None:
+    """Exit 2, before anything is indexed or written, when the questions file,
+    the index or the report is inside DOCS. Every file under DOCS is the corpus
+    the run indexes and is pinned to."""
+    root = docs.resolve()
+    for what, path, consequence, fix in (
+        (
+            "the questions file",
+            questions,
+            "it would be scanned as part of the corpus",
+            "move it out of DOCS",
+        ),
+        (
+            "the index",
+            index_dir,
+            "writing it would change the corpus during the run, and a run whose corpus "
+            "changed writes no report",
+            "run scan from outside DOCS, or set RAG_CRUCIBLE_ARTIFACTS_DIR",
+        ),
+        (
+            "the report",
+            out_dir,
+            "the next scan of DOCS would take this report into the corpus",
+            "pass an --out outside DOCS",
+        ),
+    ):
+        if path.resolve().is_relative_to(root):
+            typer.echo(
+                f"error: {what} ({path}) is inside DOCS ({docs}), and every file under DOCS "
+                f"is the corpus: {consequence}; {fix}",
+                err=True,
+            )
+            raise typer.Exit(code=2)
 
 
 @app.command()

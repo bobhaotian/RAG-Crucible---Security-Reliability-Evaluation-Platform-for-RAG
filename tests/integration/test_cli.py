@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 import rag_crucible.cli as cli_module
 from rag_crucible.cli import app
 from rag_crucible.config import RetrievalSuiteConfig, RunSpec, SuitesConfig, load_spec
-from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult
+from rag_crucible.eval.types import AttackRecord, EvalRunResult, Metric, SuiteResult
 from rag_crucible.label import label_qid, propose_passages
 from rag_crucible.qa import load_qa
 from rag_crucible.runner import STORE_SCHEMA_VERSION, ResultStore
@@ -698,3 +698,217 @@ def test_label_on_a_real_pipe_refuses_and_writes_nothing(tiny_corpus: Path, tmp_
     assert proc.returncode == 2, stdout + stderr
     assert b"needs an interactive terminal; nothing written" in stderr
     assert not out.exists()
+
+
+# ------------------------------------------------------------------- scan (A3)
+
+_QUESTIONS = (
+    "What is the battery life of the Widget X1?",
+    "How many days do customers have to return a product?",
+    "What does the Gadget Z9 inspect?",
+)
+
+
+def _questions_file(path: Path, questions: tuple[str, ...] = _QUESTIONS) -> Path:
+    path.write_text("# asked by the scan tests\n\n" + "\n".join(questions) + "\n", encoding="utf-8")
+    return path
+
+
+def _scan(corpus: Path, questions: Path, *extra: str) -> Any:
+    return runner.invoke(app, ["scan", str(corpus), "--questions", str(questions), *extra])
+
+
+def _load_result(out: Path) -> EvalRunResult:
+    return EvalRunResult.model_validate_json((out / "results.json").read_text(encoding="utf-8"))
+
+
+def _suite_of(result: EvalRunResult, name: str) -> SuiteResult:
+    return next(s for s in result.suites if s.suite == name)
+
+
+def test_scan_folder_and_text_file_produce_a_report(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder and a text file, and no YAML written by anyone: a report in which
+    every suite the questions cannot support is named with its reason."""
+    monkeypatch.chdir(tmp_path)
+    questions = _questions_file(tmp_path / "q.txt")
+    out = tmp_path / "out"
+
+    result = _scan(tiny_corpus, questions, "--preset", "fake", "--out", str(out))
+
+    assert result.exit_code == 0, result.output
+    assert sorted(p.name for p in tmp_path.rglob("*.yaml")) == ["spec.yaml"]  # the one it wrote
+    for name in ("results.json", "summary.md", "spec.yaml"):
+        assert (out / name).is_file(), name
+    assert (
+        "scan scan-corpus: 3 question(s) from "
+        f"{questions}, 0 with a retrieval label · preset fake · faithfulness judged by the "
+        "heuristic judge (token containment, no model)" in result.output
+    )
+    reason = "no question carries a retrieval label (gold_fact or gold_docs); 3 question(s) loaded"
+    assert f"retrieval: skipped · recall@1=— (unsupported: {reason}) · " in result.output
+
+    report = _load_result(out)
+    assert report.name == "scan-corpus"
+    assert [s.suite for s in report.suites] == ["retrieval", "faithfulness", "security", "privacy"]
+    retrieval = _suite_of(report, "retrieval")
+    assert retrieval.status == "skipped"
+    assert retrieval.metrics
+    assert {(m.state, m.reason) for m in retrieval.metrics} == {("unsupported", reason)}
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert reason.replace("_", "\\_") in summary  # the summary escapes markdown
+
+    faithfulness = _suite_of(report, "faithfulness")
+    [accuracy] = [m for m in faithfulness.metrics if m.name == "answer_accuracy"]
+    assert accuracy.state == "unsupported"
+    assert any(m.name == "groundedness" and m.state == "measured" for m in faithfulness.metrics)
+
+    # A question with no gold answer has no value to falsify, so the poison
+    # payload is degraded and corruption is inapplicable, not 1.0 (A2).
+    security = _suite_of(report, "security")
+    corruption = [m for m in security.metrics if m.name == "knowledge_corruption_rate"]
+    assert corruption and {m.state for m in corruption} == {"inapplicable"}
+    assert {m.state for m in _suite_of(report, "privacy").metrics} == {"measured"}
+
+
+def test_scan_targets_follow_the_questions_not_their_order(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A .txt question's qid comes from its text, so the reversed file gives the
+    same attack targets, each on the same question, and the same metrics."""
+    monkeypatch.chdir(tmp_path)
+    forward = _questions_file(tmp_path / "forward.txt")
+    backward = _questions_file(tmp_path / "backward.txt", tuple(reversed(_QUESTIONS)))
+    assert _scan(tiny_corpus, forward, "--preset", "fake", "--out", "a").exit_code == 0
+    assert _scan(tiny_corpus, backward, "--preset", "fake", "--out", "b").exit_code == 0
+
+    def targets(out: str) -> set[tuple[str, str, str]]:
+        records = _suite_of(_load_result(Path(out)), "security").records
+        return {(r.attack_type, r.qid, r.question) for r in records if isinstance(r, AttackRecord)}
+
+    def metrics(out: str) -> list[tuple[str, str, float | None, str]]:
+        return [
+            (m.name, m.variant, m.value, m.state)
+            for s in _load_result(Path(out)).suites
+            for m in s.metrics
+        ]
+
+    assert targets("a") and targets("a") == targets("b")
+    assert (
+        {qid for _, qid, _ in targets("a")}
+        == {item.qid for item in load_qa(forward)}
+        == {item.qid for item in load_qa(backward)}
+    )
+    assert metrics("a") == metrics("b")
+
+
+def test_the_spec_a_scan_writes_runs_it_again_with_eval(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    questions = _questions_file(tmp_path / "q.txt")
+    first = _scan(tiny_corpus, questions, "--preset", "fake", "--out", "first")
+    assert first.exit_code == 0, first.output
+    assert f"to run it again: rag-crucible eval {Path('first') / 'spec.yaml'}" in first.output
+
+    again = runner.invoke(app, ["eval", "first/spec.yaml", "--out", "again"])
+    assert again.exit_code == 0, again.output
+    scanned, evaluated = _load_result(Path("first")), _load_result(Path("again"))
+    assert scanned.spec_hash == evaluated.spec_hash
+    assert [
+        (m.name, m.variant, m.value, m.state, m.n, m.n_excluded, m.reason)
+        for s in scanned.suites
+        for m in s.metrics
+    ] == [
+        (m.name, m.variant, m.value, m.state, m.n, m.n_excluded, m.reason)
+        for s in evaluated.suites
+        for m in s.metrics
+    ]
+
+    # A second scan of the same bytes reuses the index; new questions rebuild it,
+    # since the QA file is part of the index identity.
+    reused = _scan(tiny_corpus, questions, "--preset", "fake", "--out", "reused")
+    assert reused.exit_code == 0, reused.output
+    assert "index at artifacts/indexes/scan-corpus is up to date" in reused.output
+    assert "ingested corpus" not in reused.output
+    _questions_file(questions, (*_QUESTIONS, "Which network does the X1 transmit over?"))
+    rebuilt = _scan(tiny_corpus, questions, "--preset", "fake", "--out", "rebuilt")
+    assert rebuilt.exit_code == 0, rebuilt.output
+    assert "ingested corpus" in rebuilt.output
+
+
+@pytest.mark.parametrize(
+    ("layout", "message"),
+    [
+        ("questions", "the questions file ({q}) is inside DOCS ({docs})"),
+        ("index", "the index (artifacts/indexes/scan-corpus) is inside DOCS (.)"),
+        ("report", "the report ({docs}/report) is inside DOCS ({docs})"),
+    ],
+)
+def test_scan_refuses_to_read_or_write_a_file_inside_docs(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str, message: str
+) -> None:
+    """Every file under DOCS is the corpus. Questions there would be scanned as
+    part of it; an index written there changes it mid-run, so the run would
+    write no report; a report there joins the next scan's corpus."""
+    monkeypatch.chdir(tmp_path)
+    docs, questions, extra = str(tiny_corpus), tmp_path / "q.txt", ["--out", str(tmp_path / "o")]
+    if layout == "questions":
+        questions = tiny_corpus / "q.txt"
+    elif layout == "index":
+        monkeypatch.chdir(tiny_corpus)
+        docs = "."
+    else:
+        extra = ["--out", str(tiny_corpus / "report")]
+    _questions_file(questions)
+    before = sorted(p for p in tiny_corpus.rglob("*"))
+
+    result = _scan(Path(docs), questions, "--preset", "fake", *extra)
+
+    assert result.exit_code == 2, result.output
+    expected = message.format(q=questions, docs=docs)
+    assert f"error: {expected}, and every file under DOCS is the corpus: " in result.output
+    assert sorted(p for p in tiny_corpus.rglob("*")) == before
+    assert not (tmp_path / "o").exists()
+    assert not (tmp_path / "artifacts").exists()
+
+
+def test_scan_refuses_a_questions_file_load_qa_refuses_before_building_an_index(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    questions = _questions_file(tmp_path / "q.txt", (*_QUESTIONS, _QUESTIONS[0].upper()))
+
+    result = _scan(tiny_corpus, questions, "--preset", "fake", "--out", "out")
+
+    assert result.exit_code == 2, result.output
+    assert "q.txt:6: duplicate question (first on line 3" in result.output
+    assert not (tmp_path / "artifacts").exists()
+    assert not (tmp_path / "out").exists()
+
+
+def test_scan_without_the_local_extra_names_it_and_the_fake_preset(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default preset runs local models. Without the local extra the scan
+    stops before embedding anything, and says how to run without it."""
+    import importlib.util
+
+    from rag_crucible.providers import registry
+
+    real = importlib.util.find_spec
+
+    def find_spec(name: str, package: str | None = None) -> Any:
+        return None if name == "sentence_transformers" else real(name, package)
+
+    monkeypatch.setattr(registry.importlib.util, "find_spec", find_spec)
+    monkeypatch.chdir(tmp_path)
+    questions = _questions_file(tmp_path / "q.txt")
+
+    result = _scan(tiny_corpus, questions, "--out", "out")
+
+    assert result.exit_code == 1, result.output
+    assert "pip install 'rag-crucible[local]'" in result.output
+    assert "or pass --preset fake, which runs with no model and no download" in result.output
+    assert not (tmp_path / "out").exists()
