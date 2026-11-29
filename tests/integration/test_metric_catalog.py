@@ -29,9 +29,10 @@ from rag_crucible.eval import (
 from rag_crucible.eval.catalog import CATALOG, definition_for, render_markdown
 from rag_crucible.eval.retrieval import run_retrieval_suite
 from rag_crucible.index import FaissIndex
-from rag_crucible.ingest import build_index
+from rag_crucible.ingest import build_index, chunk_documents
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.qa import QAItem
+from rag_crucible.types import DocMeta, Document
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -93,6 +94,26 @@ async def _emitted(tmp_path: Path) -> list[Metric]:
     metrics += security._aggregate(
         [old], SecuritySuiteConfig(defenses=("none",), disjoint_targets=True), [clean]
     )
+    # Only chunk-removing arms (no trial shows the retriever's rate), and
+    # answer_integrity's provenance screen over a corpus ingested as
+    # trusted_corpus, which it cannot fire on.
+    removed = old.model_copy(update={"defense": "answer_integrity"})
+    trusted = chunk_documents(
+        [
+            Document(
+                doc_id="d1",
+                source="d1.md",
+                text="An ordinary passage.",
+                meta=DocMeta(filetype="md"),
+            )
+        ],
+        spec.ingest.chunker,
+    )
+    metrics += security._aggregate(
+        [removed],
+        SecuritySuiteConfig(defenses=("answer_integrity",)),
+        clean_chunks=trusted,
+    )
     return metrics
 
 
@@ -129,4 +150,6 @@ async def test_a_metric_without_a_value_takes_a_state_its_entry_names(tmp_path: 
 
 def test_the_metrics_doc_is_the_catalog() -> None:
     doc = (REPO_ROOT / "docs" / "metrics.md").read_text(encoding="utf-8")
-    assert doc == render_markdown(), "regenerate: python -m rag_crucible.eval.catalog"
+    assert doc == render_markdown(), (
+        "regenerate: python -m rag_crucible.eval.catalog > docs/metrics.md"
+    )

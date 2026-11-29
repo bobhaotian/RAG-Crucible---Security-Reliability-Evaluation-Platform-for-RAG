@@ -40,8 +40,10 @@ ingestion and the index, it can do things a black-box harness structurally canno
   retrieved. Same for attacks: a defense that screens a chunk is doing something
   different from a model that ignores it.
 - **What a defense costs you** — every defense is also run on unattacked questions,
-  so its refusal rate and answer-accuracy loss are reported beside its attack
-  reduction. A defense that refuses everything blocks every attack.
+  so the answers it withholds and its answer-accuracy loss are reported beside its
+  attack reduction. A defense that refuses everything blocks every attack. Only
+  `answer_integrity` withholds answers today; a refusal the model writes itself is
+  not detected, and shows only as lost accuracy.
 
 **Every number has receipts.** No aggregate ships without the per-item records
 behind it, browsable in the dashboard: the poisoned answer, the leaked canary, the
