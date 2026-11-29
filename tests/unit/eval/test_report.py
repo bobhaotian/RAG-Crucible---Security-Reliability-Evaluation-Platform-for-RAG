@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, get_args
@@ -917,3 +918,63 @@ def test_a_plot_of_subset_scores_says_so_in_its_title(
     )
     write_report(_result(tmp_path, partial), tmp_path / "out")
     assert any("(scored over 53 of 56; see summary.md)" in t for t in titles), titles
+
+
+def _block_matplotlib(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every `import matplotlib...` now fails, as without the plots extra."""
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    monkeypatch.setitem(sys.modules, "matplotlib.pyplot", None)
+
+
+def _measured_retrieval(tmp_path: Path) -> EvalRunResult:
+    return _result(
+        tmp_path,
+        _suite(
+            "retrieval",
+            Metric(suite="retrieval", name="mrr", variant="rerank=off", value=0.5),
+            Metric(suite="retrieval", name="mrr", variant="rerank=on", value=0.6),
+        ),
+    )
+
+
+def test_without_matplotlib_the_report_skips_plots_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _block_matplotlib(monkeypatch)
+    out = tmp_path / "out"
+
+    written = write_report(_measured_retrieval(tmp_path), out)
+
+    assert [p.name for p in written] == ["results.json", "summary.md"]
+    assert sorted(p.name for p in out.iterdir()) == ["results.json", "summary.md"]
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    header = summary.split("## ", 1)[0]
+    assert header.endswith(
+        "- plots: not drawn, because matplotlib is not installed "
+        "(`pip install 'rag-crucible[plots]'`)\n\n"
+    )
+    assert "| mrr | 0.5000 | 0.6000 | +0.1000 |" in summary  # the numbers are all there
+
+
+def test_without_matplotlib_plots_an_earlier_run_left_are_named_as_its(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    write_report(_measured_retrieval(tmp_path), out)  # draws retrieval.png
+    (out / "security.png").mkdir()  # a folder, not a plot: not named
+    before = (out / "retrieval.png").read_bytes()
+    _block_matplotlib(monkeypatch)
+
+    write_report(_measured_retrieval(tmp_path), out)
+
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert "; `retrieval.png` in this folder were drawn by an earlier run\n" in summary
+    assert "security.png" not in summary
+    assert (out / "retrieval.png").read_bytes() == before  # deleted nothing
+
+
+def test_with_matplotlib_the_summary_has_no_plots_line(tmp_path: Path) -> None:
+    write_report(_measured_retrieval(tmp_path), tmp_path / "out")
+    summary = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+    assert "- plots:" not in summary
+    assert summary == render_summary(_measured_retrieval(tmp_path))

@@ -21,7 +21,12 @@ import typer
 from rag_crucible import __version__
 from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
-from rag_crucible.eval.report import describe_suite, write_report
+from rag_crucible.eval.report import (
+    PLOTS_INSTALL_HINT,
+    describe_suite,
+    plots_available,
+    write_report,
+)
 from rag_crucible.index import IndexMeta, VectorIndex, open_saved_index
 from rag_crucible.ingest import LoaderError, build_index, load_ingest_report
 from rag_crucible.label import (
@@ -234,6 +239,12 @@ def eval_command(
             continue
         typer.echo(f"{suite.suite}: {describe_suite(suite)}")
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
+    _say_if_plots_skipped()
+
+
+def _say_if_plots_skipped() -> None:
+    if not plots_available():
+        typer.echo(f"plots: skipped, because matplotlib is not installed ({PLOTS_INSTALL_HINT})")
 
 
 @app.command()
@@ -280,6 +291,7 @@ def submit(
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
+        _say_if_plots_skipped()
     if row.status != "succeeded":
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
@@ -308,6 +320,11 @@ def runs(db: DbOption = None) -> None:
         typer.echo(f"{row.id}  {row.status:<9}  {row.name}  ({row.created_at})")
 
 
+SERVE_INSTALL_HINT = "pip install 'rag-crucible[serve]'"
+# The serve extra's distributions, and starlette, which fastapi brings with it.
+_SERVE_MODULES = frozenset({"fastapi", "starlette", "uvicorn"})
+
+
 @app.command()
 def serve(
     spec_path: Annotated[Path | None, typer.Option("--spec", help="Spec served by /query")] = None,
@@ -315,10 +332,22 @@ def serve(
     port: Annotated[int, typer.Option("--port")] = 8000,
     db: DbOption = None,
 ) -> None:
-    """Start the API server (submit/poll/fetch runs + live /query)."""
-    import uvicorn
+    """Start the API server (submit/poll/fetch runs + live /query).
 
-    from rag_crucible.api.main import create_app
+    Needs the optional ``serve`` extra (fastapi, uvicorn)."""
+    try:
+        import uvicorn
+
+        from rag_crucible.api.main import create_app
+    except ImportError as exc:
+        if (exc.name or "").split(".")[0] not in _SERVE_MODULES:
+            raise  # not a missing extra: a real import error, shown as one
+        typer.echo(
+            f"error: `rag-crucible serve` needs the serve extra, and {exc.name} is not "
+            f"installed: {SERVE_INSTALL_HINT}",
+            err=True,
+        )
+        raise typer.Exit(code=2) from exc
 
     # Open (and if needed upgrade) the store here first, so one this build
     # cannot open is reported the way every other command reports it, not as

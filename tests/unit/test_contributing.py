@@ -8,7 +8,8 @@ every listed check, `pytest -q` included, and failed CI's wheel check.
 The limit: this compares command text and runs nothing. A CI command counts as
 listed when, whitespace collapsed, it is one of the shell commands in that
 section's code blocks, or a recipe line of a make target they run. Installing
-(`uv sync --frozen`, `npm install`) belongs to "Set up", so it is not compared.
+(`uv sync --frozen --extra serve --extra plots`, `npm install`) belongs to "Set up",
+so it is not compared.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CI = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
-_INSTALL = {"uv sync --frozen", "npm install"}
+_INSTALL = {"uv sync --frozen --extra serve --extra plots", "npm install"}
 _FENCE = re.compile(r"^```[A-Za-z]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 _ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\?=|:=|::=|=)\s*(.*?)\s*$")
 _TARGET = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?!=)")

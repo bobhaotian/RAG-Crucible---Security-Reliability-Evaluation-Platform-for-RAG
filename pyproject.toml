@@ -15,12 +15,17 @@ dependencies = [
     "faiss-cpu>=1.8",
     "pypdf>=4.2",
     "beautifulsoup4>=4.12",
-    "matplotlib>=3.8",
-    "fastapi>=0.111",
-    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]
+# The API server (`rag-crucible serve`). Everything else runs without it.
+serve = [
+    "fastapi>=0.111",
+    "uvicorn>=0.30",
+]
+# The PNG plots in an eval report. Without it, results.json and summary.md
+# are still written, and summary.md says the plots were skipped.
+plots = ["matplotlib>=3.8"]
 local = [
     "sentence-transformers>=3.0",
     "transformers>=4.43",
@@ -29,12 +34,16 @@ local = [
 cohere = ["cohere>=5.5"]
 openai = ["httpx>=0.27"]
 qdrant = ["qdrant-client>=1.9"]
+# Every extra above, including `local` (torch).
+all = ["rag-crucible[serve,plots,local,cohere,openai,qdrant]"]
 
 [project.scripts]
 rag-crucible = "rag_crucible.cli:app"
 
 [dependency-groups]
 dev = [
+    # The tests use the API (TestClient) and draw plots.
+    "rag-crucible[serve,plots]",
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
     "ruff>=0.5",

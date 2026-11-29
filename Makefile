@@ -13,8 +13,8 @@ FAKE_OUT ?= artifacts/results/smoke-fake
 .PHONY: setup lint format typecheck test test-local corpus ingest demo demo-fake \
         serve worker compose-up dashboard clean help
 
-setup: ## install all deps (incl. local-model extra + dev tools)
-	$(UV) sync --extra local
+setup: ## install all deps (incl. local-model, serve and plots extras + dev tools)
+	$(UV) sync --extra local --extra serve --extra plots
 
 lint: ## ruff lint + format check
 	$(UV) run ruff check .

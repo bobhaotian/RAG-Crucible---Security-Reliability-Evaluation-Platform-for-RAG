@@ -132,7 +132,7 @@ nothing. [SECURITY.md](SECURITY.md#data-rag-crucible-sends) lists what each prov
 sends.
 
 ```sh
-make setup       # install deps incl. local models extra
+make setup       # install deps incl. the local, serve and plots extras
 make demo        # ingest + live query + full evaluation with plots (~3-5 min after models cached)
 make demo-fake   # same flow on a deterministic zero-download provider (instant)
 ```
@@ -440,6 +440,10 @@ succeed over fewer documents without naming the missing ones. The judge cache is
 checked only for being absolute, since `judge.mode=auto` creates it on first use: one
 the worker cannot read, or a missing one under `judge.mode=cached`, fails the run in
 the worker.
+
+`rag-crucible serve` needs the `serve` extra (fastapi, uvicorn), which `make setup` and the
+Docker image install. Without it, `serve` exits with `pip install 'rag-crucible[serve]'`; every
+other command works.
 
 For a submitted spec named `demo-local-baseline`, the worker writes the portable copy
 to `results/demo-local-baseline/<run_id>/`:

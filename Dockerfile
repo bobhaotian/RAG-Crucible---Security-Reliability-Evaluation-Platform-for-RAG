@@ -1,8 +1,9 @@
 # rag-crucible service image: runs the API (`rag-crucible serve`) or the worker
 # (`rag-crucible worker`) — docker-compose picks the command per service.
 #
-# Default build ships the base deps only (fake provider works out of the box,
-# image stays small). Build with the local models baked in:
+# Default build ships the base deps plus the serve and plots extras (the API
+# needs the first, the worker's reports the second); the fake provider works
+# out of the box and the image stays small. Build with the local models baked in:
 #   docker build --build-arg WITH_LOCAL=1 -t rag-crucible:local .
 
 FROM python:3.12-slim
@@ -21,9 +22,9 @@ ARG WITH_LOCAL=0
 # dependency layer (cached until the lockfile changes)
 COPY pyproject.toml uv.lock ./
 RUN if [ "$WITH_LOCAL" = "1" ]; then \
-        uv sync --frozen --no-dev --no-install-project --extra local; \
+        uv sync --frozen --no-dev --no-install-project --extra serve --extra plots --extra local; \
     else \
-        uv sync --frozen --no-dev --no-install-project; \
+        uv sync --frozen --no-dev --no-install-project --extra serve --extra plots; \
     fi
 
 # project layer
@@ -32,9 +33,9 @@ COPY specs/ specs/
 COPY datasets/ datasets/
 COPY README.md ./
 RUN if [ "$WITH_LOCAL" = "1" ]; then \
-        uv sync --frozen --no-dev --extra local; \
+        uv sync --frozen --no-dev --extra serve --extra plots --extra local; \
     else \
-        uv sync --frozen --no-dev; \
+        uv sync --frozen --no-dev --extra serve --extra plots; \
     fi
 
 RUN mkdir -p /data/artifacts
