@@ -509,8 +509,11 @@ FastAPI, thin layer over the runner and store:
 
 `POST /runs` refuses with 422 a spec whose `corpus.documents`, `corpus.qa` or
 `suites.faithfulness.judge.cache` is relative (it would resolve against the API's
-working directory, not the worker's) or that the server cannot read. The API has no
-authentication, so it is trusted-local only (§16).
+working directory, not the worker's), or whose corpus or QA path the server cannot
+read. The judge cache is checked only for being absolute, because `judge.mode=auto`
+creates it on first use; a cache the worker cannot read, or a missing one under
+`judge.mode=cached`, fails the run in the worker. The API has no authentication, so it
+is trusted-local only (§16).
 
 The CLI (`rag-crucible` via Typer) fronts the same core library directly — `rag-crucible
 ingest`, `rag-crucible query`, `rag-crucible eval specs/demo.yaml`, and `make demo` for all three — so

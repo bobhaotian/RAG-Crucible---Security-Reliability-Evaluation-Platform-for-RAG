@@ -374,8 +374,10 @@ not expose either: hosting a shared instance is unsupported until authentication
 path allowlists land (see [ROADMAP.md](docs/ROADMAP.md)). A spec posted to `POST /runs`
 must give `corpus.documents`, `corpus.qa` and `suites.faithfulness.judge.cache` as
 absolute paths, because a relative one would resolve against the API's working
-directory, which the worker need not share. A relative path, or one the server cannot
-read, is refused with 422.
+directory, which the worker need not share. A relative path is refused with 422, and so
+is a corpus or QA path the server cannot read. The judge cache is checked only for
+being absolute, since `judge.mode=auto` creates it on first use: one the worker cannot
+read, or a missing one under `judge.mode=cached`, fails the run in the worker.
 
 For a submitted spec named `demo-local-baseline`, the worker writes the portable copy
 to `results/demo-local-baseline/<run_id>/`:

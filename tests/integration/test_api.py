@@ -3,6 +3,7 @@ index build, and the error contract (404/409/422)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -222,6 +223,36 @@ def test_a_relative_judge_cache_is_refused_with_422(
 
     assert response.status_code == 422, response.text
     assert "suites.faithfulness.judge.cache='judgments.jsonl'" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("mode", "status"), [("auto", "succeeded"), ("cached", "failed")])
+def test_an_absolute_judge_cache_is_not_read_at_submission(
+    client: TestClient, tiny_corpus: Path, tmp_path: Path, mode: str, status: str
+) -> None:
+    """What README and DESIGN §8 say: only the corpus and QA file are read
+    when a spec is posted. judge.mode=auto creates a missing cache, so it must
+    be accepted; under cached, a missing one fails the run in the worker."""
+    cache = tmp_path / "not-yet" / "judgments.jsonl"
+    body = _spec_body(tiny_corpus, tmp_path)
+    suites = body["suites"]
+    assert isinstance(suites, dict)
+    suites["faithfulness"]["judge"] = {
+        "kind": "llm",
+        "provider": "fake",
+        "model": "extractive",
+        "mode": mode,
+        "cache": str(cache),
+    }
+
+    submitted = client.post("/runs", json=body)
+    assert submitted.status_code == 202, submitted.text
+    asyncio.run(worker_loop(ResultStore(tmp_path / "crucible.db"), drain=True))
+
+    run = client.get(f"/runs/{submitted.json()['run_id']}").json()
+    assert run["status"] == status, run["error"]
+    assert cache.is_file() == (mode == "auto")
+    if mode == "cached":
+        assert "JudgeCacheMissError" in run["error"]
 
 
 def test_an_absolute_path_the_server_cannot_read_is_refused_with_422(
