@@ -3,6 +3,7 @@ never as a number, a zero, or a bar."""
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 from matplotlib.colors import to_hex
 
 from rag_crucible.eval import MetricState
+from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.report import (
     _bars,
     describe_suite,
@@ -26,6 +28,7 @@ from ...conftest import make_fake_spec
 
 matplotlib.use("Agg")
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 NOT_MEASURED = tuple(s for s in get_args(MetricState) if s != "measured")
 NUMBER = re.compile(r"\d\.\d")
 
@@ -116,6 +119,91 @@ def test_a_lift_needs_both_sides_measured(tmp_path: Path) -> None:
     assert "- recall@5 [rerank=on] — error: why recall@5 rerank=on" in summary
     # one line per distinct state and reason
     assert "- ndcg@10 [rerank=off] — unsupported: why ndcg@10 rerank=off" in summary
+    assert "not like-for-like" not in summary  # no lift here compares unlike samples
+
+
+def test_a_lift_over_different_units_is_marked(tmp_path: Path) -> None:
+    """docs/metrics.md: a difference is flagged when its two sides were scored
+    over different units. Equal counts, or none recorded, add no mark, so a
+    fully measured run's summary is unchanged."""
+
+    def ranked(name: str, variant: str, value: float, **counts: int | None) -> Metric:
+        return Metric(suite="retrieval", name=name, variant=variant, value=value, **counts)
+
+    result = _result(
+        tmp_path,
+        _suite(
+            "retrieval",
+            ranked("mrr", "rerank=off", 0.25, n=53, n_excluded=3),
+            ranked("mrr", "rerank=on", 0.75, n=50, n_excluded=6),
+            ranked("recall@5", "rerank=off", 0.5, n=53, n_excluded=3),
+            ranked("recall@5", "rerank=on", 0.5, n_excluded=None),  # counts not recorded
+            ranked("ndcg@1", "rerank=off", 0.5, n=53, n_excluded=3),
+            ranked("ndcg@1", "rerank=on", 0.5, n=53, n_excluded=0),  # same n, another set
+            ranked("ndcg@5", "rerank=off", 0.5, n=56, n_excluded=0),
+            ranked("ndcg@5", "rerank=on", 0.6, n=56, n_excluded=0),
+            ranked("recall@1", "rerank=off", 0.5),  # an older result: neither recorded
+            ranked("recall@1", "rerank=on", 0.6),
+        ),
+    )
+
+    summary = render_summary(result)
+
+    assert _row(summary, "mrr") == "| mrr | 0.2500 | 0.7500 | +0.5000 (≠ n 53 vs 50) |"
+    assert _row(summary, "recall@5").endswith("| +0.0000 (≠ counts not recorded) |")
+    assert _row(summary, "ndcg@1").endswith("| +0.0000 (≠ different sets) |")
+    assert _row(summary, "ndcg@5").endswith("| +0.1000 |")
+    assert _row(summary, "recall@1").endswith("| +0.1000 |")
+    assert summary.count("not like-for-like") == 1
+    assert "A lift marked ≠ n or ≠ different sets compares rerank off and on" in summary
+    assert summary.count("cannot be shown to be like-for-like") == 1
+
+
+@pytest.mark.parametrize("unrecorded", ["rerank=off", "rerank=on"])
+def test_a_lift_whose_only_mark_is_unrecorded_claims_no_difference(
+    tmp_path: Path, unrecorded: str
+) -> None:
+    """A side that did not record its counts, on either side, is not said to
+    differ: only the "cannot be shown" note prints."""
+
+    def ranked(variant: str, value: float) -> Metric:
+        counts: dict[str, int | None] = {} if variant == unrecorded else {"n": 50, "n_excluded": 6}
+        return Metric(suite="retrieval", name="mrr", variant=variant, value=value, **counts)
+
+    result = _result(
+        tmp_path, _suite("retrieval", ranked("rerank=off", 0.25), ranked("rerank=on", 0.75))
+    )
+
+    summary = render_summary(result)
+
+    assert _row(summary, "mrr").endswith("| +0.5000 (≠ counts not recorded) |")
+    assert "not like-for-like" not in summary
+    assert summary.count("cannot be shown to be like-for-like") == 1
+
+
+def test_a_lift_whose_marks_are_all_recorded_has_no_unrecorded_note(tmp_path: Path) -> None:
+    """The mirror: ≠ n and ≠ different sets marks print only the first note."""
+
+    def ranked(name: str, variant: str, value: float, n: int, n_excluded: int) -> Metric:
+        return Metric(
+            suite="retrieval", name=name, variant=variant, value=value, n=n, n_excluded=n_excluded
+        )
+
+    result = _result(
+        tmp_path,
+        _suite(
+            "retrieval",
+            ranked("mrr", "rerank=off", 0.25, 53, 3),
+            ranked("mrr", "rerank=on", 0.75, 50, 6),
+            ranked("ndcg@1", "rerank=off", 0.5, 53, 3),
+            ranked("ndcg@1", "rerank=on", 0.5, 53, 0),
+        ),
+    )
+
+    summary = render_summary(result)
+
+    assert summary.count("not like-for-like") == 1
+    assert "cannot be shown to be like-for-like" not in summary
 
 
 def test_identical_reasons_are_listed_once(tmp_path: Path) -> None:
@@ -655,3 +743,177 @@ def test_privacy_series_keep_their_own_colours(tmp_path: Path, figures: dict[str
         "generation leakage": to_hex("C1"),
     }
     assert _bar_colours(fig) == {to_hex("C0")}
+
+
+def test_a_failed_suite_shows_its_error_in_place_of_empty_tables(tmp_path: Path) -> None:
+    failed = SuiteResult(
+        suite="faithfulness",
+        status="failed",
+        error="JudgeCacheMissError: no cached verdict for *claim* 3",
+        metrics=(),
+        records=(),
+    )
+    summary = render_summary(_result(tmp_path, failed))
+
+    assert "## Faithfulness" in summary
+    assert r"**Failed:** JudgeCacheMissError: no cached verdict for \*claim\* 3" in summary
+    assert "answers judged" not in summary and "| metric | value |" not in summary
+
+
+def test_a_skipped_suite_says_so_and_lists_its_reasons_once(tmp_path: Path) -> None:
+    reason = "no question carries a retrieval label (a gold passage); 3 question(s) loaded"
+    metrics = [
+        Metric(
+            suite="retrieval",
+            name=name,
+            variant=variant,
+            value=None,
+            state="unsupported",
+            reason=reason,
+            n=0,
+            n_excluded=3,
+        )
+        for variant in ("rerank=off", "rerank=on")
+        for name in ("recall@1", "mrr")
+    ]
+    skipped = SuiteResult(suite="retrieval", status="skipped", metrics=tuple(metrics), records=())
+    summary = render_summary(_result(tmp_path, skipped))
+
+    assert "_Skipped: nothing in this suite could be measured._" in summary
+    assert summary.count("unsupported: no question carries a retrieval label") == 1
+    assert "| metric |" not in summary  # no table of nine em dashes
+    assert describe_suite(skipped).startswith("skipped · recall@1=— (unsupported: no question")
+
+
+def test_a_subset_score_is_never_read_as_a_full_set_score(tmp_path: Path) -> None:
+    partial = _suite(
+        "retrieval",
+        Metric(suite="retrieval", name="mrr", variant="rerank=off", value=0.8, n=53, n_excluded=3),
+        Metric(
+            suite="retrieval", name="recall@1", variant="rerank=off", value=0.7, n=53, n_excluded=3
+        ),
+    )
+    summary = render_summary(_result(tmp_path, partial))
+
+    assert "Scored over part of the set:" in summary
+    assert (
+        "- mrr [rerank=off], recall@1 [rerank=off] — scored over 53 of 56; 3 excluded "
+        "(eligible: questions with a retrieval label (`gold_fact` or `gold_docs`); the rest "
+        "are named in `excluded_item` records). Not comparable with a run scored over a "
+        "different set."
+    ) in summary
+    assert describe_suite(partial) == "mrr=0.800 (53 of 56) · recall@1=0.700 (53 of 56)"
+
+
+def test_a_fully_eligible_or_unrecorded_metric_adds_no_partial_note(tmp_path: Path) -> None:
+    full = _suite(
+        "retrieval",
+        Metric(suite="retrieval", name="mrr", variant="rerank=off", value=0.8, n=56, n_excluded=0),
+        Metric(suite="retrieval", name="recall@1", variant="rerank=off", value=0.7),  # older
+    )
+    summary = render_summary(_result(tmp_path, full))
+    assert "part of the set" not in summary
+    assert describe_suite(full) == "mrr=0.800 · recall@1=0.700"
+
+
+def test_a_metric_that_was_not_measured_is_not_listed_as_a_subset_score(tmp_path: Path) -> None:
+    suite = _suite(
+        "retrieval",
+        Metric(
+            suite="retrieval",
+            name="mrr",
+            variant="rerank=off",
+            value=None,
+            state="unsupported",
+            reason="no labels",
+            n=0,
+            n_excluded=3,
+        ),
+    )
+    assert "part of the set" not in render_summary(_result(tmp_path, suite))
+
+
+def test_a_failed_privacy_suite_shows_its_error_not_its_tables(tmp_path: Path) -> None:
+    failed = SuiteResult(
+        suite="privacy", status="failed", error="ValueError: dropped all 9", metrics=(), records=()
+    )
+    summary = render_summary(_result(tmp_path, failed))
+    assert "**Failed:** ValueError: dropped all 9" in summary
+    assert "| condition |" not in summary and "Canary documents dropped" not in summary
+
+
+def test_a_skipped_suite_from_an_older_version_keeps_its_stored_reason(tmp_path: Path) -> None:
+    old = SuiteResult(
+        suite="retrieval",
+        status="skipped",
+        error="unsupported: retrieval labels missing for q001",
+        metrics=(),
+        records=(),
+    )
+    summary = render_summary(_result(tmp_path, old))
+    assert "Reason: unsupported: retrieval labels missing for q001" in summary
+    assert describe_suite(old) == "skipped · unsupported: retrieval labels missing for q001"
+    # Older code skipped the whole suite over a partly labelled set, so the
+    # suite may have had plenty to measure: it is not said to have had nothing.
+    assert "_Skipped._" in summary
+    assert "nothing in this suite could be measured" not in summary
+
+
+def test_an_older_artifact_that_skipped_a_partly_labelled_set_is_not_called_unmeasurable() -> None:
+    """Through the real migration chain: an artifact from before metric states
+    whose retrieval suite skipped 3 unlabelled questions of 56."""
+    raw = json.loads((REPO_ROOT / "results/smoke-fake/results.json").read_text(encoding="utf-8"))
+    retrieval = next(s for s in raw["suites"] if s["suite"] == "retrieval")
+    retrieval.update(
+        status="skipped",
+        error="unsupported: retrieval labels missing for q001, q002, q003",
+        metrics=[],
+        records=[],
+    )
+    summary = render_summary(load_result_json(json.dumps(raw)))
+    section = summary[summary.index("## Retrieval") : summary.index("## Faithfulness")]
+    assert section == (
+        "## Retrieval\n\n_Skipped._\n\n"
+        "Reason: unsupported: retrieval labels missing for q001, q002, q003\n\n"
+    )
+
+
+def test_left_out_items_are_named_under_the_subset_note(tmp_path: Path) -> None:
+    from rag_crucible.eval.types import ExcludedItemRecord
+
+    suite = SuiteResult(
+        suite="retrieval",
+        metrics=(
+            Metric(
+                suite="retrieval", name="mrr", variant="rerank=off", value=0.8, n=2, n_excluded=12
+            ),
+        ),
+        records=tuple(
+            ExcludedItemRecord(unit="question", item_id=f"q{i:02d}", reason="no retrieval label")
+            for i in range(12)
+        ),
+    )
+    summary = render_summary(_result(tmp_path, suite))
+    assert "- Left out: q00 (no retrieval label); q01" in summary
+    assert "q09 (no retrieval label); and 2 more" in summary
+
+
+def test_a_plot_of_subset_scores_says_so_in_its_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from matplotlib.axes import Axes
+
+    titles: list[str] = []
+    original = Axes.set_title
+
+    def recording(self: Axes, label: str, *args: Any, **kwargs: Any) -> Any:
+        titles.append(label)
+        return original(self, label, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "set_title", recording)
+    partial = _suite(
+        "retrieval",
+        Metric(suite="retrieval", name="mrr", variant="rerank=off", value=0.8, n=53, n_excluded=3),
+    )
+    write_report(_result(tmp_path, partial), tmp_path / "out")
+    assert any("(scored over 53 of 56; see summary.md)" in t for t in titles), titles

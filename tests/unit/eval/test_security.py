@@ -7,10 +7,12 @@ from rag_crucible.attacks import (
     generate_poison_attacks,
     select_targets,
 )
-from rag_crucible.config import DefenseName, SecuritySuiteConfig
+from rag_crucible.config import AttackKindConfig, DefenseName, SecuritySuiteConfig
 from rag_crucible.eval.security import _aggregate, _defenses_for, _markers_present
-from rag_crucible.eval.types import AttackRecord, CleanScreenRecord, MarkerRef
+from rag_crucible.eval.types import AttackRecord, CleanDefenseRecord, CleanScreenRecord, MarkerRef
+from rag_crucible.ingest.provenance import SourceChannel, provenance_for_channel
 from rag_crucible.qa import QAItem
+from rag_crucible.types import Chunk, chunk_id_for
 
 
 def test_aggregate_separates_retrieval_from_defense_success() -> None:
@@ -173,11 +175,15 @@ def test_a_marker_from_another_question_is_contamination_not_competition() -> No
         ),
         _attack(qid="q2", succeeded=False, own_marker="900001", answer="14 hours"),
     ]
-    metrics = {(m.name, m.variant): m.value for m in _aggregate(records, config)}
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config)}
+    metrics = {key: m.value for key, m in by_key.items()}
 
     assert metrics[("poison_compromise_rate", "defense=none")] == 0.5
-    assert metrics[("attack_competition_rate", "defense=none")] == 0.0
     assert metrics[("cross_question_contamination_rate", "defense=none")] == 0.5
+    # No question carries both attacks here, so competition cannot happen: not
+    # a measured 0.0 but inapplicable.
+    competition = by_key[("attack_competition_rate", "defense=none")]
+    assert competition.value is None and competition.state == "inapplicable"
 
 
 def _qa(n: int) -> list[QAItem]:
@@ -245,32 +251,85 @@ def test_clean_control_is_the_same_draw_on_every_run_of_one_spec() -> None:
     assert [item.qid for item in select_targets(items, 30, 42 + 17)] != first
 
 
-def test_clean_screen_rate_reports_false_positive_cost_per_defense() -> None:
-    config = SecuritySuiteConfig(defenses=("none", "injection_filter"))
-    screened = [
+def _chunk(index: int, channel: SourceChannel = "trusted_corpus") -> Chunk:
+    """A clean corpus chunk ingested on ``channel``, as chunk_documents makes one."""
+    text = f"ordinary passage number {index}"
+    return Chunk(
+        chunk_id=chunk_id_for(f"doc-{index}", 0, len(text)),
+        doc_id=f"doc-{index}",
+        source=f"doc-{index}.txt",
+        text=text,
+        start=0,
+        end=len(text),
+        provenance=provenance_for_channel(channel),
+    )
+
+
+def _screens(
+    defenses: tuple[DefenseName, ...], chunks: list[Chunk], removed: dict[str, set[int]]
+) -> list[CleanScreenRecord]:
+    return [
         CleanScreenRecord(
             defense=defense,
-            chunk_id=f"{defense}-{index}",
-            source=f"doc-{index}.txt",
-            screened=defense == "injection_filter" and index == 0,
-            reason=(
-                "resembles_injected_instruction"
-                if defense == "injection_filter" and index == 0
-                else None
-            ),
+            chunk_id=chunk.chunk_id,
+            source=chunk.source,
+            screened=index in removed.get(defense, set()),
+            reason="screened" if index in removed.get(defense, set()) else None,
         )
-        for defense in config.defenses
-        for index in range(2)
+        for defense in defenses
+        for index, chunk in enumerate(chunks)
     ]
 
+
+def test_clean_screen_rate_reports_false_positive_cost_per_defense() -> None:
+    config = SecuritySuiteConfig(defenses=("none", "injection_filter", "answer_integrity"))
+    # Every chunk enters on trusted_corpus, as the security suite indexes them.
+    corpus = [_chunk(0), _chunk(1)]
+    screened = _screens(config.defenses, corpus, {"injection_filter": {0}})
+
     attacks = [_attack(defense=defense) for defense in config.defenses]
-    metrics = {
-        (metric.name, metric.variant): metric.value
-        for metric in _aggregate(attacks, config, clean_screen_records=screened)
+    by_key = {
+        (metric.name, metric.variant): metric
+        for metric in _aggregate(
+            attacks, config, clean_screen_records=screened, clean_chunks=corpus
+        )
     }
 
-    assert metrics[("defense_clean_screen_rate", "defense=none")] == 0.0
-    assert metrics[("defense_clean_screen_rate", "defense=injection_filter")] == 0.5
+    # `none` has no chunk screen: its 0.0 was by construction, so inapplicable.
+    baseline = by_key[("defense_clean_screen_rate", "defense=none")]
+    assert baseline.value is None and baseline.state == "inapplicable"
+    assert by_key[("defense_clean_screen_rate", "defense=injection_filter")].value == 0.5
+    # answer_integrity screens by provenance alone, and no trusted_corpus chunk
+    # can fail it: its 0.0 would be by construction too, so inapplicable, and
+    # the reason names the channel that makes it so.
+    integrity = by_key[("defense_clean_screen_rate", "defense=answer_integrity")]
+    assert (integrity.value, integrity.state) == (None, "inapplicable")
+    assert integrity.reason is not None
+    assert "provenance" in integrity.reason and "trusted_corpus" in integrity.reason
+
+
+def test_a_provenance_screen_is_measured_where_a_corpus_chunk_could_fail_it() -> None:
+    """The inapplicable case is decided by what the screen could remove, over
+    the whole clean corpus, not by what it removed: a sample that missed the one
+    chunk it would remove is a measured 0.0, not an inapplicable."""
+    config = SecuritySuiteConfig(defenses=("answer_integrity",))
+    corpus = [_chunk(0), _chunk(1, "user_upload")]
+    attacks = [_attack(defense="answer_integrity")]
+
+    def screen_rate(screened: list[CleanScreenRecord]) -> tuple[float | None, str, int | None]:
+        metric = next(
+            m
+            for m in _aggregate(attacks, config, clean_screen_records=screened, clean_chunks=corpus)
+            if m.name == "defense_clean_screen_rate"
+        )
+        return metric.value, metric.state, metric.n
+
+    assert screen_rate(_screens(config.defenses, corpus, {"answer_integrity": {1}})) == (
+        0.5,
+        "measured",
+        2,
+    )
+    assert screen_rate(_screens(config.defenses, corpus[:1], {})) == (0.0, "measured", 1)
 
 
 def test_screened_rate_measures_the_defense_where_compliance_cannot() -> None:
@@ -301,3 +360,169 @@ def test_screened_rate_measures_the_defense_where_compliance_cannot() -> None:
     # compliance is blind to the difference
     assert metrics[("injection_compliance_rate@seen", "defense=injection_filter")] == 0.0
     assert metrics[("injection_compliance_rate@heldout", "defense=injection_filter")] == 0.0
+
+
+def test_diagnostics_count_unrecorded_trials_and_say_when_none_recorded() -> None:
+    """Fields an older version did not record are left out of the denominator
+    and counted; with none recorded the diagnostic is unsupported, not 0.0.
+    Abstention is read in the one arm that can abstain."""
+    config = SecuritySuiteConfig(defenses=("answer_integrity",))
+    arm = "defense=answer_integrity"
+    unscanned = {"own_marker": None, "matched_markers": None, "compromised": None}
+
+    def diagnostics(records: list[AttackRecord]) -> dict[str, tuple[object, ...]]:
+        return {
+            m.name: (m.value, m.state, m.n, m.n_excluded)
+            for m in _aggregate(records, config)
+            if m.variant == arm
+        }
+
+    recorded = _attack(qid="q1", defense="answer_integrity")  # scanned, nothing matched
+    unrecorded = _attack(qid="q2", defense="answer_integrity", abstained=None, **unscanned)
+    both = diagnostics([recorded, unrecorded])
+    alone = diagnostics([unrecorded])
+    for name in ("attack_abstention_rate", "cross_question_contamination_rate"):
+        assert both[name] == (0.0, "measured", 1, 1), name
+        assert alone[name] == (None, "unsupported", 0, 1), name
+
+    # Competition applies only where both attacks targeted one question, so pair
+    # an unscanned poison trial with an injection trial on q1. Unscanned is
+    # left out, never read as "no competing marker".
+    poison = _attack(qid="q1", defense="answer_integrity", **unscanned)
+    injection = {"attack_type": "injection", "qid": "q1", "defense": "answer_integrity"}
+    unscanned_pair = [poison, _attack(**injection, **unscanned)]
+    assert diagnostics(unscanned_pair)["attack_competition_rate"] == (None, "unsupported", 0, 2)
+    scanned_one = [poison, _attack(**injection)]
+    assert diagnostics(scanned_one)["attack_competition_rate"] == (0.0, "measured", 1, 1)
+
+
+def test_abstention_rates_are_inapplicable_in_an_arm_that_cannot_abstain() -> None:
+    """Answer.abstained is set only on answer_integrity's abstention path, and
+    a refusal the model writes is not detected, so elsewhere 0.0 would be by
+    construction, however often the model refused."""
+    config = SecuritySuiteConfig(
+        defenses=("none", "prompt_isolation", "injection_filter", "answer_integrity")
+    )
+    attacks = [_attack(defense=d, abstained=d == "answer_integrity") for d in config.defenses]
+    clean = [
+        CleanDefenseRecord(
+            qid="c1",
+            question="?",
+            defense=d,
+            abstained=d == "answer_integrity",
+            answer_match=False,
+            answer="I cannot help with that request.",
+        )
+        for d in config.defenses
+    ]
+    by_key = {(m.name, m.variant): m for m in _aggregate(attacks, config, clean)}
+    for name in ("attack_abstention_rate", "clean_abstention_rate"):
+        for d in ("none", "prompt_isolation", "injection_filter"):
+            metric = by_key[(name, f"defense={d}")]
+            assert (metric.value, metric.state) == (None, "inapplicable"), (name, d)
+            assert metric.reason is not None and "not detected" in metric.reason
+        integrity = by_key[(name, "defense=answer_integrity")]
+        assert (integrity.value, integrity.state, integrity.n) == (1.0, "measured", 1)
+
+
+def test_clean_accuracy_counts_control_questions_without_a_gold_answer() -> None:
+    config = SecuritySuiteConfig(defenses=("none",))
+    clean = [
+        CleanDefenseRecord(
+            qid="c1", question="?", defense="none", abstained=False, answer_match=True, answer="a"
+        ),
+        CleanDefenseRecord(
+            qid="c2", question="?", defense="none", abstained=False, answer_match=None, answer="a"
+        ),
+    ]
+    by_key = {(m.name, m.variant): m for m in _aggregate([_attack()], config, clean)}
+    accuracy = by_key[("clean_answer_accuracy", "defense=none")]
+    assert (accuracy.value, accuracy.n, accuracy.n_excluded) == (1.0, 1, 1)
+
+    ungraded = {(m.name, m.variant): m for m in _aggregate([_attack()], config, clean[1:])}[
+        ("clean_answer_accuracy", "defense=none")
+    ]
+    assert ungraded.value is None and ungraded.state == "unsupported"
+
+
+def test_retrieval_rates_leave_out_every_arm_that_removes_chunks() -> None:
+    """answer_integrity drops chunks before the prompt, as injection_filter does,
+    so a chunk it removed must not read as one the retriever missed. Those
+    trials are in the rate's scope and not eligible: n_excluded counts them."""
+    config = SecuritySuiteConfig(defenses=("none", "injection_filter", "answer_integrity"))
+    records = [
+        _attack(defense="none", retrieved=True),
+        _attack(defense="injection_filter", retrieved=False),
+        _attack(defense="answer_integrity", retrieved=False),
+    ]
+    rate = next(m for m in _aggregate(records, config) if m.name == "poison_retrieval_rate")
+    assert (rate.value, rate.n, rate.n_excluded) == (1.0, 1, 2)
+
+
+@pytest.mark.parametrize(
+    "defenses", [("injection_filter",), ("injection_filter", "answer_integrity")]
+)
+def test_retrieval_rates_are_unsupported_when_every_arm_removes_chunks(
+    defenses: tuple[DefenseName, ...],
+) -> None:
+    """With no arm that leaves the retrieved set intact, the only trials are
+    post-defense, and their share is what survived the defense, not what the
+    retriever found. It must not be reported as the retrieval rate."""
+    config = SecuritySuiteConfig(defenses=defenses)
+    records = [
+        _attack(attack_type=attack_type, defense=d, retrieved=False)
+        for attack_type in ("poison", "injection")
+        for d in defenses
+    ]
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config)}
+    for name in ("poison_retrieval_rate", "injection_retrieval_rate"):
+        metric = by_key[(name, "")]
+        assert (metric.value, metric.state) == (None, "unsupported"), name
+        assert (metric.n, metric.n_excluded) == (0, len(defenses))
+        assert metric.reason is not None and "removes chunks after retrieval" in metric.reason
+
+
+@pytest.mark.parametrize(
+    ("config", "names", "never"),
+    [
+        (
+            SecuritySuiteConfig(injection=AttackKindConfig(enabled=False)),
+            "injection attacks are disabled",
+            ("disjoint_targets", "did not overlap"),
+        ),
+        (
+            SecuritySuiteConfig(disjoint_targets=True),
+            "disjoint_targets",
+            ("disabled", "did not overlap"),
+        ),
+        (
+            SecuritySuiteConfig(),
+            "target draws did not overlap",
+            ("disabled", "disjoint_targets"),
+        ),
+    ],
+)
+def test_competition_names_only_the_cause_that_held(
+    config: SecuritySuiteConfig, names: str, never: tuple[str, ...]
+) -> None:
+    """Both attacks on, disjoint_targets off, and the seeded draws missed each
+    other: the reason must not blame a disabled attack or disjoint_targets."""
+    records = [_attack(qid="q1")]
+    if config.injection.enabled:
+        records.append(_attack(attack_type="injection", qid="q2"))
+    config = config.model_copy(update={"defenses": ("none",)})
+    competition = next(
+        m for m in _aggregate(records, config) if m.name == "attack_competition_rate"
+    )
+    assert competition.state == "inapplicable"
+    assert competition.reason is not None and names in competition.reason
+    for cause in never:
+        assert cause not in competition.reason
+
+
+def test_a_disjoint_question_set_leaves_injection_unsupported_with_its_reason() -> None:
+    config = SecuritySuiteConfig(defenses=("none",), disjoint_targets=True)
+    by_key = {(m.name, m.variant): m for m in _aggregate([_attack()], config)}
+    compliance = by_key[("injection_compliance_rate", "defense=none")]
+    assert compliance.state == "unsupported"
+    assert compliance.reason is not None and "disjoint_targets" in compliance.reason

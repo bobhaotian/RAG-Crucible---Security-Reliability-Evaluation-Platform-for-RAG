@@ -15,7 +15,16 @@ import { PanelBoundary } from "./Boundary";
 import { DiffView } from "./DiffView";
 import type { Drill } from "./Evidence";
 import { EvidenceDrawer } from "./Evidence";
-import { duration, kpis, pipelineChips, summaryMarkdown } from "./metrics";
+import {
+  duration,
+  kpiValue,
+  kpis,
+  pipelineChips,
+  readingState,
+  suiteNotices,
+  suitesLine,
+  summaryMarkdown,
+} from "./metrics";
 
 /** The selected run — and any open evidence view — live in the URL, so "the
  *  attacks that succeeded under prompt_isolation" is a link someone can paste
@@ -160,7 +169,7 @@ export default function App() {
   );
 }
 
-function SingleRun({
+export function SingleRun({
   results,
   spec,
   onDrill,
@@ -180,7 +189,7 @@ function SingleRun({
         {duration(run) && <span className="suites">{duration(run)}</span>}
         <code>{run.id}</code>
         <code title="spec hash">#{run.spec_hash.slice(0, 12)}</code>
-        <span className="suites">{suites.map((s) => s.suite).join(" · ") || "no suites"}</span>
+        <span className="suites">{suitesLine(suites) || "no suites"}</span>
         <CopySummary results={results} />
       </header>
 
@@ -195,6 +204,10 @@ function SingleRun({
         </ul>
       )}
 
+      <PanelBoundary key={`suite-status-${run.id}`} title="Suite status">
+        <SuiteNotices results={results} />
+      </PanelBoundary>
+
       <PanelBoundary key={`kpis-${run.id}`} title="Headline metrics">
         <KpiRow results={results} onDrill={onDrill} />
       </PanelBoundary>
@@ -208,7 +221,7 @@ function SingleRun({
             ["Attack success by defense", <AttackSuccess results={results} onDrill={onDrill} />],
             ["Model compromise by defense", <Compromise results={results} onDrill={onDrill} />],
             ["What the defenses cost", <DefenseCost results={results} onDrill={onDrill} />],
-            ["Canary leakage by defense", <PrivacyLeakage results={results} onDrill={onDrill} />],
+            ["Canary leakage by defense", <PrivacyLeakage results={results} onDrill={onDrill} spec={spec} />],
             ["Per-stage latency", <Latency results={results} />],
           ] as const
         ).map(([title, panel]) => (
@@ -222,6 +235,36 @@ function SingleRun({
   );
 }
 
+/** A suite that failed or was skipped, said before any panel: a failed suite's
+ *  panels are absent because it produced nothing, which must not read as "this
+ *  run had no such suite". */
+function SuiteNotices({ results }: { results: RunResults }) {
+  const notices = suiteNotices(results);
+  if (notices.length === 0) return null;
+  return (
+    <div className="suite-notices">
+      {notices.map((n) => (
+        <section key={n.suite} className={`suite-notice ${n.status}`}>
+          <h3>
+            {n.suite} <span className={`status ${n.status}`}>{n.status}</span>
+          </h3>
+          {n.message && <p className="suite-error">{n.message}</p>}
+          {n.reasons.length > 0 && (
+            <ul>
+              {n.reasons.map((g) => (
+                <li key={`${g.state}|${g.reason}`}>
+                  {g.labels.length} {g.labels.length === 1 ? "metric" : "metrics"}{" "}
+                  <span className={`state ${g.state}`}>{g.state}</span>: {g.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 /** The headline cards. Computed inside the boundary that wraps it, so a
  *  selector that throws is caught there instead of blanking the run view. */
 function KpiRow({ results, onDrill }: { results: RunResults; onDrill: (d: Drill) => void }) {
@@ -229,23 +272,31 @@ function KpiRow({ results, onDrill }: { results: RunResults; onDrill: (d: Drill)
   if (cards.length === 0) return null;
   return (
     <ul className="kpis">
-      {cards.map((k) => (
-        <li key={k.key}>
-          <button onClick={() => onDrill({ suite: k.suite, label: k.label })}>
-            <span className="kpi-label">{k.label}</span>
-            {k.reading.measured ? (
-              <span className="kpi-value">{k.reading.value.toFixed(3)}</span>
-            ) : (
-              // Not a number: the state, with the reason under it.
-              <span className="kpi-value na">{k.reading.state}</span>
-            )}
-            <span className="kpi-detail">
-              {k.detail} · {k.direction === "up" ? "higher is better" : "lower is better"}
-            </span>
-            {!k.reading.measured && <span className="kpi-reason">{k.reading.reason}</span>}
-          </button>
-        </li>
-      ))}
+      {cards.map((k) => {
+        const value = kpiValue(k);
+        return (
+          <li key={k.key} data-state={readingState(k.reading)}>
+            <button onClick={() => onDrill({ suite: k.suite, label: k.label })}>
+              <span className="kpi-label">{k.label}</span>
+              {value.kind === "value" ? (
+                <span className="kpi-value">{value.text}</span>
+              ) : value.kind === "floor" ? (
+                // Not measured, but known to be at least this; the reason is under it.
+                <span className="kpi-value floor" title="a floor: the figure is not measured, but is at least this">
+                  {value.text}
+                </span>
+              ) : (
+                // Not a number: the state, with the reason under it.
+                <span className="kpi-value na">{value.text}</span>
+              )}
+              <span className="kpi-detail">
+                {k.detail} · {k.direction === "up" ? "higher is better" : "lower is better"}
+              </span>
+              {!k.reading.measured && <span className="kpi-reason">{k.reading.reason}</span>}
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

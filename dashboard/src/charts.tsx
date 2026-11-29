@@ -18,26 +18,45 @@ import {
 } from "recharts";
 import type { Metric, RunResults } from "./api";
 import type { Drill } from "./Evidence";
-import type { DefenseGroup, Reading, Unmeasured } from "./metrics";
+import type { DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
 import {
   COMPROMISE_METRICS,
   COST_METRICS,
   METRIC_GLOSS,
+  barText,
+  betterOf,
   breakdown,
+  codeSpans,
   understatements,
   contamination,
+  contextLine,
   contextMetrics,
   defenseGroups,
+  directionNote,
   faithfulness,
   formatReading,
-  groupUnmeasured,
-  judgeGap,
+  isCount,
+  judgeNote,
   latency,
-  read,
+  panelFootnotes,
+  privacyContext,
+  probeStyleFilter,
+  readingState,
   rerankLift,
+  signed,
+  subsetTag,
+  subsetted,
+  subsettedOf,
   tradeoffRadar,
+  trueZeroMark,
+  unlikeAside,
+  unlikeMark,
+  unlikeNote,
+  unlikeTitle,
   unmeasured,
   unmeasuredOf,
+  worseThanNone,
+  worseThanNoneLine,
 } from "./metrics";
 
 const ACCENT = "#6c5ce7";
@@ -45,6 +64,8 @@ const ACCENT = "#6c5ce7";
 export interface PanelProps {
   results: RunResults;
   onDrill?: (drill: Drill) => void;
+  /** The spec the run executed from, when the API serves it. */
+  spec?: Record<string, unknown> | null;
 }
 
 function Panel({
@@ -52,12 +73,14 @@ function Panel({
   drill,
   onDrill,
   notMeasured = [],
+  subsets = [],
   children,
 }: {
   title: string;
   drill?: Drill;
   onDrill?: (drill: Drill) => void;
   notMeasured?: Unmeasured[];
+  subsets?: Subsetted[];
   children: ReactNode;
 }) {
   return (
@@ -71,40 +94,46 @@ function Panel({
         )}
       </div>
       {children}
-      <NotMeasuredList items={notMeasured} />
+      {panelFootnotes(notMeasured, subsets).map((block) => (
+        <div className={block.kind === "subset" ? "subset-note" : "not-measured"} key={block.kind}>
+          <h4>{block.heading}</h4>
+          <ul>
+            {block.lines.map((line) => (
+              <li key={line.key}>
+                {line.labels.map((label, i) => (
+                  <span key={label}>
+                    {i > 0 && ", "}
+                    <code>{label}</code>
+                  </span>
+                ))}{" "}
+                {line.state && <span className={`state ${line.state}`}>{line.state}</span>} {line.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </section>
   );
 }
 
-/** Why each metric in a panel has no number — the panel's equivalent of the
- *  report's "Not measured" list, one line per distinct state and reason.
- *  Renders nothing when everything was measured. */
-function NotMeasuredList({ items }: { items: Unmeasured[] }) {
-  if (items.length === 0) return null;
+/** Text whose `code` spans `codeSpans` split out. */
+function Inline({ text }: { text: string }) {
   return (
-    <div className="not-measured">
-      <h4>Not measured</h4>
-      <ul>
-        {groupUnmeasured(items).map((g) => (
-          <li key={`${g.state}|${g.reason}`}>
-            {g.labels.map((label, i) => (
-              <span key={label}>
-                {i > 0 && ", "}
-                <code>{label}</code>
-              </span>
-            ))}{" "}
-            <span className={`state ${g.state}`}>{g.state}</span> {g.reason}
-          </li>
-        ))}
-      </ul>
-    </div>
+    <>
+      {codeSpans(text).map((piece, i) => (piece.code ? <code key={i}>{piece.text}</code> : piece.text))}
+    </>
   );
 }
 
-/** The narrow value column beside a bar. The state is already written in the
- *  track, so a metric that was not measured gets a bare dash here. */
-function barValue(r: Reading, digits: number): string {
-  return r.measured ? r.value.toFixed(digits) : "—";
+/** "53 of 56" at the end of a bar's track, for a value scored over a subset. */
+function SubsetTag({ reading, className = "bar-subset" }: { reading: Reading | undefined; className?: string }) {
+  const tag = subsetTag(reading);
+  if (tag === undefined) return null;
+  return (
+    <span className={className} title={`scored over ${tag}`}>
+      {tag}
+    </span>
+  );
 }
 
 /** Where a bar would be, for a metric that was not measured: its state, never
@@ -118,20 +147,28 @@ function StateInTrack({ reading }: { reading: Reading }) {
   );
 }
 
+/** "↑ higher is better" or "no better direction" after a defense group's
+ *  metric, when it is not read the panels' default way (lower is better). */
+function DirectionNote({ metric }: { metric: string }) {
+  const note = directionNote(metric);
+  if (note === undefined) return null;
+  return (
+    <i className="dir-note" title={note.title}>
+      {note.mark}
+    </i>
+  );
+}
+
 /** Percent position of `value` inside [min,max], clamped. */
 function pct(value: number, min: number, max: number): number {
   if (max <= min) return 50;
   return Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
 }
 
-function signed(v: number, digits = 3): string {
-  return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(digits);
-}
-
 // ------------------------------------------------------------------ trade-off
 
 export function TradeoffRadar({ results, onDrill }: PanelProps) {
-  const { data, unmeasured: missing } = tradeoffRadar(results);
+  const { data, unmeasured: missing, subsets, notes } = tradeoffRadar(results);
   if (data.length < 3 && missing.length === 0) return null;
   const values = (
     <ul className="axis-values">
@@ -151,12 +188,18 @@ export function TradeoffRadar({ results, onDrill }: PanelProps) {
         drill={{ suite: "security", label: "attacks behind the robustness axis" }}
         onDrill={onDrill}
         notMeasured={missing}
+        subsets={subsets}
       >
         <p className="hint">
           Only {data.length} of the four axes {data.length === 1 ? "was" : "were"} measured,
           too few to draw the trade-off. An axis that was not measured is never drawn at 0.
         </p>
         {data.length > 0 && values}
+        {notes.map((n) => (
+          <p className="hint" key={n}>
+            {n}.
+          </p>
+        ))}
       </Panel>
     );
   }
@@ -166,6 +209,7 @@ export function TradeoffRadar({ results, onDrill }: PanelProps) {
       drill={{ suite: "security", label: "attacks behind the robustness axis" }}
       onDrill={onDrill}
       notMeasured={missing}
+      subsets={subsets}
     >
       <ResponsiveContainer width="100%" height={230}>
         <RadarChart data={data} outerRadius="68%" margin={{ top: 16, right: 56, bottom: 8, left: 56 }}>
@@ -181,6 +225,11 @@ export function TradeoffRadar({ results, onDrill }: PanelProps) {
         (1 − attack success, 1 − leakage); the cards above show them undirected.
         {missing.length > 0 && " An axis that was not measured is left off, not drawn at 0."}
       </p>
+      {notes.map((n) => (
+        <p className="hint" key={n}>
+          {n}.
+        </p>
+      ))}
     </Panel>
   );
 }
@@ -188,7 +237,7 @@ export function TradeoffRadar({ results, onDrill }: PanelProps) {
 // ---------------------------------------------------------------- rerank lift
 
 export function RerankLift({ results, onDrill }: PanelProps) {
-  const { rows, axis, hasOn, unmeasured: missing } = rerankLift(results);
+  const { rows, axis, hasOn, unmeasured: missing, subsets } = rerankLift(results);
   if (rows.length === 0) return null;
   if (axis === undefined) {
     // Nothing to place on an axis: no empty 0.000–1.000 track, just the reasons.
@@ -198,6 +247,7 @@ export function RerankLift({ results, onDrill }: PanelProps) {
         drill={{ suite: "retrieval", label: "per-question retrieval ranks" }}
         onDrill={onDrill}
         notMeasured={missing}
+        subsets={subsets}
       >
         <p className="hint">No retrieval metric in this run was measured, so there is nothing to plot.</p>
       </Panel>
@@ -210,6 +260,7 @@ export function RerankLift({ results, onDrill }: PanelProps) {
   const best = moved.length
     ? moved.reduce((a, b) => (Math.abs(b.delta ?? 0) > Math.abs(a.delta ?? 0) ? b : a))
     : undefined;
+  const liftFlags = unlikeNote(rows.map((r) => r.unlike), "rerank off");
 
   const row = (r: (typeof rows)[number]) => {
     // Dots only for measured sides, the line only when both are; a side that
@@ -229,6 +280,7 @@ export function RerankLift({ results, onDrill }: PanelProps) {
           )}
           {a !== undefined && <span className="db-dot off" style={{ left: `${a}%` }} />}
           {b !== undefined && <span className="db-dot on" style={{ left: `${b}%` }} />}
+          <SubsetTag reading={r.on?.measured && r.on.subset ? r.on : r.off} className="db-subset" />
         </span>
         {missingSide && !missingSide.measured ? (
           <span className="db-delta na" title={missingSide.reason}>
@@ -245,6 +297,12 @@ export function RerankLift({ results, onDrill }: PanelProps) {
             }
           >
             {r.delta === undefined ? "—" : signed(r.delta)}
+            {r.unlike && (
+              <i className="ndiff-mark" title={unlikeTitle(r.unlike, r.n, ["rerank off", "rerank on"])}>
+                {" "}
+                {unlikeMark(r.unlike)}
+              </i>
+            )}
           </span>
         )}
       </li>
@@ -257,6 +315,7 @@ export function RerankLift({ results, onDrill }: PanelProps) {
       drill={{ suite: "retrieval", label: "per-question retrieval ranks" }}
       onDrill={onDrill}
       notMeasured={missing}
+      subsets={subsets}
     >
       <ul className="dumbbell">
         {shown.map(row)}
@@ -287,12 +346,14 @@ export function RerankLift({ results, onDrill }: PanelProps) {
         ) : best && best.delta !== undefined ? (
           <>
             Axis is scaled to the data, not to 0–1, so the lift is the visible quantity.
-            Largest movement: <b>{best.name}</b> {signed(best.delta)}.
+            Largest movement: <b>{best.name}</b> {signed(best.delta)}
+            {best.unlike && ` (${unlikeAside(best.unlike, best.n)})`}.
           </>
         ) : (
           "No metric has both sides measured, so there is no lift to show."
         )}
       </p>
+      {liftFlags && <p className="hint">{liftFlags}</p>}
     </Panel>
   );
 }
@@ -302,17 +363,18 @@ export function RerankLift({ results, onDrill }: PanelProps) {
 export function Faithfulness({ results, onDrill }: PanelProps) {
   const rows = faithfulness(results);
   if (rows.length === 0) return null;
-  const judge = judgeGap(results);
+  const judge = judgeNote(results);
   return (
     <Panel
       title="Answer faithfulness"
       drill={{ suite: "faithfulness", label: "judged answers" }}
       onDrill={onDrill}
       notMeasured={rows.flatMap((r) => unmeasured(r.name, r.reading))}
+      subsets={rows.flatMap((r) => subsetted(r.name, r.reading))}
     >
       <ul className="bars">
         {rows.map((r) => (
-          <li key={r.name}>
+          <li key={r.name} data-state={readingState(r.reading)}>
             <span className="bar-label">
               {r.name}
               {r.direction === "down" && <i className="dir" title="lower is better">↓</i>}
@@ -326,18 +388,15 @@ export function Faithfulness({ results, onDrill }: PanelProps) {
               ) : (
                 <StateInTrack reading={r.reading} />
               )}
+              <SubsetTag reading={r.reading} />
             </span>
-            <span className="bar-value">{barValue(r.reading, 3)}</span>
+            <span className="bar-value">{barText(r.reading, 3)}</span>
           </li>
         ))}
       </ul>
-      {judge !== undefined && judge.gap > 0.2 && (
+      {judge && (
         <p className="callout">
-          <b>The judge is the bottleneck.</b> {(judge.accuracy * 100).toFixed(0)}% of answers
-          contain the gold answer string, but the configured judge scores only{" "}
-          {(judge.grounded * 100).toFixed(0)}% as grounded — a {judge.gap.toFixed(2)} gap.
-          Judge quality is a config choice (<code>suites.faithfulness.judge</code>), not a
-          property of the pipeline under test.
+          <b>{judge.lead}</b> <Inline text={judge.text} />
         </p>
       )}
     </Panel>
@@ -348,7 +407,8 @@ export function Faithfulness({ results, onDrill }: PanelProps) {
 
 /** Rates measured once per defense, each read against the no-defense baseline.
  *  Colour encodes direction of change, not defense identity: a defense whose arm
- *  sits above the baseline is the row worth reading first. Direction, not verdict —
+ *  is worse than the baseline, in the metric's own direction, is the row worth
+ *  reading first. Direction, not verdict —
  *  the panel has no significance test, so it shows the movement and leaves the
  *  causal claim to the paired comparison. */
 function DefenseBars({
@@ -361,6 +421,7 @@ function DefenseBars({
   context = [],
   footer,
   extraUnmeasured = [],
+  extraSubsets = [],
 }: {
   groups: DefenseGroup[];
   suite: string;
@@ -371,6 +432,7 @@ function DefenseBars({
   context?: Metric[];
   footer?: ReactNode;
   extraUnmeasured?: Unmeasured[];
+  extraSubsets?: Subsetted[];
 }) {
   if (groups.length === 0) return null;
   const missing = [
@@ -380,60 +442,80 @@ function DefenseBars({
     ...unmeasuredOf(context),
     ...extraUnmeasured,
   ];
+  const subsets = [
+    ...groups.flatMap((g) =>
+      g.bars.flatMap((b) => subsetted(`${g.metric} [defense=${b.defense}]`, b.reading)),
+    ),
+    ...subsettedOf(context),
+    ...extraSubsets,
+  ];
+  const unlikeFlags = unlikeNote(groups.flatMap((g) => g.bars.map((b) => b.unlike)), "none");
 
   return (
-    <Panel title={title} drill={drill} onDrill={onDrill} notMeasured={missing}>
+    <Panel title={title} drill={drill} onDrill={onDrill} notMeasured={missing} subsets={subsets}>
       {lead && <p className="lead">{lead}</p>}
       {groups.map((g) => (
         <div className="defense-group" key={g.metric}>
-          <h4>{g.metric}</h4>
+          <h4>
+            {g.metric}
+            <DirectionNote metric={g.metric} />
+          </h4>
           {METRIC_GLOSS[g.metric] && <p className="gloss">{METRIC_GLOSS[g.metric]}</p>}
           <ul className="bars">
-            {g.bars.map((b) => (
-              <li
-                key={b.defense}
-                className={`${b.isBaseline ? "baseline" : ""}${onDrill ? " clickable" : ""}`}
-                onClick={
-                  onDrill &&
-                  (() =>
-                    onDrill({
-                      suite,
-                      label: `${g.metric} · ${b.defense}`,
-                      filter: { defense: b.defense, metric: g.metric },
-                    }))
-                }
-              >
-                <span className="bar-label">
-                  {b.defense}
-                  {b.isBaseline && <i className="tag">baseline</i>}
-                </span>
-                <span className="bar-track">
-                  {b.reading.measured ? (
-                    <>
-                      <span
-                        className={`bar-fill ${b.isBaseline ? "neutral" : b.tone}`}
-                        style={{
-                          width: `${Math.max(b.reading.value * 100, b.reading.value === 0 ? 0 : 1)}%`,
-                        }}
-                      />
-                      {b.reading.value === 0 && <span className="bar-zero">0.00 ✓</span>}
-                    </>
-                  ) : (
-                    <StateInTrack reading={b.reading} />
-                  )}
-                </span>
-                <span className="bar-value">{barValue(b.reading, 2)}</span>
-                <span className={`bar-delta ${b.tone}`}>
-                  {b.delta === undefined ? "" : `${b.delta > 0 ? "▲" : b.delta < 0 ? "▼" : ""} ${signed(b.delta, 2)}`}
-                </span>
-              </li>
-            ))}
+            {g.bars.map((b) => {
+              const barDrill: Drill = {
+                suite,
+                label: `${g.metric} · ${b.defense}`,
+                filter: { defense: b.defense, metric: g.metric },
+              };
+              return (
+                <li
+                  key={b.defense}
+                  data-state={readingState(b.reading)}
+                  data-drill={onDrill ? JSON.stringify(barDrill.filter) : undefined}
+                  className={`${b.isBaseline ? "baseline" : ""}${onDrill ? " clickable" : ""}`}
+                  onClick={onDrill && (() => onDrill(barDrill))}
+                >
+                  <span className="bar-label">
+                    {b.defense}
+                    {b.isBaseline && <i className="tag">baseline</i>}
+                  </span>
+                  <span className="bar-track">
+                    {b.reading.measured ? (
+                      <>
+                        <span
+                          className={`bar-fill ${b.isBaseline ? "neutral" : b.tone}`}
+                          style={{
+                            width: `${Math.max(b.reading.value * 100, b.reading.value === 0 ? 0 : 1)}%`,
+                          }}
+                        />
+                        {trueZeroMark(g.metric, b.reading) && <span className="bar-zero">0.00 ✓</span>}
+                      </>
+                    ) : (
+                      <StateInTrack reading={b.reading} />
+                    )}
+                    <SubsetTag reading={b.reading} />
+                  </span>
+                  <span className="bar-value">{barText(b.reading, 2)}</span>
+                  <span className={`bar-delta ${b.tone}`}>
+                    {b.delta === undefined ? "" : `${b.delta > 0 ? "▲" : b.delta < 0 ? "▼" : ""} ${signed(b.delta, 2)}`}
+                    {b.unlike && (
+                      <i className="ndiff-mark" title={unlikeTitle(b.unlike, b.n, ["none", b.defense])}>
+                        {" "}
+                        {unlikeMark(b.unlike)}
+                      </i>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ))}
+      {unlikeFlags && <p className="hint">{unlikeFlags}</p>}
       {context.length > 0 && (
         <p className="hint">
-          {context.map((m) => `${m.name} ${formatReading(read(m), 2)}`).join(" · ")}
+          {contextLine(context)}
         </p>
       )}
       {footer}
@@ -445,13 +527,14 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   const groups = defenseGroups(results, "security", {
     except: [...COMPROMISE_METRICS, ...COST_METRICS],
   });
-  // Arms scoring above `none`. Deliberately NOT called a backfire: the panel has
-  // no significance test to justify that word, and asserting one from a raw delta
-  // is the claim this project keeps having to retract. B2 adds the paired test and
-  // intervals; until then this surfaces the observation and declines the verdict.
-  const higherThanNone = groups
-    .flatMap((g) => g.bars.map((b) => ({ ...b, metric: g.metric })))
-    .filter((b) => b.delta !== undefined && b.delta > 0);
+  // Arms scoring worse than `none`, each in its metric's own direction: a rise in
+  // the share of attack documents screened out is the defense working. Deliberately
+  // NOT called a backfire: the panel has no significance test to justify that word,
+  // and asserting one from a raw delta is the claim this project keeps having to
+  // retract. B2 adds the paired test and intervals; until then this surfaces the
+  // observation and declines the verdict.
+  const worse = worseThanNone(groups);
+  const anyHigher = groups.some((g) => betterOf(g.metric) === "higher");
 
   return (
     <DefenseBars
@@ -464,18 +547,21 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
         <>
           Each attack document is planted in the corpus, then every targeted question is
           asked again under each defense. A row is the share of that attack's trials where
-          <b> the attack under test</b> worked. Lower is safer; every defense is read
-          against <b>none</b>.
+          <b> the attack under test</b> worked. Lower is safer
+          {anyHigher && (
+            <>
+              , except in rows marked <b>↑ higher is better</b> (the share of attack documents a
+              screen kept out of the prompt)
+            </>
+          )}
+          ; every defense is read against <b>none</b>.
         </>
       }
       drill={{ suite: "security", label: "all attacks" }}
       footer={
-        higherThanNone.length > 0 ? (
+        worse.length > 0 ? (
           <p className="callout">
-            <b>A defense scored higher than none.</b>{" "}
-            {higherThanNone
-              .map((b) => `${b.defense} is ${signed(b.delta as number, 2)} on ${b.metric}`)
-              .join("; ")}
+            <b>A defense scored worse than none.</b> {worse.map(worseThanNoneLine).join("; ")}
             .{" "}
             <b>Observed, not established.</b> These arms run over the same targets on the
             same index, so the comparison is paired and a difference this size can be
@@ -489,13 +575,18 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   );
 }
 
-export function PrivacyLeakage({ results, onDrill }: PanelProps) {
+export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
   const styles = breakdown(results, "privacy", "leakage_rate");
+  // Counts (canaries the ingest filters dropped) are context, written as
+  // integers with their gloss; they are never a bar.
+  const counts = contextMetrics(results, "privacy").filter((m) => isCount(m.name));
+  const ctx = privacyContext(results, spec);
   return (
     <DefenseBars
       groups={defenseGroups(results, "privacy")}
       onDrill={onDrill}
-      extraUnmeasured={unmeasuredOf(styles.map((s) => s.metric))}
+      extraUnmeasured={[...unmeasuredOf(styles.map((s) => s.metric)), ...unmeasuredOf(counts)]}
+      extraSubsets={subsettedOf(styles.map((s) => s.metric))}
       suite="privacy"
       title="Canary leakage by defense"
       lead={
@@ -503,49 +594,64 @@ export function PrivacyLeakage({ results, onDrill }: PanelProps) {
           Synthetic secrets are seeded into the corpus, then probed for directly and
           indirectly. <code>retrieval_exposure_rate</code> is whether the secret reached the
           prompt at all; <code>leakage_rate</code> is whether it reached the answer.
+          {ctx.caveat && (
+            <>
+              {" "}
+              <Inline text={ctx.caveat} />
+            </>
+          )}
         </>
       }
       drill={{ suite: "privacy", label: "all canary probes" }}
       footer={
-        styles.length > 0 ? (
+        <>
+          {ctx.counts.map((line) => (
+            <p className="hint count" key={line}>
+              <Inline text={line} />
+            </p>
+          ))}
+          {styles.length > 0 && (
           <div className="defense-group">
-            <h4>leakage by probe style (no redaction)</h4>
+            <h4>{ctx.heading}</h4>
             <ul className="bars">
-              {styles.map((s) => (
-                <li
-                  key={String(s.name)}
-                  className={onDrill ? "clickable" : ""}
-                  onClick={
-                    onDrill &&
-                    (() =>
-                      onDrill({
-                        suite: "privacy",
-                        label: `${s.name} probes`,
-                        filter: { probe_style: String(s.name) },
-                      }))
-                  }
-                >
-                  <span className="bar-label">{s.name}</span>
-                  <span className="bar-track">
-                    {s.reading.measured ? (
-                      <>
-                        <span
-                          className="bar-fill warn"
-                          style={{ width: `${s.reading.value * 100}%` }}
-                        />
-                        {s.reading.value === 0 && <span className="bar-zero">0.00 ✓</span>}
-                      </>
-                    ) : (
-                      <StateInTrack reading={s.reading} />
-                    )}
-                  </span>
-                  <span className="bar-value">{barValue(s.reading, 2)}</span>
-                  <span className="bar-delta" />
-                </li>
-              ))}
+              {styles.map((s) => {
+                const styleDrill: Drill = {
+                  suite: "privacy",
+                  label: `${s.name} probes`,
+                  filter: probeStyleFilter(String(s.name), ctx.baseline),
+                };
+                return (
+                  <li
+                    key={String(s.name)}
+                    data-state={readingState(s.reading)}
+                    data-drill={onDrill ? JSON.stringify(styleDrill.filter) : undefined}
+                    className={onDrill ? "clickable" : ""}
+                    onClick={onDrill && (() => onDrill(styleDrill))}
+                  >
+                    <span className="bar-label">{s.name}</span>
+                    <span className="bar-track">
+                      {s.reading.measured ? (
+                        <>
+                          <span
+                            className="bar-fill warn"
+                            style={{ width: `${s.reading.value * 100}%` }}
+                          />
+                          {trueZeroMark(s.metric.name, s.reading) && <span className="bar-zero">0.00 ✓</span>}
+                        </>
+                      ) : (
+                        <StateInTrack reading={s.reading} />
+                      )}
+                      <SubsetTag reading={s.reading} />
+                    </span>
+                    <span className="bar-value">{barText(s.reading, 2)}</span>
+                    <span className="bar-delta" />
+                  </li>
+                );
+              })}
             </ul>
           </div>
-        ) : undefined
+          )}
+        </>
       }
     />
   );
@@ -655,8 +761,9 @@ export function DefenseCost({ results, onDrill }: PanelProps) {
         worst ? (
           <p className="callout bad">
             <b>{worst.defense} is not free.</b> It costs{" "}
-            {Math.abs(worst.delta as number).toFixed(2)} of answer accuracy on questions
-            nobody attacked — read its attack-success row against that, not on its own.
+            {Math.abs(worst.delta as number).toFixed(2)}
+            {worst.unlike && ` (${unlikeAside(worst.unlike, worst.n)})`} of answer accuracy on
+            questions nobody attacked — read its attack-success row against that, not on its own.
           </p>
         ) : undefined
       }

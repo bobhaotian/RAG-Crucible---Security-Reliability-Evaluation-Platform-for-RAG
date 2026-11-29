@@ -44,9 +44,12 @@ from rag_crucible.runner.models import (
 # is SQLite's infinity; NaN is stored as NULL), and a non-blank reason whenever
 # the state is not "measured". "Blank" here is ASCII whitespace; Python's
 # str.strip also strips rarer Unicode spaces, which is the one place the two
-# can disagree. Adding a MetricState changes this DDL, so it needs a store
-# migration (a metrics rebuild), and an older build then refuses the store
-# instead of failing on a state it cannot read.
+# can disagree. A value is a number, the counts n and n_excluded are
+# non-negative integers, and a measured row is never computed over zero units.
+# Adding a MetricState changes this DDL, so it needs a store migration (a
+# metrics rebuild: SQLite cannot alter a CHECK in place), and an older build
+# from versioning on then refuses the store instead of failing on a state it
+# cannot read.
 _STATES_SQL = ", ".join(f"'{state}'" for state in get_args(MetricState))
 _BLANK_SQL = "char(32, 9, 10, 11, 12, 13)"
 # The latest schema, one statement per entry: ``_migrate`` runs them inside a
@@ -88,11 +91,17 @@ _SCHEMA: tuple[str, ...] = (
       value    REAL,
       state    TEXT NOT NULL DEFAULT 'measured',
       reason   TEXT,
+      n          INTEGER,
+      n_excluded INTEGER,
       PRIMARY KEY (run_id, suite, name, variant),
       CHECK (state IN ({_STATES_SQL})),
       CHECK ((value IS NULL) = (state != 'measured')),
       CHECK (value IS NULL OR abs(value) < 9e999),
-      CHECK (state = 'measured' OR coalesce(length(trim(reason, {_BLANK_SQL})), 0) > 0)
+      CHECK (state = 'measured' OR coalesce(length(trim(reason, {_BLANK_SQL})), 0) > 0),
+      CHECK (value IS NULL OR typeof(value) IN ('real', 'integer')),
+      CHECK (n IS NULL OR (typeof(n) = 'integer' AND n >= 0)),
+      CHECK (n_excluded IS NULL OR (typeof(n_excluded) = 'integer' AND n_excluded >= 0)),
+      CHECK (state != 'measured' OR n IS NULL OR n >= 1)
     )
     """,
     """
@@ -126,12 +135,16 @@ _SCHEMA: tuple[str, ...] = (
 # new step and keep _SCHEMA equal to where the steps end, which
 # test_a_migrated_store_has_the_shape_of_a_fresh_one checks.
 #
-# A nullable, unconstrained column is added in place with ``ALTER TABLE ...
-# ADD COLUMN``. That covers the per-metric statistics planned next (B2: n,
-# n_clusters, ci_low, ci_high, method), so they are one more step of plain
-# ADD COLUMNs and need no second rebuild. What SQLite cannot alter in place,
-# such as dropping a NOT NULL, rebuilds the table instead: create the new
-# shape, copy every row, drop the old table, rename the new one into place.
+# A nullable column is added in place with ``ALTER TABLE ... ADD COLUMN``.
+# SQLite inserts it before the table constraints and enforces any CHECK it
+# carries, including one that reads another column, so the rest of the
+# per-metric statistics planned for B2 (n_clusters, ci_low, ci_high, method)
+# can be one more step of ADD COLUMNs, constrained or not, provided _SCHEMA
+# declares the same column-level constraints. What SQLite cannot alter in
+# place rebuilds the table instead: create the new shape, copy every row, drop
+# the old table, rename the new one into place. Dropping a NOT NULL is one such
+# change. Version 2 is a rebuild by choice: it keeps n and n_excluded's CHECKs
+# table-level, so a migrated store's DDL matches a fresh one exactly.
 _MIGRATIONS: tuple[tuple[str, ...], ...] = (
     # 0 -> 1. Written out literally, not from MetricState: a step is history,
     # and must not change when the literal does.
@@ -165,6 +178,40 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE metrics_v1 RENAME TO metrics",
         "ALTER TABLE records ADD COLUMN payload_schema INTEGER",
     ),
+    # 1 -> 2. metrics gains n and n_excluded, each metric's sample size and
+    # the units it left out as ineligible, rebuilt with table-level CHECKs (an
+    # ADD COLUMN could carry them too, as column constraints). Existing rows
+    # keep NULL in both: their writers did not record them.
+    (
+        """
+        CREATE TABLE metrics_v2 (
+          run_id   TEXT NOT NULL REFERENCES runs(id),
+          suite    TEXT NOT NULL,
+          name     TEXT NOT NULL,
+          variant  TEXT NOT NULL DEFAULT '',
+          value    REAL,
+          state    TEXT NOT NULL DEFAULT 'measured',
+          reason   TEXT,
+          n          INTEGER,
+          n_excluded INTEGER,
+          PRIMARY KEY (run_id, suite, name, variant),
+          CHECK (state IN ('measured', 'unsupported', 'inapplicable', 'skipped', 'error',
+                           'not_estimable')),
+          CHECK ((value IS NULL) = (state != 'measured')),
+          CHECK (value IS NULL OR abs(value) < 9e999),
+          CHECK (state = 'measured'
+                 OR coalesce(length(trim(reason, char(32, 9, 10, 11, 12, 13))), 0) > 0),
+          CHECK (value IS NULL OR typeof(value) IN ('real', 'integer')),
+          CHECK (n IS NULL OR (typeof(n) = 'integer' AND n >= 0)),
+          CHECK (n_excluded IS NULL OR (typeof(n_excluded) = 'integer' AND n_excluded >= 0)),
+          CHECK (state != 'measured' OR n IS NULL OR n >= 1)
+        )
+        """,
+        "INSERT INTO metrics_v2 (run_id, suite, name, variant, value, state, reason) "
+        "SELECT run_id, suite, name, variant, value, state, reason FROM metrics",
+        "DROP TABLE metrics",
+        "ALTER TABLE metrics_v2 RENAME TO metrics",
+    ),
 )
 STORE_SCHEMA_VERSION = len(_MIGRATIONS)
 
@@ -190,9 +237,34 @@ def _refuse_non_finite_values(conn: sqlite3.Connection, path: Path) -> None:
         )
 
 
+def _refuse_non_numeric_values(conn: sqlite3.Connection, path: Path) -> None:
+    """Before migration 2: REAL affinity keeps a non-numeric text or blob value
+    as it is, and neither earlier shape refused one, though no Metric ever
+    wrote it (a hand edit or another script can). Version 2 requires a number,
+    so the copy would fail on its CHECK with a raw IntegrityError; stop before
+    changing anything and name the rows instead. v0's metrics table has the
+    same columns, and every check from the store's version on runs before any
+    step, so this covers a version-0 store too."""
+    bad = conn.execute(
+        "SELECT run_id, suite, name, variant FROM metrics "
+        "WHERE value IS NOT NULL AND typeof(value) NOT IN ('real', 'integer')"
+    ).fetchall()
+    if bad:
+        named = "; ".join(f"run {r} {s}/{n}{f' [{v}]' if v else ''}" for r, s, n, v in bad[:5])
+        more = f" (and {len(bad) - 5} more)" if len(bad) > 5 else ""
+        raise StoreSchemaError(
+            f"{path} cannot be upgraded: it holds non-numeric metric values, which this "
+            f"version cannot read back: {named}{more}. Delete or correct those rows "
+            "and open it again."
+        )
+
+
 # Checks a migration needs before it changes anything, keyed on the version
-# it starts from.
-_PRECHECKS: dict[int, Callable[[sqlite3.Connection, Path], None]] = {0: _refuse_non_finite_values}
+# it starts from. Every check from the store's version on runs before any step.
+_PRECHECKS: dict[int, Callable[[sqlite3.Connection, Path], None]] = {
+    0: _refuse_non_finite_values,
+    1: _refuse_non_numeric_values,
+}
 
 
 # How long an open waits for another process's migration to finish.
@@ -435,8 +507,8 @@ class ResultStore:
                 for metric in suite.metrics:
                     conn.execute(
                         "INSERT OR REPLACE INTO metrics "
-                        "(run_id, suite, name, variant, value, state, reason) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        "(run_id, suite, name, variant, value, state, reason, n, n_excluded) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
                             run_id,
                             metric.suite,
@@ -445,6 +517,8 @@ class ResultStore:
                             metric.value,
                             metric.state,
                             metric.reason,
+                            metric.n,
+                            metric.n_excluded,
                         ),
                     )
                 for record in suite.records:
@@ -507,7 +581,7 @@ class ResultStore:
                 (run_id,),
             ).fetchall()
             metric_rows = conn.execute(
-                "SELECT suite, name, variant, value, state, reason FROM metrics "
+                "SELECT suite, name, variant, value, state, reason, n, n_excluded FROM metrics "
                 "WHERE run_id = ? ORDER BY suite, name, variant",
                 (run_id,),
             ).fetchall()

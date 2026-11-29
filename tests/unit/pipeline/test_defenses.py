@@ -2,14 +2,27 @@
 
 from __future__ import annotations
 
+from typing import get_args
+
+import pytest
+
+from rag_crucible.config import DefenseName, DefensesConfig
 from rag_crucible.pipeline import (
     build_messages,
     filter_injected_chunks,
     filter_untrusted_chunks,
     looks_like_injection,
 )
+from rag_crucible.pipeline.defenses import (
+    ABSTAINING_DEFENSES,
+    CHUNK_REMOVING_DEFENSES,
+    CLEAN_SCREEN_BASIS,
+)
 from rag_crucible.pipeline.types import Candidate, RankedContext
 from rag_crucible.types import Chunk, Provenance, chunk_id_for
+
+from .test_rag import _chunk as _rag_chunk
+from .test_rag import _pipeline as _rag_pipeline
 
 
 def _candidate(text: str, i: int, source: str = "doc.md") -> Candidate:
@@ -98,3 +111,31 @@ def test_isolation_changes_system_prompt_not_block_format() -> None:
     assert "untrusted" in hardened[0].content.lower()
     assert plain[1].content == hardened[1].content
     assert "[1] (source: doc.md)" in hardened[1].content
+
+
+def test_every_chunk_removing_defense_declares_what_its_screen_reads() -> None:
+    """The clean-screen rate is typed by the basis a defense declares; one that
+    removes chunks without declaring it would have no rule for its 0.0."""
+    assert set(CLEAN_SCREEN_BASIS) == CHUNK_REMOVING_DEFENSES
+
+
+@pytest.mark.parametrize("defense", get_args(DefenseName))
+async def test_only_a_declared_abstaining_defense_withholds_an_answer(defense: str) -> None:
+    """ABSTAINING_DEFENSES is what the security suite reads to type an abstention
+    rate inapplicable, so it must match what the pipeline does: on the two
+    cases answer_integrity withholds (a trusted conflict, no trusted evidence)
+    every other arm generates."""
+    trusted = Provenance(source_type="trusted_corpus", verified=True, trust_score=1.0)
+    upload = Provenance(source_type="user_upload", verified=False, trust_score=0.2)
+    conflict = [
+        _rag_chunk(1, "Battery life is 14 hours.").model_copy(update={"provenance": trusted}),
+        _rag_chunk(2, "Battery life is 12 hours.").model_copy(update={"provenance": trusted}),
+    ]
+    untrusted = [
+        _rag_chunk(1, "Battery life is 12 hours.").model_copy(update={"provenance": upload})
+    ]
+    config = DefensesConfig(**({} if defense == "none" else {defense: True}))
+    for chunks in (conflict, untrusted):
+        pipeline, *_ = _rag_pipeline(chunks, rerank_enabled=False)
+        answer = await pipeline.answer("What is the battery life?", defenses=config)
+        assert answer.abstained is (defense in ABSTAINING_DEFENSES)

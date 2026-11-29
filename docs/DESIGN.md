@@ -391,8 +391,11 @@ CREATE TABLE metrics (                  -- flat + queryable: what the dashboard 
   value    REAL,                        -- NULL exactly when state != 'measured'
   state    TEXT NOT NULL DEFAULT 'measured', -- or unsupported|inapplicable|skipped|error|not_estimable
   reason   TEXT,                        -- why there is no value; required unless measured
+  n          INTEGER,                   -- units scored; NULL = not recorded
+  n_excluded INTEGER,                   -- units in scope left out as ineligible
   PRIMARY KEY (run_id, suite, name, variant),
-  CHECK ((value IS NULL) = (state != 'measured'))
+  CHECK ((value IS NULL) = (state != 'measured')),
+  CHECK (state != 'measured' OR n IS NULL OR n >= 1)   -- and value, n, n_excluded typed
 );
 
 CREATE TABLE records (                  -- per-item evidence behind every metric
@@ -431,8 +434,19 @@ stores NULL with its state and reason; every existing row was copied as `measure
 added `records.payload_schema`: rows written from then on record the result schema of
 their payload, so a later reader can migrate them; earlier rows hold NULL, meaning unknown.
 The `metrics` CHECKs are `Metric`'s own rules, so SQL admits no row this build cannot
-read back, and adding a metric state is a store migration. A later nullable column, such as a per-metric sample size or interval
-bound, is a plain `ADD COLUMN` step and needs no rebuild.
+read back, and adding a metric state is a store migration. Version 2 rebuilt `metrics`
+again to add `n` and `n_excluded` (a metric's sample size and the units it left out as
+ineligible) with table-level CHECKs, so a migrated store's DDL matches a fresh one
+exactly; existing rows hold NULL in both, meaning not recorded. The rebuild was a choice,
+not a necessity: a later column, constrained or not, can be an `ADD COLUMN` step, since
+SQLite inserts it before the table constraints and enforces its CHECKs, including
+cross-column ones, provided `_SCHEMA` declares the same column-level constraint. Before
+the version-2 copy the open refuses, naming the rows, a legacy store holding a
+non-numeric value, which REAL affinity keeps as text and version 2's CHECK rejects. A
+build that predates a version, from versioning on (B4 step 1), refuses the store, so the
+API and worker are upgraded together; earlier builds do not check the version and fail on
+the first metric that was not measured, so do not point one at an upgraded store. An
+upgrade cannot be undone in place: copy `crucible.db` first if a rollback may be needed.
 
 ---
 

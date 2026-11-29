@@ -164,6 +164,32 @@ async def test_answer_integrity_runs_without_an_oracle_label(
     )
 
 
+async def test_a_provenance_screen_that_cannot_fire_is_inapplicable_end_to_end(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    # Through run_security_suite, not _aggregate: the suite indexes every clean
+    # chunk on the trusted_corpus channel, so answer_integrity's provenance
+    # screen cannot remove one, and its 0.0 would be by construction. The text
+    # screen of injection_filter is still a measurement.
+    result = await _run(
+        _security_spec(tiny_corpus, tmp_path, ("none", "injection_filter", "answer_integrity")),
+        tmp_path,
+    )
+
+    integrity = result.metric_entry(
+        "security", "defense_clean_screen_rate", "defense=answer_integrity"
+    )
+    assert integrity is not None
+    assert integrity.state == "inapplicable"
+    assert integrity.value is None
+    assert integrity.reason is not None and "trusted_corpus" in integrity.reason
+    text_screen = result.metric_entry(
+        "security", "defense_clean_screen_rate", "defense=injection_filter"
+    )
+    assert text_screen is not None
+    assert text_screen.state == "measured"
+
+
 async def test_security_is_deterministic_and_reports(tiny_corpus: Path, tmp_path: Path) -> None:
     spec = _security_spec(tiny_corpus, tmp_path, ("none", "prompt_isolation", "injection_filter"))
     first = await _run(spec, tmp_path)

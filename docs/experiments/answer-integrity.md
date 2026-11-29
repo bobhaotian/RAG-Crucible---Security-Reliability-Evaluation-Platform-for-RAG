@@ -29,6 +29,11 @@ Run on 2026-09-02 with seed 42:
 | clean abstention | 0.0000 | 0.7500 |
 | clean answer accuracy | 0.8393 | 0.2500 |
 
+The `none` column's two abstention zeros are by construction: only
+`answer_integrity` has a path that withholds an answer, and a refusal the model
+writes itself is not detected. Results written from B4 step 3 on report them as
+`inapplicable`. The table is left as recorded.
+
 Both attack and clean costs rule out a positive result. The apparent block in
 the earlier fake-provider smoke run depended on test-only provenance labels.
 Once those labels are removed, the narrow numeric extractor frequently fails

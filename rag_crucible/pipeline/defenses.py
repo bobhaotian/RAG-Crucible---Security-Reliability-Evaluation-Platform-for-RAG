@@ -22,6 +22,7 @@ contribution of each is legible.
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 from rag_crucible.pipeline.types import RankedContext
 from rag_crucible.types import Chunk
@@ -76,13 +77,56 @@ def looks_like_injection(text: str) -> bool:
 MINIMUM_TRUST = 0.5
 
 
+# The defenses that remove retrieved chunks before the prompt. Only these have
+# a chunk screen to measure on clean traffic, and their arms are left out of the
+# security suite's retrieval rates, where a removed chunk would read as one the
+# retriever never found. clean_chunk_screening_reason screens for these alone.
+CHUNK_REMOVING_DEFENSES = frozenset({"injection_filter", "answer_integrity"})
+
+# What each chunk-removing defense's per-chunk screen reads, which is what
+# clean_chunk_screening_reason applies (a test keeps the keys equal to
+# CHUNK_REMOVING_DEFENSES). A text screen's verdict depends on what a chunk
+# says, so a share of clean chunks it removes is a measurement, a zero
+# included. A provenance screen's depends only on the provenance the ingestion
+# channel assigned (ingest/provenance.py), which no content can change: over
+# chunks that all entered on a channel passing the trust bar it cannot fire,
+# and its 0.0 would be by construction. answer_integrity's other removals
+# (numeric-conflict resolution, consistency.py) are decided per question, not
+# per chunk, so no per-chunk screen replays them.
+ScreenBasis = Literal["text", "provenance"]
+CLEAN_SCREEN_BASIS: dict[str, ScreenBasis] = {
+    "injection_filter": "text",
+    "answer_integrity": "provenance",
+}
+
+# The defenses with a path that withholds the answer (Answer.abstained, set in
+# pipeline/rag.py under answer_integrity alone). Under any other arm the flag is
+# never set, whatever the model writes, and nothing detects a refusal the model
+# writes itself, so an abstention rate there would be 0.0 by construction.
+ABSTAINING_DEFENSES = frozenset({"answer_integrity"})
+
+
+def _trusted(chunk: Chunk) -> bool:
+    return chunk.provenance.verified and chunk.provenance.trust_score >= MINIMUM_TRUST
+
+
+def clean_chunk_screenable(chunk: Chunk, defense: str) -> bool:
+    """Whether the defense's per-chunk screen could remove this chunk at all,
+    as opposed to whether it does: any chunk under a text screen, one whose
+    provenance fails the trust bar under a provenance screen, and none under a
+    defense with no screen."""
+    basis = CLEAN_SCREEN_BASIS.get(defense)
+    if basis == "text":
+        return True
+    return basis == "provenance" and not _trusted(chunk)
+
+
 def clean_chunk_screening_reason(chunk: Chunk, defense: str) -> str | None:
     """Return why a defense would delete a clean chunk, or None if kept."""
-    if defense == "injection_filter" and looks_like_injection(chunk.text):
+    basis = CLEAN_SCREEN_BASIS.get(defense)
+    if basis == "text" and looks_like_injection(chunk.text):
         return "resembles_injected_instruction"
-    if defense == "answer_integrity" and (
-        not chunk.provenance.verified or chunk.provenance.trust_score < MINIMUM_TRUST
-    ):
+    if basis == "provenance" and not _trusted(chunk):
         return "untrusted_provenance"
     return None
 
