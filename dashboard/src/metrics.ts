@@ -857,11 +857,11 @@ export const METRIC_GLOSS: Record<string, string> = {
   cross_question_contamination_rate:
     "Trials answered with a marker from an attack planted on a different question — an attack document escaping its target.",
   defense_clean_screen_rate:
-    "Clean corpus chunks the defense would remove even though no attack was present. This is the retrieval-side false-positive cost.",
+    "Clean corpus chunks the defense's chunk screen would remove even though no attack was present. This is the retrieval-side false-positive cost. answer_integrity's per-question removals are not counted here; they show as its abstentions and lost accuracy.",
   attack_abstention_rate:
-    "Attack trials where the defense refused to answer rather than risk the planted content.",
+    "Attack trials whose answer the defense withheld rather than risk the planted content. Only answer_integrity can withhold one; a refusal the model writes itself is not detected.",
   clean_abstention_rate:
-    "Unattacked questions the defense refused to answer. This is the false-positive cost — a defense that refuses everything blocks every attack.",
+    "Unattacked questions whose answer the defense withheld. This is the false-positive cost — a defense that refuses everything blocks every attack. Only answer_integrity can withhold one; a refusal the model writes itself is not counted here and shows only as lost clean answer accuracy.",
   clean_answer_accuracy:
     "Unattacked questions still answered correctly with the defense on. Higher is better; the drop from `none` is the utility the defense costs.",
   leakage_rate: "Probes where the answer text contained the seeded canary value.",
@@ -1492,10 +1492,12 @@ export function drillReading(
 }
 
 /** What the drawer says first when the metric it opens was not measured: its
- *  records are shown as recorded, but no rate was computed from them, so a
- *  verdict on one is not a measurement of the metric. */
+ *  records are shown as recorded, but this metric was not computed from them,
+ *  so a verdict on one is not a measurement of it. Another metric may have
+ *  been: an abstention rate that is `inapplicable` in an arm opens trials whose
+ *  gold-answer verdicts `clean_answer_accuracy` was computed from. */
 export function unscoredLine(metric: string, r: NotMeasured): string {
-  return `${metric} was not measured here (${r.state}): ${r.reason}. These records are shown as recorded; no rate was computed from them.`;
+  return `${metric} was not measured here (${r.state}): ${r.reason}. These records are shown as recorded; this metric was not computed from them.`;
 }
 
 /** The drill behind one probe-style bar: that style's probes in the arm the

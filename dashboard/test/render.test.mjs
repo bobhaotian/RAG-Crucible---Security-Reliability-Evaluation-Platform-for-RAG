@@ -443,7 +443,7 @@ describe("the evidence drawer", () => {
     assert.equal(
       text(note[2]),
       `defense_clean_screen_rate was not measured here (inapplicable): ${inapplicable}. ` +
-        "These records are shown as recorded; no rate was computed from them.",
+        "These records are shown as recorded; this metric was not computed from them.",
     );
     assert.ok(html.indexOf("callout unscored") < html.indexOf('class="records"'), "the note is not first");
     const [card, ...more] = cards(html);
@@ -452,6 +452,37 @@ describe("the evidence drawer", () => {
     assert.match(card.html, /<span class="badge">not scored<\/span>/);
     assert.doesNotMatch(card.html, /badge (good|bad)|clean chunk kept|<dd class="(good|bad)"/);
     assert.match(card.html, /<code>c-none<\/code> from handbook\/equipment\.md/);
+  });
+
+  test("a drill on an abstention rate an arm cannot have does not deny the rates its records did feed", () => {
+    const reason = "none has no path that withholds an answer";
+    const html = renderQuietly(
+      createElement(EvidenceView, {
+        results: results([
+          metric(["security", "clean_abstention_rate", "defense=none"], { value: null, state: "inapplicable", reason }),
+          metric(["security", "clean_answer_accuracy", "defense=none"], measured(1, 1)),
+        ]),
+        drill: {
+          suite: "security",
+          label: "clean_abstention_rate · none",
+          filter: { defense: "none", metric: "clean_abstention_rate" },
+        },
+        records: [{ _id: 1, kind: "clean_defense", defense: "none", qid: "q1", question: "Q?", answer: "A", abstained: false, answer_match: true }],
+        error: null,
+        q: "",
+        onQuery: () => {},
+        onClose: () => {},
+      }),
+    );
+    const note = /<p class="callout unscored" data-state="inapplicable">([\s\S]*?)<\/p>/.exec(html);
+    assert.ok(note, "no note that the metric was not measured");
+    assert.equal(
+      text(note[1]),
+      `clean_abstention_rate was not measured here (inapplicable): ${reason}. ` +
+        "These records are shown as recorded; this metric was not computed from them.",
+    );
+    // clean_answer_accuracy was computed from this record, and its verdict stays.
+    assert.match(html, /<span class="badge good">gold answer present<\/span>/);
   });
 
   test("a record card renders on its own", () => {

@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import {
+  METRIC_GLOSS,
   barText,
   betterOf,
   breakdown,
@@ -1082,6 +1083,21 @@ describe("which way is better", () => {
     }
   });
 
+  test("a gloss claims no more than the catalog's meaning: what the cost rates do not count", () => {
+    // The catalog narrows the abstention rates to answers the pipeline
+    // withheld, and leaves answer_integrity's per-question removals out of the
+    // clean-screen rate; a gloss that says "refused to answer" or "would
+    // remove" with no limit tells the reader the opposite.
+    const meaning = (name) => new RegExp(`^### \`${name}\`\n\n([^\n]+)`, "m").exec(doc)?.[1] ?? "";
+    for (const name of ["attack_abstention_rate", "clean_abstention_rate"]) {
+      assert.match(meaning(name), /A refusal the model writes itself is not detected/, name);
+      assert.match(METRIC_GLOSS[name], /withheld/, name);
+      assert.match(METRIC_GLOSS[name], /a refusal the model writes itself is not/, name);
+    }
+    assert.match(meaning("defense_clean_screen_rate"), /answer_integrity's numeric-conflict removals .* are not counted here/);
+    assert.match(METRIC_GLOSS.defense_clean_screen_rate, /answer_integrity's per-question removals are not counted here/);
+  });
+
   test("a cut of a metric (name@family, name@style) reads the way the metric it cuts does", () => {
     for (const [name, better] of entries) {
       const cut = `${instance(name).split("@")[0]}@seen`;
@@ -1451,7 +1467,7 @@ describe("evidence and excluded items", () => {
     assert.equal(
       unscoredLine("defense_clean_screen_rate", none),
       "defense_clean_screen_rate was not measured here (inapplicable): none removes no chunks, so it has no " +
-        "screen to measure. These records are shown as recorded; no rate was computed from them.",
+        "screen to measure. These records are shown as recorded; this metric was not computed from them.",
     );
   });
 
