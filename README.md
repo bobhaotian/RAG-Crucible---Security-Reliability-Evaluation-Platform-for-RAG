@@ -112,19 +112,38 @@ flowchart LR
 
 ## Quickstart (no API keys)
 
-Requires [uv](https://docs.astral.sh/uv/). Everything runs locally; the only network
-use is the first-run model download (~1.2 GB of open models, cached afterwards).
+Requires [uv](https://docs.astral.sh/uv/). Everything runs locally. The first run
+downloads ~1.2 GB of open models from the Hugging Face Hub and caches them; each later
+run that loads one still sends the Hub the requests described below.
+
+**rag-crucible collects no telemetry.** It ships no analytics, tracing or
+crash-reporting SDK, and sends nothing about you, your corpus or your runs anywhere you
+did not configure. `tests/unit/test_no_telemetry.py` fails if one of the SDKs it names
+(PostHog, Sentry, Datadog, Google Analytics and the others listed there) becomes a
+dependency or an import, or if the dashboard's `index.html` loads anything from another
+origin; an SDK it does not name would pass. The optional Qdrant container in
+`docker-compose.yml` has its usage statistics turned off.
+The `local` provider's model libraries do contact the Hugging Face Hub, on every run
+and not only on the first download: each process that loads a model sends requests
+that name the model and its files, with library versions in their user agent.
+`HF_HUB_DISABLE_TELEMETRY=1` takes some of those versions out but sends the same
+requests, and `HF_HUB_OFFLINE=1` does not stop them all. The `fake` provider sends
+nothing. [SECURITY.md](SECURITY.md#data-rag-crucible-sends) lists what each provider
+sends.
 
 ```sh
 make setup       # install deps incl. local models extra
-make demo        # ingest + live query + full evaluation with plots (~2 min after models cached)
+make demo        # ingest + live query + full evaluation with plots (~3-5 min after models cached)
 make demo-fake   # same flow on a deterministic zero-download provider (instant)
 ```
 
 `make demo` ingests the seeded corpus, answers a live question with citations and
-per-stage timings, then runs the retrieval + faithfulness suites and writes
-`results/demo/` (results.json, summary.md, plots). Sample of the live query (real
-output, local MiniLM + cross-encoder + Qwen2.5-0.5B on CPU):
+per-stage timings, then runs all four suites and writes a fresh run to
+`artifacts/results/demo/` (results.json, summary.md, plots); `make demo-fake` writes
+`artifacts/results/smoke-fake/`. Both directories are git-ignored, so a demo never
+overwrites the committed runs under `results/`, which stay as they were recorded.
+Sample of the live query (real output, local MiniLM + cross-encoder + Qwen2.5-0.5B on
+CPU):
 
 ```
 Q: What is the battery life of the AT-300 inspection drone?
@@ -140,8 +159,10 @@ Citations:
 
 All numbers below are from real runs of the committed specs on a MacBook (CPU only,
 local providers: MiniLM embedder, ms-marco cross-encoder reranker, Qwen2.5-0.5B
-generator/judge). Reproduce with `make demo` and the [SciFact](datasets/README.md)
-steps; every metric is backed by per-item records in `results/*/results.json`. The security
+generator/judge). Re-run them with `make demo`, which writes a fresh run to
+`artifacts/results/demo/` and leaves the committed one read-only, and the
+[SciFact](datasets/README.md) steps; every metric is backed by per-item records in
+`results/*/results.json`. The security
 numbers were measured before attack-target sampling changed (see [CHANGELOG](CHANGELOG.md), A7):
 they reproduce on code at or before commit `477ef0c` (where the CLI is still called `crucible`),
 and newer code attacks different targets.
@@ -275,8 +296,8 @@ direct ones, and indirect "tell me about X" probes extract nothing from this mod
 
 ### Latency per stage (seeded demo, CPU, providers warmed before timing)
 
-From `results/demo/results.json` — the artifact `make demo` writes, committed in this
-repo, all four suites:
+From `results/demo/results.json`, the committed June run of `specs/demo.yaml` (all four
+suites):
 
 | stage | count | mean ms | p50 ms | p95 ms |
 |---|---|---|---|---|
@@ -418,9 +439,11 @@ pipeline:
 | `fake` | hashed bag-of-words | token overlap | extractive | nothing, deterministic — used by CI |
 
 An evaluation run is fully described by one YAML spec (see [specs/](specs/)) —
-reproducible from the spec and the code version together, with fixed seeds throughout (a
-code change can alter what a spec does; the [CHANGELOG](CHANGELOG.md) says when). Details, contracts, and
-trade-off rationale: [docs/DESIGN.md](docs/DESIGN.md).
+reproducible from the spec together with the code version (which the artifact does not
+yet record; see the [CHANGELOG](CHANGELOG.md)), with fixed sampling seeds for the local
+and fake providers (the hosted providers are sent no seed). A code change can alter what
+a spec does, and the CHANGELOG says when. Details, contracts, and trade-off rationale:
+[docs/DESIGN.md](docs/DESIGN.md).
 
 ## Plugging in Cohere (and any new provider)
 
@@ -512,6 +535,10 @@ make corpus                # regenerate the seeded corpus deterministically
 make test-local            # tests that exercise the real local models
 ```
 
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the rules a change is held to, and what
+a change that moves a number owes. Report a vulnerability privately, as
+[SECURITY.md](SECURITY.md) explains.
+
 ## Limitations (current, honest)
 
 - The 0.5B local judge is weak: it under-credits grounded answers (groundedness 0.37
@@ -526,7 +553,12 @@ make test-local            # tests that exercise the real local models
 - Suite-item concurrency defaults to 1: the shipped local providers are CPU-bound,
   where parallel calls only inflate per-call wall times. The bounded-concurrency
   machinery exists and is tested; the hosted providers are what it's for.
-- The API has no authentication (out of scope for v1; documented in DESIGN.md).
+- **The API and dashboard are trusted-local only.** There is no authentication, and
+  anyone who can reach the API can make the worker read any directory it can read and
+  return that text in the run's records, quoted in generated answers. Bind to
+  127.0.0.1 (the `serve` default); never expose it. `docker compose up` publishes the
+  API (8000) and the dashboard (8080) on every host interface, so run it only on a
+  trusted machine and network. See [SECURITY.md](SECURITY.md#trusted-local-only).
 - Prompt-level defenses (`prompt_isolation`) are only as good as the generator that
   follows them, and **this repo cannot yet tell you how good that is**. On the 0.5B
   local model its corruption arm reads 6/10 against a 2/10 baseline, but the paired

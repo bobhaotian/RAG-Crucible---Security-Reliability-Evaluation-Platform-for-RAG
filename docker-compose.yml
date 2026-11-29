@@ -45,6 +45,10 @@ services:
   qdrant:
     image: qdrant/qdrant:v1.12.1
     profiles: ["qdrant"]
+    environment:
+      # Qdrant sends anonymous usage statistics to its developers unless this is
+      # set; nothing in this stack reports anywhere by default (README, telemetry).
+      QDRANT__TELEMETRY_DISABLED: "true"
     ports:
       - "6333:6333"
     volumes:

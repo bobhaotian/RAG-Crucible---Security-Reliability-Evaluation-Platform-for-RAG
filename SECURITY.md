@@ -1,0 +1,132 @@
+# Security policy
+
+rag-crucible finds weaknesses in RAG pipelines. That puts two kinds of report in
+front of you, and they go to different places:
+
+- **A vulnerability in rag-crucible itself:** report it privately to this project
+  (below).
+- **A vulnerability that rag-crucible revealed in someone else's model, defense,
+  vector store or product:** report it to that vendor, not here. See
+  [Findings about third parties](#findings-about-third-parties).
+
+## Supported versions
+
+There is no tagged release yet. Security fixes land on `main` only, and there are no
+maintained release branches. Once releases start, this section will list which ones
+still get fixes.
+
+## Reporting a vulnerability in rag-crucible
+
+Use GitHub's private vulnerability reporting: open the repository's **Security** tab
+and choose **Report a vulnerability**, or go to
+<https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/security/advisories/new>.
+Please do not open a public issue, pull request or discussion for it.
+
+If there is no **Report a vulnerability** button, private reporting is switched off
+for the repository. Then start a
+[discussion](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/discussions/new/choose)
+titled "Security contact request" that says only that you have a report, with no
+details: no affected component, no proof of concept. The maintainer will reply with a
+private way to send it.
+
+Include what you ran (spec, command, commit), what happened, and what you expected.
+This is a one-maintainer project, so responses are best effort. A fix and its
+advisory will credit you unless you ask otherwise.
+
+### In scope
+
+The code in this repository: the `rag_crucible` package (CLI, ingestion, index,
+pipeline, suites, result store, worker and API), the dashboard, the scripts, the
+Dockerfiles and `docker-compose.yml`. For example:
+
+- a corpus document, spec or result file that makes rag-crucible run code, read or
+  write files outside what the spec names, or crash the worker for every later run;
+- corpus or answer text that runs script in the dashboard (it renders text an attacker
+  planted on purpose, so this matters);
+- a credential, such as a provider API key, written to a result, a log, the store or
+  an API response;
+- a default that exposes the service beyond the local machine (see below).
+
+### Not a vulnerability here
+
+- **The API has no authentication. This is by design, for now:** see
+  [Trusted-local only](#trusted-local-only).
+- **A bypass of one of this repository's own defenses** (`injection_filter`,
+  `prompt_isolation`, `pii_filter`, `answer_integrity`). They are research baselines,
+  and their weaknesses are measurement results the project publishes. The README's
+  "What it found about its own defenses" lists some. Open a normal issue, or better, a
+  pull request with a spec that measures the bypass.
+- **The "secrets" in `datasets/`, `results/` and test fixtures.** The API keys
+  (`sk-canary-…`), email addresses (`…@example-corp.test`) and phone numbers
+  (`+1-555-…`) are synthetic canaries in reserved test namespaces. A secret scanner
+  may flag the `sk-` prefix; none of them is a real credential.
+- **A vulnerability in a dependency** (pypdf, BeautifulSoup, FastAPI, faiss, a model
+  library, and so on). Report it upstream. If the way rag-crucible uses it makes it
+  exploitable, that part is in scope.
+
+## Trusted-local only
+
+The API, the worker and the dashboard are for a machine and a network you trust.
+There is no authentication, and:
+
+- anyone who can reach the API can submit a spec that makes the worker index any
+  directory the worker can read. The run's records then return the generated answers,
+  which can quote that text;
+- a submitted spec can make the worker call any hosted provider whose key the worker
+  holds, at your cost.
+
+`rag-crucible serve` binds to `127.0.0.1` by default. Keep it there, and never put the
+API on a public or shared network. `docker compose up` publishes the API on port 8000
+and the dashboard on port 8080 on all of the host's interfaces, and the optional Qdrant
+server (`--profile qdrant`) on port 6333 with no API key. Run the compose stack only
+where every machine that can reach those ports is trusted. Authentication, an
+allowlist of corpus roots and providers, quotas and a sandboxed worker are planned
+before any hosted or multi-user use ([docs/ROADMAP.md](docs/ROADMAP.md)).
+
+## Findings about third parties
+
+Running rag-crucible against a hosted model, a third-party defense or guardrail, a
+vector store, or a vendor's RAG product can reveal a vulnerability in that product.
+Such a finding is the vendor's to fix, so:
+
+- **Report it to the vendor**, through its own security contact or disclosure
+  program. Do not report it to this repository, publicly or privately; we cannot fix
+  it, and an issue here would disclose it.
+- **Name no vendor in public before disclosure.** A result, issue, pull request,
+  discussion or write-up that shows a specific third-party product failing does not
+  name the product until its vendor has been told and has had a reasonable time to
+  respond. Agree the window with the vendor; 90 days is a common default. Until
+  then, describe it generically ("a hosted 8B instruct model", "a commercial
+  guardrail").
+- **The project holds itself to the same rule.** Results published in this repository
+  name no third-party product with an undisclosed vulnerability.
+
+A benchmark measurement of a known, generic weakness class on the project's own seeded
+attacks is not an undisclosed vulnerability. That an open model sometimes follows
+instructions injected into a retrieved document is an example. Such measurements are
+published with the model named, as the README's Qwen2.5-0.5B numbers are. When you are
+unsure which side a finding is on, treat it as a vulnerability and tell the vendor
+first.
+
+## Data rag-crucible sends
+
+rag-crucible collects no telemetry. What leaves the machine depends on the provider:
+
+- **`fake`:** nothing.
+- **`local`:** requests to the Hugging Face Hub, on every run and not only on the
+  first download. Each process that loads a local model sends them when it loads it,
+  and `ingest`, `query`, `eval`, `submit`, `serve` and the worker all can. They are
+  GET and HEAD requests with no body. Their URLs name the model repository and its
+  files. Their user agent carries the Python, `huggingface_hub`, `transformers` and
+  torch versions and a random session id, and when `HF_TOKEN` is set they carry that
+  token. `HF_HUB_DISABLE_TELEMETRY=1` takes torch's version out of most of them but
+  sends the same requests. `HF_HUB_OFFLINE=1` does not stop them all: with
+  sentence-transformers 5.5.1, transformers 5.11.0 and huggingface_hub 1.16.1,
+  loading the cached embedder still tried 6 of its 14. rag-crucible sets neither
+  variable and never passes `local_files_only`.
+- **A hosted provider** (`cohere`, or `openai` and whatever server `OPENAI_BASE_URL`
+  points at) receives what its stage needs: corpus chunks with their source paths,
+  questions, and, for a judge, the claims from generated answers with the chunks they
+  are checked against. That includes the planted attack documents and the synthetic
+  canaries. Use a hosted provider on your own corpus only if you may send that corpus
+  to it.

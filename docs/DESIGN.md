@@ -676,15 +676,17 @@ diff view (e.g. Cohere vs local provider) driven entirely by the `metrics` table
 ## 16. Deferred decisions (still out of scope after v1)
 
 Resolved during the build: the `injection_filter` defense shipped as a heuristic
-classifier (Phase 4); prompt/judge/defense templates are versioned via
-`template_version`; Cohere/OpenAI providers, the Qdrant store, and the dashboard
-landed in Phase 6.
+classifier (Phase 4); Cohere/OpenAI providers, the Qdrant store, and the dashboard
+landed in Phase 6. Template versions exist as constants (`TEMPLATE_VERSION` for the
+generation prompt, `JUDGE_TEMPLATE_VERSION` for the judge, which keys its cache) but are
+not yet recorded in results.
 
 Still deferred:
 
 - A semantic/embedding-based chunker as a third strategy (post-v1).
 - Streaming generation through the API (post-v1).
-- API authentication (out of scope for v1; documented).
+- API authentication (out of scope for v1). Until it lands, the API, worker and
+  dashboard are trusted-local only ([SECURITY.md](../SECURITY.md#trusted-local-only)).
 - Embedding cache for re-runs (optimization; only if demo latency demands it).
 - Postgres/multi-host runner upgrade (documented swap paths, not built).
 - A graded multi-relevance nDCG (current metrics use the single-gold formulation).

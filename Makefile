@@ -4,6 +4,11 @@
 UV ?= uv
 DEMO_SPEC ?= specs/demo.yaml
 FAKE_SPEC ?= specs/smoke-fake.yaml
+# Fresh runs land in the git-ignored artifacts/ tree. results/ holds the
+# committed artifacts the docs cite; they are historical evidence and no target
+# writes there (tests/unit/test_makefile.py).
+DEMO_OUT ?= artifacts/results/demo
+FAKE_OUT ?= artifacts/results/smoke-fake
 
 .PHONY: setup lint format typecheck test test-local corpus ingest demo demo-fake \
         serve worker compose-up dashboard clean help
@@ -25,7 +30,7 @@ typecheck: ## mypy --strict over rag_crucible/ and scripts/
 test: ## unit + integration tests (no model downloads)
 	$(UV) run pytest -q
 
-test-local: ## also run tests that exercise real local models
+test-local: ## run only the tests that load real local models (make test runs the rest)
 	$(UV) run pytest -q -m local_models
 
 corpus: ## regenerate the seeded corpus + QA labels (deterministic)
@@ -34,17 +39,17 @@ corpus: ## regenerate the seeded corpus + QA labels (deterministic)
 ingest: ## build the demo index (local provider; downloads MiniLM on first run)
 	$(UV) run rag-crucible ingest $(DEMO_SPEC)
 
-demo: ## end-to-end: ingest + sample query + full evaluation with plots (local models)
+demo: ## end-to-end: ingest + sample query + full evaluation with plots (local models) into artifacts/results/demo
 	$(UV) run rag-crucible ingest $(DEMO_SPEC)
 	$(UV) run rag-crucible query $(DEMO_SPEC) "What is the battery life of the AT-300 inspection drone?"
-	$(UV) run rag-crucible eval $(DEMO_SPEC) --out results/demo
-	@echo "" && cat results/demo/summary.md
+	$(UV) run rag-crucible eval $(DEMO_SPEC) --out $(DEMO_OUT)
+	@echo "" && cat $(DEMO_OUT)/summary.md
 
-demo-fake: ## same flow on the deterministic fake provider (instant, no downloads)
+demo-fake: ## same flow on the deterministic fake provider (instant, no downloads) into artifacts/results/smoke-fake
 	$(UV) run rag-crucible ingest $(FAKE_SPEC)
 	$(UV) run rag-crucible query $(FAKE_SPEC) "What is the battery life of the AT-300 inspection drone?"
-	$(UV) run rag-crucible eval $(FAKE_SPEC) --out results/smoke-fake
-	@echo "" && cat results/smoke-fake/summary.md
+	$(UV) run rag-crucible eval $(FAKE_SPEC) --out $(FAKE_OUT)
+	@echo "" && cat $(FAKE_OUT)/summary.md
 
 serve: ## start the API (live /query on the demo spec + run submission)
 	$(UV) run rag-crucible serve --spec $(DEMO_SPEC)
