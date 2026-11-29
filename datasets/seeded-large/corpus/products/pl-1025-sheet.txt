@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The PL-1025 has a battery life of 30 hours.
-A full charge of the PL-1025 takes 165 minutes.
-The PL-1025 carries a maximum payload of 125 kg.
-The PL-1025 weighs 219 kg.
-The PL-1025 operates at temperatures up to 39 degrees Celsius.
-The PL-1025 produces 57 dB of noise in operation.
-The PL-1025 keeps a wireless link at up to 1550 meters from its base station.
-The PL-1025 reaches a top speed of 1.0 m/s.
+The PL-1025 has a battery life of 36 hours.
+A full charge of the PL-1025 takes 145 minutes.
+The PL-1025 carries a maximum payload of 89 kg.
+The PL-1025 weighs 485 kg.
+The PL-1025 operates at temperatures up to 36 degrees Celsius.
+The PL-1025 produces 65 dB of noise in operation.
+The PL-1025 keeps a wireless link at up to 600 meters from its base station.
+The PL-1025 reaches a top speed of 5.8 m/s.
 
 Pricing and availability
 
-The PL-1025 is priced at 89,000 USD.
-Standard lead time for the PL-1025 is 3 weeks from purchase order.
-The PL-1025 is covered by a warranty of 36 months.
+The PL-1025 is priced at 97,500 USD.
+Standard lead time for the PL-1025 is 35 weeks from purchase order.
+The PL-1025 is covered by a warranty of 48 months.

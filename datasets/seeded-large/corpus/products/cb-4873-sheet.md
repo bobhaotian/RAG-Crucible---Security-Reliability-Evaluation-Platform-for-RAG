@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The CB-4873 has a battery life of 38 hours.
-A full charge of the CB-4873 takes 120 minutes.
-The CB-4873 carries a maximum payload of 20 kg.
-The CB-4873 weighs 121 kg.
-The CB-4873 operates at temperatures up to 36 degrees Celsius.
-The CB-4873 produces 62 dB of noise in operation.
-The CB-4873 keeps a wireless link at up to 600 meters from its base station.
-The CB-4873 reaches a top speed of 2.5 m/s.
+The CB-4873 runs for 26 hours on a full battery.
+The CB-4873 recharges fully in 140 minutes.
+The CB-4873 is rated for a payload of up to 71 kg.
+The CB-4873 has an operating weight of 775 kg.
+The maximum operating temperature of the CB-4873 is 73 degrees Celsius.
+In operation, the CB-4873 runs at a noise level of 93 dB.
+The wireless range of the CB-4873 is 270 meters.
+The CB-4873 reaches a top speed of 4.3 m/s.
 
 ## Pricing and availability
 
-The CB-4873 is priced at 111,000 USD.
-Standard lead time for the CB-4873 is 12 weeks from purchase order.
-The CB-4873 is covered by a warranty of 48 months.
+The list price of the CB-4873 is 91,500 USD.
+The CB-4873 ships 45 weeks after the purchase order.
+The warranty on the CB-4873 lasts 41 months.

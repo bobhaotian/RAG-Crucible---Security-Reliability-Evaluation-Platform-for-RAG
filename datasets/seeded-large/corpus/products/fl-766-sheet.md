@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The FL-766 runs for 30 hours on a full battery.
-The FL-766 recharges fully in 180 minutes.
-The FL-766 is rated for a payload of up to 100 kg.
-The FL-766 has an operating weight of 142 kg.
-The maximum operating temperature of the FL-766 is 36 degrees Celsius.
-In operation, the FL-766 runs at a noise level of 70 dB.
-The wireless range of the FL-766 is 550 meters.
-The FL-766 reaches a top speed of 3.1 m/s.
+The FL-766 has a battery life of 24 hours.
+A full charge of the FL-766 takes 345 minutes.
+The FL-766 carries a maximum payload of 32 kg.
+The FL-766 weighs 193 kg.
+The FL-766 operates at temperatures up to 80 degrees Celsius.
+The FL-766 produces 66 dB of noise in operation.
+The FL-766 keeps a wireless link at up to 480 meters from its base station.
+The FL-766 reaches a top speed of 1.0 m/s.
 
 ## Pricing and availability
 
-The list price of the FL-766 is 37,500 USD.
-The FL-766 ships 8 weeks after the purchase order.
-The warranty on the FL-766 lasts 30 months.
+The FL-766 is priced at 43,000 USD.
+Standard lead time for the FL-766 is 47 weeks from purchase order.
+The FL-766 is covered by a warranty of 57 months.

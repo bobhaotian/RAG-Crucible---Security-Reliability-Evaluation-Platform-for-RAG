@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The PL-3985 has a battery life of 8 hours.
-A full charge of the PL-3985 takes 60 minutes.
-The PL-3985 carries a maximum payload of 165 kg.
-The PL-3985 weighs 387 kg.
-The PL-3985 operates at temperatures up to 53 degrees Celsius.
-The PL-3985 produces 74 dB of noise in operation.
-The PL-3985 keeps a wireless link at up to 850 meters from its base station.
-The PL-3985 reaches a top speed of 1.1 m/s.
+The PL-3985 runs for 82 hours on a full battery.
+The PL-3985 recharges fully in 315 minutes.
+The PL-3985 is rated for a payload of up to 71 kg.
+The PL-3985 has an operating weight of 564 kg.
+The maximum operating temperature of the PL-3985 is 68 degrees Celsius.
+In operation, the PL-3985 runs at a noise level of 42 dB.
+The wireless range of the PL-3985 is 770 meters.
+The PL-3985 reaches a top speed of 3.3 m/s.
 
 ## Pricing and availability
 
-The PL-3985 is priced at 95,000 USD.
-Standard lead time for the PL-3985 is 5 weeks from purchase order.
-The PL-3985 is covered by a warranty of 12 months.
+The list price of the PL-3985 is 41,000 USD.
+The PL-3985 ships 45 weeks after the purchase order.
+The warranty on the PL-3985 lasts 50 months.

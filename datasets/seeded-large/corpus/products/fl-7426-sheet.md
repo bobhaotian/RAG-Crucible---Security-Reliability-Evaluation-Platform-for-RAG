@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The FL-7426 runs for 24 hours on a full battery.
-The FL-7426 recharges fully in 105 minutes.
-The FL-7426 is rated for a payload of up to 160 kg.
-The FL-7426 has an operating weight of 212 kg.
-The maximum operating temperature of the FL-7426 is 57 degrees Celsius.
-In operation, the FL-7426 runs at a noise level of 79 dB.
-The wireless range of the FL-7426 is 1650 meters.
-The FL-7426 reaches a top speed of 4.9 m/s.
+The FL-7426 runs for 27 hours on a full battery.
+The FL-7426 recharges fully in 230 minutes.
+The FL-7426 is rated for a payload of up to 68 kg.
+The FL-7426 has an operating weight of 605 kg.
+The maximum operating temperature of the FL-7426 is 71 degrees Celsius.
+In operation, the FL-7426 runs at a noise level of 46 dB.
+The wireless range of the FL-7426 is 420 meters.
+The FL-7426 reaches a top speed of 4.5 m/s.
 
 ## Pricing and availability
 
-The list price of the FL-7426 is 52,000 USD.
-The FL-7426 ships 11 weeks after the purchase order.
-The warranty on the FL-7426 lasts 18 months.
+The list price of the FL-7426 is 56,000 USD.
+The FL-7426 ships 30 weeks after the purchase order.
+The warranty on the FL-7426 lasts 61 months.

@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The HX-2764 runs for 32 hours on a full battery.
-The HX-2764 recharges fully in 45 minutes.
-The HX-2764 is rated for a payload of up to 95 kg.
-The HX-2764 has an operating weight of 338 kg.
-The maximum operating temperature of the HX-2764 is 48 degrees Celsius.
-In operation, the HX-2764 runs at a noise level of 56 dB.
-The wireless range of the HX-2764 is 1500 meters.
-The HX-2764 reaches a top speed of 1.7 m/s.
+The HX-2764 has a battery life of 33 hours.
+A full charge of the HX-2764 takes 145 minutes.
+The HX-2764 carries a maximum payload of 23 kg.
+The HX-2764 weighs 131 kg.
+The HX-2764 operates at temperatures up to 77 degrees Celsius.
+The HX-2764 produces 61 dB of noise in operation.
+The HX-2764 keeps a wireless link at up to 770 meters from its base station.
+The HX-2764 reaches a top speed of 1.9 m/s.
 
 ## Pricing and availability
 
-The list price of the HX-2764 is 24,500 USD.
-The HX-2764 ships 8 weeks after the purchase order.
-The warranty on the HX-2764 lasts 18 months.
+The HX-2764 is priced at 15,000 USD.
+Standard lead time for the HX-2764 is 20 weeks from purchase order.
+The HX-2764 is covered by a warranty of 71 months.

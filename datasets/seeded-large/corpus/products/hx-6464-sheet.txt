@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The HX-6464 runs for 32 hours on a full battery.
-The HX-6464 recharges fully in 180 minutes.
-The HX-6464 is rated for a payload of up to 20 kg.
-The HX-6464 has an operating weight of 177 kg.
-The maximum operating temperature of the HX-6464 is 38 degrees Celsius.
-In operation, the HX-6464 runs at a noise level of 70 dB.
-The wireless range of the HX-6464 is 1050 meters.
+The HX-6464 runs for 95 hours on a full battery.
+The HX-6464 recharges fully in 145 minutes.
+The HX-6464 is rated for a payload of up to 95 kg.
+The HX-6464 has an operating weight of 950 kg.
+The maximum operating temperature of the HX-6464 is 65 degrees Celsius.
+In operation, the HX-6464 runs at a noise level of 51 dB.
+The wireless range of the HX-6464 is 290 meters.
 The HX-6464 reaches a top speed of 1.8 m/s.
 
 Pricing and availability
 
-The list price of the HX-6464 is 40,000 USD.
-The HX-6464 ships 11 weeks after the purchase order.
-The warranty on the HX-6464 lasts 18 months.
+The list price of the HX-6464 is 51,500 USD.
+The HX-6464 ships 43 weeks after the purchase order.
+The warranty on the HX-6464 lasts 52 months.

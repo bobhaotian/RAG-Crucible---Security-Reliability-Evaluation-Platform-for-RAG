@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The GS-7352 runs for 34 hours on a full battery.
-The GS-7352 recharges fully in 225 minutes.
-The GS-7352 is rated for a payload of up to 130 kg.
-The GS-7352 has an operating weight of 282 kg.
-The maximum operating temperature of the GS-7352 is 45 degrees Celsius.
-In operation, the GS-7352 runs at a noise level of 54 dB.
-The wireless range of the GS-7352 is 1650 meters.
-The GS-7352 reaches a top speed of 0.8 m/s.
+The GS-7352 runs for 93 hours on a full battery.
+The GS-7352 recharges fully in 245 minutes.
+The GS-7352 is rated for a payload of up to 85 kg.
+The GS-7352 has an operating weight of 442 kg.
+The maximum operating temperature of the GS-7352 is 77 degrees Celsius.
+In operation, the GS-7352 runs at a noise level of 58 dB.
+The wireless range of the GS-7352 is 620 meters.
+The GS-7352 reaches a top speed of 3.5 m/s.
 
 Pricing and availability
 
-The list price of the GS-7352 is 65,500 USD.
-The GS-7352 ships 6 weeks after the purchase order.
-The warranty on the GS-7352 lasts 48 months.
+The list price of the GS-7352 is 69,500 USD.
+The GS-7352 ships 20 weeks after the purchase order.
+The warranty on the GS-7352 lasts 58 months.

@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The CB-1543 runs for 12 hours on a full battery.
-The CB-1543 recharges fully in 105 minutes.
-The CB-1543 is rated for a payload of up to 30 kg.
-The CB-1543 has an operating weight of 338 kg.
-The maximum operating temperature of the CB-1543 is 37 degrees Celsius.
-In operation, the CB-1543 runs at a noise level of 83 dB.
-The wireless range of the CB-1543 is 1350 meters.
-The CB-1543 reaches a top speed of 6.0 m/s.
+The CB-1543 has a battery life of 46 hours.
+A full charge of the CB-1543 takes 240 minutes.
+The CB-1543 carries a maximum payload of 27 kg.
+The CB-1543 weighs 889 kg.
+The CB-1543 operates at temperatures up to 83 degrees Celsius.
+The CB-1543 produces 40 dB of noise in operation.
+The CB-1543 keeps a wireless link at up to 230 meters from its base station.
+The CB-1543 reaches a top speed of 1.0 m/s.
 
 ## Pricing and availability
 
-The list price of the CB-1543 is 66,000 USD.
-The CB-1543 ships 8 weeks after the purchase order.
-The warranty on the CB-1543 lasts 18 months.
+The CB-1543 is priced at 68,500 USD.
+Standard lead time for the CB-1543 is 39 weeks from purchase order.
+The CB-1543 is covered by a warranty of 35 months.

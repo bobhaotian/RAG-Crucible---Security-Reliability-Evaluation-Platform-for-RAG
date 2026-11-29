@@ -13,6 +13,7 @@ skipped with that reason, and their extracted text is still compared.
 
 from __future__ import annotations
 
+import random
 import re
 import zlib
 from pathlib import Path
@@ -138,3 +139,38 @@ def test_the_larger_scale_is_a_function_of_its_seed() -> None:
     first, again, other = gen.build(5, 13), gen.build(5, 13), gen.build(5, 14)
     assert first.files == again.files and first.qa == again.qa
     assert first.files != other.files
+
+
+@pytest.mark.parametrize("scale", [2, 5, gen.MAX_SCALE])
+@pytest.mark.parametrize("seed", [13, 14])
+def test_every_gold_answer_is_in_its_gold_fact_and_nowhere_else(scale: int, seed: int) -> None:
+    # answer_matches is a substring check: a gold answer on another document
+    # would credit an answer read off it. build() asserts this; the test pins
+    # that it holds at every scale, not only the committed one.
+    corpus = gen.build(scale, seed)
+    assert gen._misplaced_answers(corpus) == []
+    models = gen.catalog(scale)
+    products = zip(corpus.qa[: len(models)], models, strict=True)
+    # Siblings (one line, one figure) take different phrasings.
+    assert len({gen.wording(pair.question, model) for pair, model in products}) == len(models)
+
+
+def test_the_answer_check_catches_an_answer_on_another_document() -> None:
+    corpus = gen.build(2, 13)
+    first = corpus.qa[0]
+    # The same value on another sheet, and the value inside a longer number.
+    for planted in (first.answer, f"1{first.answer}"):
+        corpus.files["products/zz-planted.md"] = f"A planted line of {planted}.\n"
+        assert [w.split(":")[0] for w in gen._misplaced_answers(corpus)] == [first.qid]
+
+
+def test_the_large_handbook_is_redrawn_until_its_answers_are_apart() -> None:
+    # The scale-1 handbook draws, unchecked, can put one answer inside another
+    # document (the 4-day remote allowance in a 14-day on-call rotation).
+    collided = 0
+    for seed in range(40):
+        handbook = gen.Corpus()
+        gen.handbook_docs(handbook, random.Random(seed))
+        collided += bool(gen._misplaced_answers(handbook))
+        assert gen._misplaced_answers(gen.large_handbook(random.Random(seed))) == []
+    assert collided  # the redraw is not vacuous

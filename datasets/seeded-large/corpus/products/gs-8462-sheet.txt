@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The GS-8462 has a battery life of 14 hours.
-A full charge of the GS-8462 takes 120 minutes.
-The GS-8462 carries a maximum payload of 50 kg.
-The GS-8462 weighs 254 kg.
-The GS-8462 operates at temperatures up to 55 degrees Celsius.
-The GS-8462 produces 80 dB of noise in operation.
-The GS-8462 keeps a wireless link at up to 850 meters from its base station.
-The GS-8462 reaches a top speed of 0.9 m/s.
+One battery charge keeps the GS-8462 working for 17 hours.
+Charging the GS-8462 from empty to full takes 145 minutes.
+The heaviest load the GS-8462 can handle is 35 kg.
+Without a load, the GS-8462 has a mass of 149 kg.
+The GS-8462 is rated for ambient heat of up to 73 degrees Celsius.
+Measured while working, the GS-8462 emits 82 dB.
+The GS-8462 stays in radio contact up to 850 meters from its base station.
+The GS-8462 reaches a top speed of 2.1 m/s.
 
 Pricing and availability
 
-The GS-8462 is priced at 21,000 USD.
-Standard lead time for the GS-8462 is 7 weeks from purchase order.
-The GS-8462 is covered by a warranty of 18 months.
+A single GS-8462 sells for 78,500 USD.
+Delivery of the GS-8462 takes 13 weeks from the date of order.
+Every GS-8462 comes with 45 months of warranty coverage.

@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The HX-2024 runs for 18 hours on a full battery.
-The HX-2024 recharges fully in 45 minutes.
-The HX-2024 is rated for a payload of up to 180 kg.
-The HX-2024 has an operating weight of 23 kg.
-The maximum operating temperature of the HX-2024 is 42 degrees Celsius.
-In operation, the HX-2024 runs at a noise level of 75 dB.
-The wireless range of the HX-2024 is 250 meters.
-The HX-2024 reaches a top speed of 1.0 m/s.
+The HX-2024 has a battery life of 50 hours.
+A full charge of the HX-2024 takes 275 minutes.
+The HX-2024 carries a maximum payload of 42 kg.
+The HX-2024 weighs 809 kg.
+The HX-2024 operates at temperatures up to 49 degrees Celsius.
+The HX-2024 produces 95 dB of noise in operation.
+The HX-2024 keeps a wireless link at up to 250 meters from its base station.
+The HX-2024 reaches a top speed of 1.5 m/s.
 
 Pricing and availability
 
-The list price of the HX-2024 is 139,500 USD.
-The HX-2024 ships 7 weeks after the purchase order.
-The warranty on the HX-2024 lasts 30 months.
+The HX-2024 is priced at 70,500 USD.
+Standard lead time for the HX-2024 is 40 weeks from purchase order.
+The HX-2024 is covered by a warranty of 25 months.

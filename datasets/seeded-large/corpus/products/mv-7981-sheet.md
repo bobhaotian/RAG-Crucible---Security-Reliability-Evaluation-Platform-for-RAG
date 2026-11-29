@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The MV-7981 runs for 8 hours on a full battery.
-The MV-7981 recharges fully in 90 minutes.
-The MV-7981 is rated for a payload of up to 110 kg.
-The MV-7981 has an operating weight of 107 kg.
-The maximum operating temperature of the MV-7981 is 37 degrees Celsius.
-In operation, the MV-7981 runs at a noise level of 85 dB.
-The wireless range of the MV-7981 is 1450 meters.
-The MV-7981 reaches a top speed of 4.9 m/s.
+One battery charge keeps the MV-7981 working for 12 hours.
+Charging the MV-7981 from empty to full takes 145 minutes.
+The heaviest load the MV-7981 can handle is 25 kg.
+Without a load, the MV-7981 has a mass of 403 kg.
+The MV-7981 is rated for ambient heat of up to 45 degrees Celsius.
+Measured while working, the MV-7981 emits 57 dB.
+The MV-7981 stays in radio contact up to 710 meters from its base station.
+The MV-7981 reaches a top speed of 2.4 m/s.
 
 ## Pricing and availability
 
-The list price of the MV-7981 is 21,000 USD.
-The MV-7981 ships 9 weeks after the purchase order.
-The warranty on the MV-7981 lasts 18 months.
+A single MV-7981 sells for 52,000 USD.
+Delivery of the MV-7981 takes 30 weeks from the date of order.
+Every MV-7981 comes with 34 months of warranty coverage.

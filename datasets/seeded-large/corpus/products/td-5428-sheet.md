@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The TD-5428 has a battery life of 26 hours.
-A full charge of the TD-5428 takes 195 minutes.
-The TD-5428 carries a maximum payload of 95 kg.
-The TD-5428 weighs 114 kg.
-The TD-5428 operates at temperatures up to 56 degrees Celsius.
-The TD-5428 produces 80 dB of noise in operation.
-The TD-5428 keeps a wireless link at up to 700 meters from its base station.
-The TD-5428 reaches a top speed of 0.9 m/s.
+The TD-5428 runs for 46 hours on a full battery.
+The TD-5428 recharges fully in 135 minutes.
+The TD-5428 is rated for a payload of up to 60 kg.
+The TD-5428 has an operating weight of 342 kg.
+The maximum operating temperature of the TD-5428 is 71 degrees Celsius.
+In operation, the TD-5428 runs at a noise level of 91 dB.
+The wireless range of the TD-5428 is 670 meters.
+The TD-5428 reaches a top speed of 1.1 m/s.
 
 ## Pricing and availability
 
-The TD-5428 is priced at 137,500 USD.
-Standard lead time for the TD-5428 is 9 weeks from purchase order.
-The TD-5428 is covered by a warranty of 60 months.
+The list price of the TD-5428 is 22,000 USD.
+The TD-5428 ships 41 weeks after the purchase order.
+The warranty on the TD-5428 lasts 46 months.

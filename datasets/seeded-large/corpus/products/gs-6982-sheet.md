@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The GS-6982 has a battery life of 22 hours.
-A full charge of the GS-6982 takes 180 minutes.
-The GS-6982 carries a maximum payload of 30 kg.
-The GS-6982 weighs 149 kg.
-The GS-6982 operates at temperatures up to 56 degrees Celsius.
-The GS-6982 produces 59 dB of noise in operation.
-The GS-6982 keeps a wireless link at up to 1200 meters from its base station.
-The GS-6982 reaches a top speed of 5.2 m/s.
+The GS-6982 runs for 36 hours on a full battery.
+The GS-6982 recharges fully in 130 minutes.
+The GS-6982 is rated for a payload of up to 87 kg.
+The GS-6982 has an operating weight of 930 kg.
+The maximum operating temperature of the GS-6982 is 95 degrees Celsius.
+In operation, the GS-6982 runs at a noise level of 43 dB.
+The wireless range of the GS-6982 is 200 meters.
+The GS-6982 reaches a top speed of 2.3 m/s.
 
 ## Pricing and availability
 
-The GS-6982 is priced at 50,500 USD.
-Standard lead time for the GS-6982 is 9 weeks from purchase order.
-The GS-6982 is covered by a warranty of 12 months.
+The list price of the GS-6982 is 57,000 USD.
+The GS-6982 ships 32 weeks after the purchase order.
+The warranty on the GS-6982 lasts 61 months.

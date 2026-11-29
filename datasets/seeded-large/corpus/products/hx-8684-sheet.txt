@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The HX-8684 runs for 8 hours on a full battery.
-The HX-8684 recharges fully in 180 minutes.
-The HX-8684 is rated for a payload of up to 50 kg.
-The HX-8684 has an operating weight of 58 kg.
-The maximum operating temperature of the HX-8684 is 43 degrees Celsius.
-In operation, the HX-8684 runs at a noise level of 78 dB.
-The wireless range of the HX-8684 is 1150 meters.
-The HX-8684 reaches a top speed of 1.7 m/s.
+One battery charge keeps the HX-8684 working for 11 hours.
+Charging the HX-8684 from empty to full takes 345 minutes.
+The heaviest load the HX-8684 can handle is 69 kg.
+Without a load, the HX-8684 has a mass of 161 kg.
+The HX-8684 is rated for ambient heat of up to 64 degrees Celsius.
+Measured while working, the HX-8684 emits 79 dB.
+The HX-8684 stays in radio contact up to 500 meters from its base station.
+The HX-8684 reaches a top speed of 1.2 m/s.
 
 Pricing and availability
 
-The list price of the HX-8684 is 109,500 USD.
-The HX-8684 ships 7 weeks after the purchase order.
-The warranty on the HX-8684 lasts 24 months.
+A single HX-8684 sells for 13,000 USD.
+Delivery of the HX-8684 takes 59 weeks from the date of order.
+Every HX-8684 comes with 27 months of warranty coverage.

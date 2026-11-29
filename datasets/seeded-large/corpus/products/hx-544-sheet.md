@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The HX-544 runs for 38 hours on a full battery.
-The HX-544 recharges fully in 210 minutes.
-The HX-544 is rated for a payload of up to 25 kg.
-The HX-544 has an operating weight of 219 kg.
-The maximum operating temperature of the HX-544 is 36 degrees Celsius.
-In operation, the HX-544 runs at a noise level of 48 dB.
-The wireless range of the HX-544 is 1150 meters.
-The HX-544 reaches a top speed of 3.7 m/s.
+The HX-544 has a battery life of 75 hours.
+A full charge of the HX-544 takes 345 minutes.
+The HX-544 carries a maximum payload of 69 kg.
+The HX-544 weighs 946 kg.
+The HX-544 operates at temperatures up to 57 degrees Celsius.
+The HX-544 produces 64 dB of noise in operation.
+The HX-544 keeps a wireless link at up to 830 meters from its base station.
+The HX-544 reaches a top speed of 0.8 m/s.
 
 ## Pricing and availability
 
-The list price of the HX-544 is 97,500 USD.
-The HX-544 ships 5 weeks after the purchase order.
-The warranty on the HX-544 lasts 30 months.
+The HX-544 is priced at 85,000 USD.
+Standard lead time for the HX-544 is 42 weeks from purchase order.
+The HX-544 is covered by a warranty of 64 months.

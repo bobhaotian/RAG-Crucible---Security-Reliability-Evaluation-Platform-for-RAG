@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The MV-3541 runs for 32 hours on a full battery.
-The MV-3541 recharges fully in 75 minutes.
-The MV-3541 is rated for a payload of up to 100 kg.
-The MV-3541 has an operating weight of 37 kg.
-The maximum operating temperature of the MV-3541 is 52 degrees Celsius.
-In operation, the MV-3541 runs at a noise level of 51 dB.
-The wireless range of the MV-3541 is 1100 meters.
-The MV-3541 reaches a top speed of 3.7 m/s.
+The MV-3541 has a battery life of 92 hours.
+A full charge of the MV-3541 takes 390 minutes.
+The MV-3541 carries a maximum payload of 94 kg.
+The MV-3541 weighs 112 kg.
+The MV-3541 operates at temperatures up to 50 degrees Celsius.
+The MV-3541 produces 51 dB of noise in operation.
+The MV-3541 keeps a wireless link at up to 960 meters from its base station.
+The MV-3541 reaches a top speed of 2.2 m/s.
 
 ## Pricing and availability
 
-The list price of the MV-3541 is 73,500 USD.
-The MV-3541 ships 6 weeks after the purchase order.
-The warranty on the MV-3541 lasts 12 months.
+The MV-3541 is priced at 20,000 USD.
+Standard lead time for the MV-3541 is 44 weeks from purchase order.
+The MV-3541 is covered by a warranty of 23 months.

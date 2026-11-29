@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The PL-8425 has a battery life of 34 hours.
-A full charge of the PL-8425 takes 150 minutes.
-The PL-8425 carries a maximum payload of 60 kg.
-The PL-8425 weighs 310 kg.
-The PL-8425 operates at temperatures up to 60 degrees Celsius.
-The PL-8425 produces 82 dB of noise in operation.
-The PL-8425 keeps a wireless link at up to 300 meters from its base station.
-The PL-8425 reaches a top speed of 1.2 m/s.
+One battery charge keeps the PL-8425 working for 81 hours.
+Charging the PL-8425 from empty to full takes 225 minutes.
+The heaviest load the PL-8425 can handle is 46 kg.
+Without a load, the PL-8425 has a mass of 753 kg.
+The PL-8425 is rated for ambient heat of up to 54 degrees Celsius.
+Measured while working, the PL-8425 emits 41 dB.
+The PL-8425 stays in radio contact up to 780 meters from its base station.
+The PL-8425 reaches a top speed of 4.3 m/s.
 
 ## Pricing and availability
 
-The PL-8425 is priced at 50,000 USD.
-Standard lead time for the PL-8425 is 4 weeks from purchase order.
-The PL-8425 is covered by a warranty of 60 months.
+A single PL-8425 sells for 45,500 USD.
+Delivery of the PL-8425 takes 30 weeks from the date of order.
+Every PL-8425 comes with 68 months of warranty coverage.

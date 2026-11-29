@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The SR-4577 has a battery life of 14 hours.
-A full charge of the SR-4577 takes 210 minutes.
-The SR-4577 carries a maximum payload of 165 kg.
-The SR-4577 weighs 366 kg.
-The SR-4577 operates at temperatures up to 52 degrees Celsius.
-The SR-4577 produces 54 dB of noise in operation.
-The SR-4577 keeps a wireless link at up to 1550 meters from its base station.
-The SR-4577 reaches a top speed of 1.4 m/s.
+The SR-4577 runs for 63 hours on a full battery.
+The SR-4577 recharges fully in 370 minutes.
+The SR-4577 is rated for a payload of up to 12 kg.
+The SR-4577 has an operating weight of 709 kg.
+The maximum operating temperature of the SR-4577 is 56 degrees Celsius.
+In operation, the SR-4577 runs at a noise level of 78 dB.
+The wireless range of the SR-4577 is 380 meters.
+The SR-4577 reaches a top speed of 0.9 m/s.
 
 Pricing and availability
 
-The SR-4577 is priced at 39,500 USD.
-Standard lead time for the SR-4577 is 10 weeks from purchase order.
-The SR-4577 is covered by a warranty of 48 months.
+The list price of the SR-4577 is 73,000 USD.
+The SR-4577 ships 11 weeks after the purchase order.
+The warranty on the SR-4577 lasts 31 months.

@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The GS-8092 runs for 34 hours on a full battery.
-The GS-8092 recharges fully in 120 minutes.
-The GS-8092 is rated for a payload of up to 135 kg.
-The GS-8092 has an operating weight of 324 kg.
-The maximum operating temperature of the GS-8092 is 48 degrees Celsius.
-In operation, the GS-8092 runs at a noise level of 71 dB.
-The wireless range of the GS-8092 is 1400 meters.
-The GS-8092 reaches a top speed of 3.4 m/s.
+One battery charge keeps the GS-8092 working for 36 hours.
+Charging the GS-8092 from empty to full takes 135 minutes.
+The heaviest load the GS-8092 can handle is 29 kg.
+Without a load, the GS-8092 has a mass of 493 kg.
+The GS-8092 is rated for ambient heat of up to 75 degrees Celsius.
+Measured while working, the GS-8092 emits 78 dB.
+The GS-8092 stays in radio contact up to 430 meters from its base station.
+The GS-8092 reaches a top speed of 2.8 m/s.
 
 ## Pricing and availability
 
-The list price of the GS-8092 is 74,000 USD.
-The GS-8092 ships 10 weeks after the purchase order.
-The warranty on the GS-8092 lasts 60 months.
+A single GS-8092 sells for 28,000 USD.
+Delivery of the GS-8092 takes 43 weeks from the date of order.
+Every GS-8092 comes with 16 months of warranty coverage.

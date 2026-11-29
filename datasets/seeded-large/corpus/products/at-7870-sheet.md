@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The AT-7870 runs for 8 hours on a full battery.
-The AT-7870 recharges fully in 60 minutes.
-The AT-7870 is rated for a payload of up to 20 kg.
-The AT-7870 has an operating weight of 114 kg.
-The maximum operating temperature of the AT-7870 is 47 degrees Celsius.
-In operation, the AT-7870 runs at a noise level of 72 dB.
-The wireless range of the AT-7870 is 1550 meters.
-The AT-7870 reaches a top speed of 2.9 m/s.
+One battery charge keeps the AT-7870 working for 27 hours.
+Charging the AT-7870 from empty to full takes 355 minutes.
+The heaviest load the AT-7870 can handle is 67 kg.
+Without a load, the AT-7870 has a mass of 725 kg.
+The AT-7870 is rated for ambient heat of up to 54 degrees Celsius.
+Measured while working, the AT-7870 emits 90 dB.
+The AT-7870 stays in radio contact up to 270 meters from its base station.
+The AT-7870 reaches a top speed of 2.4 m/s.
 
 ## Pricing and availability
 
-The list price of the AT-7870 is 143,000 USD.
-The AT-7870 ships 5 weeks after the purchase order.
-The warranty on the AT-7870 lasts 24 months.
+A single AT-7870 sells for 52,500 USD.
+Delivery of the AT-7870 takes 43 weeks from the date of order.
+Every AT-7870 comes with 96 months of warranty coverage.

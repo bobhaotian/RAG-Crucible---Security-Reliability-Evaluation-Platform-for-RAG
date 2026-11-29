@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The TD-6908 has a battery life of 30 hours.
-A full charge of the TD-6908 takes 120 minutes.
-The TD-6908 carries a maximum payload of 180 kg.
-The TD-6908 weighs 93 kg.
-The TD-6908 operates at temperatures up to 51 degrees Celsius.
-The TD-6908 produces 55 dB of noise in operation.
-The TD-6908 keeps a wireless link at up to 1200 meters from its base station.
-The TD-6908 reaches a top speed of 4.1 m/s.
+The TD-6908 runs for 94 hours on a full battery.
+The TD-6908 recharges fully in 135 minutes.
+The TD-6908 is rated for a payload of up to 47 kg.
+The TD-6908 has an operating weight of 575 kg.
+The maximum operating temperature of the TD-6908 is 56 degrees Celsius.
+In operation, the TD-6908 runs at a noise level of 72 dB.
+The wireless range of the TD-6908 is 920 meters.
+The TD-6908 reaches a top speed of 3.4 m/s.
 
 Pricing and availability
 
-The TD-6908 is priced at 124,500 USD.
-Standard lead time for the TD-6908 is 5 weeks from purchase order.
-The TD-6908 is covered by a warranty of 24 months.
+The list price of the TD-6908 is 39,000 USD.
+The TD-6908 ships 52 weeks after the purchase order.
+The warranty on the TD-6908 lasts 33 months.

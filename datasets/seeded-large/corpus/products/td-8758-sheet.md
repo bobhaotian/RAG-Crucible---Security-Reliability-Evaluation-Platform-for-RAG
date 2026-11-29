@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The TD-8758 runs for 34 hours on a full battery.
-The TD-8758 recharges fully in 60 minutes.
-The TD-8758 is rated for a payload of up to 100 kg.
-The TD-8758 has an operating weight of 37 kg.
-The maximum operating temperature of the TD-8758 is 57 degrees Celsius.
-In operation, the TD-8758 runs at a noise level of 65 dB.
-The wireless range of the TD-8758 is 1900 meters.
-The TD-8758 reaches a top speed of 1.9 m/s.
+One battery charge keeps the TD-8758 working for 17 hours.
+Charging the TD-8758 from empty to full takes 145 minutes.
+The heaviest load the TD-8758 can handle is 39 kg.
+Without a load, the TD-8758 has a mass of 437 kg.
+The TD-8758 is rated for ambient heat of up to 51 degrees Celsius.
+Measured while working, the TD-8758 emits 88 dB.
+The TD-8758 stays in radio contact up to 740 meters from its base station.
+The TD-8758 reaches a top speed of 2.0 m/s.
 
 ## Pricing and availability
 
-The list price of the TD-8758 is 39,500 USD.
-The TD-8758 ships 6 weeks after the purchase order.
-The warranty on the TD-8758 lasts 60 months.
+A single TD-8758 sells for 82,000 USD.
+Delivery of the TD-8758 takes 51 weeks from the date of order.
+Every TD-8758 comes with 89 months of warranty coverage.

@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The SR-7907 runs for 22 hours on a full battery.
-The SR-7907 recharges fully in 75 minutes.
-The SR-7907 is rated for a payload of up to 5 kg.
-The SR-7907 has an operating weight of 254 kg.
-The maximum operating temperature of the SR-7907 is 49 degrees Celsius.
-In operation, the SR-7907 runs at a noise level of 80 dB.
-The wireless range of the SR-7907 is 300 meters.
-The SR-7907 reaches a top speed of 3.0 m/s.
+One battery charge keeps the SR-7907 working for 13 hours.
+Charging the SR-7907 from empty to full takes 385 minutes.
+The heaviest load the SR-7907 can handle is 16 kg.
+Without a load, the SR-7907 has a mass of 212 kg.
+The SR-7907 is rated for ambient heat of up to 46 degrees Celsius.
+Measured while working, the SR-7907 emits 64 dB.
+The SR-7907 stays in radio contact up to 310 meters from its base station.
+The SR-7907 reaches a top speed of 4.8 m/s.
 
 Pricing and availability
 
-The list price of the SR-7907 is 32,000 USD.
-The SR-7907 ships 10 weeks after the purchase order.
-The warranty on the SR-7907 lasts 24 months.
+A single SR-7907 sells for 89,500 USD.
+Delivery of the SR-7907 takes 55 weeks from the date of order.
+Every SR-7907 comes with 64 months of warranty coverage.

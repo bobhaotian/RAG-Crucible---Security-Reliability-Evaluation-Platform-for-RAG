@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The CB-3763 runs for 18 hours on a full battery.
-The CB-3763 recharges fully in 255 minutes.
-The CB-3763 is rated for a payload of up to 15 kg.
-The CB-3763 has an operating weight of 65 kg.
-The maximum operating temperature of the CB-3763 is 50 degrees Celsius.
-In operation, the CB-3763 runs at a noise level of 64 dB.
-The wireless range of the CB-3763 is 250 meters.
-The CB-3763 reaches a top speed of 4.3 m/s.
+The CB-3763 has a battery life of 16 hours.
+A full charge of the CB-3763 takes 250 minutes.
+The CB-3763 carries a maximum payload of 71 kg.
+The CB-3763 weighs 574 kg.
+The CB-3763 operates at temperatures up to 80 degrees Celsius.
+The CB-3763 produces 54 dB of noise in operation.
+The CB-3763 keeps a wireless link at up to 450 meters from its base station.
+The CB-3763 reaches a top speed of 3.2 m/s.
 
 ## Pricing and availability
 
-The list price of the CB-3763 is 33,500 USD.
-The CB-3763 ships 3 weeks after the purchase order.
-The warranty on the CB-3763 lasts 36 months.
+The CB-3763 is priced at 77,000 USD.
+Standard lead time for the CB-3763 is 23 weeks from purchase order.
+The CB-3763 is covered by a warranty of 17 months.

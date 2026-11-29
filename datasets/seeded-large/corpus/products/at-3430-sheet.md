@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The AT-3430 runs for 22 hours on a full battery.
-The AT-3430 recharges fully in 255 minutes.
-The AT-3430 is rated for a payload of up to 65 kg.
-The AT-3430 has an operating weight of 275 kg.
-The maximum operating temperature of the AT-3430 is 51 degrees Celsius.
-In operation, the AT-3430 runs at a noise level of 74 dB.
-The wireless range of the AT-3430 is 1150 meters.
-The AT-3430 reaches a top speed of 2.5 m/s.
+The AT-3430 has a battery life of 99 hours.
+A full charge of the AT-3430 takes 135 minutes.
+The AT-3430 carries a maximum payload of 87 kg.
+The AT-3430 weighs 377 kg.
+The AT-3430 operates at temperatures up to 46 degrees Celsius.
+The AT-3430 produces 93 dB of noise in operation.
+The AT-3430 keeps a wireless link at up to 810 meters from its base station.
+The AT-3430 reaches a top speed of 2.9 m/s.
 
 ## Pricing and availability
 
-The list price of the AT-3430 is 80,500 USD.
-The AT-3430 ships 9 weeks after the purchase order.
-The warranty on the AT-3430 lasts 18 months.
+The AT-3430 is priced at 63,000 USD.
+Standard lead time for the AT-3430 is 42 weeks from purchase order.
+The AT-3430 is covered by a warranty of 92 months.

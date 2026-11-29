@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The TD-248 has a battery life of 34 hours.
-A full charge of the TD-248 takes 105 minutes.
-The TD-248 carries a maximum payload of 85 kg.
-The TD-248 weighs 317 kg.
-The TD-248 operates at temperatures up to 49 degrees Celsius.
-The TD-248 produces 76 dB of noise in operation.
-The TD-248 keeps a wireless link at up to 1850 meters from its base station.
-The TD-248 reaches a top speed of 1.7 m/s.
+The TD-248 has a battery life of 13 hours.
+A full charge of the TD-248 takes 280 minutes.
+The TD-248 carries a maximum payload of 71 kg.
+The TD-248 weighs 940 kg.
+The TD-248 operates at temperatures up to 88 degrees Celsius.
+The TD-248 produces 72 dB of noise in operation.
+The TD-248 keeps a wireless link at up to 320 meters from its base station.
+The TD-248 reaches a top speed of 3.2 m/s.
 
 Pricing and availability
 
-The TD-248 is priced at 57,000 USD.
-Standard lead time for the TD-248 is 7 weeks from purchase order.
-The TD-248 is covered by a warranty of 18 months.
+The TD-248 is priced at 25,000 USD.
+Standard lead time for the TD-248 is 47 weeks from purchase order.
+The TD-248 is covered by a warranty of 51 months.

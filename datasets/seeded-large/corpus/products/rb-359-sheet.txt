@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The RB-359 has a battery life of 14 hours.
-A full charge of the RB-359 takes 270 minutes.
-The RB-359 carries a maximum payload of 15 kg.
-The RB-359 weighs 107 kg.
-The RB-359 operates at temperatures up to 60 degrees Celsius.
-The RB-359 produces 76 dB of noise in operation.
-The RB-359 keeps a wireless link at up to 950 meters from its base station.
-The RB-359 reaches a top speed of 5.3 m/s.
+The RB-359 has a battery life of 16 hours.
+A full charge of the RB-359 takes 330 minutes.
+The RB-359 carries a maximum payload of 74 kg.
+The RB-359 weighs 868 kg.
+The RB-359 operates at temperatures up to 51 degrees Celsius.
+The RB-359 produces 54 dB of noise in operation.
+The RB-359 keeps a wireless link at up to 720 meters from its base station.
+The RB-359 reaches a top speed of 2.4 m/s.
 
 Pricing and availability
 
-The RB-359 is priced at 52,500 USD.
-Standard lead time for the RB-359 is 9 weeks from purchase order.
-The RB-359 is covered by a warranty of 48 months.
+The RB-359 is priced at 13,500 USD.
+Standard lead time for the RB-359 is 11 weeks from purchase order.
+The RB-359 is covered by a warranty of 89 months.

@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The CB-3023 runs for 28 hours on a full battery.
-The CB-3023 recharges fully in 240 minutes.
-The CB-3023 is rated for a payload of up to 130 kg.
-The CB-3023 has an operating weight of 37 kg.
-The maximum operating temperature of the CB-3023 is 51 degrees Celsius.
-In operation, the CB-3023 runs at a noise level of 59 dB.
-The wireless range of the CB-3023 is 950 meters.
-The CB-3023 reaches a top speed of 3.6 m/s.
+The CB-3023 has a battery life of 23 hours.
+A full charge of the CB-3023 takes 275 minutes.
+The CB-3023 carries a maximum payload of 85 kg.
+The CB-3023 weighs 622 kg.
+The CB-3023 operates at temperatures up to 56 degrees Celsius.
+The CB-3023 produces 72 dB of noise in operation.
+The CB-3023 keeps a wireless link at up to 990 meters from its base station.
+The CB-3023 reaches a top speed of 4.0 m/s.
 
 Pricing and availability
 
-The list price of the CB-3023 is 87,500 USD.
-The CB-3023 ships 9 weeks after the purchase order.
-The warranty on the CB-3023 lasts 30 months.
+The CB-3023 is priced at 58,500 USD.
+Standard lead time for the CB-3023 is 47 weeks from purchase order.
+The CB-3023 is covered by a warranty of 78 months.

@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The HX-8314 has a battery life of 8 hours.
-A full charge of the HX-8314 takes 60 minutes.
-The HX-8314 carries a maximum payload of 165 kg.
-The HX-8314 weighs 170 kg.
-The HX-8314 operates at temperatures up to 35 degrees Celsius.
-The HX-8314 produces 48 dB of noise in operation.
-The HX-8314 keeps a wireless link at up to 200 meters from its base station.
-The HX-8314 reaches a top speed of 5.6 m/s.
+One battery charge keeps the HX-8314 working for 55 hours.
+Charging the HX-8314 from empty to full takes 305 minutes.
+The heaviest load the HX-8314 can handle is 80 kg.
+Without a load, the HX-8314 has a mass of 442 kg.
+The HX-8314 is rated for ambient heat of up to 94 degrees Celsius.
+Measured while working, the HX-8314 emits 98 dB.
+The HX-8314 stays in radio contact up to 950 meters from its base station.
+The HX-8314 reaches a top speed of 2.8 m/s.
 
 ## Pricing and availability
 
-The HX-8314 is priced at 12,000 USD.
-Standard lead time for the HX-8314 is 4 weeks from purchase order.
-The HX-8314 is covered by a warranty of 30 months.
+A single HX-8314 sells for 90,000 USD.
+Delivery of the HX-8314 takes 25 weeks from the date of order.
+Every HX-8314 comes with 18 months of warranty coverage.

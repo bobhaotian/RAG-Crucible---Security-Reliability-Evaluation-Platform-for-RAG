@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The RB-2579 has a battery life of 38 hours.
-A full charge of the RB-2579 takes 45 minutes.
-The RB-2579 carries a maximum payload of 5 kg.
-The RB-2579 weighs 212 kg.
-The RB-2579 operates at temperatures up to 54 degrees Celsius.
-The RB-2579 produces 69 dB of noise in operation.
-The RB-2579 keeps a wireless link at up to 1900 meters from its base station.
-The RB-2579 reaches a top speed of 4.8 m/s.
+The RB-2579 has a battery life of 58 hours.
+A full charge of the RB-2579 takes 145 minutes.
+The RB-2579 carries a maximum payload of 51 kg.
+The RB-2579 weighs 234 kg.
+The RB-2579 operates at temperatures up to 75 degrees Celsius.
+The RB-2579 produces 75 dB of noise in operation.
+The RB-2579 keeps a wireless link at up to 200 meters from its base station.
+The RB-2579 reaches a top speed of 2.8 m/s.
 
 Pricing and availability
 
-The RB-2579 is priced at 100,000 USD.
-Standard lead time for the RB-2579 is 4 weeks from purchase order.
-The RB-2579 is covered by a warranty of 30 months.
+The RB-2579 is priced at 74,500 USD.
+Standard lead time for the RB-2579 is 44 weeks from purchase order.
+The RB-2579 is covered by a warranty of 56 months.

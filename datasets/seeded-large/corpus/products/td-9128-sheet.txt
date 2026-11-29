@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The TD-9128 has a battery life of 28 hours.
-A full charge of the TD-9128 takes 75 minutes.
-The TD-9128 carries a maximum payload of 180 kg.
-The TD-9128 weighs 226 kg.
-The TD-9128 operates at temperatures up to 47 degrees Celsius.
-The TD-9128 produces 66 dB of noise in operation.
-The TD-9128 keeps a wireless link at up to 500 meters from its base station.
-The TD-9128 reaches a top speed of 1.7 m/s.
+One battery charge keeps the TD-9128 working for 55 hours.
+Charging the TD-9128 from empty to full takes 175 minutes.
+The heaviest load the TD-9128 can handle is 98 kg.
+Without a load, the TD-9128 has a mass of 606 kg.
+The TD-9128 is rated for ambient heat of up to 43 degrees Celsius.
+Measured while working, the TD-9128 emits 61 dB.
+The TD-9128 stays in radio contact up to 630 meters from its base station.
+The TD-9128 reaches a top speed of 3.6 m/s.
 
 Pricing and availability
 
-The TD-9128 is priced at 126,500 USD.
-Standard lead time for the TD-9128 is 10 weeks from purchase order.
-The TD-9128 is covered by a warranty of 24 months.
+A single TD-9128 sells for 20,500 USD.
+Delivery of the TD-9128 takes 16 weeks from the date of order.
+Every TD-9128 comes with 66 months of warranty coverage.

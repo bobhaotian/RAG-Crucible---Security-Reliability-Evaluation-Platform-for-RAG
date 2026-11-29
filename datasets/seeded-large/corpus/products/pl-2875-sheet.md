@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The PL-2875 runs for 22 hours on a full battery.
-The PL-2875 recharges fully in 75 minutes.
-The PL-2875 is rated for a payload of up to 65 kg.
-The PL-2875 has an operating weight of 345 kg.
-The maximum operating temperature of the PL-2875 is 52 degrees Celsius.
-In operation, the PL-2875 runs at a noise level of 63 dB.
-The wireless range of the PL-2875 is 550 meters.
-The PL-2875 reaches a top speed of 2.8 m/s.
+The PL-2875 has a battery life of 15 hours.
+A full charge of the PL-2875 takes 315 minutes.
+The PL-2875 carries a maximum payload of 15 kg.
+The PL-2875 weighs 811 kg.
+The PL-2875 operates at temperatures up to 52 degrees Celsius.
+The PL-2875 produces 98 dB of noise in operation.
+The PL-2875 keeps a wireless link at up to 700 meters from its base station.
+The PL-2875 reaches a top speed of 2.5 m/s.
 
 ## Pricing and availability
 
-The list price of the PL-2875 is 38,500 USD.
-The PL-2875 ships 9 weeks after the purchase order.
-The warranty on the PL-2875 lasts 60 months.
+The PL-2875 is priced at 24,500 USD.
+Standard lead time for the PL-2875 is 40 weeks from purchase order.
+The PL-2875 is covered by a warranty of 90 months.

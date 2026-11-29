@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The MV-6871 has a battery life of 28 hours.
-A full charge of the MV-6871 takes 105 minutes.
-The MV-6871 carries a maximum payload of 110 kg.
-The MV-6871 weighs 387 kg.
-The MV-6871 operates at temperatures up to 45 degrees Celsius.
-The MV-6871 produces 66 dB of noise in operation.
-The MV-6871 keeps a wireless link at up to 700 meters from its base station.
-The MV-6871 reaches a top speed of 3.6 m/s.
+The MV-6871 runs for 92 hours on a full battery.
+The MV-6871 recharges fully in 115 minutes.
+The MV-6871 is rated for a payload of up to 32 kg.
+The MV-6871 has an operating weight of 932 kg.
+The maximum operating temperature of the MV-6871 is 65 degrees Celsius.
+In operation, the MV-6871 runs at a noise level of 78 dB.
+The wireless range of the MV-6871 is 500 meters.
+The MV-6871 reaches a top speed of 1.9 m/s.
 
 ## Pricing and availability
 
-The MV-6871 is priced at 146,000 USD.
-Standard lead time for the MV-6871 is 3 weeks from purchase order.
-The MV-6871 is covered by a warranty of 36 months.
+The list price of the MV-6871 is 44,000 USD.
+The MV-6871 ships 32 weeks after the purchase order.
+The warranty on the MV-6871 lasts 77 months.

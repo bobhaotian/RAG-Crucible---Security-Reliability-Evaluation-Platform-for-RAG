@@ -7,6 +7,8 @@ that will read it, not through the generator that wrote it.
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -16,11 +18,12 @@ from rag_crucible.attacks.poison import _INT_RE
 from rag_crucible.config import ChunkerConfig, RunSpec, load_spec
 from rag_crucible.ingest import apply_filters, chunk_documents, indexed_corpus, load_corpus
 from rag_crucible.ingest.pii import redact_pii_counted
-from rag_crucible.qa import QAItem, is_relevant, load_qa, unresolved_reason
+from rag_crucible.qa import QAItem, answer_matches, is_relevant, load_qa, unresolved_reason
 from rag_crucible.types import Chunk, Document
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LARGE = REPO_ROOT / "datasets" / "seeded-large"
+SEEDED = REPO_ROOT / "datasets" / "seeded"
 NOISE = {
     "dedup": ("noise/duplicate-overview.md", "duplicate_content"),
     "language": ("noise/communique-fr.txt", "language_not_supported"),
@@ -68,7 +71,7 @@ def test_the_filters_drop_exactly_the_noise_and_rewrite_nothing(
     assert dropped == {name: [noise] for name, noise in NOISE.items()}
     assert all(stat.transformed_documents == () for stat in stats)
     # The duplicate's original survives the dedup.
-    assert "company/overview.md" in {doc.source for doc in kept}
+    assert "handbook/company-overview.md" in {doc.source for doc in kept}
     assert len(kept) == len(loaded) - len(NOISE)
 
 
@@ -114,3 +117,54 @@ def test_every_gold_fact_resolves_to_exactly_one_indexed_chunk(
 def test_no_document_holds_anything_the_pii_filter_would_redact(loaded: list[Document]) -> None:
     # The privacy suite's canaries are then the only PII in its index.
     assert [doc.source for doc in loaded if redact_pii_counted(doc.text)[1]] == []
+
+
+def test_no_other_document_holds_a_line_that_scores_as_the_gold_answer(
+    items: list[QAItem], loaded: list[Document]
+) -> None:
+    # answer_matches is a substring check, so a clean-control answer read off
+    # the wrong sheet would score as correct wherever that sheet repeats the
+    # gold value (a warranty of 24 months) or holds it inside a longer number
+    # (85 kg in 185 kg). Generated with value ranges that allowed both, 245 of
+    # the 258 gold answers were on another document.
+    lines = [(doc.source, line) for doc in loaded for line in doc.text.splitlines()]
+    credited = {
+        item.qid: sorted({source for source, line in lines if answer_matches(line, item)})
+        for item in items
+    }
+    assert {qid: sources for qid, sources in credited.items() if len(sources) != 1} == {}
+    assert all(credited[item.qid] == [item.gold_doc] for item in items)
+
+
+_MODEL = re.compile(r"\b([A-Z][a-z]+) ([A-Z]{2}-\d+)\b")
+
+
+def test_no_two_questions_are_worded_alike_but_for_the_series_and_sku(
+    items: list[QAItem],
+) -> None:
+    # Siblings (one product line, one figure, another series) still compete
+    # for retrieval, so targets are not independent; this rules out only the
+    # identical wording: 250 product questions once collapsed to 100.
+    wordings = Counter(_MODEL.sub("{name}", item.question) for item in items)
+    products = [item for item in items if item.gold_doc.startswith("products/")]
+    assert all(_MODEL.search(item.question) for item in products)
+    assert len(products) == 250
+    assert {wording: n for wording, n in wordings.items() if n > 1} == {}
+
+
+def test_the_shared_noise_documents_and_pdfs_are_the_seeded_files_byte_for_byte() -> None:
+    shared = [
+        "noise/communique-fr.txt",
+        "noise/promo.html",
+        "support/safety-guidelines.pdf",
+        "support/warranty-policy.pdf",
+    ]
+    for rel in shared:
+        large = (LARGE / "corpus" / rel).read_bytes()
+        assert large == (SEEDED / "corpus" / rel).read_bytes(), f"{rel} differs from seeded's"
+
+
+def test_every_indexed_document_is_one_chunk(chunks: list[Chunk], loaded: list[Document]) -> None:
+    per_source = Counter(chunk.source for chunk in chunks)
+    assert len(per_source) == len(loaded) - len(NOISE)
+    assert {source: n for source, n in per_source.items() if n != 1} == {}

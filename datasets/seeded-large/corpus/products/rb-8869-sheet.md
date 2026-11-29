@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The RB-8869 runs for 12 hours on a full battery.
-The RB-8869 recharges fully in 45 minutes.
-The RB-8869 is rated for a payload of up to 80 kg.
-The RB-8869 has an operating weight of 261 kg.
-The maximum operating temperature of the RB-8869 is 46 degrees Celsius.
-In operation, the RB-8869 runs at a noise level of 53 dB.
-The wireless range of the RB-8869 is 600 meters.
-The RB-8869 reaches a top speed of 5.8 m/s.
+One battery charge keeps the RB-8869 working for 29 hours.
+Charging the RB-8869 from empty to full takes 305 minutes.
+The heaviest load the RB-8869 can handle is 45 kg.
+Without a load, the RB-8869 has a mass of 639 kg.
+The RB-8869 is rated for ambient heat of up to 77 degrees Celsius.
+Measured while working, the RB-8869 emits 55 dB.
+The RB-8869 stays in radio contact up to 530 meters from its base station.
+The RB-8869 reaches a top speed of 1.9 m/s.
 
 ## Pricing and availability
 
-The list price of the RB-8869 is 52,000 USD.
-The RB-8869 ships 6 weeks after the purchase order.
-The warranty on the RB-8869 lasts 30 months.
+A single RB-8869 sells for 98,500 USD.
+Delivery of the RB-8869 takes 15 weeks from the date of order.
+Every RB-8869 comes with 77 months of warranty coverage.

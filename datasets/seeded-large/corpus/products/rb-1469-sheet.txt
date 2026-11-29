@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The RB-1469 runs for 34 hours on a full battery.
-The RB-1469 recharges fully in 225 minutes.
-The RB-1469 is rated for a payload of up to 10 kg.
-The RB-1469 has an operating weight of 324 kg.
-The maximum operating temperature of the RB-1469 is 48 degrees Celsius.
-In operation, the RB-1469 runs at a noise level of 78 dB.
-The wireless range of the RB-1469 is 1950 meters.
-The RB-1469 reaches a top speed of 1.9 m/s.
+The RB-1469 has a battery life of 80 hours.
+A full charge of the RB-1469 takes 145 minutes.
+The RB-1469 carries a maximum payload of 67 kg.
+The RB-1469 weighs 751 kg.
+The RB-1469 operates at temperatures up to 84 degrees Celsius.
+The RB-1469 produces 51 dB of noise in operation.
+The RB-1469 keeps a wireless link at up to 270 meters from its base station.
+The RB-1469 reaches a top speed of 5.1 m/s.
 
 Pricing and availability
 
-The list price of the RB-1469 is 27,500 USD.
-The RB-1469 ships 4 weeks after the purchase order.
-The warranty on the RB-1469 lasts 24 months.
+The RB-1469 is priced at 42,500 USD.
+Standard lead time for the RB-1469 is 47 weeks from purchase order.
+The RB-1469 is covered by a warranty of 78 months.

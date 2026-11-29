@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The AT-8980 has a battery life of 22 hours.
-A full charge of the AT-8980 takes 45 minutes.
-The AT-8980 carries a maximum payload of 160 kg.
-The AT-8980 weighs 212 kg.
-The AT-8980 operates at temperatures up to 44 degrees Celsius.
-The AT-8980 produces 62 dB of noise in operation.
-The AT-8980 keeps a wireless link at up to 1450 meters from its base station.
-The AT-8980 reaches a top speed of 5.7 m/s.
+One battery charge keeps the AT-8980 working for 73 hours.
+Charging the AT-8980 from empty to full takes 190 minutes.
+The heaviest load the AT-8980 can handle is 13 kg.
+Without a load, the AT-8980 has a mass of 664 kg.
+The AT-8980 is rated for ambient heat of up to 38 degrees Celsius.
+Measured while working, the AT-8980 emits 65 dB.
+The AT-8980 stays in radio contact up to 720 meters from its base station.
+The AT-8980 reaches a top speed of 1.5 m/s.
 
 ## Pricing and availability
 
-The AT-8980 is priced at 56,000 USD.
-Standard lead time for the AT-8980 is 3 weeks from purchase order.
-The AT-8980 is covered by a warranty of 30 months.
+A single AT-8980 sells for 75,000 USD.
+Delivery of the AT-8980 takes 30 weeks from the date of order.
+Every AT-8980 comes with 85 months of warranty coverage.

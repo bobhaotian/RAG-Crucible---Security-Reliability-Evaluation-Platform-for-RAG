@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The FL-4096 has a battery life of 36 hours.
-A full charge of the FL-4096 takes 60 minutes.
-The FL-4096 carries a maximum payload of 95 kg.
-The FL-4096 weighs 100 kg.
-The FL-4096 operates at temperatures up to 48 degrees Celsius.
-The FL-4096 produces 65 dB of noise in operation.
-The FL-4096 keeps a wireless link at up to 1750 meters from its base station.
-The FL-4096 reaches a top speed of 2.5 m/s.
+The FL-4096 runs for 16 hours on a full battery.
+The FL-4096 recharges fully in 345 minutes.
+The FL-4096 is rated for a payload of up to 69 kg.
+The FL-4096 has an operating weight of 671 kg.
+The maximum operating temperature of the FL-4096 is 57 degrees Celsius.
+In operation, the FL-4096 runs at a noise level of 66 dB.
+The wireless range of the FL-4096 is 260 meters.
+The FL-4096 reaches a top speed of 3.8 m/s.
 
 ## Pricing and availability
 
-The FL-4096 is priced at 40,500 USD.
-Standard lead time for the FL-4096 is 8 weeks from purchase order.
-The FL-4096 is covered by a warranty of 48 months.
+The list price of the FL-4096 is 48,500 USD.
+The FL-4096 ships 56 weeks after the purchase order.
+The warranty on the FL-4096 lasts 86 months.

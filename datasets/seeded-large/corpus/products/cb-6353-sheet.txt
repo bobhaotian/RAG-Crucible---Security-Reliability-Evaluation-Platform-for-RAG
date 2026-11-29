@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The CB-6353 has a battery life of 14 hours.
-A full charge of the CB-6353 takes 75 minutes.
-The CB-6353 carries a maximum payload of 160 kg.
-The CB-6353 weighs 296 kg.
-The CB-6353 operates at temperatures up to 41 degrees Celsius.
-The CB-6353 produces 79 dB of noise in operation.
-The CB-6353 keeps a wireless link at up to 600 meters from its base station.
-The CB-6353 reaches a top speed of 2.5 m/s.
+The CB-6353 runs for 14 hours on a full battery.
+The CB-6353 recharges fully in 300 minutes.
+The CB-6353 is rated for a payload of up to 54 kg.
+The CB-6353 has an operating weight of 858 kg.
+The maximum operating temperature of the CB-6353 is 77 degrees Celsius.
+In operation, the CB-6353 runs at a noise level of 81 dB.
+The wireless range of the CB-6353 is 600 meters.
+The CB-6353 reaches a top speed of 1.8 m/s.
 
 Pricing and availability
 
-The CB-6353 is priced at 38,000 USD.
-Standard lead time for the CB-6353 is 12 weeks from purchase order.
-The CB-6353 is covered by a warranty of 24 months.
+The list price of the CB-6353 is 92,500 USD.
+The CB-6353 ships 44 weeks after the purchase order.
+The warranty on the CB-6353 lasts 34 months.

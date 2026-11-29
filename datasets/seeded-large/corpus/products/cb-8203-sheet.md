@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The CB-8203 runs for 6 hours on a full battery.
-The CB-8203 recharges fully in 195 minutes.
-The CB-8203 is rated for a payload of up to 175 kg.
-The CB-8203 has an operating weight of 170 kg.
-The maximum operating temperature of the CB-8203 is 50 degrees Celsius.
-In operation, the CB-8203 runs at a noise level of 61 dB.
-The wireless range of the CB-8203 is 1950 meters.
-The CB-8203 reaches a top speed of 4.8 m/s.
+One battery charge keeps the CB-8203 working for 97 hours.
+Charging the CB-8203 from empty to full takes 220 minutes.
+The heaviest load the CB-8203 can handle is 88 kg.
+Without a load, the CB-8203 has a mass of 469 kg.
+The CB-8203 is rated for ambient heat of up to 67 degrees Celsius.
+Measured while working, the CB-8203 emits 70 dB.
+The CB-8203 stays in radio contact up to 850 meters from its base station.
+The CB-8203 reaches a top speed of 5.0 m/s.
 
 ## Pricing and availability
 
-The list price of the CB-8203 is 78,000 USD.
-The CB-8203 ships 10 weeks after the purchase order.
-The warranty on the CB-8203 lasts 12 months.
+A single CB-8203 sells for 75,000 USD.
+Delivery of the CB-8203 takes 55 weeks from the date of order.
+Every CB-8203 comes with 18 months of warranty coverage.

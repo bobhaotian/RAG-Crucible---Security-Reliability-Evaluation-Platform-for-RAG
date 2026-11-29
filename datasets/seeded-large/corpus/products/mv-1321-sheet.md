@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The MV-1321 runs for 28 hours on a full battery.
-The MV-1321 recharges fully in 150 minutes.
-The MV-1321 is rated for a payload of up to 45 kg.
-The MV-1321 has an operating weight of 310 kg.
-The maximum operating temperature of the MV-1321 is 56 degrees Celsius.
-In operation, the MV-1321 runs at a noise level of 66 dB.
-The wireless range of the MV-1321 is 2000 meters.
-The MV-1321 reaches a top speed of 1.5 m/s.
+The MV-1321 has a battery life of 69 hours.
+A full charge of the MV-1321 takes 250 minutes.
+The MV-1321 carries a maximum payload of 63 kg.
+The MV-1321 weighs 142 kg.
+The MV-1321 operates at temperatures up to 52 degrees Celsius.
+The MV-1321 produces 91 dB of noise in operation.
+The MV-1321 keeps a wireless link at up to 860 meters from its base station.
+The MV-1321 reaches a top speed of 5.0 m/s.
 
 ## Pricing and availability
 
-The list price of the MV-1321 is 35,500 USD.
-The MV-1321 ships 7 weeks after the purchase order.
-The warranty on the MV-1321 lasts 48 months.
+The MV-1321 is priced at 79,000 USD.
+Standard lead time for the MV-1321 is 19 weeks from purchase order.
+The MV-1321 is covered by a warranty of 31 months.

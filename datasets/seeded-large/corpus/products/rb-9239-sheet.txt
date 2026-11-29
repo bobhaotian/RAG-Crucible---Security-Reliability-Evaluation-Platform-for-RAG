@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The RB-9239 has a battery life of 36 hours.
-A full charge of the RB-9239 takes 180 minutes.
-The RB-9239 carries a maximum payload of 55 kg.
-The RB-9239 weighs 303 kg.
-The RB-9239 operates at temperatures up to 53 degrees Celsius.
-The RB-9239 produces 53 dB of noise in operation.
-The RB-9239 keeps a wireless link at up to 1000 meters from its base station.
-The RB-9239 reaches a top speed of 3.9 m/s.
+One battery charge keeps the RB-9239 working for 73 hours.
+Charging the RB-9239 from empty to full takes 375 minutes.
+The heaviest load the RB-9239 can handle is 42 kg.
+Without a load, the RB-9239 has a mass of 546 kg.
+The RB-9239 is rated for ambient heat of up to 83 degrees Celsius.
+Measured while working, the RB-9239 emits 43 dB.
+The RB-9239 stays in radio contact up to 510 meters from its base station.
+The RB-9239 reaches a top speed of 5.4 m/s.
 
 Pricing and availability
 
-The RB-9239 is priced at 50,500 USD.
-Standard lead time for the RB-9239 is 8 weeks from purchase order.
-The RB-9239 is covered by a warranty of 48 months.
+A single RB-9239 sells for 64,000 USD.
+Delivery of the RB-9239 takes 35 weeks from the date of order.
+Every RB-9239 comes with 39 months of warranty coverage.

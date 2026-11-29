@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The GS-9202 has a battery life of 38 hours.
-A full charge of the GS-9202 takes 165 minutes.
-The GS-9202 carries a maximum payload of 55 kg.
-The GS-9202 weighs 303 kg.
-The GS-9202 operates at temperatures up to 49 degrees Celsius.
-The GS-9202 produces 53 dB of noise in operation.
-The GS-9202 keeps a wireless link at up to 1000 meters from its base station.
-The GS-9202 reaches a top speed of 4.5 m/s.
+One battery charge keeps the GS-9202 working for 44 hours.
+Charging the GS-9202 from empty to full takes 130 minutes.
+The heaviest load the GS-9202 can handle is 22 kg.
+Without a load, the GS-9202 has a mass of 996 kg.
+The GS-9202 is rated for ambient heat of up to 67 degrees Celsius.
+Measured while working, the GS-9202 emits 95 dB.
+The GS-9202 stays in radio contact up to 730 meters from its base station.
+The GS-9202 reaches a top speed of 4.3 m/s.
 
 ## Pricing and availability
 
-The GS-9202 is priced at 88,000 USD.
-Standard lead time for the GS-9202 is 6 weeks from purchase order.
-The GS-9202 is covered by a warranty of 48 months.
+A single GS-9202 sells for 81,500 USD.
+Delivery of the GS-9202 takes 11 weeks from the date of order.
+Every GS-9202 comes with 59 months of warranty coverage.

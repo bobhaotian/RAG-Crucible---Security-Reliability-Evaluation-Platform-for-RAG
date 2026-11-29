@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The GS-6242 has a battery life of 38 hours.
-A full charge of the GS-6242 takes 75 minutes.
-The GS-6242 carries a maximum payload of 55 kg.
-The GS-6242 weighs 233 kg.
-The GS-6242 operates at temperatures up to 46 degrees Celsius.
-The GS-6242 produces 63 dB of noise in operation.
-The GS-6242 keeps a wireless link at up to 1050 meters from its base station.
-The GS-6242 reaches a top speed of 1.4 m/s.
+The GS-6242 runs for 65 hours on a full battery.
+The GS-6242 recharges fully in 135 minutes.
+The GS-6242 is rated for a payload of up to 41 kg.
+The GS-6242 has an operating weight of 204 kg.
+The maximum operating temperature of the GS-6242 is 67 degrees Celsius.
+In operation, the GS-6242 runs at a noise level of 57 dB.
+The wireless range of the GS-6242 is 380 meters.
+The GS-6242 reaches a top speed of 2.7 m/s.
 
 Pricing and availability
 
-The GS-6242 is priced at 84,000 USD.
-Standard lead time for the GS-6242 is 7 weeks from purchase order.
-The GS-6242 is covered by a warranty of 24 months.
+The list price of the GS-6242 is 48,500 USD.
+The GS-6242 ships 29 weeks after the purchase order.
+The warranty on the GS-6242 lasts 74 months.

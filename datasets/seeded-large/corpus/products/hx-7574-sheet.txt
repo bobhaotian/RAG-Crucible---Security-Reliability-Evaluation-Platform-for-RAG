@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The HX-7574 has a battery life of 20 hours.
-A full charge of the HX-7574 takes 45 minutes.
-The HX-7574 carries a maximum payload of 180 kg.
-The HX-7574 weighs 205 kg.
-The HX-7574 operates at temperatures up to 54 degrees Celsius.
-The HX-7574 produces 72 dB of noise in operation.
-The HX-7574 keeps a wireless link at up to 400 meters from its base station.
-The HX-7574 reaches a top speed of 1.3 m/s.
+One battery charge keeps the HX-7574 working for 71 hours.
+Charging the HX-7574 from empty to full takes 135 minutes.
+The heaviest load the HX-7574 can handle is 66 kg.
+Without a load, the HX-7574 has a mass of 285 kg.
+The HX-7574 is rated for ambient heat of up to 69 degrees Celsius.
+Measured while working, the HX-7574 emits 57 dB.
+The HX-7574 stays in radio contact up to 740 meters from its base station.
+The HX-7574 reaches a top speed of 4.4 m/s.
 
 Pricing and availability
 
-The HX-7574 is priced at 33,000 USD.
-Standard lead time for the HX-7574 is 12 weeks from purchase order.
-The HX-7574 is covered by a warranty of 60 months.
+A single HX-7574 sells for 65,000 USD.
+Delivery of the HX-7574 takes 55 weeks from the date of order.
+Every HX-7574 comes with 15 months of warranty coverage.

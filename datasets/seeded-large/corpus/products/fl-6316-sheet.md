@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The FL-6316 has a battery life of 32 hours.
-A full charge of the FL-6316 takes 225 minutes.
-The FL-6316 carries a maximum payload of 185 kg.
-The FL-6316 weighs 247 kg.
-The FL-6316 operates at temperatures up to 39 degrees Celsius.
-The FL-6316 produces 80 dB of noise in operation.
-The FL-6316 keeps a wireless link at up to 1300 meters from its base station.
-The FL-6316 reaches a top speed of 1.9 m/s.
+The FL-6316 runs for 73 hours on a full battery.
+The FL-6316 recharges fully in 165 minutes.
+The FL-6316 is rated for a payload of up to 68 kg.
+The FL-6316 has an operating weight of 650 kg.
+The maximum operating temperature of the FL-6316 is 53 degrees Celsius.
+In operation, the FL-6316 runs at a noise level of 41 dB.
+The wireless range of the FL-6316 is 170 meters.
+The FL-6316 reaches a top speed of 1.0 m/s.
 
 ## Pricing and availability
 
-The FL-6316 is priced at 138,000 USD.
-Standard lead time for the FL-6316 is 6 weeks from purchase order.
-The FL-6316 is covered by a warranty of 12 months.
+The list price of the FL-6316 is 84,500 USD.
+The FL-6316 ships 40 weeks after the purchase order.
+The warranty on the FL-6316 lasts 88 months.

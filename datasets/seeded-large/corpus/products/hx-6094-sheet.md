@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The HX-6094 has a battery life of 18 hours.
-A full charge of the HX-6094 takes 150 minutes.
-The HX-6094 carries a maximum payload of 155 kg.
-The HX-6094 weighs 310 kg.
-The HX-6094 operates at temperatures up to 35 degrees Celsius.
-The HX-6094 produces 51 dB of noise in operation.
-The HX-6094 keeps a wireless link at up to 1550 meters from its base station.
-The HX-6094 reaches a top speed of 3.0 m/s.
+The HX-6094 runs for 90 hours on a full battery.
+The HX-6094 recharges fully in 220 minutes.
+The HX-6094 is rated for a payload of up to 30 kg.
+The HX-6094 has an operating weight of 451 kg.
+The maximum operating temperature of the HX-6094 is 75 degrees Celsius.
+In operation, the HX-6094 runs at a noise level of 68 dB.
+The wireless range of the HX-6094 is 310 meters.
+The HX-6094 reaches a top speed of 1.6 m/s.
 
 ## Pricing and availability
 
-The HX-6094 is priced at 24,500 USD.
-Standard lead time for the HX-6094 is 3 weeks from purchase order.
-The HX-6094 is covered by a warranty of 60 months.
+The list price of the HX-6094 is 48,000 USD.
+The HX-6094 ships 37 weeks after the purchase order.
+The warranty on the HX-6094 lasts 51 months.

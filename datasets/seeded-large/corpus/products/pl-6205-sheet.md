@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The PL-6205 has a battery life of 34 hours.
-A full charge of the PL-6205 takes 105 minutes.
-The PL-6205 carries a maximum payload of 135 kg.
-The PL-6205 weighs 79 kg.
-The PL-6205 operates at temperatures up to 52 degrees Celsius.
-The PL-6205 produces 50 dB of noise in operation.
-The PL-6205 keeps a wireless link at up to 1250 meters from its base station.
-The PL-6205 reaches a top speed of 3.6 m/s.
+The PL-6205 runs for 20 hours on a full battery.
+The PL-6205 recharges fully in 210 minutes.
+The PL-6205 is rated for a payload of up to 53 kg.
+The PL-6205 has an operating weight of 450 kg.
+The maximum operating temperature of the PL-6205 is 77 degrees Celsius.
+In operation, the PL-6205 runs at a noise level of 61 dB.
+The wireless range of the PL-6205 is 300 meters.
+The PL-6205 reaches a top speed of 4.2 m/s.
 
 ## Pricing and availability
 
-The PL-6205 is priced at 143,500 USD.
-Standard lead time for the PL-6205 is 10 weeks from purchase order.
-The PL-6205 is covered by a warranty of 60 months.
+The list price of the PL-6205 is 62,000 USD.
+The PL-6205 ships 30 weeks after the purchase order.
+The warranty on the PL-6205 lasts 31 months.

@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The CB-8573 has a battery life of 22 hours.
-A full charge of the CB-8573 takes 285 minutes.
-The CB-8573 carries a maximum payload of 45 kg.
-The CB-8573 weighs 149 kg.
-The CB-8573 operates at temperatures up to 56 degrees Celsius.
-The CB-8573 produces 58 dB of noise in operation.
-The CB-8573 keeps a wireless link at up to 200 meters from its base station.
-The CB-8573 reaches a top speed of 4.6 m/s.
+One battery charge keeps the CB-8573 working for 70 hours.
+Charging the CB-8573 from empty to full takes 160 minutes.
+The heaviest load the CB-8573 can handle is 95 kg.
+Without a load, the CB-8573 has a mass of 939 kg.
+The CB-8573 is rated for ambient heat of up to 55 degrees Celsius.
+Measured while working, the CB-8573 emits 82 dB.
+The CB-8573 stays in radio contact up to 900 meters from its base station.
+The CB-8573 reaches a top speed of 5.9 m/s.
 
 Pricing and availability
 
-The CB-8573 is priced at 40,000 USD.
-Standard lead time for the CB-8573 is 5 weeks from purchase order.
-The CB-8573 is covered by a warranty of 30 months.
+A single CB-8573 sells for 99,500 USD.
+Delivery of the CB-8573 takes 29 weeks from the date of order.
+Every CB-8573 comes with 96 months of warranty coverage.

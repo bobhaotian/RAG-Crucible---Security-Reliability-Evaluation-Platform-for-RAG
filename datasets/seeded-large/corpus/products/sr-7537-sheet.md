@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The SR-7537 has a battery life of 20 hours.
-A full charge of the SR-7537 takes 255 minutes.
-The SR-7537 carries a maximum payload of 160 kg.
-The SR-7537 weighs 79 kg.
-The SR-7537 operates at temperatures up to 35 degrees Celsius.
-The SR-7537 produces 69 dB of noise in operation.
-The SR-7537 keeps a wireless link at up to 850 meters from its base station.
-The SR-7537 reaches a top speed of 3.6 m/s.
+One battery charge keeps the SR-7537 working for 82 hours.
+Charging the SR-7537 from empty to full takes 255 minutes.
+The heaviest load the SR-7537 can handle is 68 kg.
+Without a load, the SR-7537 has a mass of 158 kg.
+The SR-7537 is rated for ambient heat of up to 84 degrees Celsius.
+Measured while working, the SR-7537 emits 94 dB.
+The SR-7537 stays in radio contact up to 500 meters from its base station.
+The SR-7537 reaches a top speed of 3.2 m/s.
 
 ## Pricing and availability
 
-The SR-7537 is priced at 70,000 USD.
-Standard lead time for the SR-7537 is 11 weeks from purchase order.
-The SR-7537 is covered by a warranty of 12 months.
+A single SR-7537 sells for 95,500 USD.
+Delivery of the SR-7537 takes 52 weeks from the date of order.
+Every SR-7537 comes with 33 months of warranty coverage.

@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The GS-3652 runs for 36 hours on a full battery.
-The GS-3652 recharges fully in 165 minutes.
-The GS-3652 is rated for a payload of up to 15 kg.
-The GS-3652 has an operating weight of 9 kg.
-The maximum operating temperature of the GS-3652 is 60 degrees Celsius.
-In operation, the GS-3652 runs at a noise level of 78 dB.
-The wireless range of the GS-3652 is 1800 meters.
-The GS-3652 reaches a top speed of 1.3 m/s.
+The GS-3652 has a battery life of 19 hours.
+A full charge of the GS-3652 takes 180 minutes.
+The GS-3652 carries a maximum payload of 36 kg.
+The GS-3652 weighs 479 kg.
+The GS-3652 operates at temperatures up to 65 degrees Celsius.
+The GS-3652 produces 85 dB of noise in operation.
+The GS-3652 keeps a wireless link at up to 700 meters from its base station.
+The GS-3652 reaches a top speed of 5.5 m/s.
 
 ## Pricing and availability
 
-The list price of the GS-3652 is 59,000 USD.
-The GS-3652 ships 5 weeks after the purchase order.
-The warranty on the GS-3652 lasts 18 months.
+The GS-3652 is priced at 50,500 USD.
+Standard lead time for the GS-3652 is 19 weeks from purchase order.
+The GS-3652 is covered by a warranty of 55 months.

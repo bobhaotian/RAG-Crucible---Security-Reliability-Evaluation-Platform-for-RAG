@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The SR-8647 runs for 32 hours on a full battery.
-The SR-8647 recharges fully in 75 minutes.
-The SR-8647 is rated for a payload of up to 25 kg.
-The SR-8647 has an operating weight of 79 kg.
-The maximum operating temperature of the SR-8647 is 54 degrees Celsius.
-In operation, the SR-8647 runs at a noise level of 85 dB.
-The wireless range of the SR-8647 is 500 meters.
-The SR-8647 reaches a top speed of 5.3 m/s.
+One battery charge keeps the SR-8647 working for 67 hours.
+Charging the SR-8647 from empty to full takes 330 minutes.
+The heaviest load the SR-8647 can handle is 60 kg.
+Without a load, the SR-8647 has a mass of 944 kg.
+The SR-8647 is rated for ambient heat of up to 60 degrees Celsius.
+Measured while working, the SR-8647 emits 78 dB.
+The SR-8647 stays in radio contact up to 380 meters from its base station.
+The SR-8647 reaches a top speed of 1.5 m/s.
 
 ## Pricing and availability
 
-The list price of the SR-8647 is 147,000 USD.
-The SR-8647 ships 9 weeks after the purchase order.
-The warranty on the SR-8647 lasts 12 months.
+A single SR-8647 sells for 55,500 USD.
+Delivery of the SR-8647 takes 51 weeks from the date of order.
+Every SR-8647 comes with 20 months of warranty coverage.

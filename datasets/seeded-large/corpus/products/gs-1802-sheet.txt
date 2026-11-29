@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The GS-1802 has a battery life of 36 hours.
-A full charge of the GS-1802 takes 75 minutes.
-The GS-1802 carries a maximum payload of 5 kg.
-The GS-1802 weighs 324 kg.
-The GS-1802 operates at temperatures up to 57 degrees Celsius.
-The GS-1802 produces 54 dB of noise in operation.
-The GS-1802 keeps a wireless link at up to 1000 meters from its base station.
-The GS-1802 reaches a top speed of 5.6 m/s.
+The GS-1802 has a battery life of 35 hours.
+A full charge of the GS-1802 takes 240 minutes.
+The GS-1802 carries a maximum payload of 35 kg.
+The GS-1802 weighs 583 kg.
+The GS-1802 operates at temperatures up to 68 degrees Celsius.
+The GS-1802 produces 44 dB of noise in operation.
+The GS-1802 keeps a wireless link at up to 700 meters from its base station.
+The GS-1802 reaches a top speed of 1.7 m/s.
 
 Pricing and availability
 
-The GS-1802 is priced at 126,500 USD.
-Standard lead time for the GS-1802 is 3 weeks from purchase order.
-The GS-1802 is covered by a warranty of 30 months.
+The GS-1802 is priced at 90,000 USD.
+Standard lead time for the GS-1802 is 29 weeks from purchase order.
+The GS-1802 is covered by a warranty of 38 months.

@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The AT-4540 has a battery life of 18 hours.
-A full charge of the AT-4540 takes 210 minutes.
-The AT-4540 carries a maximum payload of 25 kg.
-The AT-4540 weighs 121 kg.
-The AT-4540 operates at temperatures up to 56 degrees Celsius.
-The AT-4540 produces 78 dB of noise in operation.
-The AT-4540 keeps a wireless link at up to 1650 meters from its base station.
-The AT-4540 reaches a top speed of 4.2 m/s.
+The AT-4540 runs for 16 hours on a full battery.
+The AT-4540 recharges fully in 345 minutes.
+The AT-4540 is rated for a payload of up to 92 kg.
+The AT-4540 has an operating weight of 391 kg.
+The maximum operating temperature of the AT-4540 is 50 degrees Celsius.
+In operation, the AT-4540 runs at a noise level of 91 dB.
+The wireless range of the AT-4540 is 840 meters.
+The AT-4540 reaches a top speed of 4.3 m/s.
 
 ## Pricing and availability
 
-The AT-4540 is priced at 89,000 USD.
-Standard lead time for the AT-4540 is 5 weeks from purchase order.
-The AT-4540 is covered by a warranty of 24 months.
+The list price of the AT-4540 is 53,000 USD.
+The AT-4540 ships 53 weeks after the purchase order.
+The warranty on the AT-4540 lasts 34 months.

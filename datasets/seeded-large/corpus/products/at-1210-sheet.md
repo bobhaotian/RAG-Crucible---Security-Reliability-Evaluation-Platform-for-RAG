@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The AT-1210 runs for 14 hours on a full battery.
-The AT-1210 recharges fully in 60 minutes.
-The AT-1210 is rated for a payload of up to 50 kg.
-The AT-1210 has an operating weight of 142 kg.
-The maximum operating temperature of the AT-1210 is 58 degrees Celsius.
-In operation, the AT-1210 runs at a noise level of 80 dB.
-The wireless range of the AT-1210 is 1500 meters.
-The AT-1210 reaches a top speed of 0.9 m/s.
+The AT-1210 has a battery life of 88 hours.
+A full charge of the AT-1210 takes 225 minutes.
+The AT-1210 carries a maximum payload of 61 kg.
+The AT-1210 weighs 770 kg.
+The AT-1210 operates at temperatures up to 93 degrees Celsius.
+The AT-1210 produces 95 dB of noise in operation.
+The AT-1210 keeps a wireless link at up to 740 meters from its base station.
+The AT-1210 reaches a top speed of 1.6 m/s.
 
 ## Pricing and availability
 
-The list price of the AT-1210 is 77,500 USD.
-The AT-1210 ships 6 weeks after the purchase order.
-The warranty on the AT-1210 lasts 30 months.
+The AT-1210 is priced at 28,500 USD.
+Standard lead time for the AT-1210 is 39 weeks from purchase order.
+The AT-1210 is covered by a warranty of 23 months.

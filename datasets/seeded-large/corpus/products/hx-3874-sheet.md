@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The HX-3874 has a battery life of 16 hours.
-A full charge of the HX-3874 takes 135 minutes.
-The HX-3874 carries a maximum payload of 175 kg.
-The HX-3874 weighs 184 kg.
-The HX-3874 operates at temperatures up to 37 degrees Celsius.
-The HX-3874 produces 58 dB of noise in operation.
-The HX-3874 keeps a wireless link at up to 1600 meters from its base station.
-The HX-3874 reaches a top speed of 3.0 m/s.
+The HX-3874 runs for 45 hours on a full battery.
+The HX-3874 recharges fully in 285 minutes.
+The HX-3874 is rated for a payload of up to 84 kg.
+The HX-3874 has an operating weight of 406 kg.
+The maximum operating temperature of the HX-3874 is 73 degrees Celsius.
+In operation, the HX-3874 runs at a noise level of 64 dB.
+The wireless range of the HX-3874 is 480 meters.
+The HX-3874 reaches a top speed of 1.0 m/s.
 
 ## Pricing and availability
 
-The HX-3874 is priced at 73,500 USD.
-Standard lead time for the HX-3874 is 11 weeks from purchase order.
-The HX-3874 is covered by a warranty of 60 months.
+The list price of the HX-3874 is 26,000 USD.
+The HX-3874 ships 20 weeks after the purchase order.
+The warranty on the HX-3874 lasts 89 months.

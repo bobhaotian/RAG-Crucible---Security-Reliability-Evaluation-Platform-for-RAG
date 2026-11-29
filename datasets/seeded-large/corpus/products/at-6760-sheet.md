@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The AT-6760 has a battery life of 18 hours.
-A full charge of the AT-6760 takes 120 minutes.
-The AT-6760 carries a maximum payload of 105 kg.
-The AT-6760 weighs 359 kg.
-The AT-6760 operates at temperatures up to 57 degrees Celsius.
-The AT-6760 produces 58 dB of noise in operation.
-The AT-6760 keeps a wireless link at up to 600 meters from its base station.
-The AT-6760 reaches a top speed of 3.6 m/s.
+The AT-6760 runs for 14 hours on a full battery.
+The AT-6760 recharges fully in 310 minutes.
+The AT-6760 is rated for a payload of up to 51 kg.
+The AT-6760 has an operating weight of 607 kg.
+The maximum operating temperature of the AT-6760 is 50 degrees Celsius.
+In operation, the AT-6760 runs at a noise level of 68 dB.
+The wireless range of the AT-6760 is 110 meters.
+The AT-6760 reaches a top speed of 2.9 m/s.
 
 ## Pricing and availability
 
-The AT-6760 is priced at 131,000 USD.
-Standard lead time for the AT-6760 is 4 weeks from purchase order.
-The AT-6760 is covered by a warranty of 36 months.
+The list price of the AT-6760 is 55,500 USD.
+The AT-6760 ships 22 weeks after the purchase order.
+The warranty on the AT-6760 lasts 41 months.

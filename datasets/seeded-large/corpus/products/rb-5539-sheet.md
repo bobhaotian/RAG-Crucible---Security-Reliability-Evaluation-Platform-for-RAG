@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 ## Specifications
 
-The RB-5539 has a battery life of 8 hours.
-A full charge of the RB-5539 takes 225 minutes.
-The RB-5539 carries a maximum payload of 170 kg.
-The RB-5539 weighs 275 kg.
-The RB-5539 operates at temperatures up to 56 degrees Celsius.
-The RB-5539 produces 56 dB of noise in operation.
-The RB-5539 keeps a wireless link at up to 1000 meters from its base station.
-The RB-5539 reaches a top speed of 3.3 m/s.
+The RB-5539 runs for 93 hours on a full battery.
+The RB-5539 recharges fully in 360 minutes.
+The RB-5539 is rated for a payload of up to 99 kg.
+The RB-5539 has an operating weight of 377 kg.
+The maximum operating temperature of the RB-5539 is 55 degrees Celsius.
+In operation, the RB-5539 runs at a noise level of 88 dB.
+The wireless range of the RB-5539 is 360 meters.
+The RB-5539 reaches a top speed of 4.1 m/s.
 
 ## Pricing and availability
 
-The RB-5539 is priced at 136,000 USD.
-Standard lead time for the RB-5539 is 12 weeks from purchase order.
-The RB-5539 is covered by a warranty of 48 months.
+The list price of the RB-5539 is 73,500 USD.
+The RB-5539 ships 57 weeks after the purchase order.
+The warranty on the RB-5539 lasts 61 months.

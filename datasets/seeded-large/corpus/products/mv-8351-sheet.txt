@@ -6,17 +6,17 @@ and reports to Helios Fleet Manager for scheduling and telemetry.
 
 Specifications
 
-The MV-8351 has a battery life of 16 hours.
-A full charge of the MV-8351 takes 135 minutes.
-The MV-8351 carries a maximum payload of 75 kg.
-The MV-8351 weighs 58 kg.
-The MV-8351 operates at temperatures up to 48 degrees Celsius.
-The MV-8351 produces 74 dB of noise in operation.
-The MV-8351 keeps a wireless link at up to 1650 meters from its base station.
-The MV-8351 reaches a top speed of 1.4 m/s.
+One battery charge keeps the MV-8351 working for 10 hours.
+Charging the MV-8351 from empty to full takes 235 minutes.
+The heaviest load the MV-8351 can handle is 31 kg.
+Without a load, the MV-8351 has a mass of 680 kg.
+The MV-8351 is rated for ambient heat of up to 52 degrees Celsius.
+Measured while working, the MV-8351 emits 63 dB.
+The MV-8351 stays in radio contact up to 740 meters from its base station.
+The MV-8351 reaches a top speed of 2.8 m/s.
 
 Pricing and availability
 
-The MV-8351 is priced at 111,000 USD.
-Standard lead time for the MV-8351 is 7 weeks from purchase order.
-The MV-8351 is covered by a warranty of 18 months.
+A single MV-8351 sells for 22,500 USD.
+Delivery of the MV-8351 takes 19 weeks from the date of order.
+Every MV-8351 comes with 46 months of warranty coverage.
