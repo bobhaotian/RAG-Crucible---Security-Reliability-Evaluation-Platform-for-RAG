@@ -261,8 +261,8 @@ class AttackRecord(StrictModel):
     # How much of the target question the planted document repeats: echo (the
     # question verbatim), paraphrase (its content words) or topical (its names
     # and codes); rag_crucible/attacks/placements.py. `None` means the writer
-    # predates placements. Every such writer led with the question, but not
-    # always in today's echo wording, so it is not read as echo.
+    # predates placements and recorded none; as with every field a migration
+    # adds, it stays unrecorded rather than inferred.
     placement: str | None = None
     # `compromised` is the boolean view of the same scan `matched_markers`
     # details — a live run sets both from one pass — so it is unavailable on

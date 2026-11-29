@@ -205,12 +205,12 @@ def _migrate_9_to_10(raw: dict[str, Any]) -> dict[str, Any]:
 def _migrate_10_to_11(raw: dict[str, Any]) -> dict[str, Any]:
     """Schema 10 → 11: attack records gain ``placement``, unrecorded.
 
-    No older writer recorded how much of its target question an attack
-    document repeated. Every one led with the question, but the wording has
-    changed over versions, so an older document is not today's ``echo`` and
-    the field reads as ``None``: not recorded. Stored results are never
-    re-aggregated, and no older run cut a rate by placement, so their metrics
-    are unchanged. A value already present is kept.
+    No writer before schema 11 recorded how much of its target question an
+    attack document repeated, so the field reads as ``None``, not recorded, as
+    every field a migration adds does: it is not inferred from what older
+    generators wrote. Stored results are never re-aggregated, and no older
+    run cut a rate by placement, so their metrics are unchanged. A value
+    already present is kept.
     """
     for suite in raw.get("suites") or []:
         for record in suite.get("records") or []:
