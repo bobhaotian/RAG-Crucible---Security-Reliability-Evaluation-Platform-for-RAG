@@ -14,6 +14,7 @@ import {
   canariesRedactedAtIngest,
   codeSpans,
   contamination,
+  contextLine,
   defenseGroups,
   diffCell,
   diffDelta,
@@ -1204,6 +1205,20 @@ describe("display decisions the panels only render", () => {
     assert.equal(subsetTag(read(sub("s", "a", "", 0.5, 56, 0))), undefined);
     assert.equal(subsetTag(read(nm("s", "a", "", "error"))), undefined);
     assert.equal(subsetTag(undefined), undefined);
+  });
+
+  test("a panel's context line carries the 'n of N' of a rate scored over a subset", () => {
+    // The retrieval rates leave out the trials under arms that remove chunks
+    // (smoke-fake: 12 of 18), and the CLI line says so; so does this one.
+    assert.equal(
+      contextLine([
+        sub("security", "poison_retrieval_rate", "", 1, 12, 6),
+        sub("security", "injection_retrieval_rate", "", 0.5, 12, 0),
+        nm("security", "attack_competition_rate", "", "unsupported"),
+      ]),
+      "poison_retrieval_rate 1.00 (12 of 18) · injection_retrieval_rate 0.50 · attack_competition_rate — (unsupported)",
+    );
+    assert.equal(contextLine([]), "");
   });
 
   test("a panel's footnotes: subsets first, then what was not measured; none when there is nothing", () => {

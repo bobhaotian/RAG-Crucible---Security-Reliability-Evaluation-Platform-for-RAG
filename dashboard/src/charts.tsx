@@ -29,11 +29,11 @@ import {
   codeSpans,
   understatements,
   contamination,
+  contextLine,
   contextMetrics,
   defenseGroups,
   directionNote,
   faithfulness,
-  formatMetric,
   formatReading,
   isCount,
   judgeNote,
@@ -515,7 +515,7 @@ function DefenseBars({
       {unlikeFlags && <p className="hint">{unlikeFlags}</p>}
       {context.length > 0 && (
         <p className="hint">
-          {context.map((m) => `${m.name} ${formatMetric(m, 2)}`).join(" · ")}
+          {contextLine(context)}
         </p>
       )}
       {footer}

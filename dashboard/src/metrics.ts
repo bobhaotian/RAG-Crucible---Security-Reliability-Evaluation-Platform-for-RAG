@@ -1181,6 +1181,18 @@ export function contextMetrics(results: RunResults, suite: string): Metric[] {
   );
 }
 
+/** Those metrics as one line, `poison_retrieval_rate 1.00 (12 of 18) · …`:
+ *  a value scored over a subset carries its "n of N", as the CLI line writes
+ *  it, so it cannot pass for a full-set one. */
+export function contextLine(metrics: Metric[]): string {
+  return metrics
+    .map((m) => {
+      const tag = subsetTag(read(m));
+      return `${m.name} ${formatMetric(m, 2)}${tag ? ` (${tag})` : ""}`;
+    })
+    .join(" · ");
+}
+
 export interface BreakdownRow {
   name: string;
   metric: Metric;

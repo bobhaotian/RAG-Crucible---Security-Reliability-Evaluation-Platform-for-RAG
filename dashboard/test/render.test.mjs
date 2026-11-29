@@ -183,6 +183,15 @@ describe("a value scored over a subset", () => {
     assert.equal(cards.length, 4);
     for (const card of cards) assert.match(text(card.html), /· 53 of 56/);
   });
+
+  test("so does every value in a panel's context line", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5, 53, 3))));
+    const hints = [...html.matchAll(/<p class="hint">([\s\S]*?)<\/p>/g)].map((x) => text(x[1]));
+    const values = hints.flatMap((h) => [...h.matchAll(/\b([a-z_]+) 0\.50( \(53 of 56\))?/g)]);
+    // The attack panel's line: poison_retrieval_rate and injection_retrieval_rate.
+    assert.ok(values.length >= 2, `only ${values.length} context values: ${hints.join(" | ")}`);
+    for (const v of values) assert.ok(v[2], `${v[0]} carries no "53 of 56"`);
+  });
 });
 
 describe("a true zero", () => {
