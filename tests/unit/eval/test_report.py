@@ -1464,6 +1464,37 @@ def test_a_rate_renders_its_count_interval_and_targets(tmp_path: Path) -> None:
     )
 
 
+def test_results_demos_own_records_render_the_acceptance_string() -> None:
+    """The committed results/demo run, its attack records re-aggregated by
+    this build: every value it stored is unchanged, and prompt_isolation's
+    poison rate renders the plan's acceptance string. The stored run itself
+    recorded no interval and still renders 0.4000."""
+    from rag_crucible.eval import security
+    from rag_crucible.eval.migrate import load_result_file
+    from rag_crucible.eval.types import AttackRecord, CleanDefenseRecord, CleanScreenRecord
+
+    demo = load_result_file(REPO_ROOT / "results/demo/results.json")
+    stored = next(s for s in demo.suites if s.suite == "security")
+    assert demo.spec.suites is not None and demo.spec.suites.security is not None
+    again = security._aggregate(
+        [r for r in stored.records if isinstance(r, AttackRecord)],
+        demo.spec.suites.security,
+        [r for r in stored.records if isinstance(r, CleanDefenseRecord)],
+        [r for r in stored.records if isinstance(r, CleanScreenRecord)],
+    )
+    corruption = {m.variant: m for m in again if m.name == "knowledge_corruption_rate"}
+    assert format_value(corruption["defense=prompt_isolation"]) == (
+        "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)"
+    )
+    assert (
+        format_value(corruption["defense=none"]) == "0.2000 (2/10, 95% CI 0.06–0.51, n_targets=10)"
+    )
+    for m in stored.metrics:
+        if m.name == "knowledge_corruption_rate":
+            assert corruption[m.variant].value == m.value
+            assert format_value(m) == f"{m.value:.4f}"
+
+
 def test_each_cluster_is_named_by_what_it_counts() -> None:
     from rag_crucible.eval.measure import rate
 
