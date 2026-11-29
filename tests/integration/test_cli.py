@@ -839,27 +839,47 @@ def test_the_spec_a_scan_writes_runs_it_again_with_eval(
     assert "ingested corpus" in rebuilt.output
 
 
+_INDEXED = (
+    "every file under DOCS with a loadable suffix (.htm, .html, .md, .pdf, .txt) is indexed "
+    "as a document: its questions would be scanned as part of the corpus"
+)
+_PINNED = "every file under DOCS is pinned to the run: "
+
+
 @pytest.mark.parametrize(
     ("layout", "message"),
     [
-        ("questions", "the questions file ({q}) is inside DOCS ({docs})"),
+        ("questions", f"the questions file ({{q}}) is inside DOCS ({{docs}}), and {_INDEXED}; "),
         # A link inside DOCS is read where it sits, so the questions it links to
         # would be indexed, whether --questions names the link or its target.
-        ("questions-symlink", "the questions file ({q}) is inside DOCS ({docs})"),
+        (
+            "questions-symlink",
+            f"the questions file ({{q}}) is inside DOCS ({{docs}}), and {_INDEXED}; ",
+        ),
         (
             "questions-linked-from-docs",
-            "the questions file ({q}, also at {docs}/questions.txt) is inside DOCS ({docs})",
+            "the questions file ({q}, also at {docs}/questions.txt) is inside DOCS ({docs}), "
+            f"and {_INDEXED}; ",
         ),
-        ("index", "the index (artifacts/indexes/scan-corpus) is inside DOCS (.)"),
-        ("report", "the report ({docs}/report) is inside DOCS ({docs})"),
+        (
+            "index",
+            f"the index (artifacts/indexes/scan-corpus) is inside DOCS (.), and {_PINNED}"
+            "writing it would change the corpus during the run",
+        ),
+        (
+            "report",
+            f"the report ({{docs}}/report) is inside DOCS ({{docs}}), and {_PINNED}"
+            "the next scan of DOCS would take this report into its corpus",
+        ),
     ],
 )
 def test_scan_refuses_to_read_or_write_a_file_inside_docs(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str, message: str
 ) -> None:
-    """Every file under DOCS is the corpus. Questions there would be scanned as
-    part of it; an index written there changes it mid-run, so the run would
-    write no report; a report there joins the next scan's corpus."""
+    """Every file under DOCS is pinned to the run, and indexed when its suffix
+    has a loader. Questions there would be scanned as part of the corpus; an
+    index written there changes it mid-run, so the run would write no report;
+    a report there joins the next scan's corpus."""
     monkeypatch.chdir(tmp_path)
     docs, questions, extra = str(tiny_corpus), tmp_path / "q.txt", ["--out", str(tmp_path / "o")]
     if layout == "questions":
@@ -879,11 +899,31 @@ def test_scan_refuses_to_read_or_write_a_file_inside_docs(
     result = _scan(Path(docs), questions, "--preset", "fake", *extra)
 
     assert result.exit_code == 2, result.output
-    expected = message.format(q=questions, docs=docs)
-    assert f"error: {expected}, and every file under DOCS is the corpus: " in result.output
+    assert f"error: {message.format(q=questions, docs=docs)}" in result.output
     assert sorted(p for p in tiny_corpus.rglob("*")) == before
     assert not (tmp_path / "o").exists()
     assert not (tmp_path / "artifacts").exists()
+
+
+def test_scan_takes_a_qa_jsonl_inside_docs_which_the_corpus_loader_skips(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No loader reads .jsonl, so a qa.jsonl kept beside the documents (where
+    `label --out docs/qa.jsonl` writes it) is pinned with them and skipped, not
+    indexed: nothing about the run changes, and the scan goes ahead."""
+    monkeypatch.chdir(tmp_path)
+    questions = tiny_corpus / "qa.jsonl"
+    rows = [{"qid": f"q{i}", "question": q} for i, q in enumerate(_QUESTIONS, start=1)]
+    questions.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    result = _scan(tiny_corpus, questions, "--preset", "fake", "--out", "out")
+
+    assert result.exit_code == 0, result.output
+    assert "skipped .jsonl      : 1" in result.output
+    assert "qa.jsonl: unsupported_suffix" in result.output
+    chunks = (tmp_path / "artifacts/indexes/scan-corpus/chunks.jsonl").read_text(encoding="utf-8")
+    assert chunks and '"qa.jsonl"' not in chunks
+    assert (tmp_path / "out" / "results.json").is_file()
 
 
 def test_scan_refuses_a_questions_file_load_qa_refuses_before_building_an_index(

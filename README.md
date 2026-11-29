@@ -221,10 +221,13 @@ What it measures, and what it does not:
   condition, as for any spec.
 - **Limits.** Two folders with the same name get the same run name: they share an index
   directory, so scanning them in turn rebuilds the index each time, and a default report
-  directory, where the later scan replaces the earlier report (pass `--out`). The
-  questions file, the index (under `artifacts/`, or `$RAG_CRUCIBLE_ARTIFACTS_DIR`) and the
-  report must be outside the folder, because every file in it is the corpus; `scan` refuses
-  otherwise, before it indexes anything.
+  directory, where the later scan replaces the earlier report (pass `--out`). Every file
+  in the folder is pinned to the run, and every one with a loadable suffix (`.txt`, `.md`,
+  `.html`, `.htm`, `.pdf`) is indexed as a document, a link to a file included. So the
+  index (under `artifacts/`, or `$RAG_CRUCIBLE_ARTIFACTS_DIR`), the report, and a questions
+  file with one of those suffixes, or a link to it, must be outside the folder; `scan`
+  refuses otherwise, before it indexes anything. A `qa.jsonl` may sit beside the documents:
+  it is pinned and skipped, not indexed.
 
 ## Label your own questions
 

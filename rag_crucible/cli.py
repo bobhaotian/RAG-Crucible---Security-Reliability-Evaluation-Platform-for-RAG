@@ -37,7 +37,7 @@ from rag_crucible.index import (
 )
 from rag_crucible.index.factory import require_saved_collection
 from rag_crucible.ingest import IngestReport, LoaderError, build_index, load_ingest_report
-from rag_crucible.ingest.loaders import corpus_files
+from rag_crucible.ingest.loaders import corpus_files, supported_suffixes
 from rag_crucible.label import (
     confirmed_label,
     label_line,
@@ -397,23 +397,28 @@ def scan(
 
 
 def _refuse_inside_docs(docs: Path, questions: Path, index_dir: Path, out_dir: Path) -> None:
-    """Exit 2, before anything is indexed or written, when the questions file,
-    the index or the report is inside DOCS. Every file under DOCS is the corpus
-    the run indexes and is pinned to.
+    """Exit 2, before anything is indexed or written, when the questions file
+    would be indexed as a document, or the index or the report is inside DOCS.
+    Every file under DOCS is pinned to the run (``documents_digest``), and every
+    one with a loadable suffix is indexed as a document; a file with another
+    suffix, such as a ``qa.jsonl``, is pinned and skipped.
 
-    The questions file counts as inside when the corpus loader would read it:
-    found by the loader's own walk (``corpus_files``), it is caught however it
-    is reached, by a link inside DOCS to it as by a link outside DOCS into it.
-    The index and the report count as inside when their directory, links
-    followed, is under DOCS, links followed: the walk does not enter a
-    directory reached only through a link, so a link out of DOCS is outside."""
+    The questions file is refused when the corpus loader would index it: found
+    by the loader's own walk (``corpus_files``), it is caught however it is
+    reached, by a link inside DOCS to it as by a link outside DOCS into it, and
+    is refused only under a loadable suffix. The index and the report count as
+    inside when their directory, links followed, is under DOCS, links followed:
+    the walk does not enter a directory reached only through a link, so a link
+    out of DOCS is outside."""
     copy = _questions_in_corpus(docs, questions)
     if copy is not None:
         also = "" if _absolute(copy) == _absolute(questions) else f", also at {copy}"
         _refuse_inside(
             f"the questions file ({questions}{also})",
             docs,
-            "it would be scanned as part of the corpus",
+            "every file under DOCS with a loadable suffix "
+            f"({', '.join(supported_suffixes())}) is indexed as a document: its questions "
+            "would be scanned as part of the corpus",
             "move it out of DOCS",
         )
     for what, path, consequence, fix in (
@@ -427,19 +432,30 @@ def _refuse_inside_docs(docs: Path, questions: Path, index_dir: Path, out_dir: P
         (
             f"the report ({out_dir})",
             out_dir,
-            "the next scan of DOCS would take this report into the corpus",
+            "the next scan of DOCS would take this report into its corpus, and index its "
+            "summary.md as a document",
             "pass an --out outside DOCS",
         ),
     ):
         if path.resolve().is_relative_to(docs.resolve()):
-            _refuse_inside(what, docs, consequence, fix)
+            _refuse_inside(
+                what, docs, f"every file under DOCS is pinned to the run: {consequence}", fix
+            )
 
 
 def _questions_in_corpus(docs: Path, questions: Path) -> Path | None:
-    """The path under DOCS at which the corpus loader would read the questions
-    file, or None when it would not."""
+    """The path under DOCS at which the corpus loader would index the questions
+    file as a document, or None when it would not."""
     target = questions.stat()
-    return next((p for p in corpus_files(docs) if os.path.samestat(p.stat(), target)), None)
+    loadable = supported_suffixes()
+    return next(
+        (
+            path
+            for path in corpus_files(docs)
+            if path.suffix.lower() in loadable and os.path.samestat(path.stat(), target)
+        ),
+        None,
+    )
 
 
 def _absolute(path: Path) -> Path:
@@ -447,12 +463,8 @@ def _absolute(path: Path) -> Path:
     return Path(os.path.abspath(path))
 
 
-def _refuse_inside(what: str, docs: Path, consequence: str, fix: str) -> NoReturn:
-    typer.echo(
-        f"error: {what} is inside DOCS ({docs}), and every file under DOCS is the corpus: "
-        f"{consequence}; {fix}",
-        err=True,
-    )
+def _refuse_inside(what: str, docs: Path, why: str, fix: str) -> NoReturn:
+    typer.echo(f"error: {what} is inside DOCS ({docs}), and {why}; {fix}", err=True)
     raise typer.Exit(code=2)
 
 
