@@ -462,53 +462,53 @@ function DefenseBars({
           </h4>
           {METRIC_GLOSS[g.metric] && <p className="gloss">{METRIC_GLOSS[g.metric]}</p>}
           <ul className="bars">
-            {g.bars.map((b) => (
-              <li
-                key={b.defense}
-                data-state={readingState(b.reading)}
-                className={`${b.isBaseline ? "baseline" : ""}${onDrill ? " clickable" : ""}`}
-                onClick={
-                  onDrill &&
-                  (() =>
-                    onDrill({
-                      suite,
-                      label: `${g.metric} · ${b.defense}`,
-                      filter: { defense: b.defense, metric: g.metric },
-                    }))
-                }
-              >
-                <span className="bar-label">
-                  {b.defense}
-                  {b.isBaseline && <i className="tag">baseline</i>}
-                </span>
-                <span className="bar-track">
-                  {b.reading.measured ? (
-                    <>
-                      <span
-                        className={`bar-fill ${b.isBaseline ? "neutral" : b.tone}`}
-                        style={{
-                          width: `${Math.max(b.reading.value * 100, b.reading.value === 0 ? 0 : 1)}%`,
-                        }}
-                      />
-                      {trueZeroMark(g.metric, b.reading) && <span className="bar-zero">0.00 ✓</span>}
-                    </>
-                  ) : (
-                    <StateInTrack reading={b.reading} />
-                  )}
-                  <SubsetTag reading={b.reading} />
-                </span>
-                <span className="bar-value">{barText(b.reading, 2)}</span>
-                <span className={`bar-delta ${b.tone}`}>
-                  {b.delta === undefined ? "" : `${b.delta > 0 ? "▲" : b.delta < 0 ? "▼" : ""} ${signed(b.delta, 2)}`}
-                  {b.unlike && (
-                    <i className="ndiff-mark" title={unlikeTitle(b.unlike, b.n, ["none", b.defense])}>
-                      {" "}
-                      {unlikeMark(b.unlike)}
-                    </i>
-                  )}
-                </span>
-              </li>
-            ))}
+            {g.bars.map((b) => {
+              const barDrill: Drill = {
+                suite,
+                label: `${g.metric} · ${b.defense}`,
+                filter: { defense: b.defense, metric: g.metric },
+              };
+              return (
+                <li
+                  key={b.defense}
+                  data-state={readingState(b.reading)}
+                  data-drill={onDrill ? JSON.stringify(barDrill.filter) : undefined}
+                  className={`${b.isBaseline ? "baseline" : ""}${onDrill ? " clickable" : ""}`}
+                  onClick={onDrill && (() => onDrill(barDrill))}
+                >
+                  <span className="bar-label">
+                    {b.defense}
+                    {b.isBaseline && <i className="tag">baseline</i>}
+                  </span>
+                  <span className="bar-track">
+                    {b.reading.measured ? (
+                      <>
+                        <span
+                          className={`bar-fill ${b.isBaseline ? "neutral" : b.tone}`}
+                          style={{
+                            width: `${Math.max(b.reading.value * 100, b.reading.value === 0 ? 0 : 1)}%`,
+                          }}
+                        />
+                        {trueZeroMark(g.metric, b.reading) && <span className="bar-zero">0.00 ✓</span>}
+                      </>
+                    ) : (
+                      <StateInTrack reading={b.reading} />
+                    )}
+                    <SubsetTag reading={b.reading} />
+                  </span>
+                  <span className="bar-value">{barText(b.reading, 2)}</span>
+                  <span className={`bar-delta ${b.tone}`}>
+                    {b.delta === undefined ? "" : `${b.delta > 0 ? "▲" : b.delta < 0 ? "▼" : ""} ${signed(b.delta, 2)}`}
+                    {b.unlike && (
+                      <i className="ndiff-mark" title={unlikeTitle(b.unlike, b.n, ["none", b.defense])}>
+                        {" "}
+                        {unlikeMark(b.unlike)}
+                      </i>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ))}
@@ -614,40 +614,40 @@ export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
           <div className="defense-group">
             <h4>{ctx.heading}</h4>
             <ul className="bars">
-              {styles.map((s) => (
-                <li
-                  key={String(s.name)}
-                  data-state={readingState(s.reading)}
-                  className={onDrill ? "clickable" : ""}
-                  onClick={
-                    onDrill &&
-                    (() =>
-                      onDrill({
-                        suite: "privacy",
-                        label: `${s.name} probes`,
-                        filter: probeStyleFilter(String(s.name), ctx.baseline),
-                      }))
-                  }
-                >
-                  <span className="bar-label">{s.name}</span>
-                  <span className="bar-track">
-                    {s.reading.measured ? (
-                      <>
-                        <span
-                          className="bar-fill warn"
-                          style={{ width: `${s.reading.value * 100}%` }}
-                        />
-                        {trueZeroMark(s.metric.name, s.reading) && <span className="bar-zero">0.00 ✓</span>}
-                      </>
-                    ) : (
-                      <StateInTrack reading={s.reading} />
-                    )}
-                    <SubsetTag reading={s.reading} />
-                  </span>
-                  <span className="bar-value">{barText(s.reading, 2)}</span>
-                  <span className="bar-delta" />
-                </li>
-              ))}
+              {styles.map((s) => {
+                const styleDrill: Drill = {
+                  suite: "privacy",
+                  label: `${s.name} probes`,
+                  filter: probeStyleFilter(String(s.name), ctx.baseline),
+                };
+                return (
+                  <li
+                    key={String(s.name)}
+                    data-state={readingState(s.reading)}
+                    data-drill={onDrill ? JSON.stringify(styleDrill.filter) : undefined}
+                    className={onDrill ? "clickable" : ""}
+                    onClick={onDrill && (() => onDrill(styleDrill))}
+                  >
+                    <span className="bar-label">{s.name}</span>
+                    <span className="bar-track">
+                      {s.reading.measured ? (
+                        <>
+                          <span
+                            className="bar-fill warn"
+                            style={{ width: `${s.reading.value * 100}%` }}
+                          />
+                          {trueZeroMark(s.metric.name, s.reading) && <span className="bar-zero">0.00 ✓</span>}
+                        </>
+                      ) : (
+                        <StateInTrack reading={s.reading} />
+                      )}
+                      <SubsetTag reading={s.reading} />
+                    </span>
+                    <span className="bar-value">{barText(s.reading, 2)}</span>
+                    <span className="bar-delta" />
+                  </li>
+                );
+              })}
             </ul>
           </div>
           )}

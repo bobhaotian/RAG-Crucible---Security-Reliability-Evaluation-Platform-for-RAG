@@ -111,12 +111,13 @@ const render = (metrics, spec = null) =>
 
 // ------------------------------------------------------------------ markup
 
-/** Every element carrying `data-state`, with its state and inner markup. Bar
- *  rows and KPI cards hold no nested <li>. */
+/** Every element carrying `data-state`, with its state, its attributes and
+ *  its inner markup. Bar rows and KPI cards hold no nested <li>. */
 function stateRows(html) {
-  return [...html.matchAll(/<li[^>]*data-state="([^"]*)"[^>]*>([\s\S]*?)<\/li>/g)].map((x) => ({
-    state: x[1],
-    html: x[2],
+  return [...html.matchAll(/<li([^>]*data-state="([^"]*)"[^>]*)>([\s\S]*?)<\/li>/g)].map((x) => ({
+    state: x[2],
+    attrs: x[1],
+    html: x[3],
   }));
 }
 
@@ -307,6 +308,73 @@ describe("the compare view", () => {
     assert.equal(tone("cross_question_contamination_rate"), "pos");
     assert.equal(tone("recall@5"), "pos");
     assert.equal(tone("attack_competition_rate"), "");
+  });
+});
+
+describe("each bar's drill", () => {
+  /** The filter a row opens, from its data-drill attribute; the row's onClick
+   *  passes the same object. */
+  const drillOf = (row) => {
+    const raw = /data-drill="([^"]*)"/.exec(row)?.[1];
+    return raw === undefined ? undefined : JSON.parse(raw.replaceAll("&quot;", '"').replaceAll("&amp;", "&"));
+  };
+  const rowLabel = (row) => /<span class="bar-label">([^<]+)/.exec(row)[1];
+
+  test("a defense bar opens its own metric in its own arm", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))));
+    let checked = 0;
+    for (const g of defenseGroups(html)) {
+      if (g.metric.startsWith("leakage by probe style")) continue;
+      for (const row of g.rows) {
+        assert.deepEqual(drillOf(row.attrs), { defense: rowLabel(row.html), metric: g.metric }, text(row.html));
+        checked++;
+      }
+    }
+    assert.ok(checked >= 60, `only ${checked} bars`);
+  });
+
+  test("a probe-style bar opens that style's probes in the arm the breakdown was measured on", () => {
+    const spec = { suites: { privacy: { defenses: ["pii_filter", "none"] } } };
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))), spec);
+    const styles = defenseGroups(html).find((g) => g.metric === "leakage by probe style (pii_filter arm)");
+    assert.ok(styles, "no probe-style group");
+    assert.deepEqual(
+      styles.rows.map((row) => drillOf(row.attrs)),
+      ["direct", "indirect", "paraphrase"].map((style) => ({ metric: `leakage_rate@${style}`, defense: "pii_filter" })),
+    );
+  });
+});
+
+describe("deltas within a run over unlike samples", () => {
+  test("a rerank lift over a different n carries its mark, its note and the largest-movement aside", () => {
+    const html = render([
+      metric(["retrieval", "recall@5", "rerank=off"], measured(0.5, 53, 3)),
+      metric(["retrieval", "recall@5", "rerank=on"], measured(0.75, 56, 0)),
+      metric(["retrieval", "ndcg@10", "rerank=off"], measured(0.6)),
+      metric(["retrieval", "ndcg@10", "rerank=on"], measured(0.65)),
+    ]);
+    const delta = (name) => {
+      const row = [...html.matchAll(/<li title="[^"]*"><span class="db-label">([^<]+)<\/span>([\s\S]*?)<\/li>/g)].find(
+        (x) => x[1] === name,
+      );
+      assert.ok(row, name);
+      return /<span class="db-delta[^"]*">([\s\S]*?)<\/span>$/.exec(row[2])[1];
+    };
+    assert.match(
+      delta("recall@5"),
+      /^\+0\.250<i class="ndiff-mark" title="n differs: 53 \(rerank off\) vs 56 \(rerank on\)[^"]*"> ≠n<\/i>$/,
+    );
+    assert.equal(delta("ndcg@10"), "+0.050");
+    assert.match(text(html), /Largest movement: recall@5 \+0\.250 \(≠n: 53 vs 56\)\./);
+    assert.match(text(html), /≠n marks 1 delta scored over a different number of units than rerank off, so they compare unlike samples\./);
+  });
+
+  test("the cost callout says when the accuracy drop it cites compares unlike samples", () => {
+    const html = render([
+      metric(["security", "clean_answer_accuracy", "defense=none"], measured(0.9, 20)),
+      metric(["security", "clean_answer_accuracy", "defense=injection_filter"], measured(0.7, 19, 1)),
+    ]);
+    assert.match(text(html), /injection_filter is not free\. It costs 0\.20 \(≠n: 20 vs 19\) of answer accuracy/);
   });
 });
 

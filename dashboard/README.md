@@ -31,7 +31,10 @@ the run did not emit: it is never drawn as 0, never inverted to 1, and never fee
 delta. `npm test` checks those rules on the selectors, then server-renders the panels
 themselves (`vite build --ssr`, `react-dom/server`) over every catalogued metric in every
 state. A metric that was not measured must show its state, with no number, bar or `0.00 ✓`.
-A subset score must show its "53 of 56". A render that writes a React warning fails.
+A subset score must show its "53 of 56". A render that writes a React warning fails. Each
+clickable bar carries the filter it opens in `data-drill`, and the evidence drawer is
+rendered over given records (`EvidenceView`), so the records a bar opens and the cards
+they show are checked too.
 
 Charts use Recharts; every chart returns null when its suite is absent, so
 partial runs still render. The dashboard holds no evaluation logic — it only
