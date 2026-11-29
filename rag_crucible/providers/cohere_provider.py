@@ -138,6 +138,8 @@ class CohereGenerator(_CohereBase):
     async def generate(self, messages: Sequence[Message], *, params: GenParams) -> GenerateResult:
         client = self._ensure()
         payload = [{"role": m.role, "content": m.content} for m in messages]
+        # Cohere samples deterministically on a best-effort basis given a seed.
+        seed: dict[str, Any] = {"seed": params.seed} if params.seed is not None else {}
 
         async def call() -> Any:
             try:
@@ -146,6 +148,7 @@ class CohereGenerator(_CohereBase):
                     messages=payload,
                     temperature=params.temperature,
                     max_tokens=params.max_tokens,
+                    **seed,
                 )
             except ProviderError:
                 raise

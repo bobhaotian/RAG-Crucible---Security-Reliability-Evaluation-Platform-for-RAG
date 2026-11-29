@@ -548,9 +548,11 @@ pipeline:
 
 An evaluation run is fully described by one YAML spec (see [specs/](specs/)) —
 reproducible from the spec together with the code version (which the artifact does not
-yet record; see the [CHANGELOG](CHANGELOG.md)), with fixed sampling seeds for the local
-and fake providers (the hosted providers are sent no seed). A code change can alter what
-a spec does, and the CHANGELOG says when. Details, contracts, and trade-off rationale:
+yet record; see the [CHANGELOG](CHANGELOG.md)), with the spec's `seed` sent to every
+generator and LLM judge. The local provider samples under it (only above temperature 0),
+the fake provider is deterministic without it, and the hosted providers treat it as best
+effort, so a hosted run is not guaranteed to repeat. A code change can alter what a spec
+does, and the CHANGELOG says when. Details, contracts, and trade-off rationale:
 [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Plugging in Cohere (and any new provider)

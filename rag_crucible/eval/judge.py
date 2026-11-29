@@ -107,12 +107,16 @@ class LlmJudge:
         model: str,
         mode: str,
         cache: JudgeCache | None,
+        seed: int | None = None,
     ) -> None:
         self.name = f"llm:{model}"
         self._generator = generator
         self._model = model
         self._mode = mode
         self._cache = cache
+        # Passed to the judge model with every call. Not in the cache key: a
+        # judgment is keyed by what was judged, by which model and template.
+        self._seed = seed
 
     def _key(self, claim: str, context: str) -> str:
         blob = f"{JUDGE_TEMPLATE_VERSION}|{self._model}|{claim}|{context}"
@@ -135,7 +139,7 @@ class LlmJudge:
             Message(role="user", content=_JUDGE_USER.format(context=context, claim=claim)),
         ]
         result = await self._generator.generate(
-            messages, params=GenParams(temperature=0.0, max_tokens=8)
+            messages, params=GenParams(temperature=0.0, max_tokens=8, seed=self._seed)
         )
         verdict_text = result.text.strip().upper()
         if verdict_text.startswith("YES"):
@@ -149,10 +153,12 @@ class LlmJudge:
         return JudgeVerdict(supported=supported, parse_ok=parse_ok, cached=False)
 
 
-def build_judge(config: JudgeConfig) -> EntailmentJudge:
+def build_judge(config: JudgeConfig, *, seed: int | None = None) -> EntailmentJudge:
+    """The configured judge. ``seed`` (the spec's) goes to an LLM judge's model
+    with every call; the heuristic judge has no use for it."""
     if config.kind == "heuristic":
         return HeuristicJudge()
     assert config.provider is not None and config.model is not None  # validated by JudgeConfig
     generator = build_generator(ProviderRef(provider=config.provider, model=config.model))
     cache = JudgeCache(config.cache) if config.cache is not None else None
-    return LlmJudge(generator, model=config.model, mode=config.mode, cache=cache)
+    return LlmJudge(generator, model=config.model, mode=config.mode, cache=cache, seed=seed)

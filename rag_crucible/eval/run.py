@@ -13,7 +13,8 @@ Suites run concurrently (independent by design); items within a suite run
 through a bounded semaphore (``suites.concurrency``). Providers are warmed
 before any timed work so lazy model loads don't pollute latency stats. Seed
 discipline: each suite derives its own child seed (spec.seed + fixed offset),
-so adding a suite never perturbs another suite's sampling.
+so adding a suite never perturbs another suite's sampling. Generation takes
+spec.seed itself: the pipeline and an LLM judge pass it to their models.
 """
 
 from __future__ import annotations
@@ -80,7 +81,7 @@ async def run_eval(
             )
         )
     if spec.suites.faithfulness is not None:
-        judge = build_judge(spec.suites.faithfulness.judge)
+        judge = build_judge(spec.suites.faithfulness.judge, seed=spec.seed)
         guarded.append(
             _guard(
                 "faithfulness",

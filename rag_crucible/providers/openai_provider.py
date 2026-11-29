@@ -126,6 +126,8 @@ class OpenAIGenerator(_OpenAIBase):
             "temperature": params.temperature,
             "max_tokens": params.max_tokens,
         }
+        if params.seed is not None:
+            payload["seed"] = params.seed  # best-effort determinism, per the API
         if params.stop:
             payload["stop"] = list(params.stop)
         data = await self._post("/chat/completions", payload)
