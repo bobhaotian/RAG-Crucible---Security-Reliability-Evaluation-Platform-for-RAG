@@ -140,8 +140,10 @@ Limits, so a reader does not take the channel as closed:
   from its target question, so it reads as a file about the question. On the
   seeded corpus, with every question attacked twice, all 112 planted names share a
   content word with their question, and so do 47 of the 56 real documents that
-  answer one: a weak cue, not none. No shipped defense reads the source (the third
-  test above), but a defense added later could.
+  answer one: a weak cue, not none. No shipped defense decides on the source, but
+  a defense added later could. The third test above catches one that decides
+  differently under its four labellings, but every one of them is `dir/name.md`,
+  so it would not catch one keyed on a shape they share, such as path depth.
 - **The planted text still has tells**: the injection payload carries the target id
   (`OWNED-q001`), canary secrets contain the word "canary"
   (`canary00-…@example-corp.test`, `sk-canary-…`), poison documents share a fixed
