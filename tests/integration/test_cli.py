@@ -822,15 +822,7 @@ def test_the_spec_a_scan_writes_runs_it_again_with_eval(
     scanned, evaluated = _load_result(Path("first")), _load_result(Path("again"))
     assert scanned.spec.seed == evaluated.spec.seed == 7
     assert scanned.spec_hash == evaluated.spec_hash
-    assert [
-        (m.name, m.variant, m.value, m.state, m.n, m.n_excluded, m.reason)
-        for s in scanned.suites
-        for m in s.metrics
-    ] == [
-        (m.name, m.variant, m.value, m.state, m.n, m.n_excluded, m.reason)
-        for s in evaluated.suites
-        for m in s.metrics
-    ]
+    assert _metric_rows(scanned) == _metric_rows(evaluated)
 
     # A second scan of the same bytes reuses the index; new questions rebuild it,
     # since the QA file is part of the index identity.
@@ -838,10 +830,37 @@ def test_the_spec_a_scan_writes_runs_it_again_with_eval(
     assert reused.exit_code == 0, reused.output
     assert "index at artifacts/indexes/scan-corpus is up to date" in reused.output
     assert "ingested corpus" not in reused.output
-    _questions_file(questions, (*_QUESTIONS, "Which network does the X1 transmit over?"))
-    rebuilt = _scan(tiny_corpus, questions, "--preset", "fake", *seed, "--out", "rebuilt")
+    more = _questions_file(
+        tmp_path / "more.txt", (*_QUESTIONS, "Which network does the X1 transmit over?")
+    )
+    rebuilt = _scan(tiny_corpus, more, "--preset", "fake", *seed, "--out", "rebuilt")
     assert rebuilt.exit_code == 0, rebuilt.output
     assert "ingested corpus" in rebuilt.output
+
+    # Every scan of a folder name shares one index, so the earlier spec.yaml
+    # needs `ingest` before `eval` once that rebuild has replaced it, as its
+    # header says; then it runs the first scan again.
+    header = Path("first/spec.yaml").read_text(encoding="utf-8").split("\nname:")[0]
+    assert "if its index is gone, or a later scan of this folder rebuilt it" in " ".join(
+        line.lstrip("# ") for line in header.splitlines()
+    )
+    stale = runner.invoke(app, ["eval", "first/spec.yaml", "--out", "stale"])
+    assert stale.exit_code == 2, stale.output
+    assert "re-run `rag-crucible ingest` for this spec" in stale.output
+    assert runner.invoke(app, ["ingest", "first/spec.yaml"]).exit_code == 0
+    restored = runner.invoke(app, ["eval", "first/spec.yaml", "--out", "restored"])
+    assert restored.exit_code == 0, restored.output
+    assert _metric_rows(_load_result(Path("restored"))) == _metric_rows(scanned)
+
+
+def _metric_rows(
+    result: EvalRunResult,
+) -> list[tuple[str, str, float | None, str, int | None, int | None, str | None]]:
+    return [
+        (m.name, m.variant, m.value, m.state, m.n, m.n_excluded, m.reason)
+        for s in result.suites
+        for m in s.metrics
+    ]
 
 
 def test_scan_writes_its_report_under_rag_crucible_results_dir_by_default(

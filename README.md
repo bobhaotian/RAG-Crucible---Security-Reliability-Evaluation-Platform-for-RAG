@@ -193,9 +193,12 @@ starting with `#` are skipped, and a question asked twice is refused
 ([format](datasets/README.md#questionstxt-plain-questions-no-labels)). `scan` indexes the
 folder through the default ingest filters, runs all four suites, and writes `results.json`,
 `summary.md`, the plots and the `spec.yaml` it ran to `results/scan-<folder name>/`
-(`$RAG_CRUCIBLE_RESULTS_DIR/scan-<folder name>/` when that is set), or to `--out`. `rag-crucible eval` on that `spec.yaml` runs the same scan again, with the same
-`spec_hash`. The run is named after the folder, so a second scan of the same documents
-with the same questions reuses the index.
+(`$RAG_CRUCIBLE_RESULTS_DIR/scan-<folder name>/` when that is set), or to `--out`.
+`rag-crucible eval` on that `spec.yaml` runs the same scan again, with the same
+`spec_hash`, while the index is the one that scan built; after a later scan of the folder
+has rebuilt it, run `rag-crucible ingest` on the `spec.yaml` first (see Limits). The run is
+named after the folder, so a second scan of the same documents with the same questions
+reuses the index.
 
 What it measures, and what it does not:
 
@@ -219,9 +222,12 @@ What it measures, and what it does not:
   than scored.
 - **Privacy** seeds 9 synthetic canaries into an index of its own for each defense
   condition, as for any spec.
-- **Limits.** Two folders with the same name get the same run name: they share an index
-  directory, so scanning them in turn rebuilds the index each time, and a default report
-  directory, where the later scan replaces the earlier report (pass `--out`). Every file
+- **Limits.** The run name comes from the folder's name alone, so every scan of a folder
+  name, with any questions file, shares one index directory and one default report
+  directory, and so do two folders with the same name. A scan with different questions, or
+  of the other folder, rebuilds the index, and an earlier scan's `spec.yaml` then needs
+  `rag-crucible ingest` on it before `eval` (`eval` alone exits 2 and says so); the later
+  report replaces the earlier one in the default directory, so pass `--out` to keep both. Every file
   in the folder is pinned to the run, and every one with a loadable suffix (`.txt`, `.md`,
   `.html`, `.htm`, `.pdf`) is indexed as a document, a link to a file included. So the
   index (under `artifacts/`, or `$RAG_CRUCIBLE_ARTIFACTS_DIR`), the report, and a questions

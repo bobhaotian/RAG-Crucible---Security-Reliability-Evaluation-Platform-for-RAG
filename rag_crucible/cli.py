@@ -312,7 +312,8 @@ _FAKE_PRESET_HINT = "or pass --preset fake, which runs with no model and no down
 # Heads the spec.yaml a scan writes beside its report.
 _SCAN_SPEC_HEADER = """\
 # The spec `rag-crucible scan` built and ran. `rag-crucible eval` on this file
-# runs it again; run `rag-crucible ingest` on it first if its index is gone.
+# runs it again; run `rag-crucible ingest` on it first if its index is gone, or
+# a later scan of this folder rebuilt it.
 """
 
 
