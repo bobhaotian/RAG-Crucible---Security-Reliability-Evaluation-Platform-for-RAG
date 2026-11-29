@@ -22,6 +22,10 @@ ProviderName = Literal["local", "cohere", "openai", "fake"]
 FilterName = Literal["dedup", "language", "boilerplate", "pii"]
 
 
+class CorpusChangedError(ValueError):
+    """The corpus or QA bytes on disk are not the ones the spec was pinned to."""
+
+
 class StrictConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -282,6 +286,32 @@ class RunSpec(StrictConfig):
             }
         )
         return self.model_copy(update={"corpus": corpus})
+
+    def verify_content_digests(self) -> RunSpec:
+        """Return this spec pinned to the corpus bytes on disk now, after
+        checking they are the bytes it was already pinned to.
+
+        Raises ``CorpusChangedError`` when a pinned digest no longer matches.
+        A digest that was never pinned (``None``) is pinned, not checked.
+        ``build_index`` and ``load_or_build_index`` call it before they read
+        the corpus, and the worker and ``rag-crucible eval`` again after the
+        suites ran (they re-read it), so new bytes never pass under an old
+        digest.
+        """
+        live = self.with_content_digests()
+        checks = (
+            ("corpus.documents", self.corpus.documents, self.corpus.documents_digest),
+            ("corpus.qa", self.corpus.qa, self.corpus.qa_digest),
+        )
+        observed = (live.corpus.documents_digest, live.corpus.qa_digest)
+        for (field, path, pinned), now in zip(checks, observed, strict=True):
+            if pinned is not None and pinned != now:
+                found = now[:12] if now is not None else "no file"
+                raise CorpusChangedError(
+                    f"{field} changed since submission: {path} was pinned at "
+                    f"{pinned[:12]} and is now {found}; resubmit the spec"
+                )
+        return live
 
     def ingest_fingerprint(self) -> str:
         """Hash of everything that shapes the index (corpus, filters, chunker,

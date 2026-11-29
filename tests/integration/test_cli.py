@@ -10,6 +10,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+import rag_crucible.cli as cli_module
 from rag_crucible.cli import app
 from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult
@@ -159,6 +160,61 @@ def test_submit_completes_matching_run_already_pending(
     assert store.get_run(existing_id).status == "succeeded"
     assert len(store.list_runs()) == 1
     assert (tmp_path / "results" / spec.name / existing_id / "results.json").is_file()
+
+
+def test_a_queued_run_whose_corpus_is_edited_before_the_worker_runs_fails(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The A5 repro: submit --queue-only, edit one byte, run the worker. The
+    worker must refuse, not index the new bytes under the pinned digest."""
+    monkeypatch.chdir(tmp_path)
+    spec = _eval_spec(tiny_corpus, tmp_path, name="cli-edited")
+    spec_path = tmp_path / "edited.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    db = ["--db", str(tmp_path / "edited.db")]
+
+    submitted = runner.invoke(app, ["submit", str(spec_path), "--queue-only", *db])
+    assert submitted.exit_code == 0, submitted.output
+    document = tiny_corpus / "products" / "widget-spec.md"
+    document.write_text(
+        document.read_text(encoding="utf-8").replace("72 hours", "73 hours"), encoding="utf-8"
+    )
+    drained = runner.invoke(app, ["worker", "--once", *db])
+    assert drained.exit_code == 0, drained.output
+    assert "processed 1 run(s)" in drained.output
+
+    listed = runner.invoke(app, ["runs", *db])
+    assert listed.exit_code == 0, listed.output
+    assert "failed" in listed.output and "succeeded" not in listed.output
+    row = ResultStore(tmp_path / "edited.db").list_runs()[0]
+    assert row.error is not None and "changed since submission" in row.error
+    assert not (tmp_path / "artifacts" / "indexes" / spec.name / "meta.json").exists()
+    assert not (tmp_path / "results" / spec.name / row.id).exists()
+
+
+def test_eval_writes_nothing_when_the_corpus_changes_during_the_run(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    spec = _eval_spec(tiny_corpus, tmp_path, name="cli-during")
+    spec_path = tmp_path / "during.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    real_run_eval = cli_module.run_eval
+
+    async def edit_while_running(*args: Any, **kwargs: Any) -> EvalRunResult:
+        result = await real_run_eval(*args, **kwargs)
+        (tiny_corpus / "handbook" / "returns.txt").write_text("edited", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(cli_module, "run_eval", edit_while_running)
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["eval", str(spec_path), "--out", str(out)])
+
+    assert result.exit_code == 1
+    assert "corpus.documents changed since submission" in result.output
+    assert "nothing was written" in result.output
+    assert not out.exists()
 
 
 def test_version_runs() -> None:

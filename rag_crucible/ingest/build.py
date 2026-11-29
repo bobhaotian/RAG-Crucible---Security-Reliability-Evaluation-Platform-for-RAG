@@ -84,8 +84,14 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     """Run the full ingestion pipeline for ``spec`` and persist the index at
     ``out_dir``. FAISS stores everything on disk; Qdrant stores vectors
     server-side and ``out_dir/meta.json`` is the pointer. Deterministic given
-    the same corpus and spec."""
+    the same corpus and spec.
+
+    The index is stamped with the digest of the bytes it was built from, never
+    one it did not observe: a spec pinned to other bytes raises
+    ``CorpusChangedError`` before anything is read, and so does an edit made
+    while the corpus loads."""
     started = time.perf_counter()
+    observed = spec.verify_content_digests()
     docs, skipped = load_corpus(spec.corpus.documents)
     kept, filter_stats = apply_filters(docs, spec.ingest.filters)
 
@@ -102,6 +108,7 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     chunks = chunk_documents(kept, spec.ingest.chunker)
     if not chunks:
         raise ValueError(f"corpus at {spec.corpus.documents} produced no chunks")
+    observed.verify_content_digests()  # nothing changed while it loaded
 
     items = await embed_chunks(chunks, build_embedder(spec.pipeline.embedder))
     dim = len(items[0].vector)
@@ -111,10 +118,10 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
         dim=dim,
         metric=spec.index.metric,
         chunk_count=len(items),
-        fingerprint=spec.ingest_fingerprint(),
+        fingerprint=observed.ingest_fingerprint(),
         built_at=datetime.now(UTC).isoformat(timespec="seconds"),
         store=spec.index.store,
-        collection=_collection_name(spec) if spec.index.store == "qdrant" else None,
+        collection=_collection_name(observed) if spec.index.store == "qdrant" else None,
     )
 
     if spec.index.store == "faiss":
@@ -169,13 +176,17 @@ def _collection_name(spec: RunSpec) -> str:
 async def load_or_build_index(spec: RunSpec) -> VectorIndex:
     """Load the index at the conventional location for ``spec``; (re)build it
     first when missing or built from a different ingest configuration. The
-    worker and API use this; the CLI keeps `rag-crucible ingest` explicit."""
+    worker and API use this; the CLI keeps `rag-crucible ingest` explicit.
+
+    Raises ``CorpusChangedError`` when the corpus or QA file no longer holds
+    the bytes ``spec`` was pinned to, before reusing or building anything."""
     from rag_crucible.index.factory import open_saved_index
 
+    observed = spec.verify_content_digests()
     directory = index_dir_for(spec.name)
     if (directory / "meta.json").is_file() and (directory / "ingest-report.json").is_file():
         index, meta = open_saved_index(directory)
-        if meta.fingerprint == spec.ingest_fingerprint():
+        if meta.fingerprint == observed.ingest_fingerprint():
             return index
     await build_index(spec, directory)
     index, _ = open_saved_index(directory)

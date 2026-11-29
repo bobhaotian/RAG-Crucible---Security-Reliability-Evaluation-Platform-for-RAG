@@ -1,20 +1,23 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import rag_crucible.index.factory as index_factory
 import rag_crucible.ingest.build as build_module
-from rag_crucible.config import ChunkerConfig
+from rag_crucible.config import ChunkerConfig, CorpusChangedError
 from rag_crucible.ingest.build import (
     _collection_name,
+    build_index,
     chunk_documents,
     embed_chunks,
     embed_into_index,
     load_or_build_index,
 )
+from rag_crucible.ingest.loaders import SkippedFile
 from rag_crucible.providers import EmbedInputType, EmbedResult, Usage
 from rag_crucible.types import Chunk, DocMeta, Document, Provenance, chunk_id_for, doc_id_for
 
@@ -176,3 +179,70 @@ async def test_load_or_build_index_rebuilds_stale_index(
 
     assert await load_or_build_index(spec) is rebuilt_index
     assert builds == [(spec, directory)]
+
+
+async def test_build_index_refuses_bytes_it_was_not_pinned_to(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    pinned = make_fake_spec(tiny_corpus, name="pinned").with_content_digests()
+    document = tiny_corpus / "products" / "widget-spec.md"
+    document.write_text(
+        document.read_text(encoding="utf-8").replace("72 hours", "73 hours"), encoding="utf-8"
+    )
+
+    with pytest.raises(CorpusChangedError, match=r"corpus\.documents changed since submission"):
+        await build_index(pinned, tmp_path / "index")
+    assert not (tmp_path / "index").exists()
+
+
+async def test_build_index_refuses_an_edit_made_while_the_corpus_loads(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unpinned, the digest used to be computed at stamp time, after the load,
+    so an edit in between was stamped onto chunks built from the old bytes."""
+    spec = make_fake_spec(tiny_corpus, name="during-load")
+    real_load = build_module.load_corpus
+
+    def load_then_edit(root: Path) -> tuple[list[Document], list[SkippedFile]]:
+        loaded = real_load(root)
+        (root / "handbook" / "returns.txt").write_text("edited mid-load", encoding="utf-8")
+        return loaded
+
+    monkeypatch.setattr(build_module, "load_corpus", load_then_edit)
+
+    with pytest.raises(CorpusChangedError):
+        await build_index(spec, tmp_path / "index")
+    assert not (tmp_path / "index" / "meta.json").exists()
+
+
+async def test_build_index_stamps_the_digest_of_the_bytes_it_loaded(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    spec = make_fake_spec(tiny_corpus, name="stamped")
+    await build_index(spec, tmp_path / "index")
+    _, meta = index_factory.open_saved_index(tmp_path / "index")
+
+    assert meta.fingerprint == spec.with_content_digests().ingest_fingerprint()
+
+
+async def test_load_or_build_index_refuses_a_changed_corpus_before_reusing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "doc.txt").write_text("pinned bytes", encoding="utf-8")
+    spec = make_fake_spec(corpus, name="changed").with_content_digests()
+    directory = tmp_path / "indexes" / "changed"
+    directory.mkdir(parents=True)
+    (directory / "meta.json").write_text("{}", encoding="utf-8")
+    (directory / "ingest-report.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(build_module, "index_dir_for", lambda name: directory)
+    monkeypatch.setattr(
+        index_factory,
+        "open_saved_index",
+        lambda path: (object(), SimpleNamespace(fingerprint=spec.ingest_fingerprint())),
+    )
+    (corpus / "doc.txt").write_text("edited bytes", encoding="utf-8")
+
+    with pytest.raises(CorpusChangedError):
+        await load_or_build_index(spec)

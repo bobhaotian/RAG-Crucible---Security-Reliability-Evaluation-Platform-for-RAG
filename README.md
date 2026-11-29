@@ -404,9 +404,11 @@ the default command attaches to it and waits instead of creating duplicate work;
 re-running a completed spec still requires `--force`.
 
 Queue semantics worth knowing: identical specs dedupe by hash (409 with the existing
-run id; `?force=true` re-runs), a failing suite is recorded with its error while
-completed suites' results are persisted, and multiple workers can share the queue —
-claims are atomic.
+run id; `?force=true` re-runs). A queued run is pinned to the bytes it was submitted
+with: if the corpus or QA file changes before or while the worker runs it, the run
+fails with `changed since submission` and saves nothing. A failing suite is recorded
+with its error while completed suites' results are persisted, and multiple workers can
+share the queue — claims are atomic.
 
 ## Dashboard
 

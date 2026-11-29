@@ -481,6 +481,11 @@ Inside the worker:
   deployments with a background worker; HTTP `POST /runs` remains asynchronous.
 - Run lifecycle: `pending → running → succeeded | failed | cancelled`. Idempotent
   re-submission: same `spec_hash` warns and requires `--force` to re-run.
+- A submitted spec pins the corpus and QA bytes by digest. The worker re-hashes them
+  before it reuses or builds an index and again after the suites ran (security and
+  privacy re-read the corpus); on a mismatch the run fails with `changed since
+  submission` and no index or result is written. `build_index` stamps the digest it
+  observed before and after loading, never one it was handed.
 
 ---
 

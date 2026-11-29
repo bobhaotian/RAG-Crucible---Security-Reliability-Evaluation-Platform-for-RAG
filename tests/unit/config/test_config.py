@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from rag_crucible.config import (
     ChunkerConfig,
+    CorpusChangedError,
     CorpusConfig,
     DefensesConfig,
     GeneratorConfig,
@@ -154,6 +155,44 @@ def test_moving_an_unchanged_corpus_preserves_ingest_identity(tmp_path: Path) ->
     second = RunSpec.model_validate(second_raw).with_content_digests()
 
     assert first.ingest_fingerprint() == second.ingest_fingerprint()
+
+
+def test_verify_content_digests_refuses_bytes_other_than_the_pinned_ones(
+    tmp_path: Path,
+) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    document = corpus / "policy.txt"
+    document.write_text("Returns are allowed for 30 days.", encoding="utf-8")
+    qa = tmp_path / "qa.jsonl"
+    qa.write_text('{"qid":"q1","question":"Return period?"}\n', encoding="utf-8")
+    raw = _minimal_spec_dict()
+    raw["corpus"] = {"documents": corpus, "qa": qa}
+    pinned = RunSpec.model_validate(raw).with_content_digests()
+
+    assert pinned.verify_content_digests() == pinned  # unchanged bytes pass
+
+    document.write_text("Returns are allowed for 31 days.", encoding="utf-8")
+    with pytest.raises(CorpusChangedError, match=r"corpus\.documents changed since submission"):
+        pinned.verify_content_digests()
+    document.write_text("Returns are allowed for 30 days.", encoding="utf-8")
+    qa.write_text('{"qid":"q1","question":"Return period!"}\n', encoding="utf-8")
+    with pytest.raises(CorpusChangedError, match=r"corpus\.qa changed since submission"):
+        pinned.verify_content_digests()
+
+
+def test_verify_content_digests_pins_what_was_never_pinned(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "doc.txt").write_text("bytes", encoding="utf-8")
+    raw = _minimal_spec_dict()
+    raw["corpus"] = {"documents": corpus}
+    unpinned = RunSpec.model_validate(raw)
+
+    observed = unpinned.verify_content_digests()
+
+    assert unpinned.corpus.documents_digest is None
+    assert observed == unpinned.with_content_digests()
 
 
 def test_committed_specs_are_valid() -> None:

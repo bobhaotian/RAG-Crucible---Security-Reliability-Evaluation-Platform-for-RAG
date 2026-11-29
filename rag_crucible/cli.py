@@ -193,6 +193,14 @@ def eval_command(
     except (ProviderError, QADatasetError, JudgeCacheMissError, ValueError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
+    # The security and privacy suites re-read the corpus, and the QA file is
+    # read after the index check: results over content that changed while the
+    # suites ran would mix two corpora under one digest, so none are written.
+    try:
+        spec.verify_content_digests()
+    except ValueError as exc:
+        typer.echo(f"error: {exc}; it changed during the run, so nothing was written", err=True)
+        raise typer.Exit(code=1) from exc
 
     written = write_report(result, out_dir)
     for suite in result.suites:
