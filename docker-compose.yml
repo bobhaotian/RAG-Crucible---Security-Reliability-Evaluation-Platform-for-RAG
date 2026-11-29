@@ -8,6 +8,11 @@
 # default stack stays single-container:
 #   docker compose --profile qdrant up -d qdrant
 #
+# The worker runs a spec that sends run content to a remote or unknown
+# destination (a hosted generator, say) only with RAG_CRUCIBLE_ASSUME_YES=1, passed
+# through from your shell; otherwise the run fails with its data-flow disclosure.
+# The image keeps the Hugging Face model cache (HF_HOME) on the artifact volume.
+#
 # Trusted-local only: the API has no authentication, and a submitted spec makes
 # the worker read any directory it can read. Every port is published on the
 # host's loopback interface alone; do not widen it to reach the stack from
@@ -36,6 +41,7 @@ services:
     command: ["uv", "run", "--no-sync", "rag-crucible", "worker"]
     environment:
       QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+      RAG_CRUCIBLE_ASSUME_YES: ${RAG_CRUCIBLE_ASSUME_YES:-}
     volumes:
       - crucible-data:/data/artifacts
 

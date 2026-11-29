@@ -10,11 +10,14 @@ FROM python:3.12-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.8.15 /uv /usr/local/bin/uv
 
+# HF_HOME puts the Hugging Face model cache on the artifact volume, so a rebuilt
+# container keeps the local models it downloaded instead of fetching ~1.2 GB again.
 ENV UV_LINK_MODE=copy \
     UV_PYTHON_PREFERENCE=only-system \
     RAG_CRUCIBLE_ARTIFACTS_DIR=/data/artifacts \
     RAG_CRUCIBLE_DB=/data/artifacts/crucible.db \
-    RAG_CRUCIBLE_RESULTS_DIR=/data/artifacts/results
+    RAG_CRUCIBLE_RESULTS_DIR=/data/artifacts/results \
+    HF_HOME=/data/artifacts/hf
 
 WORKDIR /app
 ARG WITH_LOCAL=0

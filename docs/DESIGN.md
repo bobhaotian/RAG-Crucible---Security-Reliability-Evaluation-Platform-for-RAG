@@ -28,7 +28,9 @@ everything else.
 ### Goals
 
 - A grader can clone the repo and get real numbers + plots from `make demo` on a
-  laptop, offline after the first model download, with no keys.
+  laptop, with no keys. It is not offline: the first run downloads the models, and
+  every run that loads one still sends the Hugging Face Hub requests SECURITY.md
+  lists; nothing enforces offline operation (README, *Offline use*).
 - Every evaluation run is reproducible from a single YAML spec.
 - Swapping providers (Cohere ↔ local ↔ OpenAI-compatible) is a config change, never a
   code change.
@@ -752,6 +754,7 @@ entry, and a small reviewable commit series.
 
 **Risks tracked:** small-local-generator citation quality (mitigated by two-level
 citations + extractive fallback); first-run model download time (~1.2 GB, documented
-as outside the 5-minute demo budget; everything after is offline); judge quality on a
+as outside the 5-minute demo budget; later runs reuse the cache but still send the Hub
+requests SECURITY.md lists); judge quality on a
 0.5B model (mitigated by cached mode + swappable judge provider); Phase 6 dashboard
 scope (mitigated by Streamlit de-scope fallback).

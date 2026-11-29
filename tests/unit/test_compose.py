@@ -19,3 +19,36 @@ def test_every_published_port_binds_the_loopback_interface_only() -> None:
     for name, ports in published.items():
         for port in ports:
             assert port.startswith("127.0.0.1:"), f"{name} publishes {port} on every interface"
+
+
+DOCKERFILE = COMPOSE.parent / "Dockerfile"
+
+
+def _image_env() -> dict[str, str]:
+    """The ENV the Dockerfile sets, joined across its continuation lines."""
+    text = DOCKERFILE.read_text(encoding="utf-8").replace("\\\n", " ")
+    env: dict[str, str] = {}
+    for line in text.splitlines():
+        if line.startswith("ENV "):
+            env.update(pair.split("=", 1) for pair in line[4:].split() if "=" in pair)
+    return env
+
+
+def test_the_model_cache_survives_a_rebuilt_container() -> None:
+    """A container rebuild used to start with an empty Hugging Face cache and
+    download the local models again: HF_HOME must sit on a mounted volume."""
+    hf_home = _image_env().get("HF_HOME")
+    assert hf_home, "the image sets no HF_HOME, so the model cache is in the container"
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    built_here = {
+        name: s for name, s in services.items() if s.get("build", {}).get("context") == "."
+    }
+    assert set(built_here) == {"api", "worker"}
+    for name, service in built_here.items():
+        targets = [str(volume).split(":")[1] for volume in service.get("volumes", [])]
+        assert any(Path(hf_home).is_relative_to(target) for target in targets), (name, targets)
+
+
+def test_the_worker_can_be_told_it_may_send_run_content() -> None:
+    worker = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["worker"]
+    assert worker["environment"]["RAG_CRUCIBLE_ASSUME_YES"] == "${RAG_CRUCIBLE_ASSUME_YES:-}"

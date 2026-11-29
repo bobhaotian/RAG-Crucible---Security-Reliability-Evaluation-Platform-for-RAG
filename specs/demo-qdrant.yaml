@@ -3,7 +3,10 @@
 #   docker compose --profile qdrant up -d qdrant
 #   rag-crucible ingest specs/demo-qdrant.yaml   # vectors land in Qdrant
 #   rag-crucible eval   specs/demo-qdrant.yaml
-# QDRANT_URL overrides the server location (default http://localhost:6333).
+# QDRANT_URL overrides the server location (default http://localhost:6333, which
+# the outbound disclosure reads as loopback). Under docker compose it is
+# http://qdrant:6333, a name with no dot, which reads as unknown: the worker runs
+# this spec there only with RAG_CRUCIBLE_ASSUME_YES=1.
 name: demo-qdrant
 seed: 42
 

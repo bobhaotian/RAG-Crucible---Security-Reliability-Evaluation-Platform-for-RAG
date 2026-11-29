@@ -129,7 +129,8 @@ that name the model and its files, with library versions in their user agent.
 `HF_HUB_DISABLE_TELEMETRY=1` takes some of those versions out but sends the same
 requests, and `HF_HUB_OFFLINE=1` does not stop them all. The `fake` provider sends
 nothing. [SECURITY.md](SECURITY.md#data-rag-crucible-sends) lists what each provider
-sends.
+sends, and every command prints what it will send before it sends any of it
+([What leaves the machine](#what-leaves-the-machine)).
 
 ```sh
 make setup       # install deps incl. the local, serve and plots extras
@@ -544,6 +545,12 @@ curl -s localhost:8000/runs/<run_id>/results
 `docker compose up --build` starts the API and background worker together, so HTTP
 submissions are processed without another manual command.
 
+The worker runs a spec that would send run content to a remote or unknown destination,
+such as a hosted generator, only when it was started with `--yes` or with
+`RAG_CRUCIBLE_ASSUME_YES=1` in its environment (the compose file passes the variable
+through from your shell); otherwise the run fails with its disclosure as the error and
+nothing is sent. See [What leaves the machine](#what-leaves-the-machine).
+
 **Trusted-local only.** The API has no authentication. Any client that can reach it can
 make the worker read any directory the worker can read, get that text back in the run's
 records, and spend the server's provider credentials. `rag-crucible serve` binds
@@ -641,7 +648,7 @@ pipeline:
 | `local` | sentence-transformers | cross-encoder | Qwen2.5-0.5B | nothing (first-run download) |
 | `cohere` | Embed v3 | Rerank v3.5 | Command | `COHERE_API_KEY` + `[cohere]` extra |
 | `openai` | ✓ | — (no such endpoint) | ✓ | `OPENAI_API_KEY` / `OPENAI_BASE_URL` + `[openai]` extra |
-| `fake` | hashed bag-of-words | token overlap | extractive | nothing, deterministic — used by CI |
+| `fake` | hashed bag-of-words | token overlap | extractive, or `obedient` (the attack-susceptible reference) | nothing, deterministic — used by CI |
 
 An evaluation run is fully described by one YAML spec (see [specs/](specs/)) —
 reproducible from the spec together with the code version, with the spec's `seed` sent
@@ -687,6 +694,68 @@ error taxonomy at that boundary, and `with_retries` handles rate-limit/transient
 failures. The `cohere`, `openai`, and `fake` providers are each ~120 lines and make
 good templates; the `fake` one is the minimal reference.
 
+## What leaves the machine
+
+Every command that builds a provider (`ingest`, `query`, `eval`, `submit`, `serve`, and
+the worker for each run it claims) first prints, on stderr, what it will send out of the
+process and where. A run that sends nothing, as on the `fake` provider, prints one line:
+
+```
+outbound: none (in-process)
+```
+
+Anything else is listed by destination, with what it receives. This is
+`rag-crucible eval specs/hosted-openai.yaml` with no key set, run from a script:
+
+```
+outbound (the destinations configured now; a disclosure, not enforcement):
+  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)
+    receives: questions; retrieved chunk text with its section headings; planted attack documents, which quote their target questions
+  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)
+    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set
+  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)
+error: run content would go to a remote or unknown destination listed above; pass --yes or set RAG_CRUCIBLE_ASSUME_YES=1 to send it. Nothing was sent.
+```
+
+- **Where.** The destination is the one configured when the command starts
+  (`OPENAI_BASE_URL`, `CO_API_URL`, `QDRANT_URL`, `HF_ENDPOINT`), not the provider's
+  name, so an `openai` stage pointed at a server on this machine reads as loopback. It
+  is classified by the URL's shape, never by a DNS lookup: `localhost`, 127.0.0.0/8 and
+  ::1 are loopback; 10/8, 172.16/12, 192.168/16 and fc00::/7 are a private network;
+  any other address, and any name with a dot in it, is remote, even one your DNS
+  points at a private address; a name with no dot, such as the compose service
+  `qdrant`, is unknown.
+- **Asking.** When run content (anything from the corpus, the questions, the answers
+  or the planted attack and canary documents) would go to a remote or unknown
+  destination, the command asks at a terminal, and the default is no. Without a
+  terminal it exits 2 having sent nothing, and `submit` queues nothing, unless it is
+  given `--yes` or `RAG_CRUCIBLE_ASSUME_YES=1`. A loopback or private-network
+  destination does not ask, nor do the Hub's model requests. `make demo`,
+  `make demo-fake`, the default `docker compose` stack and CI send no run content out
+  of the process, so they never ask.
+- **The worker.** It prints each claimed run's disclosure before the run builds
+  anything. Started without `--yes` (or the variable), it marks a run that would send
+  run content to a remote or unknown destination as failed, with the disclosure as its
+  error, and sends nothing. `submit --queue-only` prints the disclosure and leaves the
+  decision to the worker, which reads the destinations from its own environment.
+  `serve` prints the disclosure for its `/query` spec when it starts, and does not ask.
+- **It is a disclosure, not enforcement.** It describes the destinations the spec and
+  the environment configure. It does not watch the network, and a library can open a
+  connection it does not list. There is no sensitive-data classifier: a flow is marked
+  as carrying run content by what it receives, whatever that content is.
+
+### Offline use
+
+rag-crucible does not enforce offline operation. The `fake` provider needs no network.
+The `local` provider downloads its models on first use, and with a warm cache it still
+sends the Hub the requests [SECURITY.md](SECURITY.md#data-rag-crucible-sends) lists, on
+every run that loads a model. A cold cache does not work offline under
+`HF_HUB_OFFLINE=1` or `TRANSFORMERS_OFFLINE=1`: loading the embedder fails, having
+tried no connection. Whether a warm-cache run completes with no network at all has not
+been tested. A container starts with an empty cache unless `HF_HOME` is on a volume:
+the image sets `HF_HOME=/data/artifacts/hf`, on the artifact volume `docker-compose.yml`
+mounts, so a rebuilt container keeps the models it downloaded.
+
 ## Repo layout
 
 ```
@@ -694,7 +763,7 @@ rag_crucible/  core library: config, types, qa, label, providers (local·cohere�
                ingest (+ pii), index (faiss·qdrant), pipeline, attacks, eval, runner, obs,
                and api/ — the FastAPI shell over the runner (no evaluation logic lives there)
 dashboard/     read-only Vite + React + TS SPA over the API
-specs/         RunSpec YAMLs (demo, fake smoke, scifact, qdrant)
+specs/         RunSpec YAMLs (demo, fake smoke, scifact, qdrant, hosted, the obedient reference)
 datasets/      seeded corpus + QA gold labels + committed judge cache (scripts/ regenerates)
 tests/         unit + integration; deterministic via the fake provider
 docs/          DESIGN.md, architecture.md, threat-model.md, metrics.md (generated)
@@ -784,7 +853,12 @@ out. The workflow has not run yet: the first `v*` tag is its first run.
   local model its corruption arm reads 6/10 against a 2/10 baseline, but the paired
   test puts that at *p* = 0.125 — *not measured*, not measured-to-be-worse (see
   Security). Testing it properly needs a generator the attacks work on at all, which
-  the 0.05 injection baseline says this one is not.
+  the 0.05 injection baseline says this one is not. `specs/hosted-openai.yaml` is that
+  measurement with a hosted generator; it needs an API key, and no results from it are
+  committed. `specs/reference-obedient.yaml` runs the defense comparison against a
+  baseline far from zero (injection compliance 0.95 under `none`) with a fake generator
+  that carries every payload token it is shown, so it measures what reaches the prompt,
+  not any model, and `prompt_isolation` cannot move it.
 - `answer_integrity` is an experimental numeric-conflict detector with safe
   abstention, not a general poisoning detector. Its intentionally narrow
   extractor is scoped to quantity-valued claims, and its attack reduction must

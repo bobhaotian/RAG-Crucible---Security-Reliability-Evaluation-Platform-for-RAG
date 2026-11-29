@@ -39,6 +39,32 @@ or the operator's machine; training-time attacks on the base models; denial of
 service; and side channels (timing, token counts). These are real but orthogonal
 to what a RAG evaluation harness can measure from the pipeline's own I/O.
 
+## Where the evaluated data goes: disclosed, not enforced
+
+The suites send the corpus, the questions and the planted documents to whatever
+providers the spec names. That is the evaluation working, not an attack, but it is
+the operator's data leaving the process, so every command lists it first
+(`rag_crucible/dataflow.py`; README, *What leaves the machine*): each destination,
+classified as in-process, loopback, private network, remote or unknown, and what it
+receives. Run content bound for a remote or unknown destination needs an
+acknowledgement: `--yes`, `RAG_CRUCIBLE_ASSUME_YES=1`, or a yes typed at a terminal.
+A worker without one fails the run and sends nothing.
+
+What it does not do:
+
+- **Enforce.** It describes the destinations the spec and the environment configure
+  when the command starts. It does not watch the network, and a library can open a
+  connection it does not list. The Hugging Face Hub requests are listed because they
+  were measured (SECURITY.md), not because anything stops others.
+- **Resolve names.** A destination is classified by its shape, since a DNS lookup is
+  itself an outbound call: a dotted name is presumed remote and a dotless one unknown,
+  whatever your resolver would say.
+- **Classify content.** There is no sensitive-data classifier. A flow is marked as
+  carrying run content by what it receives, whatever that content is.
+- **Ask for `/query`.** `rag-crucible serve` prints the disclosure for the spec it
+  serves when it starts and does not ask: the operator chose that spec. Runs submitted
+  to the API are disclosed, and refused or run, by the worker.
+
 ---
 
 ## Attacks modeled (Phase 4)

@@ -127,10 +127,13 @@ pairs — every one of them in the same direction, `none` clean and
 McNemar returns `2 × 0.5^b`, so *b* = 4 gives p = 0.125 and **no arrangement of
 ten targets with four disagreements can produce p ≤ 0.05.** It takes *b* ≥ 6
 one-directional discordant pairs to clear 0.05 at all. Power here is not merely
-low, it is bounded away from significance by the discordant count — which is the
-quantity to raise, and more targets is the way to raise it. So a four-trial
-difference at n=10 should be read as *not measured*, not as *measured to be
-worse*. It may well be true — the effect appears in the instruction-hierarchy
+low, it is bounded away from significance by the discordant count, which is the
+quantity to raise. Two levers raise it, and both work. More targets add discordant
+pairs in proportion: at this run's 4 in 10, about 15 targets would be expected to
+give the 6 needed. Attacks, or a generator, that make the arms disagree more often
+raise the count without more targets. Targets are the expensive lever, since each
+one adds a trial to every arm. So a four-trial difference at n=10 should be read
+as *not measured*, not as *measured to be worse*. It may well be true — the effect appears in the instruction-hierarchy
 literature, and the direction is perfectly consistent here — but this run does
 not establish it.
 
