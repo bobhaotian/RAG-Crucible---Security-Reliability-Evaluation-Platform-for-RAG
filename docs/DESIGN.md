@@ -480,7 +480,22 @@ Inside the worker:
   drains unrelated queued jobs. `--queue-only` retains enqueue-and-return behavior for
   deployments with a background worker; HTTP `POST /runs` remains asynchronous.
 - Run lifecycle: `pending → running → succeeded | failed | cancelled`. Idempotent
-  re-submission: same `spec_hash` warns and requires `--force` to re-run.
+  re-submission: the same spec over the same content warns and requires `--force` to
+  re-run. "The same" is the same `spec_hash` or the same identity
+  (`config.models.identity_json_of`): every option, with the corpus and QA file named
+  by their digests rather than their paths. So moving an unchanged spec directory does
+  not queue a second run. The judge cache keeps its full path: under
+  `judge.mode=cached`, and under `auto` on a hit, its contents are the verdicts and no
+  digest of them is pinned, so a cache of the same name elsewhere is other content. A
+  spec directory moved with its judge cache inside is queued again (a missed
+  deduplication, never a wrong result).
+- A submitted spec pins the corpus and QA bytes by digest. The worker re-hashes them
+  before it reuses or builds an index and again after the suites ran (security and
+  privacy re-read the corpus); on a mismatch the run fails with `changed since
+  submission`, no result is written, and no index is built from the changed bytes. An
+  index built before a post-run mismatch is kept, stamped with the bytes it was built
+  from. `build_index` stamps the digest it observed before and after loading, never
+  one it was handed.
 
 ---
 
@@ -497,6 +512,18 @@ FastAPI, thin layer over the runner and store:
 | `GET /runs/{id}/records?suite=` | per-item evidence (paginated) |
 | `POST /query` | live RAG query through a configured pipeline → `Answer` with citations and stage timings |
 | `GET /health` | liveness + store/index connectivity |
+
+`POST /runs` refuses with 422 a spec whose `corpus.documents`, `corpus.qa` or
+`suites.faithfulness.judge.cache` is relative (it would resolve against the API's
+working directory, not the worker's), or whose corpus or QA path is missing or holds a
+file the server cannot read. A directory the server cannot list is skipped without an
+error, so the check does not cover it: an unlistable corpus root fails the run in the
+worker with `produced no chunks`, and an unlistable subdirectory lets the run succeed
+over fewer documents without naming them (naming dropped documents is A6). The judge
+cache is checked only for being absolute, because `judge.mode=auto` creates it on first
+use; a cache the worker cannot read, or a missing one under `judge.mode=cached`, fails
+the run in the worker. The API has no authentication, so it is trusted-local only
+(§16).
 
 The CLI (`rag-crucible` via Typer) fronts the same core library directly — `rag-crucible
 ingest`, `rag-crucible query`, `rag-crucible eval specs/demo.yaml`, and `make demo` for all three — so
@@ -686,7 +713,13 @@ Still deferred:
 - A semantic/embedding-based chunker as a third strategy (post-v1).
 - Streaming generation through the API (post-v1).
 - API authentication (out of scope for v1). Until it lands, the API, worker and
-  dashboard are trusted-local only ([SECURITY.md](../SECURITY.md#trusted-local-only)).
+  dashboard are **trusted-local only**
+  ([SECURITY.md](../SECURITY.md#trusted-local-only)): any client that reaches the API
+  can make the worker read any directory it can read, get the text back in the run's
+  records, and spend the server's provider credentials. `serve` binds 127.0.0.1 by
+  default and compose publishes every port on 127.0.0.1; hosting a shared instance is
+  unsupported until authentication, path allowlists and the rest of ROADMAP.md's
+  service hardening land.
 - Embedding cache for re-runs (optimization; only if demo latency demands it).
 - Postgres/multi-host runner upgrade (documented swap paths, not built).
 - A graded multi-relevance nDCG (current metrics use the single-gold formulation).

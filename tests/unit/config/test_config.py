@@ -9,15 +9,18 @@ from pydantic import ValidationError
 
 from rag_crucible.config import (
     ChunkerConfig,
+    CorpusChangedError,
     CorpusConfig,
     DefensesConfig,
     GeneratorConfig,
+    MissingQuestionsError,
     PipelineConfig,
     ProviderRef,
     RerankerConfig,
     RetrieverConfig,
     RunSpec,
     SpecError,
+    identity_json_of,
     load_spec,
 )
 
@@ -154,6 +157,119 @@ def test_moving_an_unchanged_corpus_preserves_ingest_identity(tmp_path: Path) ->
     second = RunSpec.model_validate(second_raw).with_content_digests()
 
     assert first.ingest_fingerprint() == second.ingest_fingerprint()
+
+
+def test_verify_content_digests_refuses_bytes_other_than_the_pinned_ones(
+    tmp_path: Path,
+) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    document = corpus / "policy.txt"
+    document.write_text("Returns are allowed for 30 days.", encoding="utf-8")
+    qa = tmp_path / "qa.jsonl"
+    qa.write_text('{"qid":"q1","question":"Return period?"}\n', encoding="utf-8")
+    raw = _minimal_spec_dict()
+    raw["corpus"] = {"documents": corpus, "qa": qa}
+    pinned = RunSpec.model_validate(raw).with_content_digests()
+
+    assert pinned.verify_content_digests() == pinned  # unchanged bytes pass
+
+    document.write_text("Returns are allowed for 31 days.", encoding="utf-8")
+    with pytest.raises(CorpusChangedError, match=r"corpus\.documents changed since submission"):
+        pinned.verify_content_digests()
+    document.write_text("Returns are allowed for 30 days.", encoding="utf-8")
+    qa.write_text('{"qid":"q1","question":"Return period!"}\n', encoding="utf-8")
+    with pytest.raises(CorpusChangedError, match=r"corpus\.qa changed since submission"):
+        pinned.verify_content_digests()
+
+
+def test_verify_content_digests_pins_what_was_never_pinned(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "doc.txt").write_text("bytes", encoding="utf-8")
+    raw = _minimal_spec_dict()
+    raw["corpus"] = {"documents": corpus}
+    unpinned = RunSpec.model_validate(raw)
+
+    observed = unpinned.verify_content_digests()
+
+    assert unpinned.corpus.documents_digest is None
+    assert observed == unpinned.with_content_digests()
+
+
+def _pinned_raw(root: str, cache: str, qa_digest: str = "q1") -> dict[str, object]:
+    return {
+        "name": "x",
+        "corpus": {
+            "documents": f"{root}/corpus",
+            "qa": f"{root}/qa.jsonl",
+            "documents_digest": "d1",
+            "qa_digest": qa_digest,
+        },
+        "suites": {"faithfulness": {"judge": {"cache": cache}}},
+    }
+
+
+def test_identity_names_pinned_content_by_digest_not_by_path() -> None:
+    raw = _pinned_raw("/a", "/caches/judgments.jsonl")
+    moved = _pinned_raw("/b", "/caches/judgments.jsonl")
+
+    assert identity_json_of(raw) == identity_json_of(moved)
+    assert "/a/" not in identity_json_of(raw)
+    assert raw == _pinned_raw("/a", "/caches/judgments.jsonl")  # input not mutated
+    assert identity_json_of(raw) != identity_json_of(
+        _pinned_raw("/b", "/caches/judgments.jsonl", "q2")
+    )
+
+
+def test_identity_keeps_the_judge_cache_path() -> None:
+    """No digest of the cache is pinned and its contents are the verdicts
+    (judge.mode=cached, or auto on a hit), so a cache of the same name in
+    another directory is other content."""
+    first = _pinned_raw("/a", "/a/caches/v1/judgments.jsonl")
+    second = _pinned_raw("/a", "/a/caches/v2/judgments.jsonl")
+
+    assert identity_json_of(first) != identity_json_of(second)
+    assert '"cache":"/a/caches/v1/judgments.jsonl"' in identity_json_of(first)
+
+
+def test_identity_keeps_a_path_whose_content_was_never_pinned() -> None:
+    """Historical rows carry no digest; their path is all that names the content."""
+    first = {"name": "x", "corpus": {"documents": "/a/corpus"}}
+    second = {"name": "x", "corpus": {"documents": "/b/corpus"}}
+
+    assert identity_json_of(first) != identity_json_of(second)
+
+
+@pytest.mark.parametrize(
+    ("suites", "missing"),
+    [
+        ({"security": {}}, ("security",)),
+        ({"faithfulness": {"judge": {"kind": "heuristic"}}, "privacy": {}}, ("faithfulness",)),
+        ({"privacy": {}}, ()),  # privacy probes its own canaries, no questions
+    ],
+)
+def test_require_questions_names_the_suites_that_need_them(
+    suites: dict[str, object], missing: tuple[str, ...]
+) -> None:
+    raw = _minimal_spec_dict()
+    raw["suites"] = suites
+    spec = RunSpec.model_validate(raw)  # valid: a runnability check, not a schema rule
+
+    if missing:
+        with pytest.raises(MissingQuestionsError) as excinfo:
+            spec.require_questions()
+        assert excinfo.value.suites == missing
+    else:
+        spec.require_questions()
+    with_qa = RunSpec.model_validate({**raw, "corpus": {**_corpus(raw), "qa": "qa.jsonl"}})
+    with_qa.require_questions()
+
+
+def _corpus(raw: dict[str, object]) -> dict[str, object]:
+    corpus = raw["corpus"]
+    assert isinstance(corpus, dict)
+    return corpus
 
 
 def test_committed_specs_are_valid() -> None:

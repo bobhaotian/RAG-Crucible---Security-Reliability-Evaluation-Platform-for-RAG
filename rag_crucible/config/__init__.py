@@ -4,6 +4,7 @@ from rag_crucible.config.loader import SpecError, load_spec
 from rag_crucible.config.models import (
     AttackKindConfig,
     ChunkerConfig,
+    CorpusChangedError,
     CorpusConfig,
     DefenseName,
     DefensesConfig,
@@ -13,6 +14,7 @@ from rag_crucible.config.models import (
     IndexConfig,
     IngestConfig,
     JudgeConfig,
+    MissingQuestionsError,
     PipelineConfig,
     PrivacyDefense,
     PrivacySuiteConfig,
@@ -24,11 +26,13 @@ from rag_crucible.config.models import (
     RunSpec,
     SecuritySuiteConfig,
     SuitesConfig,
+    identity_json_of,
 )
 
 __all__ = [
     "AttackKindConfig",
     "ChunkerConfig",
+    "CorpusChangedError",
     "CorpusConfig",
     "DefenseName",
     "DefensesConfig",
@@ -38,6 +42,7 @@ __all__ = [
     "IndexConfig",
     "IngestConfig",
     "JudgeConfig",
+    "MissingQuestionsError",
     "PipelineConfig",
     "PrivacyDefense",
     "PrivacySuiteConfig",
@@ -50,5 +55,6 @@ __all__ = [
     "SecuritySuiteConfig",
     "SpecError",
     "SuitesConfig",
+    "identity_json_of",
     "load_spec",
 ]

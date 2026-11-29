@@ -3,7 +3,10 @@ index build, and the error contract (404/409/422)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -20,6 +23,7 @@ from rag_crucible.eval.types import (
 )
 from rag_crucible.runner import ResultStore, worker_loop
 
+from ..conftest import make_questionless_spec
 from .test_eval_e2e import _eval_spec
 
 
@@ -168,6 +172,149 @@ def test_validation_and_not_found(client: TestClient) -> None:
     assert client.get("/runs/NOPE/results").status_code == 404
     assert client.get("/runs/NOPE/records").status_code == 404
     assert client.delete("/runs/NOPE").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("documents", "../does/not/exist"),
+        ("documents", "corpus"),  # exists relative to this test's working directory
+        ("qa", "qa.jsonl"),
+    ],
+)
+def test_a_relative_corpus_path_is_refused_with_422(
+    client: TestClient,
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    value: str,
+) -> None:
+    """A relative path resolves against the API's working directory and is
+    pinned there, while the worker reads it from its own (A5's no-edit
+    trigger); one that does not resolve used to be a bare 500."""
+    monkeypatch.chdir(tmp_path)
+    body = _spec_body(tiny_corpus, tmp_path)
+    corpus = body["corpus"]
+    assert isinstance(corpus, dict)
+    corpus[field] = value
+
+    response = client.post("/runs", json=body)
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "must be absolute" in detail and f"corpus.{field}='{value}'" in detail
+    assert client.get("/runs").json() == []
+
+
+def test_a_relative_judge_cache_is_refused_with_422(
+    client: TestClient, tiny_corpus: Path, tmp_path: Path
+) -> None:
+    body = _spec_body(tiny_corpus, tmp_path)
+    suites = body["suites"]
+    assert isinstance(suites, dict)
+    suites["faithfulness"]["judge"] = {
+        "kind": "llm",
+        "provider": "fake",
+        "model": "extractive",
+        "mode": "auto",
+        "cache": "judgments.jsonl",
+    }
+
+    response = client.post("/runs", json=body)
+
+    assert response.status_code == 422, response.text
+    assert "suites.faithfulness.judge.cache='judgments.jsonl'" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("mode", "status"), [("auto", "succeeded"), ("cached", "failed")])
+def test_an_absolute_judge_cache_is_not_read_at_submission(
+    client: TestClient, tiny_corpus: Path, tmp_path: Path, mode: str, status: str
+) -> None:
+    """What README and DESIGN §8 say: only the corpus and QA file are read
+    when a spec is posted. judge.mode=auto creates a missing cache, so it must
+    be accepted; under cached, a missing one fails the run in the worker."""
+    cache = tmp_path / "not-yet" / "judgments.jsonl"
+    body = _spec_body(tiny_corpus, tmp_path)
+    suites = body["suites"]
+    assert isinstance(suites, dict)
+    suites["faithfulness"]["judge"] = {
+        "kind": "llm",
+        "provider": "fake",
+        "model": "extractive",
+        "mode": mode,
+        "cache": str(cache),
+    }
+
+    submitted = client.post("/runs", json=body)
+    assert submitted.status_code == 202, submitted.text
+    asyncio.run(worker_loop(ResultStore(tmp_path / "crucible.db"), drain=True))
+
+    run = client.get(f"/runs/{submitted.json()['run_id']}").json()
+    assert run["status"] == status, run["error"]
+    assert cache.is_file() == (mode == "auto")
+    if mode == "cached":
+        assert "JudgeCacheMissError" in run["error"]
+
+
+_needs_file_permissions = pytest.mark.skipif(
+    os.geteuid() == 0, reason="root ignores file permissions"
+)
+
+
+@pytest.mark.parametrize(
+    ("case", "cause"),
+    [
+        ("missing corpus directory", "content directory not found"),
+        pytest.param("unreadable QA file", "Permission denied", marks=_needs_file_permissions),
+        pytest.param("unreadable corpus file", "Permission denied", marks=_needs_file_permissions),
+    ],
+)
+def test_an_absolute_path_the_server_cannot_read_is_refused_with_422(
+    client: TestClient, tiny_corpus: Path, tmp_path: Path, case: str, cause: str
+) -> None:
+    """Pinning the digests reads the corpus and QA file: a missing one raises
+    ValueError and an unreadable one OSError. Both are a 422, never a 500."""
+    body = _spec_body(tiny_corpus, tmp_path)
+    corpus = body["corpus"]
+    assert isinstance(corpus, dict)
+    locked: Path | None = None
+    if case == "missing corpus directory":
+        corpus["documents"] = str(tmp_path / "nonexistent" / "corpus")
+    elif case == "unreadable QA file":
+        locked = tmp_path / "locked-qa.jsonl"
+        shutil.copyfile(str(corpus["qa"]), locked)
+        corpus["qa"] = str(locked)
+    else:
+        shutil.copytree(tiny_corpus, tmp_path / "locked-corpus")
+        locked = tmp_path / "locked-corpus" / "handbook" / "returns.txt"
+        corpus["documents"] = str(tmp_path / "locked-corpus")
+    if locked is not None:
+        locked.chmod(0)
+    try:
+        response = client.post("/runs", json=body)
+    finally:
+        if locked is not None:
+            locked.chmod(0o644)
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "not readable by the server" in detail and cause in detail
+    assert client.get("/runs").json() == []
+
+
+def test_a_spec_needing_questions_is_refused_with_422(
+    client: TestClient, tiny_corpus: Path
+) -> None:
+    body = json.loads(make_questionless_spec(tiny_corpus).canonical_json())
+
+    response = client.post("/runs", json=body)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == (
+        "selected suites need questions (security); provide corpus.qa"
+    )
+    assert client.get("/runs").json() == []
 
 
 def test_query_builds_index_lazily_and_cites(client: TestClient) -> None:

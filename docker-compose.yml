@@ -7,6 +7,11 @@
 # Qdrant (the server-backed vector store) is opt-in via a compose profile so the
 # default stack stays single-container:
 #   docker compose --profile qdrant up -d qdrant
+#
+# Trusted-local only: the API has no authentication, and a submitted spec makes
+# the worker read any directory it can read. Every port is published on the
+# host's loopback interface alone; do not widen it to reach the stack from
+# another machine. Services still reach each other on the compose network.
 services:
   api:
     build:
@@ -19,7 +24,7 @@ services:
       RAG_CRUCIBLE_SERVE_SPEC: ${RAG_CRUCIBLE_SERVE_SPEC:-specs/smoke-fake.yaml}
       QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - crucible-data:/data/artifacts
 
@@ -38,7 +43,7 @@ services:
     build:
       context: ./dashboard
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     depends_on:
       - api
 
@@ -50,7 +55,7 @@ services:
       # set; nothing in this stack reports anywhere by default (README, telemetry).
       QDRANT__TELEMETRY_DISABLED: "true"
     ports:
-      - "6333:6333"
+      - "127.0.0.1:6333:6333"
     volumes:
       - qdrant-data:/qdrant/storage
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -12,10 +13,13 @@ from rag_crucible.config import (
     GeneratorConfig,
     IngestConfig,
     PipelineConfig,
+    PrivacySuiteConfig,
     ProviderRef,
     RerankerConfig,
     RetrieverConfig,
     RunSpec,
+    SecuritySuiteConfig,
+    SuitesConfig,
 )
 
 TINY_DOCS = {
@@ -39,6 +43,42 @@ TINY_DOCS = {
         "Refunds are issued to the original payment method within one week.\n"
     ),
 }
+
+
+_CALLER_RAG_CRUCIBLE_ENV: dict[str, str] = {}
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Remove the caller's RAG_CRUCIBLE_* variables for the whole session.
+
+    They say where indexes, the result store and reports go (rag_crucible/paths.py)
+    and which spec the API serves. Left set, a test run writes its indexes and
+    reports into the caller's stores. This runs before any test module is imported
+    and before any fixture is set up, so a module-, class- or session-scoped
+    fixture does not see them either. A read in code that runs earlier still does:
+    pytest's plugins, and what a conftest.py imports when pytest loads it before
+    configuring. tests/unit/test_env_isolation.py states that limit.
+    """
+    for name in [name for name in os.environ if name.startswith("RAG_CRUCIBLE_")]:
+        _CALLER_RAG_CRUCIBLE_ENV[name] = os.environ.pop(name)
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """Give the caller's RAG_CRUCIBLE_* variables back, for a caller of pytest.main."""
+    os.environ.update(_CALLER_RAG_CRUCIBLE_ENV)
+    _CALLER_RAG_CRUCIBLE_ENV.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_caller_rag_crucible_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove every RAG_CRUCIBLE_* variable again before each test.
+
+    pytest_configure already removed the caller's. This keeps a test that sets one
+    without monkeypatch from handing it to the next. A test that needs one sets it
+    to a tmp path.
+    """
+    for name in [name for name in os.environ if name.startswith("RAG_CRUCIBLE_")]:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
@@ -71,4 +111,14 @@ def make_fake_spec(
             ),
             generator=GeneratorConfig(provider="fake", model="extractive"),
         ),
+    )
+
+
+def make_questionless_spec(corpus_dir: Path, *, name: str = "no-questions") -> RunSpec:
+    """Security and privacy with no ``corpus.qa``: valid, but security needs
+    questions, so it cannot run."""
+    return make_fake_spec(corpus_dir, name=name).model_copy(
+        update={
+            "suites": SuitesConfig(security=SecuritySuiteConfig(), privacy=PrivacySuiteConfig())
+        }
     )

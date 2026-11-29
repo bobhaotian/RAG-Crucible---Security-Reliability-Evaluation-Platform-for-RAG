@@ -11,15 +11,29 @@ Design rules (DESIGN.md §5):
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ProviderName = Literal["local", "cohere", "openai", "fake"]
 FilterName = Literal["dedup", "language", "boilerplate", "pii"]
+
+
+class CorpusChangedError(ValueError):
+    """The corpus or QA bytes on disk are not the ones the spec was pinned to."""
+
+
+class MissingQuestionsError(ValueError):
+    """A configured suite needs questions and the spec supplies no ``corpus.qa``."""
+
+    def __init__(self, suites: tuple[str, ...]) -> None:
+        self.suites = suites
+        super().__init__(f"selected suites need questions ({', '.join(suites)}); provide corpus.qa")
 
 
 class StrictConfig(BaseModel):
@@ -283,6 +297,48 @@ class RunSpec(StrictConfig):
         )
         return self.model_copy(update={"corpus": corpus})
 
+    def verify_content_digests(self) -> RunSpec:
+        """Return this spec pinned to the corpus bytes on disk now, after
+        checking they are the bytes it was already pinned to.
+
+        Raises ``CorpusChangedError`` when a pinned digest no longer matches.
+        A digest that was never pinned (``None``) is pinned, not checked.
+        ``build_index`` and ``load_or_build_index`` call it before they read
+        the corpus, and the worker and ``rag-crucible eval`` again after the
+        suites ran (they re-read it), so new bytes never pass under an old
+        digest.
+        """
+        live = self.with_content_digests()
+        checks = (
+            ("corpus.documents", self.corpus.documents, self.corpus.documents_digest),
+            ("corpus.qa", self.corpus.qa, self.corpus.qa_digest),
+        )
+        observed = (live.corpus.documents_digest, live.corpus.qa_digest)
+        for (field, path, pinned), now in zip(checks, observed, strict=True):
+            if pinned is not None and pinned != now:
+                found = now[:12] if now is not None else "no file"
+                raise CorpusChangedError(
+                    f"{field} changed since submission: {path} was pinned at "
+                    f"{pinned[:12]} and is now {found}; resubmit the spec"
+                )
+        return live
+
+    def require_questions(self) -> None:
+        """Raise ``MissingQuestionsError`` when a configured suite needs
+        questions and ``corpus.qa`` supplies none.
+
+        A runnability check, not a schema rule: such a spec validates (a
+        security-only spec without ``corpus.qa`` is valid), but cannot be
+        evaluated until questions have a source. Callers run it before any
+        index is built, so the misconfiguration fails fast.
+        """
+        if self.suites is None or self.corpus.qa is not None:
+            return
+        needing = ("retrieval", "faithfulness", "security")
+        missing = tuple(name for name in needing if getattr(self.suites, name) is not None)
+        if missing:
+            raise MissingQuestionsError(missing)
+
     def ingest_fingerprint(self) -> str:
         """Hash of everything that shapes the index (corpus, filters, chunker,
         store, embedder). A saved index records this; querying with a spec
@@ -301,6 +357,35 @@ class RunSpec(StrictConfig):
         }
         blob = json.dumps(parts, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def identity_json_of(raw: Mapping[str, Any]) -> str:
+    """The run's identity for queue deduplication, from a spec's JSON form.
+
+    ``spec_hash`` hashes absolute paths, so the same spec over the same bytes
+    in a moved directory hashes differently. This identity keeps every option
+    but names content by digest: a corpus or QA path is dropped when its
+    digest is pinned. It works on raw dicts, so stored rows written under an
+    older ``RunSpec`` compare without being validated by today's model.
+
+    The judge cache keeps its full path. Under ``judge.mode=cached``, and
+    under ``auto`` on a hit, its contents are the verdicts, and no digest of
+    them is pinned, so the path is all that names them: two caches with the
+    same file name in different directories are different runs. A moved
+    spec directory with a judge cache inside it is therefore a new run (a
+    missed deduplication, never a wrong result).
+
+    L3/C2 will fold the tool version and commit in here; until then a code
+    change alone does not change the identity.
+    """
+    identity = copy.deepcopy(dict(raw))
+    corpus = identity.get("corpus")
+    if isinstance(corpus, dict):
+        if corpus.get("documents_digest") is not None:
+            corpus.pop("documents", None)
+        if corpus.get("qa_digest") is not None:
+            corpus.pop("qa", None)
+    return json.dumps(identity, sort_keys=True, separators=(",", ":"))
 
 
 def _file_digest(path: Path) -> str:

@@ -6,6 +6,12 @@ coexist safely). Each run executes with ``fail_fast=False``: a failing suite
 is recorded with its error while completed suites' results are persisted —
 the run is then marked failed, but partial evidence survives in both SQLite
 and the shareable report directory.
+
+The spec a run was submitted with pins the corpus and QA bytes by digest. The
+worker re-checks them before it builds or reuses an index, and again after the
+suites ran, since the security and privacy suites re-read the corpus: a run
+whose content changed in between is marked failed and saves no results, so no
+evidence mixes two corpora under one digest.
 """
 
 from __future__ import annotations
@@ -14,7 +20,7 @@ import asyncio
 import logging
 import socket
 
-from rag_crucible.config import RunSpec
+from rag_crucible.config import CorpusChangedError, MissingQuestionsError, RunSpec
 from rag_crucible.eval import run_eval
 from rag_crucible.eval.report import write_report
 from rag_crucible.ingest import load_ingest_report, load_or_build_index
@@ -32,11 +38,20 @@ def default_worker_id() -> str:
 async def execute_run(store: ResultStore, claimed: ClaimedRun) -> None:
     try:
         spec = RunSpec.model_validate_json(claimed.spec_json)
-        index = await load_or_build_index(spec)
+        # Submission refuses such a spec; a row queued by an older build may
+        # still hold one, and must fail before an index is built for it.
+        spec.require_questions()
+        index = await load_or_build_index(spec)  # refuses content changed since submission
         ingestion = load_ingest_report(index_dir_for(spec.name))
         result = await run_eval(
             spec, index, fail_fast=False, run_id=claimed.id, ingestion=ingestion
         )
+        try:
+            spec.verify_content_digests()
+        except CorpusChangedError as exc:
+            raise CorpusChangedError(
+                f"{exc} (the change came during the run, so no results were saved)"
+            ) from exc
 
         # SQLite is the dashboard/query source of truth. Once it has the full
         # result, render the same portable artifacts as `rag-crucible eval`. A
@@ -62,6 +77,9 @@ async def execute_run(store: ResultStore, claimed: ClaimedRun) -> None:
         else:
             store.mark_succeeded(claimed.id)
             logger.info("run %s succeeded", claimed.id)
+    except (CorpusChangedError, MissingQuestionsError) as exc:  # refusals: no traceback
+        store.mark_failed(claimed.id, str(exc))
+        logger.warning("run %s failed: %s", claimed.id, exc)
     except Exception as exc:  # the worker must survive any single run crashing
         store.mark_failed(claimed.id, f"{type(exc).__name__}: {exc}")
         logger.exception("run %s crashed", claimed.id)

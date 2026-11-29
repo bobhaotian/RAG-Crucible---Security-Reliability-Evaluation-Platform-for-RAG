@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 import rag_crucible.runner.store as store_module
-from rag_crucible.config import RunSpec
+from rag_crucible.config import MissingQuestionsError, RunSpec, load_spec
 from rag_crucible.eval.types import (
     RESULT_SCHEMA_VERSION,
     EvalRunResult,
@@ -18,7 +20,7 @@ from rag_crucible.eval.types import (
 from rag_crucible.runner import DuplicateRunError, ResultStore, RunNotFoundError
 from rag_crucible.runner.ids import new_run_id
 
-from ...conftest import make_fake_spec
+from ...conftest import make_fake_spec, make_questionless_spec
 
 
 @pytest.fixture
@@ -101,6 +103,111 @@ def test_content_change_is_not_deduplicated_as_the_same_run(
     store.mark_failed(first, "boom")
     store.mark_failed(second, "boom")
     assert store.submit_run(spec)
+
+
+def _spec_tree(root: Path, *, judge_cache: bool = False) -> Path:
+    """A spec directory as a user keeps one: spec, corpus and QA side by side,
+    with the spec naming them by relative path. With ``judge_cache``, an LLM
+    judge's cache sits beside them too; otherwise the judge is heuristic."""
+    (root / "corpus").mkdir(parents=True)
+    (root / "corpus" / "document.txt").write_text("queue identity fixture", encoding="utf-8")
+    (root / "qa.jsonl").write_text('{"qid":"q1","question":"What?"}\n', encoding="utf-8")
+    raw = make_fake_spec(root / "corpus", name="moved").model_dump(mode="json")
+    raw["corpus"] = {"documents": "corpus", "qa": "qa.jsonl"}
+    judge: dict[str, object] = {"kind": "heuristic"}
+    if judge_cache:
+        (root / "judgments.jsonl").write_text("", encoding="utf-8")
+        judge = {
+            "kind": "llm",
+            "provider": "fake",
+            "model": "extractive",
+            "mode": "auto",
+            "cache": "judgments.jsonl",
+        }
+    raw["suites"] = {"faithfulness": {"judge": judge}}
+    path = root / "spec.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def test_a_moved_unchanged_spec_directory_is_the_same_run(
+    store: ResultStore, tmp_path: Path
+) -> None:
+    first_tree = _spec_tree(tmp_path / "a")
+    shutil.copytree(tmp_path / "a", tmp_path / "b")
+    first, moved = load_spec(first_tree), load_spec(tmp_path / "b" / "spec.yaml")
+    assert first.spec_hash() != moved.spec_hash()  # absolute paths differ
+
+    existing = store.submit_run(first)
+    with pytest.raises(DuplicateRunError) as excinfo:
+        store.submit_run(moved)
+
+    assert excinfo.value.existing_run_id == existing
+    assert len(store.list_runs()) == 1
+    assert store.submit_run(moved, force=True) != existing
+
+
+@pytest.mark.parametrize("edited", ["corpus/document.txt", "qa.jsonl"])
+def test_a_moved_spec_directory_with_one_byte_changed_is_a_new_run(
+    store: ResultStore, tmp_path: Path, edited: str
+) -> None:
+    first_tree = _spec_tree(tmp_path / "a")
+    shutil.copytree(tmp_path / "a", tmp_path / "b")
+    path = tmp_path / "b" / edited
+    data = path.read_bytes()
+    path.write_bytes(bytes([data[0] ^ 1]) + data[1:])  # one byte, same length
+    existing = store.submit_run(load_spec(first_tree))
+
+    assert store.submit_run(load_spec(tmp_path / "b" / "spec.yaml")) != existing
+
+
+def test_a_moved_spec_directory_with_a_judge_cache_inside_is_a_new_run(
+    store: ResultStore, tmp_path: Path
+) -> None:
+    """The stated limit: no digest of the judge cache is pinned, so its path
+    names it, and moving it misses deduplication. A second run, never a
+    wrong one."""
+    first_tree = _spec_tree(tmp_path / "a", judge_cache=True)
+    shutil.copytree(tmp_path / "a", tmp_path / "b")
+    existing = store.submit_run(load_spec(first_tree))
+
+    assert store.submit_run(load_spec(tmp_path / "b" / "spec.yaml")) != existing
+    assert len(store.list_runs()) == 2
+
+
+def test_two_judge_caches_with_the_same_name_are_different_runs(
+    store: ResultStore, tmp_path: Path
+) -> None:
+    """Under judge.mode=cached, and under auto on a hit, the cache's contents
+    are the verdicts. Two caches named judgments.jsonl in two directories can
+    hold opposite verdicts, so a submission over one must not be answered
+    with, or attach to, a run over the other."""
+    tree = _spec_tree(tmp_path / "a", judge_cache=True)
+    existing = store.submit_run(load_spec(tree))
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "judgments.jsonl").write_text(
+        '{"key":"k","supported":false}\n', encoding="utf-8"
+    )
+    raw = yaml.safe_load(tree.read_text(encoding="utf-8"))
+    raw["suites"]["faithfulness"]["judge"]["cache"] = "../other/judgments.jsonl"
+    tree.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    other = store.submit_run(load_spec(tree))
+
+    assert other != existing
+    assert len(store.list_runs()) == 2
+
+
+def test_a_spec_needing_questions_is_never_queued(store: ResultStore, tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "document.txt").write_text("no questions", encoding="utf-8")
+
+    with pytest.raises(MissingQuestionsError) as excinfo:
+        store.submit_run(make_questionless_spec(corpus))
+
+    assert excinfo.value.suites == ("security",)
+    assert store.list_runs() == []
 
 
 def test_claim_is_fifo(store: ResultStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

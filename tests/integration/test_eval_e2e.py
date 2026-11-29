@@ -101,6 +101,18 @@ async def test_eval_produces_both_suites_with_variants(tiny_corpus: Path, tmp_pa
     assert {"embed_query", "retrieve", "rerank", "generate"} <= stages
 
 
+async def test_a_new_result_records_the_spec_identity_it_was_minted_from(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """Without the receipt, a stored result re-serialises its spec through
+    today's RunSpec and drifts from its own spec_hash once a field is added."""
+    spec = _eval_spec(tiny_corpus, tmp_path)
+    result = await _run(spec, tmp_path)
+
+    assert result.spec_identity_json == spec.canonical_json()
+    assert result.spec_hash == spec.spec_hash()
+
+
 async def test_eval_is_deterministic(tiny_corpus: Path, tmp_path: Path) -> None:
     spec = _eval_spec(tiny_corpus, tmp_path)
     first = await _run(spec, tmp_path)

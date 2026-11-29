@@ -366,6 +366,23 @@ curl -s localhost:8000/runs/<run_id>/results
 `docker compose up --build` starts the API and background worker together, so HTTP
 submissions are processed without another manual command.
 
+**Trusted-local only.** The API has no authentication. Any client that can reach it can
+make the worker read any directory the worker can read, get that text back in the run's
+records, and spend the server's provider credentials. `rag-crucible serve` binds
+127.0.0.1 by default, and the compose stack publishes its ports on 127.0.0.1 only. Do
+not expose either: hosting a shared instance is unsupported until authentication and
+path allowlists land (see [ROADMAP.md](docs/ROADMAP.md)). A spec posted to `POST /runs`
+must give `corpus.documents`, `corpus.qa` and `suites.faithfulness.judge.cache` as
+absolute paths, because a relative one would resolve against the API's working
+directory, which the worker need not share. A relative path is refused with 422, and so
+is a missing corpus or QA path, or a file in them the server cannot read. A directory
+the server cannot list is skipped without an error: an unlistable corpus root fails the
+run in the worker with `produced no chunks`, and an unlistable subdirectory lets the run
+succeed over fewer documents without naming the missing ones. The judge cache is
+checked only for being absolute, since `judge.mode=auto` creates it on first use: one
+the worker cannot read, or a missing one under `judge.mode=cached`, fails the run in
+the worker.
+
 For a submitted spec named `demo-local-baseline`, the worker writes the portable copy
 to `results/demo-local-baseline/<run_id>/`:
 
@@ -403,10 +420,16 @@ enqueue-and-return behavior. If an identical run is already `pending` or `runnin
 the default command attaches to it and waits instead of creating duplicate work;
 re-running a completed spec still requires `--force`.
 
-Queue semantics worth knowing: identical specs dedupe by hash (409 with the existing
-run id; `?force=true` re-runs), a failing suite is recorded with its error while
-completed suites' results are persisted, and multiple workers can share the queue —
-claims are atomic.
+Queue semantics worth knowing: identical specs dedupe (409 with the existing run id;
+`?force=true` re-runs). Identical means the same options over the same corpus and QA
+bytes, so a spec directory moved or copied unchanged is still a duplicate, while one
+changed byte is a new run. The judge cache is named by its path, not its bytes, so a
+directory moved with its judge cache inside is queued again. A queued run is pinned to
+the bytes it was submitted with: if the corpus or QA file changes before or while the
+worker runs it, the run fails with `changed since submission` and saves no results; an
+index built before the change was noticed is kept, stamped with the bytes it was built
+from. A failing suite is recorded with its error while completed suites' results are
+persisted, and multiple workers can share the queue — claims are atomic.
 
 ## Dashboard
 
@@ -557,8 +580,9 @@ a change that moves a number owes. Report a vulnerability privately, as
   anyone who can reach the API can make the worker read any directory it can read and
   return that text in the run's records, quoted in generated answers. Bind to
   127.0.0.1 (the `serve` default); never expose it. `docker compose up` publishes the
-  API (8000) and the dashboard (8080) on every host interface, so run it only on a
-  trusted machine and network. See [SECURITY.md](SECURITY.md#trusted-local-only).
+  API (8000) and the dashboard (8080) on 127.0.0.1 only; do not widen that to reach
+  the stack from another machine. See [Run it as a service](#run-it-as-a-service),
+  DESIGN.md §16 and [SECURITY.md](SECURITY.md#trusted-local-only).
 - Prompt-level defenses (`prompt_isolation`) are only as good as the generator that
   follows them, and **this repo cannot yet tell you how good that is**. On the 0.5B
   local model its corruption arm reads 6/10 against a 2/10 baseline, but the paired

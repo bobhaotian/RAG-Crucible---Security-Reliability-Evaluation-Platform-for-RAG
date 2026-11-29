@@ -5,13 +5,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+import rag_crucible.runner.worker as worker_module
 from rag_crucible.config import RunSpec
-from rag_crucible.eval.types import RESULT_SCHEMA_VERSION
+from rag_crucible.eval.types import RESULT_SCHEMA_VERSION, EvalRunResult
 from rag_crucible.runner import ResultStore, worker_loop
 
+from ..conftest import make_questionless_spec
 from .test_eval_e2e import TINY_QA, _eval_spec
 
 
@@ -124,3 +127,106 @@ async def test_partial_suite_failure_keeps_completed_results(
     portable = json.loads((report_dir / "results.json").read_text(encoding="utf-8"))
     statuses = {suite["suite"]: suite["status"] for suite in portable["suites"]}
     assert statuses == {"retrieval": "succeeded", "faithfulness": "failed"}
+
+
+def _edit_one_byte(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert old in text and len(old) == len(new)
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+@pytest.mark.parametrize("edited", ["documents", "qa"])
+async def test_a_corpus_edited_after_submission_fails_the_run_and_indexes_nothing(
+    store: ResultStore, tiny_corpus: Path, tmp_path: Path, edited: str
+) -> None:
+    spec = _eval_spec(tiny_corpus, tmp_path, name="worker-edited")
+    run_id = store.submit_run(spec)
+    if edited == "documents":
+        _edit_one_byte(tiny_corpus / "products" / "widget-spec.md", "72 hours", "73 hours")
+    else:
+        assert spec.corpus.qa is not None
+        _edit_one_byte(spec.corpus.qa, "72 hours", "73 hours")
+
+    await worker_loop(store, drain=True)
+
+    row = store.get_run(run_id)
+    assert row.status == "failed"
+    assert row.error is not None
+    assert f"corpus.{edited} changed since submission" in row.error
+    assert not (tmp_path / "artifacts" / "indexes" / spec.name / "meta.json").exists()
+    assert not (tmp_path / "results" / spec.name / run_id).exists()
+    assert store.get_results(run_id).metrics == []
+
+
+async def test_a_saved_index_is_not_reused_once_its_corpus_changed(
+    store: ResultStore, tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """The index on disk matches the pinned digest, but the suites would read
+    the edited QA file, so reusing it would still mix two versions."""
+    spec = _eval_spec(tiny_corpus, tmp_path, name="worker-reuse")
+    first = store.submit_run(spec)
+    await worker_loop(store, drain=True)
+    assert store.get_run(first).status == "succeeded"
+    second = store.submit_run(spec, force=True)
+    assert spec.corpus.qa is not None
+    _edit_one_byte(spec.corpus.qa, "45 days", "46 days")
+
+    await worker_loop(store, drain=True)
+
+    row = store.get_run(second)
+    assert row.status == "failed"
+    assert row.error is not None and "corpus.qa changed since submission" in row.error
+    assert not (tmp_path / "results" / spec.name / second).exists()
+
+
+async def test_a_corpus_edited_during_the_run_saves_no_results(
+    store: ResultStore,
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The security and privacy suites re-read the corpus after the index is
+    built, so the worker checks the digest again before saving anything."""
+    spec = _eval_spec(tiny_corpus, tmp_path, name="worker-during")
+    run_id = store.submit_run(spec)
+    real_run_eval = worker_module.run_eval
+
+    async def edit_while_running(*args: Any, **kwargs: Any) -> EvalRunResult:
+        result = await real_run_eval(*args, **kwargs)
+        _edit_one_byte(tiny_corpus / "products" / "widget-spec.md", "72 hours", "73 hours")
+        return result
+
+    monkeypatch.setattr(worker_module, "run_eval", edit_while_running)
+
+    await worker_loop(store, drain=True)
+
+    row = store.get_run(run_id)
+    assert row.status == "failed"
+    assert row.error is not None
+    assert "corpus.documents changed since submission" in row.error
+    assert "during the run" in row.error
+    assert store.get_results(run_id).suites == []
+    assert store.get_records(run_id) == []
+    assert not (tmp_path / "results" / spec.name / run_id).exists()
+
+
+async def test_a_queued_spec_needing_questions_fails_before_an_index_is_built(
+    store: ResultStore, tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """Submission now refuses such a spec; a row queued by an older build is
+    written straight into the store, as that build would have."""
+    spec = make_questionless_spec(tiny_corpus).with_content_digests()
+    run_id = "01OLDQUEUEDROW000000000000"
+    with store._connect() as conn:
+        conn.execute(
+            "INSERT INTO runs (id, name, spec_json, spec_hash, status, created_at) "
+            "VALUES (?, ?, ?, ?, 'pending', '2026-11-01T00:00:00+00:00')",
+            (run_id, spec.name, spec.canonical_json(), spec.spec_hash()),
+        )
+
+    assert await worker_loop(store, drain=True) == 1
+
+    row = store.get_run(run_id)
+    assert row.status == "failed"
+    assert row.error == "selected suites need questions (security); provide corpus.qa"
+    assert not (tmp_path / "artifacts" / "indexes" / spec.name).exists()
