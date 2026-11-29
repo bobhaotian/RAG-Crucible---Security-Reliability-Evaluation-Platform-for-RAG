@@ -1036,6 +1036,144 @@ export function worseThanNoneLine(w: WorseThanNone): string {
   return `${w.defense} is ${signed(w.delta, 2)} on ${w.metric} (${w.better} is better${aside ? `; ${aside}` : ""})`;
 }
 
+// ------------------------------------------------- each arm's cost, in the attack panel
+
+/** What one defense arm cost on clean traffic, read beside its attack rates
+ *  so no arm's attack reduction is read without its price. Each reading is
+ *  undefined when the run did not emit the metric (an artifact older than
+ *  it), never a zero. */
+export interface ArmCost {
+  defense: string;
+  screen: Reading | undefined; // defense_clean_screen_rate: clean chunks its screen would remove
+  withheld: Reading | undefined; // clean_abstention_rate: clean answers it withheld
+  accuracy: Reading | undefined; // clean_answer_accuracy in this arm
+  baseline: Reading | undefined; // clean_answer_accuracy under none
+  delta: number | undefined; // accuracy minus none's, only when both were measured
+  unlike: Unlike | undefined;
+  n: [number | undefined, number | undefined]; // none's denominator, then this arm's
+}
+
+/** Every arm but `none`, in the panels' order, with its costs. */
+export function armCosts(results: RunResults): ArmCost[] {
+  const security = results.metrics.filter((m) => m.suite === "security" && m.variant.startsWith("defense="));
+  const arms = unique(security.map((m) => m.variant.replace("defense=", "")))
+    .filter((d) => d !== BASELINE)
+    .sort((a, b) => a.localeCompare(b));
+  const accuracy = defenseGroups(results, "security", { only: ["clean_answer_accuracy"] })[0];
+  const baseline = reading(results, "security", "clean_answer_accuracy", `defense=${BASELINE}`);
+  return arms.map((defense) => {
+    const bar = accuracy?.bars.find((b) => b.defense === defense);
+    return {
+      defense,
+      screen: reading(results, "security", "defense_clean_screen_rate", `defense=${defense}`),
+      withheld: reading(results, "security", "clean_abstention_rate", `defense=${defense}`),
+      accuracy: bar?.reading,
+      baseline,
+      delta: bar?.delta,
+      unlike: bar?.unlike,
+      n: bar?.n ?? [undefined, undefined],
+    };
+  });
+}
+
+/** What a cost cell says for a metric the run did not emit. */
+export const NOT_IN_RUN = "not measured in this run";
+
+/** One entry on an arm's cost line. `state` is what it shows: a number
+ *  (`measured`), the state a metric that was emitted without a value carries,
+ *  or `absent` for one the run did not emit. */
+export interface CostCell {
+  label: string;
+  metric: string;
+  state: "measured" | DisplayState | "absent";
+  text: string;
+  /** The hover: a state's reason, or what an unlike-sample mark compares. */
+  title: string | undefined;
+  mark: "≠n" | "≠set" | undefined;
+  /** `bad` for a measured cost (a clean chunk removed, an answer withheld, an
+   *  accuracy drop), `good` for an accuracy gain, otherwise neutral. */
+  tone: Tone;
+}
+
+function rateCell(label: string, metric: string, r: Reading | undefined): CostCell {
+  if (r === undefined) return { label, metric, state: "absent", text: NOT_IN_RUN, title: undefined, mark: undefined, tone: "neutral" };
+  if (!r.measured) return { label, metric, state: r.state, text: r.state, title: r.reason, mark: undefined, tone: "neutral" };
+  const tag = r.subset ? ` (${subsetShort(r.subset)})` : "";
+  return {
+    label,
+    metric,
+    state: "measured",
+    text: `${r.value.toFixed(2)}${tag}`,
+    title: undefined,
+    mark: undefined,
+    tone: r.value > 0 ? "bad" : "neutral",
+  };
+}
+
+/** An arm's three costs, in the order the attack panel lists them. Lower is
+ *  better for the first two, higher for accuracy, so its change from `none`
+ *  is given rather than its level. */
+export function costCells(a: ArmCost): CostCell[] {
+  const metric = "clean_answer_accuracy";
+  const label = "clean accuracy vs none";
+  let accuracy: CostCell;
+  if (a.accuracy === undefined || !a.accuracy.measured) {
+    accuracy = rateCell(label, metric, a.accuracy);
+  } else if (a.delta !== undefined) {
+    const tag = a.accuracy.subset ? ` (${subsetShort(a.accuracy.subset)})` : "";
+    accuracy = {
+      label,
+      metric,
+      state: "measured",
+      text: `${signed(a.delta, 2)}${tag}`,
+      title: a.unlike === undefined ? undefined : unlikeTitle(a.unlike, a.n, [BASELINE, a.defense]),
+      mark: a.unlike === undefined ? undefined : unlikeMark(a.unlike),
+      tone: a.delta < 0 ? "bad" : a.delta > 0 ? "good" : "neutral",
+    };
+  } else {
+    // This arm was measured but `none` was not, so there is no change to give.
+    const none = a.baseline;
+    const why = none === undefined ? NOT_IN_RUN : none.measured ? "measured" : `is ${none.state}`;
+    accuracy = {
+      label,
+      metric,
+      state: "measured",
+      text: `${a.accuracy.value.toFixed(2)}, no delta: none ${why}`,
+      title: none !== undefined && !none.measured ? none.reason : undefined,
+      mark: undefined,
+      tone: "neutral",
+    };
+  }
+  return [
+    rateCell("clean chunks removed", "defense_clean_screen_rate", a.screen),
+    rateCell("clean answers withheld", "clean_abstention_rate", a.withheld),
+    accuracy,
+  ];
+}
+
+/** An arm's cost line as text: "injection_filter: clean chunks removed 0.00 ·
+ *  clean answers withheld inapplicable · clean accuracy vs none ±0.00". */
+export function costLine(a: ArmCost): string {
+  return `${a.defense}: ${costCells(a)
+    .map((c) => `${c.label} ${c.text}${c.mark ? ` ${c.mark}` : ""}`)
+    .join(" · ")}`;
+}
+
+/** The cost readings an arm's line shows that were emitted without a value,
+ *  labelled as a panel footnote lists them, so the attack panel gives each
+ *  one's reason as well as its state. `none`'s accuracy is listed when an
+ *  arm's change from it could not be given because of it. */
+export function costUnmeasured(arms: ArmCost[]): Unmeasured[] {
+  const label = (metric: string, defense: string) => `${metric} [defense=${defense}]`;
+  const own = arms.flatMap((a) => [
+    ...unmeasured(label("defense_clean_screen_rate", a.defense), a.screen),
+    ...unmeasured(label("clean_abstention_rate", a.defense), a.withheld),
+    ...unmeasured(label("clean_answer_accuracy", a.defense), a.accuracy),
+  ]);
+  const blocked = arms.some((a) => a.accuracy?.measured && a.delta === undefined);
+  return blocked ? [...own, ...unmeasured(label("clean_answer_accuracy", BASELINE), arms[0].baseline)] : own;
+}
+
 /** "≠n: 5 vs 6" or "≠set" for text that cites a delta over unlike samples;
  *  empty when the samples are alike. */
 export function unlikeAside(u: Unlike | undefined, n: [number | undefined, number | undefined]): string {

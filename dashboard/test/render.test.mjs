@@ -285,6 +285,95 @@ describe("the attack panel", () => {
   });
 });
 
+describe("each arm's cost inside the attack panel", () => {
+  const attackPanel = (html) => panels(html).find((p) => p.title === "Attack success by defense");
+  /** Each arm's line in the panel's cost list: its name, and each cell's
+   *  metric, state, text and hover. */
+  const costLines = (html) =>
+    [...attackPanel(html).html.matchAll(/<li data-arm="([^"]+)">([\s\S]*?)<\/li>/g)].map((x) => ({
+      arm: x[1],
+      text: text(x[2]),
+      cells: [
+        ...x[2].matchAll(
+          /<span class="cost-cell" data-metric="([^"]+)" data-state="([^"]+)">[\s\S]*?<b class="cost-value [^"]*"(?: title="([^"]*)")?>([^<]*)<\/b>/g,
+        ),
+      ].map((c) => ({ metric: c[1], state: c[2], title: c[3], text: c[4] })),
+    }));
+
+  test("lists every arm but none, each with its three costs, above the attack groups", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))));
+    const panel = attackPanel(html).html;
+    assert.ok(panel.indexOf('class="arm-costs"') < panel.indexOf('class="defense-group"'), "the costs are not above the groups");
+    const lines = costLines(html);
+    assert.deepEqual(
+      lines.map((l) => l.arm),
+      ["answer_integrity", "injection_filter", "prompt_isolation"],
+    );
+    for (const l of lines) {
+      assert.deepEqual(
+        l.cells.map((c) => [c.metric, c.state, c.text]),
+        [
+          ["defense_clean_screen_rate", "measured", "0.50"],
+          ["clean_abstention_rate", "measured", "0.50"],
+          ["clean_answer_accuracy", "measured", "±0.00"],
+        ],
+        l.arm,
+      );
+    }
+  });
+
+  test("a run older than the cost metrics says 'not measured in this run' for each, and draws no cost panel", () => {
+    // The shape of results/demo: attack rates under three arms, no cost metric.
+    const html = render(
+      ["none", "prompt_isolation", "injection_filter"].flatMap((d) => [
+        metric(["security", "knowledge_corruption_rate", `defense=${d}`], measured(0.2, 10)),
+        metric(["security", "injection_compliance_rate", `defense=${d}`], measured(0.1, 10)),
+      ]),
+    );
+    const lines = costLines(html);
+    assert.deepEqual(lines.map((l) => l.arm), ["injection_filter", "prompt_isolation"]);
+    for (const l of lines) {
+      assert.deepEqual(l.cells.map((c) => c.state), ["absent", "absent", "absent"]);
+      assert.equal(l.text.split("not measured in this run").length - 1, 3, l.text);
+      assert.doesNotMatch(l.text, /\d/);
+    }
+    assert.equal(panels(html).some((p) => p.title === "What the defenses cost"), false);
+  });
+
+  test("an arm that cannot withhold an answer shows inapplicable and why, never 0.00", () => {
+    const reason = "injection_filter has no path that withholds an answer";
+    const html = render([
+      ...["none", "injection_filter"].map((d) =>
+        metric(["security", "knowledge_corruption_rate", `defense=${d}`], measured(0.2, 10)),
+      ),
+      ...["none", "injection_filter"].map((d) =>
+        metric(["security", "clean_abstention_rate", `defense=${d}`], {
+          value: null,
+          state: "inapplicable",
+          reason: d === "none" ? "none has no path that withholds an answer" : reason,
+        }),
+      ),
+      metric(["security", "defense_clean_screen_rate", "defense=injection_filter"], measured(0, 32)),
+      ...["none", "injection_filter"].map((d) =>
+        metric(["security", "clean_answer_accuracy", `defense=${d}`], measured(0.65, 20)),
+      ),
+    ]);
+    const [line] = costLines(html);
+    assert.deepEqual(
+      line.cells.map((c) => [c.state, c.text, c.title]),
+      [
+        ["measured", "0.00", undefined],
+        ["inapplicable", "inapplicable", reason],
+        ["measured", "±0.00", undefined],
+      ],
+    );
+    // The panel's own "Not measured" list gives the reason too.
+    const notMeasured = /<div class="not-measured">([\s\S]*?)<\/div>/.exec(attackPanel(html).html);
+    assert.ok(notMeasured, "the attack panel lists nothing as not measured");
+    assert.match(text(notMeasured[1]), new RegExp(`clean_abstention_rate \\[defense=injection_filter\\] inapplicable ${reason}`));
+  });
+});
+
 describe("the worst-case card under disjoint_targets", () => {
   test("shows a floor beside the state's reason, never the floor as the value", () => {
     const html = render([

@@ -465,7 +465,9 @@ def render_markdown() -> str:
         "security suite's metrics split three ways: `attack` (what the attack under test "
         "achieved, and how often a screen kept its document out), `compromise` (whether the "
         "answer carried any attacker-planted text) and `cost` (what a defense does to clean "
-        "traffic).",
+        "traffic). The dashboard's attack panel also lists what each defense cost on clean "
+        "traffic (`defense_clean_screen_rate`, `clean_abstention_rate`, and the change in "
+        "`clean_answer_accuracy` from `none`), so no arm's attack rates are read without it.",
         "",
     ]
     for suite in dict.fromkeys(d.suite for d in CATALOG):

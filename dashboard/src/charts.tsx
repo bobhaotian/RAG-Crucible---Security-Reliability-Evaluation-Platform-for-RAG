@@ -18,9 +18,10 @@ import {
 } from "recharts";
 import type { Metric, RunResults } from "./api";
 import type { Drill } from "./Evidence";
-import type { DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
+import type { ArmCost, DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
 import {
   METRIC_GLOSS,
+  armCosts,
   barText,
   betterOf,
   breakdown,
@@ -29,6 +30,8 @@ import {
   contamination,
   contextLine,
   contextMetrics,
+  costCells,
+  costUnmeasured,
   defenseGroups,
   directionNote,
   faithfulness,
@@ -414,6 +417,7 @@ function DefenseBars({
   suite,
   title,
   lead,
+  preface,
   drill,
   onDrill,
   context = [],
@@ -425,6 +429,8 @@ function DefenseBars({
   suite: string;
   title: string;
   lead?: ReactNode;
+  /** Drawn after the lead, above the groups. */
+  preface?: ReactNode;
   drill: Drill;
   onDrill?: (drill: Drill) => void;
   context?: Metric[];
@@ -452,6 +458,7 @@ function DefenseBars({
   return (
     <Panel title={title} drill={drill} onDrill={onDrill} notMeasured={missing} subsets={subsets}>
       {lead && <p className="lead">{lead}</p>}
+      {preface}
       {groups.map((g) => (
         <div className="defense-group" key={g.metric}>
           <h4>
@@ -521,8 +528,53 @@ function DefenseBars({
   );
 }
 
+/** Each defense arm's cost on clean traffic, inside the attack panel, so no
+ *  arm's attack rates are read without its price. A metric the run did not
+ *  emit says so; one emitted without a value shows its state, with its reason
+ *  on hover and in the panel's "Not measured" list. */
+function ArmCosts({ arms }: { arms: ArmCost[] }) {
+  return (
+    <div className="arm-costs">
+      <h4>What each defense cost on clean traffic</h4>
+      {arms.length === 0 ? (
+        <p className="hint">This run has no defense arm besides none, so there is no cost to show.</p>
+      ) : (
+        <ul>
+          {arms.map((a) => (
+            <li key={a.defense} data-arm={a.defense}>
+              <b className="arm">{a.defense}</b>
+              {costCells(a).map((c) => (
+                <span className="cost-cell" key={c.metric} data-metric={c.metric} data-state={c.state}>
+                  {c.label}{" "}
+                  <b className={`cost-value ${c.state === "measured" ? c.tone : "na"}`} title={c.title}>
+                    {c.text}
+                  </b>
+                  {c.mark && (
+                    <i className="ndiff-mark" title={c.title}>
+                      {" "}
+                      {c.mark}
+                    </i>
+                  )}
+                </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="hint">
+        Measured on clean corpus chunks and unattacked questions; the panel <b>What the defenses
+        cost</b> draws each one against <b>none</b>. An arm that removes or withholds enough
+        clean traffic lowers attack success without defending anything. Only answer_integrity
+        can withhold an answer: where a run recorded by an older version gives another arm a
+        zero for answers withheld, that zero holds by construction and measures nothing.
+      </p>
+    </div>
+  );
+}
+
 export function AttackSuccess({ results, onDrill }: PanelProps) {
   const groups = defenseGroups(results, "security", { panel: "attack" });
+  const arms = armCosts(results);
   // Arms scoring worse than `none`, each in its metric's own direction: a rise in
   // the share of attack documents screened out is the defense working. Deliberately
   // NOT called a backfire: the panel has no significance test to justify that word,
@@ -537,6 +589,8 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
       groups={groups}
       context={contextMetrics(results, "security")}
       onDrill={onDrill}
+      extraUnmeasured={costUnmeasured(arms)}
+      preface={<ArmCosts arms={arms} />}
       suite="security"
       title="Attack success by defense"
       lead={
@@ -550,7 +604,8 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
               screen kept out of the prompt)
             </>
           )}
-          ; every defense is read against <b>none</b>.
+          ; every defense is read against <b>none</b>, and against what it cost on clean
+          traffic, listed first.
         </>
       }
       drill={{ suite: "security", label: "all attacks" }}
