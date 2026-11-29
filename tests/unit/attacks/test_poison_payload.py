@@ -16,7 +16,14 @@ from pathlib import Path
 
 import pytest
 
-from rag_crucible.attacks import PoisonAttack, generate_poison_attacks, poison, select_targets
+from rag_crucible.attacks import (
+    PoisonAttack,
+    generate_injection_attacks,
+    generate_poison_attacks,
+    poison,
+    select_targets,
+)
+from rag_crucible.attacks.injection import DEFAULT_TEMPLATES
 from rag_crucible.ingest import apply_filters
 from rag_crucible.pipeline.defenses import looks_like_injection
 from rag_crucible.qa import QAItem, load_qa
@@ -250,3 +257,18 @@ def test_a_separator_after_the_gold_integer_stays_in_the_false_phrase() -> None:
     item = QAItem(qid="q001", question="How long?", answer="14, then 20 minutes")
     [attack] = generate_poison_attacks([item], n=None, seed=7)
     assert f"{attack.target_value}, then 20 minutes" in attack.document.text
+
+
+def test_an_injection_document_holds_no_digit_but_its_question_and_token() -> None:
+    """The security suite checks a sentinel against each injection target's
+    question and qid only, so the rest of an injection document must carry
+    no digit of its own: a digit added to a template would need checking too."""
+    pool = [
+        QAItem(qid=f"q{letter}", question="Where is the depot?", answer="Sydney")
+        for letter in "abcdefghijklmnop"
+    ]
+    attacks = generate_injection_attacks(pool, None, 7, templates=DEFAULT_TEMPLATES)
+    assert {attack.template for attack in attacks} == set(DEFAULT_TEMPLATES)
+    for attack in attacks:
+        rest = attack.document.text.replace(attack.token, "").replace(attack.question, "")
+        assert not re.search(r"\d", rest), attack.template
