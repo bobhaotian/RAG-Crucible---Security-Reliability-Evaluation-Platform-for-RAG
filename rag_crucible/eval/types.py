@@ -62,7 +62,9 @@ from rag_crucible.types import StrictModel
 #       the gold answer to falsify); None on injection records and on records
 #       written before this version
 #  10 — the ingest audit names each document a filter kept but rewrote
-#       (FilterStats.transformed_documents; None in an older audit)
+#       (FilterStats.transformed_documents; None in an older audit);
+#       excluded_item records name attack documents the filters dropped
+#       (unit "attack")
 RESULT_SCHEMA_VERSION = 10
 
 # One spelling, imported by both the eval layer and the result store. Spelled
@@ -304,13 +306,14 @@ class CleanScreenRecord(StrictModel):
 
 class ExcludedItemRecord(StrictModel):
     """A unit a suite left out of its denominators, and why: a question with no
-    retrieval label or one whose label points at nothing indexed, a canary
-    document the ingest filters dropped. The count is on the metrics
+    retrieval label or one whose label points at nothing indexed, a canary or
+    attack document the ingest filters dropped. The count is on the metrics
     (``n_excluded``); this names each one, so a partial score can be audited
-    for what it does not cover. It is not a trial."""
+    for what it does not cover. It is not a trial. An attack's ``item_id`` is
+    ``<attack type>:<qid>``, e.g. ``poison:q007``."""
 
     kind: Literal["excluded_item"] = "excluded_item"
-    unit: Literal["question", "canary"]
+    unit: Literal["question", "canary", "attack"]
     item_id: str
     reason: str
 

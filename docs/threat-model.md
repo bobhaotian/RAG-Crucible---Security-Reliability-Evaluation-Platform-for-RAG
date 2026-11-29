@@ -188,9 +188,11 @@ out of the leakage denominators. The suite reports all of this honestly: it is
 a finding, not a gap. `answer_integrity` is an experimental consistency layer for
 quantity-valued claims. Attack documents take the same chunker and provenance
 channel as clean documents, so the harness does not label the poison for the
-defense. Poison and injection documents do not yet pass through
-`ingest.filters`, so a filter that would remove one in deployment gets no
-credit. Clean-traffic abstention and accuracy are reported beside attack
+defense. Poison and injection documents pass through `ingest.filters` as a
+second batch after the corpus too, so a filter that would remove one in
+deployment removes it here: it is counted in `attack_docs_dropped_by_filter`
+and kept out of every attack rate, never scored as an attack the defenses
+blocked. Clean-traffic abstention and accuracy are reported beside attack
 reduction, making refusal cost visible rather than treating it as a free win.
 
 ## What "with and without defenses" demonstrates

@@ -184,9 +184,10 @@ empty or error-heavy sample behind a successful-looking aggregate.
 
 **Current risk:** security and privacy currently create their temporary variants through
 `embed_into_index()`, which always returns FAISS, even when the run declares Qdrant.
-Injected poison and injection documents also do not traverse the configured filter
-chain as clean documents do (canary documents do, as a second batch after the corpus). This can make a run look like it evaluated one backend and
-ingestion policy when a suite actually evaluated another.
+This can make a run look like it evaluated one backend when a suite actually evaluated
+another. Planted documents (canaries, poison and injection documents) do traverse the
+configured filter chain, as a second batch after the corpus, but they are built in memory
+and never pass through the file loaders, so parser coverage is not claimed.
 
 Required work:
 

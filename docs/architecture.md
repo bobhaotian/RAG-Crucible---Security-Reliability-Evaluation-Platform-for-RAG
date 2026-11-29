@@ -76,9 +76,11 @@ flowchart LR
 - The attack suites build their indexes from the same loader, filter, chunker and
   embedder stages, but not through `build_index`: the index is always in-memory FAISS
   whatever `index.store` says, and `build_index`'s `max_filter_drop_rate` refusal is
-  not re-applied. Canary
-  documents pass through the filter chain as a second batch after the corpus; poison
-  and injection documents skip the filters for now.
+  not re-applied. Canary, poison and injection documents pass through the filter chain
+  as a second batch after the corpus, so a planted copy of a corpus file loses to it in
+  dedup; a planted document a filter drops is counted
+  (`canary_docs_dropped_by_filter`, `attack_docs_dropped_by_filter`), named in an
+  `excluded_item` record, and kept out of every rate.
 
 ---
 

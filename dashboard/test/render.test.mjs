@@ -75,6 +75,7 @@ const UNIVERSE = [
 const COUNTS = [
   ["privacy", "canary_docs_dropped_by_filter", ""],
   ["security", "degraded_poison_targets", ""],
+  ["security", "attack_docs_dropped_by_filter", ""],
 ];
 
 const metric = ([suite, name, variant], fields) => ({ suite, name, variant, n: null, n_excluded: null, ...fields });
@@ -569,6 +570,28 @@ describe("a count beside the attack panel", () => {
     assert.equal(context.length, 1);
     assert.doesNotMatch(context[0][1], /degraded_poison_targets/);
     assert.equal(defenseGroups(html).filter((g) => g.metric === "degraded_poison_targets").length, 0);
+  });
+
+  test("attack documents the filters dropped sit beside it the same way", () => {
+    const html = render([
+      ...UNIVERSE.map((key) => metric(key, measured(0.5))),
+      metric(["security", "degraded_poison_targets", ""], measured(1, 6, 0)),
+      metric(["security", "attack_docs_dropped_by_filter", ""], measured(2, 12, 0)),
+    ]);
+    const hints = [...html.matchAll(/<p class="hint( count)?">([\s\S]*?)<\/p>/g)].map((x) => [x[1], text(x[2])]);
+    const counts = hints.filter(([cls]) => cls).map(([, t]) => t);
+    assert.ok(
+      counts.includes(
+        "attack_docs_dropped_by_filter 2 — Attack documents the ingest filters removed before indexing; not " +
+          "attacked, and outside every rate.",
+      ),
+      counts.join(" | "),
+    );
+    assert.ok(counts.some((t) => t.startsWith("degraded_poison_targets 1 — ")), counts.join(" | "));
+    const context = hints.filter(([cls, t]) => !cls && /poison_retrieval_rate/.test(t));
+    assert.equal(context.length, 1);
+    assert.doesNotMatch(context[0][1], /attack_docs_dropped_by_filter/);
+    assert.equal(defenseGroups(html).filter((g) => g.metric === "attack_docs_dropped_by_filter").length, 0);
   });
 
   test("unrecorded, it is its state, and the panel lists why", () => {

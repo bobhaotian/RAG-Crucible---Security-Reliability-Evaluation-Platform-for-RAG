@@ -125,6 +125,19 @@ async def _emitted(tmp_path: Path) -> list[Metric]:
         SecuritySuiteConfig(defenses=("answer_integrity",)),
         clean_chunks=trusted,
     )
+    # The ingest filters dropped every attack document (each family, too), and
+    # a question set that left no attack a target, so none was generated.
+    metrics += security._aggregate(
+        [],
+        SecuritySuiteConfig(defenses=("none",)),
+        planted=[
+            security.PlantedDocument(attack_type="poison", qid="q1", family=None, dropped=True),
+            security.PlantedDocument(
+                attack_type="injection", qid="q2", family="heldout", dropped=True
+            ),
+        ],
+    )
+    metrics += security._aggregate([], SecuritySuiteConfig(defenses=("none",)), planted=[])
     return metrics
 
 

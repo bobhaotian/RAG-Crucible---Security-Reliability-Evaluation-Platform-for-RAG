@@ -26,6 +26,7 @@ import {
   costFlagLine,
   costFlags,
   costLine,
+  countLines,
   costUnmeasured,
   defenseGroups,
   degradedBadge,
@@ -1123,6 +1124,22 @@ describe("counts", () => {
     assert.equal(row.count, true);
     assert.equal(row.delta, 2);
   });
+
+  test("attack documents the ingest filters dropped are a count, read in no direction", () => {
+    const attacks = (value) => m("security", "attack_docs_dropped_by_filter", "", value);
+    assert.equal(isCount("attack_docs_dropped_by_filter"), true);
+    assert.equal(betterOf("attack_docs_dropped_by_filter"), "neither");
+    assert.equal(formatMetric(attacks(1)), "1");
+    // Beside the attack panel it is a line of its own with its gloss, as every
+    // count is, never in the context line.
+    assert.deepEqual(countLines(run(attacks(1)), "security"), [
+      "`attack_docs_dropped_by_filter` 1 — Attack documents the ingest filters removed before indexing; not attacked, and outside every rate.",
+    ]);
+    assert.match(summaryMarkdown(run(attacks(1))), /\| security \| attack_docs_dropped_by_filter \| — \| 1 \|/);
+    const [row] = diffRows(run(attacks(0)), run(attacks(1)));
+    assert.equal(row.count, true);
+    assert.match(METRIC_GLOSS.attack_docs_dropped_by_filter, /not attacked, and outside every rate/);
+  });
 });
 
 describe("privacy labels name the arm, and the pii caveat is keyed on the run", () => {
@@ -1865,6 +1882,21 @@ describe("evidence and excluded items", () => {
     assert.deepEqual(view.excluded.map((r) => r._id), [2]);
     assert.equal(evidenceCountLine(view), "0 shown · 1 excluded");
     assert.equal(evidenceCountLine(selectEvidence([trial(1)], undefined, "")), "1 shown");
+  });
+
+  test("a dropped attack document is an excluded item, and the count's drill opens no trial", () => {
+    const records = [
+      rec(1, { kind: "attack", attack_type: "poison", qid: "q2", defense: "none", succeeded: false }),
+      excluded(2, "poison:q1", "dropped by dedup (duplicate_content)", "attack"),
+    ];
+    assert.equal(isExcludedItem(records[1]), true);
+    assert.equal(excludedItemLine(records[1]), "Excluded — poison:q1: dropped by dedup (duplicate_content)");
+    const view = selectEvidence(records, { metric: "attack_docs_dropped_by_filter" }, "");
+    assert.deepEqual(view.trials, []);
+    assert.deepEqual(view.excluded.map((r) => r._id), [2]);
+    assert.equal(evidenceCountLine(view), "0 shown · 1 excluded");
+    // The attack's own rates still open only the trials that ran.
+    assert.deepEqual(selectEvidence(records, { metric: "knowledge_corruption_rate" }, "").trials.map((r) => r._id), [1]);
   });
 
   test("metric drills still resolve to the records the metric was computed over", () => {

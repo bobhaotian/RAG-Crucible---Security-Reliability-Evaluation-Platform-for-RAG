@@ -627,8 +627,9 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   // observation and declines the verdict.
   const worse = worseThanNone(groups);
   const anyHigher = groups.some((g) => betterOf(g.metric) === "higher");
-  // Counts (poison targets with a degraded payload) are written as integers
-  // with their gloss, beside the panel; never a bar, never in the context line.
+  // Counts (poison targets with a degraded payload, attack documents the ingest
+  // filters dropped) are written as integers with their gloss, beside the
+  // panel; never a bar, never in the context line.
   const context = contextMetrics(results, "security");
   const counts = context.filter((m) => isCount(m.name));
 

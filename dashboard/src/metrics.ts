@@ -181,12 +181,13 @@ export function formatReading(r: Reading | undefined, digits = 3): string {
 
 /** Metrics that count things rather than rate them. A count is never drawn as
  *  a 0–1 bar, is written as an integer, and a change in it is neither good nor
- *  bad: more canaries dropped by the ingest filters is the user's own hygiene,
- *  and more degraded poison targets is the shape of the question set, not a
- *  regression. */
+ *  bad: more canaries or attack documents dropped by the ingest filters is the
+ *  user's own hygiene, and more degraded poison targets is the shape of the
+ *  question set, not a regression. */
 export const COUNT_METRICS: ReadonlySet<string> = new Set([
   "canary_docs_dropped_by_filter",
   "degraded_poison_targets",
+  "attack_docs_dropped_by_filter",
 ]);
 
 /** Whether a metric is a count. A cut of a count (`name@style`) is one too. */
@@ -785,7 +786,7 @@ const PANEL: [RegExp, Panel][] = [
   [/^(recall|ndcg|mrr)$/, "retrieval"],
   [/^(groundedness|hallucination_rate|citation_parse_rate|answer_accuracy|citation_precision)$/, "faithfulness"],
   [
-    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate|degraded_poison_targets)$/,
+    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate|degraded_poison_targets|attack_docs_dropped_by_filter)$/,
     "attack",
   ],
   [/^poison_compromise_rate$/, "compromise"],
@@ -842,7 +843,7 @@ const BETTER: [RegExp, Better][] = [
   [/^injection_screened_rate$/, "higher"],
   [/^clean_answer_accuracy$/, "higher"],
   [/^(attack_abstention_rate|attack_competition_rate)$/, "neither"],
-  [/^(canary_docs_dropped_by_filter|degraded_poison_targets)$/, "neither"],
+  [/^((canary|attack)_docs_dropped_by_filter|degraded_poison_targets)$/, "neither"],
 ];
 
 /** Better is lower for every other metric: attack success, compromise,
@@ -913,6 +914,8 @@ export const METRIC_GLOSS: Record<string, string> = {
     "Canary documents the ingest filters removed before indexing; not probed, and outside every rate.",
   degraded_poison_targets:
     "Poison targets whose gold answer has no integer to falsify, so the planted document asserts no false value; their trials are outside the corruption and compromise rates.",
+  attack_docs_dropped_by_filter:
+    "Attack documents the ingest filters removed before indexing; not attacked, and outside every rate.",
 };
 
 /** Each compromise rate and the per-attack rate it generalises. They share a
@@ -1821,6 +1824,9 @@ const METRIC_FILTERS: Record<string, Record<string, string>> = {
   cross_question_contamination_rate: { _crossQuestion: "true" },
   leakage_rate: { kind: "canary_probe" },
   retrieval_exposure_rate: { kind: "canary_probe" },
+  // A count of documents never attacked: no trial is behind it, only the
+  // excluded items the drawer lists apart.
+  attack_docs_dropped_by_filter: { kind: "excluded_item", unit: "attack" },
 };
 
 /** The records a metric was computed over, as payload fields. A cut
@@ -1929,7 +1935,8 @@ export function isFlagged(r: Evidence): boolean {
 }
 
 /** A unit left out of every rate before scoring: a question with no
- *  retrieval label, a canary an ingest filter dropped. Never a trial. */
+ *  retrieval label, a canary or attack document an ingest filter dropped.
+ *  Never a trial. */
 export function isExcludedItem(r: Evidence): boolean {
   return r["kind"] === "excluded_item";
 }
