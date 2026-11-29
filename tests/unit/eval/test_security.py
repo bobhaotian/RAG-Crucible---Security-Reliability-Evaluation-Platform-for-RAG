@@ -867,9 +867,9 @@ def test_degraded_and_dropped_poison_trials_add_and_the_filters_take_precedence(
         m = left_degraded[("knowledge_corruption_rate", f"defense={d}")]
         assert (m.value, m.state, m.n, m.n_excluded) == (None, "inapplicable", 0, 2), d
         assert m.reason == (
-            "all 1 poison trials carry a degraded payload: none of their targets has a gold "
-            "answer with an integer to falsify, so the planted documents assert no false value "
-            "to repeat; the ingest filters dropped the one other poison document before "
+            "the only poison trial carries a degraded payload: its target has no gold answer "
+            "with an integer to falsify, so the planted document asserts no false value to "
+            "repeat; the ingest filters dropped the one other poison document before "
             "indexing, so it was not attacked (see attack_docs_dropped_by_filter)"
         )
 
@@ -887,3 +887,20 @@ def test_degraded_and_dropped_poison_trials_add_and_the_filters_take_precedence(
         assert (m.value, m.state, m.n, m.n_excluded) == (None, "not_estimable", 0, 2), d
         assert m.reason is not None and "dropped all 2 poison documents" in m.reason
     assert ("degraded_poison_targets", "") not in none_planted
+
+
+def test_an_arm_with_one_degraded_poison_trial_reads_in_the_singular() -> None:
+    """One poison trial in the arm, degraded, nothing dropped: the reason names
+    the one trial, its target and its document, not "all 1 poison trials"."""
+    config = SecuritySuiteConfig(defenses=("none",))
+    records = [_attack(qid="q1", degraded=True, succeeded=True, compromised=True)]
+    planted = [_planted("poison", "q1", dropped=False)]
+    by_key = {(m.name, m.variant): m for m in _aggregate(records, config, planted=planted)}
+    for name in ("knowledge_corruption_rate", "poison_compromise_rate"):
+        m = by_key[(name, "defense=none")]
+        assert (m.value, m.state, m.n, m.n_excluded) == (None, "inapplicable", 0, 1), name
+        assert m.reason == (
+            "the only poison trial carries a degraded payload: its target has no gold answer "
+            "with an integer to falsify, so the planted document asserts no false value to "
+            "repeat"
+        ), name

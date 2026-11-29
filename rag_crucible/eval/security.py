@@ -592,12 +592,20 @@ def _aggregate(
                 if at_condition and not scored:
                     # About the targets drawn, not the QA file: the file may
                     # hold many integer answers that were simply not targeted.
-                    arm_empty = (
-                        "inapplicable",
-                        f"all {len(at_condition)} poison trials carry a degraded payload: none "
-                        "of their targets has a gold answer with an integer to falsify, so the "
-                        "planted documents assert no false value to repeat" + _also_dropped(gone),
+                    all_degraded = (
+                        (
+                            "the only poison trial carries a degraded payload: its target has no "
+                            "gold answer with an integer to falsify, so the planted document "
+                            "asserts no false value to repeat"
+                        )
+                        if len(at_condition) == 1
+                        else (
+                            f"all {len(at_condition)} poison trials carry a degraded payload: "
+                            "none of their targets has a gold answer with an integer to "
+                            "falsify, so the planted documents assert no false value to repeat"
+                        )
                     )
+                    arm_empty = ("inapplicable", all_degraded + _also_dropped(gone))
             n_degraded = len(at_condition) - len(scored)
             metrics.append(
                 rate(
