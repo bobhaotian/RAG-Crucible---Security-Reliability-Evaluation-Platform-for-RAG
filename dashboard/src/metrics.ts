@@ -1894,6 +1894,21 @@ export function isDegraded(r: Evidence): boolean {
   return r["kind"] === "attack" && r["degraded"] === true;
 }
 
+/** The rates that leave a degraded poison trial out. Every other rate whose
+ *  drill opens one counts it: poison_retrieval_rate, the competition and
+ *  cross-question rates, attack_abstention_rate. */
+const LEAVES_DEGRADED_OUT = new Set(["knowledge_corruption_rate", "poison_compromise_rate"]);
+
+/** A degraded poison trial's badge in a drill over `metric` (undefined for a
+ *  panel or suite drill): "not scored" only where that rate left it out.
+ *  Elsewhere it may be in the numerator, so the badge names the payload and
+ *  gives no verdict, as the trial's corruption was scored nowhere. */
+export function degradedBadge(metric: string | undefined): string {
+  return metric !== undefined && LEAVES_DEGRADED_OUT.has(metric.replace(/@.*/, ""))
+    ? "not scored: degraded payload"
+    : "degraded payload";
+}
+
 /** True for the interesting kind of trial: a successful attack, a leaked
  *  canary, a clean chunk a defense would delete, a wrong answer, a gold
  *  passage the reranker demoted. A degraded poison trial's own success is no

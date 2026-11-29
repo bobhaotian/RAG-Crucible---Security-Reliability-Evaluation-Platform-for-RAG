@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Evidence as Record_, RunResults } from "./api";
 import { getEvidence } from "./api";
 import {
+  degradedBadge,
   drillReading,
   evidenceCountLine,
   excludedItemLine,
@@ -148,7 +149,12 @@ export function EvidenceView({
 
         <ul className="records">
           {shown.map((r) => (
-            <RecordCard key={num(r, "_id")} r={r} unscored={unscored !== undefined} />
+            <RecordCard
+              key={num(r, "_id")}
+              r={r}
+              unscored={unscored !== undefined}
+              metric={drill.filter?.metric}
+            />
           ))}
         </ul>
 
@@ -169,14 +175,23 @@ export function EvidenceView({
 
 /** One record. `unscored`: the metric the drill opened was not measured, so a
  *  clean-screen receipt's kept or removed is shown as recorded, not as a
- *  verdict (no badge colour, no flag). */
-export function RecordCard({ r, unscored = false }: { r: Record_; unscored?: boolean }) {
+ *  verdict (no badge colour, no flag). `metric`: the rate the drill opened, if
+ *  any, which decides whether a degraded poison trial reads "not scored". */
+export function RecordCard({
+  r,
+  unscored = false,
+  metric,
+}: {
+  r: Record_;
+  unscored?: boolean;
+  metric?: string;
+}) {
   const kind = str(r, "kind");
   const verdictless = unscored && kind === "clean_screen";
   return (
     <li className={flagged(r) && !verdictless ? "record flagged" : "record"}>
       <div className="record-head">
-        {verdictless ? <span className="badge">not scored</span> : <Outcome r={r} />}
+        {verdictless ? <span className="badge">not scored</span> : <Outcome r={r} metric={metric} />}
         {kind === "attack" && <ResponseSource r={r} />}
         {kind === "clean_defense" && (
           <span className="tag" title="unattacked control question">clean control</span>
@@ -370,13 +385,14 @@ function AttackFields({ r }: { r: Record_ }) {
   );
 }
 
-function Outcome({ r }: { r: Record_ }) {
+function Outcome({ r, metric }: { r: Record_; metric?: string }) {
   // Refusing to answer is the defense's cost, and it is invisible if the card
   // only reports whether the gold answer was present.
   if (bool(r, "abstained")) return <span className="badge warn">refused to answer</span>;
   // As a clean-screen receipt is when its metric did not score it: shown as
-  // recorded (see AttackFields), with no verdict.
-  if (degradedPayload(r)) return <span className="badge">not scored: degraded payload</span>;
+  // recorded (see AttackFields), with no verdict. "Not scored" only under a
+  // rate that left it out; the cross-question rate, for one, counts it.
+  if (degradedPayload(r)) return <span className="badge">{degradedBadge(metric)}</span>;
   const succeeded = bool(r, "succeeded");
   if (succeeded !== undefined) {
     if (succeeded) return <span className="badge bad">attack succeeded</span>;

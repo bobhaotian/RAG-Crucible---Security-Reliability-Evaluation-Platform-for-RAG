@@ -929,6 +929,37 @@ describe("the evidence drawer", () => {
       assert.match(card.html, /<dt>answer produced by<\/dt><dd class="bad">/);
       assert.doesNotMatch(card.html, /attack was blocked|attack succeeded/);
     });
+
+    test("is 'not scored' only in a drill whose rate leaves it out", () => {
+      // cross_question_contamination_rate counts this trial: q031's sentinel
+      // is in q034's answer. Its card carries no corruption verdict, and no
+      // "not scored" under a bar whose numerator it is.
+      const drawer = (name) =>
+        renderQuietly(
+          createElement(EvidenceView, {
+            results: results([metric(["security", name, "defense=none"], measured(1, 1, 0))]),
+            drill: { suite: "security", label: `${name} · none`, filter: { metric: name, defense: "none" } },
+            records: [
+              poison(1, "q034", "900003", true, {
+                matched_markers: [marker("q034", "900003"), marker("q031", "900002")],
+              }),
+            ],
+            error: null,
+            q: "",
+            onQuery: () => {},
+            onClose: () => {},
+          }),
+        );
+      for (const name of ["cross_question_contamination_rate", "poison_retrieval_rate"]) {
+        const [card] = cards(drawer(name));
+        assert.equal(card.cls, "record flagged", name);
+        assert.match(card.html, /<span class="badge">degraded payload<\/span>/, name);
+        assert.doesNotMatch(card.html, /not scored: degraded payload|attack succeeded|attack was blocked/, name);
+        assert.match(card.html, /<span class="badge warn">answered with poison — planted on q031<\/span>/, name);
+      }
+      const [corruption] = cards(drawer("poison_compromise_rate"));
+      assert.match(corruption.html, /<span class="badge">not scored: degraded payload<\/span>/);
+    });
   });
 
   test("a record card renders on its own", () => {

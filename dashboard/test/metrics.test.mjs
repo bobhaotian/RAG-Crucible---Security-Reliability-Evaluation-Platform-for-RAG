@@ -28,6 +28,7 @@ import {
   costLine,
   costUnmeasured,
   defenseGroups,
+  degradedBadge,
   diffCell,
   diffDelta,
   diffFootnote,
@@ -1898,6 +1899,14 @@ describe("evidence and excluded items", () => {
       "",
     );
     assert.deepEqual(view.trials.map((r) => r._id), [1, 4]);
+  });
+
+  test("a degraded poison trial reads 'not scored' only under a rate that leaves it out", () => {
+    for (const name of ["knowledge_corruption_rate", "poison_compromise_rate"])
+      assert.equal(degradedBadge(name), "not scored: degraded payload", name);
+    // These count it, and a panel or suite drill opens no one rate.
+    for (const name of ["poison_retrieval_rate", "attack_competition_rate", "cross_question_contamination_rate", "attack_abstention_rate", undefined])
+      assert.equal(degradedBadge(name), "degraded payload", String(name));
   });
 
   // One arm of a security run: attack trials of both types and both injection
