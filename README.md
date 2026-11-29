@@ -740,9 +740,10 @@ error: run content would go to a remote or unknown destination listed above; pas
   forwards to a remote one reads as loopback.
 - **Asking.** When run content (anything from the corpus, the questions, the answers
   or the planted attack and canary documents) would go to a remote or unknown
-  destination, the command asks at a terminal, and the default is no. Without a
-  terminal it exits 2 having sent nothing, and `submit` queues nothing, unless it is
-  given `--yes` or `RAG_CRUCIBLE_ASSUME_YES=1`. A loopback or private-network
+  destination, `ingest`, `query`, `eval` and `submit` ask at a terminal, and the
+  default is no. Without a terminal they exit 2 having sent nothing, and `submit`
+  queues nothing, unless given `--yes` or `RAG_CRUCIBLE_ASSUME_YES=1`. The worker and
+  `serve` do not ask (below). A loopback or private-network
   destination does not ask, nor do the Hub's model requests. `make demo`,
   `make demo-fake`, the default `docker compose` stack and CI send no run content out
   of the process, so they never ask.

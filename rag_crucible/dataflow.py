@@ -39,9 +39,12 @@ spec and environment configure. It does not watch the network, and a library
 can open a connection it does not list. Nothing here classifies content as
 sensitive: a flow is marked as carrying run content when it receives anything
 from the corpus, the questions, the generated answers or the planted documents,
-whatever that content is. A command whose run content would reach a ``remote``
-or ``unknown`` destination asks first (``needs_acknowledgement``); the CLI's
-``--yes`` and ``RAG_CRUCIBLE_ASSUME_YES=1`` answer for a non-interactive caller.
+whatever that content is. When run content would reach a ``remote`` or
+``unknown`` destination (``needs_acknowledgement``), the CLI's ingest, query,
+eval and submit ask first, and its ``--yes`` and ``RAG_CRUCIBLE_ASSUME_YES=1``
+answer for a non-interactive caller. The worker does not ask: without either it
+fails the run, unsent. serve does not ask: it prints its /query spec's
+disclosure when it starts.
 """
 
 from __future__ import annotations

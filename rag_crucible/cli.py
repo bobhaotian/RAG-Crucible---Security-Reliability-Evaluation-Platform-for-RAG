@@ -12,9 +12,11 @@ the spine works and is demoable before any service does.
 
 Every command that builds providers prints what it will send out of the
 process first (rag_crucible/dataflow.py), on stderr. When run content would
-reach a remote or unknown destination it asks, at a terminal, and otherwise
-needs ``--yes`` or ``RAG_CRUCIBLE_ASSUME_YES=1``: without them it exits 2
-having sent nothing.
+reach a remote or unknown destination, ingest, query, eval and submit ask, at
+a terminal, and otherwise need ``--yes`` or ``RAG_CRUCIBLE_ASSUME_YES=1``:
+without them they exit 2 having sent nothing. The worker does not ask: without
+either it fails such a run, unsent. serve does not ask: it prints its /query
+spec's disclosure when it starts.
 """
 
 from __future__ import annotations

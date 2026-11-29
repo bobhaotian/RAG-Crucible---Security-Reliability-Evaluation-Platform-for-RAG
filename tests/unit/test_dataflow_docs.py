@@ -55,6 +55,14 @@ def test_the_disclosure_is_said_to_be_no_enforcement_and_no_classifier(doc: str)
     assert re.search(no_classifier, text), doc
 
 
+@pytest.mark.parametrize("doc", DISCLOSURE_DOCS)
+def test_the_disclosure_docs_say_serve_does_not_ask(doc: str) -> None:
+    """serve prints its /query spec's flows and sends that spec's run content
+    without asking; a doc that says every command asks is wrong about it."""
+    text = _prose((REPO_ROOT / doc).read_text(encoding="utf-8"))
+    assert re.search(r"`(?:rag-crucible )?serve`[^.]*\bdoes not ask", text), doc
+
+
 def test_the_readme_names_every_variable_a_destination_is_read_from() -> None:
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     section = readme.split("## What leaves the machine", 1)[1].split("\n## ", 1)[0]
