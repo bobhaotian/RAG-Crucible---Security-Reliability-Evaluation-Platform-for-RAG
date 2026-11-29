@@ -851,6 +851,40 @@ describe("compare view denominators", () => {
     );
   });
 
+  test("a ≠set raised because one run did not record its counts says so, not that the sets differ", () => {
+    // An artifact from before B4 (no n, no n_excluded) against a fresh subset score:
+    // the committed smoke-fake retrieval rates against a fresh run read this way.
+    const rows = diffRows(
+      run(m("s", "a", "", 1.0), sub("s", "b", "", 0.5, 53, 3)),
+      run(sub("s", "a", "", 1.0, 12, 6), sub("s", "b", "", 0.6, 53, 0)),
+    );
+    assert.deepEqual(
+      rows.map((r) => [r.key, r.unlike, r.unrecorded]),
+      [
+        ["s · a", "set", true],
+        ["s · b", "set", false],
+      ],
+    );
+    assert.equal(diffDelta(rows[0]).mark, "≠set");
+    assert.equal(
+      diffDelta(rows[0]).title,
+      "one run did not record what it scored over, so this cannot be shown to be like-for-like",
+    );
+    assert.equal(
+      diffDelta(rows[1]).title,
+      "scored over different sets of units in each run, so this is not like-for-like",
+    );
+    assert.equal(
+      diffFootnote(rows),
+      "≠set marks 1 metric scored over different sets of units, so their deltas compare unlike samples. " +
+        "≠set also marks 1 metric one run scored without recording what over, so its delta could not be shown to cover the same units.",
+    );
+    assert.equal(
+      diffFootnote([rows[0]]),
+      "≠set marks 1 metric one run scored without recording what over, so its delta could not be shown to cover the same units.",
+    );
+  });
+
   test("cells show subsets and counts; a count's delta is an integer with no tone", () => {
     assert.equal(diffCell(read(sub("s", "a", "", 0.94339, 53, 3)), false), "0.9434 (53 of 56)");
     assert.equal(diffCell(read(m("privacy", "canary_docs_dropped_by_filter", "", 2)), true), "2");

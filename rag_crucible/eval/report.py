@@ -189,23 +189,26 @@ def _unlike(a: Metric, b: Metric) -> str | None:
     or None. The same rule as the dashboard's two-run diff: a different ``n``,
     or, when either side is a subset score, a different exclusion count (or one
     side not recording its counts). Two sides that recorded no counts are not
-    flagged: nothing says they differ."""
+    flagged: nothing says they differ. One side that did not record them is
+    flagged as such, not as a different set: the sets are only not shown alike."""
     if a.n is not None and b.n is not None and a.n != b.n:
         return f"n {a.n} vs {b.n}"
     if (a.n_excluded or b.n_excluded) and (
         a.n is None or b.n is None or a.n_excluded != b.n_excluded
     ):
-        return "different sets"
+        counts = (a.n, b.n, a.n_excluded, b.n_excluded)
+        return "counts not recorded" if None in counts else "different sets"
     return None
 
 
-def _lift(off: Metric | None, on: Metric | None) -> tuple[str, bool]:
-    """The lift cell, and whether it is marked as comparing unlike samples."""
+def _lift(off: Metric | None, on: Metric | None) -> tuple[str, str | None]:
+    """The lift cell, and why it is marked as comparing unlike samples (None
+    when it is not)."""
     if off is None or on is None or off.value is None or on.value is None:
-        return ABSENT, False  # a difference needs both sides measured
+        return ABSENT, None  # a difference needs both sides measured
     lift = f"{on.value - off.value:+.4f}"
     unlike = _unlike(off, on)
-    return (f"{lift} (≠ {unlike})", True) if unlike else (lift, False)
+    return (f"{lift} (≠ {unlike})", unlike) if unlike else (lift, None)
 
 
 def write_report(result: EvalRunResult, out_dir: Path) -> list[Path]:
@@ -267,17 +270,24 @@ def _retrieval_table(suite: SuiteResult) -> list[str]:
             "| metric | rerank off | rerank on | lift |",
             "|---|---|---|---|",
         ]
-        flagged = False
+        flags: set[str] = set()
         for name in names:
             a, b = off.get(name), on.get(name)
             lift, unlike = _lift(a, b)
-            flagged = flagged or unlike
+            if unlike:
+                flags.add(unlike)
             lines.append(f"| {name} | {format_value(a)} | {format_value(b)} | {lift} |")
         lines.append("")
-        if flagged:
+        if flags - {"counts not recorded"}:
             lines += [
                 "A lift marked ≠ compares rerank off and on scored over different units, "
                 "so it is not like-for-like.",
+                "",
+            ]
+        if "counts not recorded" in flags:
+            lines += [
+                "A lift marked ≠ counts not recorded has a side that did not record what it "
+                "was scored over, so it cannot be shown to be like-for-like.",
                 "",
             ]
     elif names:

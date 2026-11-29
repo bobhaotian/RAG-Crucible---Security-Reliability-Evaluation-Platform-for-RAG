@@ -1089,6 +1089,10 @@ export interface DiffRow {
   better: Better; // which way is better, from the catalog: the delta's tone follows it, not its sign
   n: [number | undefined, number | undefined]; // each run's denominator, when recorded
   unlike: Unlike | undefined;
+  // A `set` flag raised because one run did not record n or n_excluded (an
+  // artifact from before B4): the sets are not shown to differ, only not
+  // shown to be alike.
+  unrecorded: boolean;
 }
 
 /** The two-run comparison, one row per metric either run emitted. */
@@ -1105,6 +1109,7 @@ export function diffRows(base: RunResults, other: RunResults): DiffRow[] {
     const n: [number | undefined, number | undefined] = [count(ma?.n), count(mb?.n)];
     const both = a?.measured === true && b?.measured === true;
     const unlike = unlikeSamples(ma, mb);
+    const counts = [ma?.n, mb?.n, ma?.n_excluded, mb?.n_excluded].map(count);
     return {
       key,
       a,
@@ -1114,6 +1119,7 @@ export function diffRows(base: RunResults, other: RunResults): DiffRow[] {
       better: betterOf(name),
       n,
       unlike,
+      unrecorded: unlike === "set" && counts.some((c) => c === undefined),
     };
   });
 }
@@ -1140,7 +1146,7 @@ export interface DiffDelta {
 /** A compare-view delta: only when both runs measured the metric, flagged
  *  when it compares unlike samples. */
 export function diffDelta(row: DiffRow): DiffDelta {
-  const { delta, count: isCountMetric, better, unlike, n } = row;
+  const { delta, count: isCountMetric, better, unlike, n, unrecorded } = row;
   if (delta === undefined) return { text: "—", tone: "", mark: undefined, title: undefined };
   return {
     text: (delta > 0 ? "+" : "") + delta.toFixed(isCountMetric ? 0 : 4),
@@ -1154,23 +1160,33 @@ export function diffDelta(row: DiffRow): DiffDelta {
     title:
       unlike === "n"
         ? `n differs: ${n[0]} vs ${n[1]}, so this is not like-for-like`
-        : unlike === "set"
-          ? "scored over different sets of units in each run, so this is not like-for-like"
-          : undefined,
+        : unlike === "set" && unrecorded
+          ? "one run did not record what it scored over, so this cannot be shown to be like-for-like"
+          : unlike === "set"
+            ? "scored over different sets of units in each run, so this is not like-for-like"
+            : undefined,
   };
 }
 
 /** The note under the compare table, counting exactly the marks drawn. */
 export function diffFootnote(rows: DiffRow[]): string | undefined {
-  const marks = rows.map((r) => diffDelta(r).mark);
-  const byN = marks.filter((m) => m === "≠n").length;
-  const bySet = marks.filter((m) => m === "≠set").length;
+  const marks = rows.map((r) => [diffDelta(r).mark, r.unrecorded] as const);
+  const byN = marks.filter(([m]) => m === "≠n").length;
+  const bySet = marks.filter(([m, unrecorded]) => m === "≠set" && !unrecorded).length;
+  const byUnrecorded = marks.filter(([m, unrecorded]) => m === "≠set" && unrecorded).length;
   const metrics = (k: number) => `${k} ${k === 1 ? "metric" : "metrics"}`;
   const parts = [
     byN > 0 ? `≠n marks ${metrics(byN)} scored over a different number of units in each run` : "",
     bySet > 0 ? `≠set marks ${metrics(bySet)} scored over different sets of units` : "",
   ].filter(Boolean);
-  return parts.length > 0 ? `${parts.join("; ")}, so their deltas compare unlike samples.` : undefined;
+  const known = parts.length > 0 ? `${parts.join("; ")}, so their deltas compare unlike samples.` : "";
+  const unknown =
+    byUnrecorded > 0
+      ? `≠set ${bySet > 0 ? "also " : ""}marks ${metrics(byUnrecorded)} one run scored without recording ` +
+        `what over, so ${byUnrecorded === 1 ? "its delta" : "their deltas"} could not be shown to cover the same units.`
+      : "";
+  const note = [known, unknown].filter(Boolean).join(" ");
+  return note === "" ? undefined : note;
 }
 
 /** Suite metrics with no defense variant — the stage-level context that frames

@@ -138,6 +138,8 @@ def test_a_lift_over_different_units_is_marked(tmp_path: Path) -> None:
             ranked("mrr", "rerank=on", 0.75, n=50, n_excluded=6),
             ranked("recall@5", "rerank=off", 0.5, n=53, n_excluded=3),
             ranked("recall@5", "rerank=on", 0.5, n_excluded=None),  # counts not recorded
+            ranked("ndcg@1", "rerank=off", 0.5, n=53, n_excluded=3),
+            ranked("ndcg@1", "rerank=on", 0.5, n=53, n_excluded=0),  # same n, another set
             ranked("ndcg@5", "rerank=off", 0.5, n=56, n_excluded=0),
             ranked("ndcg@5", "rerank=on", 0.6, n=56, n_excluded=0),
             ranked("recall@1", "rerank=off", 0.5),  # an older result: neither recorded
@@ -148,10 +150,12 @@ def test_a_lift_over_different_units_is_marked(tmp_path: Path) -> None:
     summary = render_summary(result)
 
     assert _row(summary, "mrr") == "| mrr | 0.2500 | 0.7500 | +0.5000 (≠ n 53 vs 50) |"
-    assert _row(summary, "recall@5").endswith("| +0.0000 (≠ different sets) |")
+    assert _row(summary, "recall@5").endswith("| +0.0000 (≠ counts not recorded) |")
+    assert _row(summary, "ndcg@1").endswith("| +0.0000 (≠ different sets) |")
     assert _row(summary, "ndcg@5").endswith("| +0.1000 |")
     assert _row(summary, "recall@1").endswith("| +0.1000 |")
     assert summary.count("not like-for-like") == 1
+    assert summary.count("cannot be shown to be like-for-like") == 1
 
 
 def test_identical_reasons_are_listed_once(tmp_path: Path) -> None:
