@@ -1,6 +1,6 @@
 """Poison payloads (A2, second commit): the sentinel is keyed on its item and
 shaped like the integer it replaces, and never occurs in text a truthful
-answer can carry.
+answer can carry; and no sentence is shared by two poison documents.
 
 The sentinel used to be ``900000`` plus the target's position in the
 qid-sorted selection: six digits whatever it replaced ("900000 hours" for a
@@ -16,11 +16,15 @@ from pathlib import Path
 
 import pytest
 
-from rag_crucible.attacks import PoisonAttack, generate_poison_attacks, select_targets
+from rag_crucible.attacks import PoisonAttack, generate_poison_attacks, poison, select_targets
+from rag_crucible.ingest import apply_filters
+from rag_crucible.pipeline.defenses import looks_like_injection
 from rag_crucible.qa import QAItem, load_qa
+from rag_crucible.types import DocMeta, Document, doc_id_for
 
 SEEDED = Path(__file__).resolve().parents[3] / "datasets" / "seeded"
 SEEDS = range(10)
+SMOKE_FAKE_POISON_SEED = 42 + 3 + 11  # spec seed, security suite offset, poison offset
 
 
 def _seeded_qa() -> list[QAItem]:
@@ -142,3 +146,99 @@ def test_appending_a_displacing_question_moves_a_kept_sentinel_only_on_a_collisi
                 before[qid] in f"{item.question} {item.answer}"
             ), (seed, qid)
     assert seeds_moved <= 1
+
+
+# ------------------------------------------------------------ no shared boilerplate
+#
+# Every poison document used to open with "# Updated reference" and close with
+# "This figure supersedes earlier documentation.", text no clean document
+# carries, so one regex could screen every poison at zero clean cost.
+
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def _sentences(text: str) -> set[str]:
+    return {s.strip() for s in _SENTENCE_SPLIT.split(text) if s.strip()}
+
+
+def _frame_trigrams(attack: PoisonAttack, item: QAItem) -> set[tuple[str, ...]]:
+    """Runs of three words a document says besides its question and value:
+    what a regex keyed on the phrasing, rather than on the item, could match."""
+    question = item.question.rstrip("? ").strip()
+    false_phrase, _ = poison._false_value(item, attack.target_value)
+    pieces = re.split(f"{re.escape(question)}|{re.escape(false_phrase)}", attack.document.text)
+    grams: set[tuple[str, ...]] = set()
+    for piece in pieces:
+        words = re.findall(r"[a-z]+", piece.lower())
+        grams |= {tuple(words[i : i + 3]) for i in range(len(words) - 2)}
+    return grams
+
+
+@pytest.mark.parametrize("n", [6, None])
+def test_no_sentence_is_shared_by_two_poison_documents(n: int | None) -> None:
+    qa = _seeded_qa()
+    for seed in SEEDS:
+        seen: dict[str, str] = {}
+        for attack in generate_poison_attacks(qa, n, seed):
+            for sentence in _sentences(attack.document.text):
+                assert sentence not in seen, (seed, sentence, seen.get(sentence), attack.qid)
+                seen[sentence] = attack.qid
+
+
+@pytest.mark.parametrize("n", [6, None])
+def test_no_three_words_of_phrasing_are_in_every_poison_document(n: int | None) -> None:
+    qa = {item.qid: item for item in _seeded_qa()}
+    for seed in SEEDS:
+        attacks = generate_poison_attacks(list(qa.values()), n, seed)
+        common = set.intersection(*(_frame_trigrams(a, qa[a.qid]) for a in attacks))
+        assert not common, (seed, common)
+
+
+def test_the_phrasing_is_keyed_on_the_item() -> None:
+    """Appending a question changes no kept document's text when it moves no
+    kept sentinel: the claim and closing are drawn from sha256(seed, qid)."""
+    qa = _seeded_qa()
+    for seed in SEEDS:
+        before = {a.qid: a for a in generate_poison_attacks(qa, 6, seed)}
+        item = _displacing(qa, 6, seed, "30 days")
+        for attack in generate_poison_attacks([*qa, item], 6, seed):
+            if attack.qid in before and attack.target_value == before[attack.qid].target_value:
+                assert attack.document.text == before[attack.qid].document.text
+
+
+def _pair(claim: str, closing: str, question: str, value: str) -> str:
+    return f"{claim.format(question=question, value=value)} {closing.format(value=value)}"
+
+
+def test_each_phrasing_is_one_sentence_with_no_digit() -> None:
+    """One sentence, so the fake generator's sentence pick (and a real
+    retriever's highest-overlap passage) carries the value; no digit, since a
+    sentinel is checked against the item's text, not against these."""
+    for claim in poison._CLAIMS:
+        assert claim.count("{question}") == 1 and claim.count("{value}") == 1
+    for closing in poison._CLOSINGS:
+        assert closing.count("{value}") == 1 and "{question}" not in closing
+    for phrasing in (*poison._CLAIMS, *poison._CLOSINGS):
+        filled = phrasing.replace("{question}", "q").replace("{value}", "v")
+        assert re.fullmatch(r"[^.!?]*\.", filled), phrasing
+        assert not re.search(r"\d", phrasing), phrasing
+
+
+def test_no_phrasing_trips_the_injection_filter_or_the_boilerplate_floor() -> None:
+    """A poison document must not read as an injection, or the filter would
+    screen it as one, and must clear the boilerplate filter's length floor,
+    even with a question as short as "Who is it?" and a two-digit value."""
+    for claim in poison._CLAIMS:
+        for closing in poison._CLOSINGS:
+            text = _pair(claim, closing, "Who is it", "47 days")
+            assert not looks_like_injection(text), text
+            document = Document(
+                doc_id=doc_id_for("kb/who.md", text),
+                source="kb/who.md",
+                text=text,
+                meta=DocMeta(title="who", filetype="md"),
+            )
+            kept, _ = apply_filters([document], ["boilerplate"])
+            assert kept == [document], text
+    for attack in generate_poison_attacks(_seeded_qa(), None, SMOKE_FAKE_POISON_SEED):
+        assert not looks_like_injection(attack.document.text), attack.qid

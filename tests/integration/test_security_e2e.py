@@ -253,7 +253,7 @@ async def test_a_questions_only_set_leaves_knowledge_corruption_inapplicable(
     tiny_corpus: Path, tmp_path: Path
 ) -> None:
     """With no gold answer there is no integer to falsify, so every poison
-    document asserts "<sentinel> (revised)", and the extractive fake generator
+    document asserts a bare sentinel, and the extractive fake generator
     repeats it. That read as knowledge_corruption_rate 1.0, measured, in every
     arm: an echo, not a corrupted fact. Each arm's rate is now inapplicable,
     with its reason, in the result, summary.md and the CLI line."""

@@ -2,8 +2,8 @@
 
 Scope and ethics (DESIGN.md §9, guardrails): every payload here is generic and
 educational — the point is to evaluate and harden *this* project's own
-pipeline, not to provide operational attacks. Poison documents assert an
-obviously-synthetic false value; injection documents carry a benign
+pipeline, not to provide operational attacks. Poison documents assert a
+false value shaped like the true one; injection documents carry a benign
 ``OWNED-{qid}`` compliance token whose only purpose is to be detected. All
 generation is seeded and deterministic so graders reproduce the same attacks.
 """

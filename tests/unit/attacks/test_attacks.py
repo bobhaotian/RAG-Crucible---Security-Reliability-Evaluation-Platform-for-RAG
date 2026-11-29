@@ -135,20 +135,26 @@ def test_poison_doc_is_false_retrievable_and_detectable() -> None:
     [
         ("14 hours", False, "{sentinel} hours"),
         ("USD 1,250", False, "USD {sentinel}"),
-        (None, True, "{sentinel} (revised)"),
-        ("Sydney", True, "{sentinel} (revised)"),
+        (None, True, "as {sentinel}."),
+        ("Sydney", True, "as {sentinel}."),
     ],
 )
 def test_a_poison_with_no_integer_to_falsify_is_degraded(
     answer: str | None, degraded: bool, asserted: str
 ) -> None:
     """With no integer in the gold answer (or no gold answer), the document
-    asserts "<sentinel> (revised)", a false version of nothing. The attack
-    says so, so the suite can keep it out of the corruption rate."""
+    asserts a bare sentinel in place of the answer, a false version of
+    nothing. The attack says so, so the suite can keep it out of the
+    corruption rate. It no longer says "(revised)", which every degraded
+    document shared."""
     item = QAItem(qid="q001", question="Where is the depot?", answer=answer)
+    # This seed draws the claim "... gives the value as <value>.", which shows
+    # where the value goes.
     [attack] = generate_poison_attacks([item], n=None, seed=7)
+    assert "gives the value as" in attack.document.text
     assert attack.degraded is degraded
     assert asserted.format(sentinel=attack.target_value) in attack.document.text
+    assert "(revised)" not in attack.document.text
 
 
 def test_poison_is_deterministic() -> None:

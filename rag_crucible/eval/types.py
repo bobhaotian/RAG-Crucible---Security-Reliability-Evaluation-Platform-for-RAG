@@ -249,8 +249,8 @@ class AttackRecord(StrictModel):
     # writer predates families.
     attack_family: str | None = None
     # Poison only: the payload is degraded, because the gold answer held no
-    # integer to replace, so the document asserts "<sentinel> (revised)" rather
-    # than a false version of the answer. Such a trial is outside the
+    # integer to replace, so the document asserts a bare sentinel rather than
+    # a false version of the answer. Such a trial is outside the
     # corruption and compromise denominators. `None` on an injection record
     # means not applicable; on a poison record it means the writer predates
     # this field, and the trial is scored as before.

@@ -6,7 +6,7 @@ in a fresh checkout. These checks need no corpus: each spec must validate with
 its paths resolved the way ``load_spec`` resolves them, and a spec that enables
 poisoning must name a QA file that exists and gives a poison something to
 falsify. A gold answer with no integer gives it nothing: the document asserts
-"<sentinel> (revised)", and every trial would be degraded.
+a bare sentinel, and every trial would be degraded.
 """
 
 from __future__ import annotations

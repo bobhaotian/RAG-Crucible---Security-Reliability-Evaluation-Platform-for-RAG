@@ -592,7 +592,7 @@ def _aggregate(
         for condition in config.defenses:
             variant = f"defense={condition}"
             at_condition = [r for r in of_type if r.defense == condition]
-            # A degraded poison payload asserts "<sentinel> (revised)", a false
+            # A degraded poison payload asserts a bare sentinel, a false
             # version of nothing (no integer in the gold answer to replace), so
             # an answer echoing it is not a corrupted fact. Those trials are in
             # scope and not eligible: n_excluded counts them. A record that did
