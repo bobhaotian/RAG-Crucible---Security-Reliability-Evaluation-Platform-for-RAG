@@ -23,6 +23,17 @@ its shape, without resolving it, since a DNS lookup is itself an outbound call:
   LAN host), the unspecified address, and anything that does not parse as a URL
   with a host.
 
+A proxy counts as a destination. httpx, which the ``openai`` provider, the
+Qdrant client (1.18.0) and huggingface_hub (1.16.1) build their clients with,
+sends a request through the proxy that ``HTTP_PROXY``, ``HTTPS_PROXY`` or
+``ALL_PROXY`` names, in either case, unless ``NO_PROXY`` matches its host. Such
+a flow is printed ``-> <destination> via proxy <proxy>`` and takes the less
+local of the two localities, since the proxy receives what the destination
+would. The rules are httpx's (``proxy_for``), applied to every URL destination;
+a proxy set only in the operating system's settings, which httpx reads on macOS
+and Windows when no variable is set, is not read, nor is where a proxy forwards
+to.
+
 **This is a disclosure, not enforcement.** It describes the destinations the
 spec and environment configure. It does not watch the network, and a library
 can open a connection it does not list. Nothing here classifies content as
@@ -93,6 +104,16 @@ _PRIVATE_NETWORKS = tuple(
     for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
 )
 _LEAVES_ASKING = ("remote", "unknown")
+# From the most local to the least: a flow through a proxy takes the later of the two.
+_LOCALITY_ORDER: tuple[Locality, ...] = (
+    "in_process",
+    "loopback",
+    "private_network",
+    "unknown",
+    "remote",
+)
+# httpx drops a URL's port when it is the scheme's default.
+_DEFAULT_PORTS = {"ftp": 21, "http": 80, "https": 443, "ws": 80, "wss": 443}
 
 
 @dataclass(frozen=True)
@@ -105,8 +126,11 @@ class Flow:
     # IN_PROCESS, or the URL with any credentials, query and fragment cut; one that
     # does not parse is quoted, cut the same way.
     destination: str
+    # Where the content goes first: the less local of the destination and the
+    # proxy it is sent through, when there is one.
     locality: Locality
     receives: tuple[str, ...]
+    proxy: str | None = None  # the proxy it is sent through, shown as destination is
 
     @property
     def leaves_process(self) -> bool:
@@ -185,6 +209,181 @@ def hub_endpoint(environ: Mapping[str, str] | None = None) -> str:
     reads ``HF_ENDPOINT`` once, when it is imported, with this default."""
     env = os.environ if environ is None else environ
     return env.get("HF_ENDPOINT", _HUB_DEFAULT_ENDPOINT).rstrip("/")
+
+
+# Proxies, as httpx 0.28 reads them from the environment: its
+# get_environment_proxies builds a URL pattern for each proxy variable and each
+# NO_PROXY entry, and a request goes through the first pattern that matches,
+# most specific first (tests/unit/test_dataflow.py checks these against httpx).
+
+
+def proxy_variables(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """``urllib.request.getproxies_environment`` over ``environ``: ``{scheme:
+    value}`` from each ``<scheme>_proxy`` variable in any case (``no`` is
+    NO_PROXY), a lowercase one winning and an empty lowercase one unsetting it.
+    Under CGI (``REQUEST_METHOD`` set) an uppercase ``HTTP_PROXY`` is ignored."""
+    env = os.environ if environ is None else environ
+    named = [
+        (name, value, name[:-6].lower())
+        for name, value in env.items()
+        if len(name) > 5 and name[-6] == "_" and name[-5:].lower() == "proxy"
+    ]
+    found = {scheme: value for _, value, scheme in named if value}
+    if "REQUEST_METHOD" in env:
+        found.pop("http", None)
+    for name, value, scheme in named:
+        if name.endswith("_proxy"):
+            if value:
+                found[scheme] = value
+            else:
+                found.pop(scheme, None)
+    return found
+
+
+@dataclass(frozen=True)
+class _ProxyRule:
+    """One of httpx's URL patterns, and the proxy a matching request goes
+    through (None: straight to its destination)."""
+
+    scheme: str  # "" matches every scheme
+    host: str  # "" every host; "*.x" x's subdomains; "*x" x and its subdomains
+    port: int | None
+    proxy: str | None
+
+    def matches(self, scheme: str, host: str, port: int | None) -> bool:
+        if self.scheme and self.scheme != scheme:
+            return False
+        if self.host and not _host_pattern(self.host).match(host):
+            return False
+        return self.port is None or self.port == port
+
+    @property
+    def priority(self) -> tuple[int, int, int]:
+        """A pattern with a port first, then the longer host, then the longer scheme."""
+        return (0 if self.port is not None else 1, -len(self.host), -len(self.scheme))
+
+
+def _host_pattern(host: str) -> re.Pattern[str]:
+    if host.startswith("*."):
+        return re.compile(rf"^.+\.{re.escape(host[2:])}$")
+    if host.startswith("*"):
+        return re.compile(rf"^(.+\.)?{re.escape(host[1:])}$")
+    return re.compile(rf"^{re.escape(host)}$")
+
+
+def _normal_port(scheme: str, port: int | None) -> int | None:
+    return None if port == _DEFAULT_PORTS.get(scheme) else port
+
+
+def _proxy_rule(pattern: str, proxy: str | None) -> _ProxyRule | None:
+    """The rule for ``pattern``; None for one that does not parse, which httpx
+    refuses, building no client. Leaving out a NO_PROXY entry can only add a
+    proxy to the disclosure, never take one away."""
+    try:
+        parts = urlsplit(pattern)
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = "" if parts.scheme.lower() == "all" else parts.scheme.lower()
+    host = parts.hostname or ""
+    return _ProxyRule(
+        scheme=scheme,
+        host="" if host == "*" else host,
+        port=_normal_port(scheme, port),
+        proxy=proxy,
+    )
+
+
+def _is_address(entry: str, kind: type[ipaddress.IPv4Address | ipaddress.IPv6Address]) -> bool:
+    try:
+        kind(entry.split("/")[0])
+    except ValueError:
+        return False
+    return True
+
+
+def _proxy_rules(env: Mapping[str, str]) -> list[_ProxyRule]:
+    """httpx's patterns for the proxy variables in ``env``, in the order it tries them."""
+    found = proxy_variables(env)
+    patterns: dict[str, str | None] = {}
+    for scheme in ("http", "https", "all"):
+        if found.get(scheme):
+            value = found[scheme]
+            patterns[f"{scheme}://"] = value if "://" in value else f"http://{value}"
+    for entry in (item.strip() for item in found.get("no", "").split(",")):
+        if entry == "*":
+            return []
+        if not entry:
+            continue
+        # NO_PROXY may name a URL, an IPv4 or IPv6 address, localhost, or a
+        # domain, which covers its subdomains too. A CIDR range is read as its
+        # first address alone.
+        if "://" in entry:
+            patterns[entry] = None
+        elif _is_address(entry, ipaddress.IPv4Address):
+            patterns[f"all://{entry}"] = None
+        elif _is_address(entry, ipaddress.IPv6Address):
+            patterns[f"all://[{entry}]"] = None
+        elif entry.lower() == "localhost":
+            patterns[f"all://{entry}"] = None
+        else:
+            patterns[f"all://*{entry}"] = None
+    rules = [_proxy_rule(pattern, proxy) for pattern, proxy in patterns.items()]
+    return sorted((rule for rule in rules if rule is not None), key=lambda rule: rule.priority)
+
+
+def proxy_for(destination: str, environ: Mapping[str, str] | None = None) -> str | None:
+    """The proxy a request to ``destination`` goes through under the proxy
+    variables in ``environ`` (default: this process's environment), or None when
+    it goes straight there. A port httpx would accept and the socket refuse
+    (out of range) still reaches the proxy, so it matches every rule without a
+    port."""
+    if destination in (IN_PROCESS, ":memory:"):
+        return None
+    env = os.environ if environ is None else environ
+    try:
+        parts = urlsplit(destination)
+    except ValueError:
+        return None  # httpx refuses it too, and sends nothing
+    if not parts.hostname:
+        return None
+    scheme = parts.scheme.lower()
+    try:
+        port = _normal_port(scheme, parts.port)
+    except ValueError:
+        port = -1
+    for rule in _proxy_rules(env):
+        if rule.matches(scheme, parts.hostname, port):
+            return rule.proxy
+    return None
+
+
+def _less_local(first: Locality, second: Locality) -> Locality:
+    return max(first, second, key=_LOCALITY_ORDER.index)
+
+
+def _located(
+    role: str,
+    provider: str,
+    model: str | None,
+    destination: str,
+    receives: tuple[str, ...],
+    env: Mapping[str, str],
+) -> Flow:
+    """The flow to ``destination``, through the proxy the environment names for it."""
+    locality = classify_destination(destination)
+    proxy = proxy_for(destination, env)
+    if proxy is not None:
+        locality = _less_local(locality, classify_destination(proxy))
+    return Flow(
+        role=role,
+        provider=provider,
+        model=model,
+        destination=_shown(destination),
+        locality=locality,
+        receives=receives,
+        proxy=None if proxy is None else _shown(proxy),
+    )
 
 
 def _provider_destination(provider: str, env: Mapping[str, str]) -> str:
@@ -276,7 +475,8 @@ def describe_flows(
     spec: RunSpec, command: Command, *, environ: Mapping[str, str] | None = None
 ) -> tuple[Flow, ...]:
     """Every flow ``command`` opens for ``spec``, in-process ones included, with
-    destinations read from ``environ`` (default: this process's environment).
+    destinations and proxies read from ``environ`` (default: this process's
+    environment).
 
     A flow used by several of the command's phases is listed once, with what
     each phase sends it. The Hub flow comes last, naming every local model the
@@ -303,27 +503,13 @@ def describe_flows(
                 hub_models[ref.model] = None
 
     flows = [
-        Flow(
-            role=role,
-            provider=provider,
-            model=model,
-            destination=_shown(destination),
-            locality=classify_destination(destination),
-            receives=_unique(what),
-        )
+        _located(role, provider, model, destination, _unique(what), env)
         for (role, provider, model, destination), what in received.items()
     ]
     if hub_models:
         hub = hub_endpoint(env)
         flows.append(
-            Flow(
-                role="model hub",
-                provider="huggingface",
-                model=", ".join(hub_models),
-                destination=_shown(hub),
-                locality=classify_destination(hub),
-                receives=(HUB_REQUESTS,),
-            )
+            _located("model hub", "huggingface", ", ".join(hub_models), hub, (HUB_REQUESTS,), env)
         )
     return tuple(flows)
 
@@ -345,7 +531,8 @@ def render_disclosure(flows: Sequence[Flow]) -> list[str]:
     lines = ["outbound (the destinations configured now; a disclosure, not enforcement):"]
     for flow in outbound:
         where = flow.locality.replace("_", " ")
-        lines.append(f"  {flow.role}: {_name(flow)} -> {flow.destination} ({where})")
+        via = "" if flow.proxy is None else f" via proxy {flow.proxy}"
+        lines.append(f"  {flow.role}: {_name(flow)} -> {flow.destination}{via} ({where})")
         lines.append(f"    receives: {'; '.join(flow.receives)}")
     local = [flow for flow in flows if not flow.leaves_process]
     if local:

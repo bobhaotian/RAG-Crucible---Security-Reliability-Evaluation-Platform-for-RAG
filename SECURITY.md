@@ -150,3 +150,13 @@ enforcement.** It describes the destinations the spec and the environment config
 classified by their shape without a DNS lookup. It does not watch the network, a
 library can open a connection it does not list, and nothing classifies content as
 sensitive.
+
+A proxy receives what it forwards. When `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`
+(in either case) names one and `NO_PROXY` does not exempt the host, httpx, which the
+`openai` provider, the Qdrant client (1.18.0) and huggingface_hub (1.16.1) use,
+sends the request through it, so the disclosure lists the proxy beside the
+destination, by httpx's rules, and classifies the flow as the less local of the
+two: a loopback `OPENAI_BASE_URL` behind a remote proxy asks. A proxy set only in
+the macOS or Windows proxy settings, which httpx reads when no variable is set, is
+not read, and what a proxy forwards to is not seen, so a local proxy that forwards to
+a remote one reads as local.

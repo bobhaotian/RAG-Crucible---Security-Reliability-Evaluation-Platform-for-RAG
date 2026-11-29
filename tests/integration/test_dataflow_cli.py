@@ -75,6 +75,9 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("RAG_CRUCIBLE_RESULTS_DIR", str(tmp_path / "results"))
     for name in ("OPENAI_BASE_URL", "CO_API_URL", "QDRANT_URL", "HF_ENDPOINT"):
         monkeypatch.delenv(name, raising=False)
+    for name in list(os.environ):  # a proxy variable reroutes every URL destination
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
     return tmp_path
 
 
@@ -158,6 +161,31 @@ def test_a_loopback_base_url_needs_no_acknowledgement(
 
     assert result.exit_code == 0, result.output
     assert "generator: openai gpt-4o-mini -> http://127.0.0.1:9/v1 (loopback)" in result.stderr
+    assert openai_stub.built == ["http://127.0.0.1:9/v1"]
+
+
+def test_a_proxy_in_front_of_a_loopback_base_url_asks(
+    hosted: tuple[RunSpec, Path], openai_stub: OpenAIStub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """httpx sends a request to the loopback server through HTTP_PROXY, so the
+    proxy receives the run content: it is disclosed, and a remote one asks."""
+    _, path = hosted
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:3128")
+
+    refused = runner.invoke(app, ["query", str(path), QUESTION])
+
+    assert refused.exit_code == 2, refused.output
+    assert (
+        "generator: openai gpt-4o-mini -> http://127.0.0.1:9/v1 via proxy "
+        "http://proxy.example:3128 (remote)"
+    ) in refused.stderr
+    assert openai_stub.built == []
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    direct = runner.invoke(app, ["query", str(path), QUESTION])
+    assert direct.exit_code == 0, direct.output
+    assert "-> http://127.0.0.1:9/v1 (loopback)" in direct.stderr
     assert openai_stub.built == ["http://127.0.0.1:9/v1"]
 
 

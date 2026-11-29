@@ -7,14 +7,18 @@ acknowledgement, and nothing else does.
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import types
+import urllib.request
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import yaml
+from httpx import _utils as httpx_utils
 
 from rag_crucible.config import (
     FaithfulnessSuiteConfig,
@@ -45,6 +49,7 @@ from rag_crucible.dataflow import (
     classify_destination,
     describe_flows,
     needs_acknowledgement,
+    proxy_for,
     refusal,
     render_disclosure,
 )
@@ -250,6 +255,153 @@ def test_a_destination_is_shown_without_its_credentials_or_query(base_url: str, 
     # The worker stores its refusal as the run's error, which the API serves.
     for text in ("\n".join(render_disclosure(flows)), refusal(flows, who="this worker")):
         assert "s3cret" not in text and "k3y" not in text and "user" not in text
+
+
+LOOPBACK_BASE = {"OPENAI_BASE_URL": "http://127.0.0.1:9/v1"}
+PROXY = "http://proxy.example:3128"
+
+
+def test_a_proxy_is_disclosed_and_asks_when_it_is_remote() -> None:
+    """With HTTP_PROXY set, a request to a loopback base URL goes to the proxy."""
+    spec = _spec(generator=OPENAI_GENERATOR)
+
+    proxied = describe_flows(spec, "query", environ={**LOOPBACK_BASE, "HTTP_PROXY": PROXY})
+
+    generator = _flow(proxied, "generator")
+    assert (generator.destination, generator.proxy, generator.locality) == (
+        "http://127.0.0.1:9/v1",
+        PROXY,
+        "remote",
+    )
+    assert needs_acknowledgement(proxied)
+    assert (
+        "  generator: openai gpt-4o-mini -> http://127.0.0.1:9/v1 via proxy "
+        "http://proxy.example:3128 (remote)"
+    ) in render_disclosure(proxied)
+
+    bypassed = describe_flows(
+        spec, "query", environ={**LOOPBACK_BASE, "HTTP_PROXY": PROXY, "NO_PROXY": "127.0.0.1"}
+    )
+    generator = _flow(bypassed, "generator")
+    assert (generator.proxy, generator.locality) == (None, "loopback")
+    assert not needs_acknowledgement(bypassed)
+
+
+@pytest.mark.parametrize(
+    ("environ", "proxy", "locality"),
+    [
+        ({"http_proxy": "proxy.example:3128"}, PROXY, "remote"),  # http:// is assumed
+        ({"ALL_PROXY": "http://10.0.0.9:3128"}, "http://10.0.0.9:3128", "private_network"),
+        ({"HTTPS_PROXY": PROXY}, None, "loopback"),  # the base URL is http
+        ({"HTTP_PROXY": "http://localhost:3128"}, "http://localhost:3128", "loopback"),
+        ({"HTTP_PROXY": "http://corp-proxy:3128"}, "http://corp-proxy:3128", "unknown"),
+        ({"HTTP_PROXY": PROXY, "NO_PROXY": "*"}, None, "loopback"),
+        ({"HTTP_PROXY": PROXY, "no_proxy": "localhost, 127.0.0.1"}, None, "loopback"),
+        ({"HTTP_PROXY": PROXY, "NO_PROXY": "127.0.0.0/8"}, PROXY, "remote"),  # not a range
+    ],
+)
+def test_the_proxy_follows_the_proxy_variables(
+    environ: dict[str, str], proxy: str | None, locality: str
+) -> None:
+    flows = describe_flows(
+        _spec(generator=OPENAI_GENERATOR), "eval", environ={**LOOPBACK_BASE, **environ}
+    )
+    generator = _flow(flows, "generator")
+    assert (generator.proxy, generator.locality) == (proxy, locality)
+    assert needs_acknowledgement(flows) is (locality in ("remote", "unknown"))
+
+
+def test_a_proxy_is_shown_without_its_credentials() -> None:
+    env = {**LOOPBACK_BASE, "HTTP_PROXY": "http://user:s3cret@proxy.example:3128/?k=k3y"}
+    flows = describe_flows(_spec(generator=OPENAI_GENERATOR), "query", environ=env)
+    assert _flow(flows, "generator").proxy == "http://proxy.example:3128/"
+    rendered = "\n".join(render_disclosure(flows))
+    assert "s3cret" not in rendered and "k3y" not in rendered and "user" not in rendered
+
+
+def test_every_url_destination_follows_the_proxy_variables() -> None:
+    """The Qdrant store and the Hub too; in-process compute and ``:memory:`` never."""
+    local = ProviderRef(provider="local", model="sentence-transformers/all-MiniLM-L6-v2")
+    spec = _spec(embedder=local, store="qdrant")
+    env = {"QDRANT_URL": "http://localhost:6333", "ALL_PROXY": PROXY}
+
+    flows = describe_flows(spec, "eval", environ=env)
+
+    store = _flow(flows, "vector store")
+    assert (store.proxy, store.locality) == (PROXY, "remote")
+    assert _flow(flows, "model hub").proxy == PROXY
+    assert _flow(flows, "embedder").proxy is None
+    assert needs_acknowledgement(flows)  # the store is sent question vectors
+    memory = describe_flows(spec, "eval", environ={**env, "QDRANT_URL": ":memory:"})
+    assert _flow(memory, "vector store").proxy is None
+
+
+# Every case a request could be routed by: the proxy variables in either case,
+# a lowercase one unsetting an uppercase one, NO_PROXY's forms (an address, a
+# domain with and without its leading dot, a host with a port (a default port
+# never matches: httpx drops it from the request's URL), a URL, "*", a
+# CIDR range httpx reads as one address), and CGI's REQUEST_METHOD.
+PROXY_ENVIRONMENTS = [
+    {},
+    {"HTTP_PROXY": PROXY},
+    {"http_proxy": "proxy.example:3128"},
+    {"HTTPS_PROXY": PROXY},
+    {"https_proxy": PROXY, "HTTPS_PROXY": "http://other.example:1"},
+    {"ALL_PROXY": PROXY},
+    {"ALL_PROXY": "http://all.example:1", "HTTP_PROXY": "http://http.example:2"},
+    {"HTTP_PROXY": PROXY, "http_proxy": ""},
+    {"HTTP_PROXY": PROXY, "REQUEST_METHOD": "GET"},
+    {"HTTP_PROXY": PROXY, "NO_PROXY": "127.0.0.1"},
+    {"HTTP_PROXY": PROXY, "NO_PROXY": "localhost,::1"},
+    {"ALL_PROXY": PROXY, "NO_PROXY": "*"},
+    {"ALL_PROXY": PROXY, "NO_PROXY": "example.com"},
+    {"ALL_PROXY": PROXY, "NO_PROXY": ".example.com"},
+    {"ALL_PROXY": PROXY, "no_proxy": "EXAMPLE.com , 10.20.30.40"},
+    {"ALL_PROXY": PROXY, "NO_PROXY": "10.0.0.0/8"},
+    {"ALL_PROXY": PROXY, "NO_PROXY": "llm.example.com:8443"},
+    {"ALL_PROXY": PROXY, "NO_PROXY": "www.example.com:443,http://badexample.com:80"},
+    {"ALL_PROXY": PROXY, "NO_PROXY": "http://127.0.0.1:9"},
+    {"ALL_PROXY": PROXY, "NO_PROXY": "https://"},
+    {"HTTP_PROXY": PROXY, "NO_PROXY": "127.0.0.1", "no_proxy": ""},
+]
+PROXIED_DESTINATIONS = [
+    "http://127.0.0.1:9/v1",
+    "http://localhost:6333",
+    "http://[::1]:8000/v1",
+    "http://10.20.30.40:8000/v1",
+    "https://api.openai.com/v1",
+    "https://example.com/v1",
+    "https://www.example.com:443/v1",
+    "http://badexample.com",
+    "https://llm.example.com:8443/v1",
+    "http://qdrant:6333",
+]
+
+
+@pytest.mark.parametrize("environ", PROXY_ENVIRONMENTS, ids=str)
+def test_the_proxy_disclosed_is_the_one_httpx_sends_through(
+    environ: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Against httpx's own routing (private API, so a change in its rules fails
+    here). urllib's getproxies also reads macOS and Windows settings when no
+    variable is set; that is replaced by the environment alone, which is all
+    the disclosure reads."""
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy") or name == "REQUEST_METHOD":
+            monkeypatch.delenv(name)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(httpx_utils, "getproxies", urllib.request.getproxies_environment)
+    mounted = httpx_utils.get_environment_proxies()
+    client = httpx.Client()
+
+    for destination in PROXIED_DESTINATIONS:
+        transport = client._transport_for_url(httpx.URL(destination))
+        expected = next(
+            (mounted[p.pattern] for p, t in client._mounts.items() if t is transport), None
+        )
+        assert proxy_for(destination, environ) == expected, destination
+    client.close()
 
 
 def test_the_qdrant_store_is_disclosed_with_what_it_holds() -> None:

@@ -59,6 +59,11 @@ What it does not do:
 - **Resolve names.** A destination is classified by its shape, since a DNS lookup is
   itself an outbound call: a dotted name is presumed remote and a dotless one unknown,
   whatever your resolver would say.
+- **See past a proxy.** A proxy that `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` names,
+  less what `NO_PROXY` exempts, is listed with each destination it carries, by
+  httpx's rules, and the flow is as local as the less local of the two. A proxy set
+  only in the macOS or Windows proxy settings is not read, and where a proxy forwards
+  to is not seen: a loopback proxy in front of a remote one reads as loopback.
 - **Classify content.** There is no sensitive-data classifier. A flow is marked as
   carrying run content by what it receives, whatever that content is.
 - **Ask for `/query`.** `rag-crucible serve` prints the disclosure for the spec it

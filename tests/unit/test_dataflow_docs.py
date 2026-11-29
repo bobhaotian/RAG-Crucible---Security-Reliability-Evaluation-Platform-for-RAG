@@ -63,6 +63,10 @@ def test_the_readme_names_every_variable_a_destination_is_read_from() -> None:
         "CO_API_URL",
         "QDRANT_URL",
         "HF_ENDPOINT",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
         "RAG_CRUCIBLE_ASSUME_YES",
     ):
         assert variable in section, variable

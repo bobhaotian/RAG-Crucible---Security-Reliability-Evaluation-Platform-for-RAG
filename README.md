@@ -725,6 +725,19 @@ error: run content would go to a remote or unknown destination listed above; pas
   any other address, and any name with a dot in it, is remote, even one your DNS
   points at a private address; a name with no dot, such as the compose service
   `qdrant`, is unknown.
+- **Proxies.** A proxy receives what its destination would, so it is listed too. The
+  `openai` provider, the Qdrant client (1.18.0) and huggingface_hub (1.16.1) send
+  their requests with httpx, which routes a request through the proxy `HTTP_PROXY`,
+  `HTTPS_PROXY` or `ALL_PROXY` names (in either case) unless `NO_PROXY` matches its
+  host; the disclosure applies httpx's rules to every URL destination, and a flow
+  through a proxy takes the less local of the two localities. With
+  `OPENAI_BASE_URL=http://127.0.0.1:9/v1` and `HTTP_PROXY=http://proxy.example:3128`
+  the generator prints as
+  `-> http://127.0.0.1:9/v1 via proxy http://proxy.example:3128 (remote)` and asks;
+  with `NO_PROXY=127.0.0.1` as well, it is loopback again. A proxy set only in the
+  macOS or Windows proxy settings, which httpx reads when no variable is set, is not
+  read, and where a proxy forwards to is not seen: a proxy on this machine that
+  forwards to a remote one reads as loopback.
 - **Asking.** When run content (anything from the corpus, the questions, the answers
   or the planted attack and canary documents) would go to a remote or unknown
   destination, the command asks at a terminal, and the default is no. Without a
