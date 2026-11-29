@@ -12,6 +12,7 @@ import pytest
 from pydantic import ValidationError
 from pydantic_core import PydanticSerializationError
 
+from rag_crucible.config import RetrievalSuiteConfig, SuitesConfig
 from rag_crucible.eval import MetricNotMeasuredError, MetricState
 from rag_crucible.eval.types import UNRECORDED, EvalRunResult, Metric, SuiteResult
 
@@ -115,6 +116,26 @@ def test_recorded_setting_walks_the_receipt(tmp_path: Path) -> None:
     assert result.recorded_setting("suites", "security") is UNRECORDED  # through a null
     assert result.recorded_setting("seed", "deeper") is UNRECORDED  # through a number
     assert result.recorded_setting("ingest", "no_such_option") is UNRECORDED
+
+
+def test_a_suite_the_run_did_not_configure_is_the_recorded_null(tmp_path: Path) -> None:
+    """The documented example: on a run that configured only retrieval, the
+    parent to read is ``suites.security``, a recorded null; ``suites`` itself
+    is an object."""
+    base = make_fake_spec(tmp_path)
+    spec = base.model_copy(update={"suites": SuitesConfig(retrieval=RetrievalSuiteConfig())})
+    result = _receipted(tmp_path).model_copy(
+        update={
+            "spec": spec,
+            "spec_hash": spec.spec_hash(),
+            "spec_identity_json": spec.canonical_json(),
+        }
+    )
+
+    assert isinstance(result.recorded_setting("suites"), dict)
+    assert result.recorded_setting("suites", "retrieval", "k_values") == [1, 5, 10, 20]
+    assert result.recorded_setting("suites", "security") is None
+    assert result.recorded_setting("suites", "security", "disjoint_targets") is UNRECORDED
 
 
 def test_without_a_receipt_the_recorded_spec_is_todays_model_view(tmp_path: Path) -> None:

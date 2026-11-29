@@ -80,11 +80,11 @@ class _Unrecorded(enum.Enum):
 # What ``EvalRunResult.recorded_setting`` returns for a setting the run did not
 # record. Either its spec had no such key, because the option is younger than
 # the run, or the path runs through a value the run recorded as null or as a
-# scalar, such as a suite it did not configure (``suites: null``), which has
-# no settings. To tell the two apart, read the parent: ``None`` there is a
-# recorded null. Not ``None`` itself, which a run can record as a setting's
-# value. An enum member, so it stays itself through copy and pickle; compare
-# with ``is``.
+# scalar, such as a suite it did not configure (``suites.security: null``),
+# which has no settings. To tell the two apart, read the parent: ``None``
+# there is a recorded null. Not ``None`` itself, which a run can record as a
+# setting's value. An enum member, so it stays itself through copy and
+# pickle; compare with ``is``.
 UNRECORDED: Final = _Unrecorded.UNRECORDED
 
 # One spelling, imported by both the eval layer and the result store. Spelled
