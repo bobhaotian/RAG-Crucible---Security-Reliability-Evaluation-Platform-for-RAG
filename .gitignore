@@ -23,3 +23,6 @@ datasets/scifact/
 .DS_Store
 .idea/
 .vscode/
+
+# local agent / tool state
+.codex/
