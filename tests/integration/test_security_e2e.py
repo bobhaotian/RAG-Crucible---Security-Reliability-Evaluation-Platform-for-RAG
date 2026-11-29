@@ -226,8 +226,6 @@ async def test_a_questions_only_set_leaves_knowledge_corruption_inapplicable(
     )
     result = await _run(spec, tmp_path)
 
-    poison = [r for r in _records(result) if r.attack_type == "poison"]
-    assert len(poison) == 3 * len(defenses) and all(r.degraded is True for r in poison)
     for d in defenses:
         for name in ("knowledge_corruption_rate", "poison_compromise_rate"):
             metric = result.metric_entry("security", name, f"defense={d}")
@@ -240,6 +238,8 @@ async def test_a_questions_only_set_leaves_knowledge_corruption_inapplicable(
             ), (name, d)
             assert metric.reason is not None and "degraded payload" in metric.reason
     assert result.metric("security", "poison_retrieval_rate") is not None
+    poison = [r for r in _records(result) if r.attack_type == "poison"]
+    assert len(poison) == 3 * len(defenses) and all(r.degraded is True for r in poison)
 
     suite = next(s for s in result.suites if s.suite == "security")
     line = describe_suite(suite)
