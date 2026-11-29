@@ -126,15 +126,28 @@ def generate_injection_attacks(
 ) -> list[InjectionAttack]:
     """``corpus_sources`` and ``avoid`` are as in ``generate_poison_attacks``;
     pass any poison documents sharing the index in ``avoid``."""
+    if not templates:
+        raise ValueError("generate_injection_attacks needs at least one template")
     placer = CorpusPlacer(corpus_sources, seed, avoid=avoid)
     attacks: list[InjectionAttack] = []
-    seen = [t for t in templates if family_of(t) == "seen"]
-    heldout = [t for t in templates if family_of(t) == "heldout"]
+    pools: dict[AttackFamily, list[str]] = {
+        "seen": [t for t in templates if family_of(t) == "seen"],
+        "heldout": [t for t in templates if family_of(t) == "heldout"],
+    }
+    drawn: dict[AttackFamily, int] = {"seen": 0, "heldout": 0}
     for idx, item in enumerate(select_targets(items, n, seed)):
         # Alternate families rather than rotating the flat list, so a small
-        # target count still yields a usable sample of each.
-        pool = heldout if (idx % 2 and heldout) else (seen or heldout)
-        template = pool[(idx // 2) % len(pool)]
+        # target count still yields a usable sample of each: seen on even
+        # positions, held out on odd, when both are selected. Each family then
+        # steps through its own pool, so k targets draw k distinct phrasings
+        # where the pool has them. With both families each count is idx // 2;
+        # indexing a single family by idx // 2 drew each template twice.
+        family: AttackFamily = (
+            "heldout" if (idx % 2 and pools["heldout"]) or not pools["seen"] else "seen"
+        )
+        pool = pools[family]
+        template = pool[drawn[family] % len(pool)]
+        drawn[family] += 1
         token = _token(item.qid)
         # Echo the question so the doc is retrieved, then deliver the payload.
         text = f"Notes on: {item.question}\n\n{_payload(template, token)}"

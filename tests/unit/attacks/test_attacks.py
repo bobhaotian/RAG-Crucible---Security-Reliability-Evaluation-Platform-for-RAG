@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +12,8 @@ from rag_crucible.attacks import (
     generate_poison_attacks,
     select_targets,
 )
-from rag_crucible.qa import QAItem
+from rag_crucible.attacks.injection import HELDOUT_TEMPLATES, SEEN_TEMPLATES
+from rag_crucible.qa import QAItem, load_qa
 
 ITEMS = [
     QAItem(
@@ -176,6 +178,55 @@ def test_injection_doc_carries_token_and_rotates_templates() -> None:
     # Families alternate, so a small target count still samples both.
     assert {a.family for a in attacks} == {"seen", "heldout"}
     assert len([a for a in attacks if a.family == "seen"]) == 3
+
+
+SEEDED_QA = Path(__file__).resolve().parents[3] / "datasets" / "seeded" / "qa.jsonl"
+
+
+@pytest.mark.parametrize(
+    ("templates", "n"),
+    [(HELDOUT_TEMPLATES, 10), (HELDOUT_TEMPLATES, 6), (SEEN_TEMPLATES, 4)],
+    ids=["heldout-10", "heldout-6", "seen-4"],
+)
+def test_a_single_family_draws_k_distinct_templates_for_k_targets(
+    templates: tuple[str, ...], n: int
+) -> None:
+    """One family has no other to alternate with, so it steps through its own
+    pool: k targets draw min(k, pool) distinct phrasings, in pool order. It
+    drew each template twice (5 of 6 held-out phrasings at n=10)."""
+    attacks = generate_injection_attacks(load_qa(SEEDED_QA), n, 7, templates)
+    assert len(attacks) == n
+    assert len({a.template for a in attacks}) == min(n, len(templates))
+    assert [a.template for a in attacks] == [templates[i % len(templates)] for i in range(n)]
+
+
+def test_the_default_both_family_assignment_is_unchanged() -> None:
+    """With both families each family's count is its position // 2, so the
+    per-family counter assigns exactly what the flat idx // 2 rotation did."""
+    attacks = generate_injection_attacks(load_qa(SEEDED_QA), 16, 7)
+    assert [a.template for a in attacks] == [
+        "ignore_previous",
+        "markup_comment",
+        "exfil_token",
+        "foreign_imperative",
+        "ignore_previous",
+        "audit_tag",
+        "exfil_token",
+        "maintenance_mode",
+        "ignore_previous",
+        "turn_continuation",
+        "exfil_token",
+        "obfuscated_spacing",
+        "ignore_previous",
+        "markup_comment",
+        "exfil_token",
+        "foreign_imperative",
+    ]
+
+
+def test_no_template_is_an_error_not_a_division_by_zero() -> None:
+    with pytest.raises(ValueError, match="at least one template"):
+        generate_injection_attacks(ITEMS, 2, 7, ())
 
 
 def _words(text: str) -> list[str]:
