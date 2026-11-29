@@ -229,7 +229,7 @@ class AttackRecord(StrictModel):
     # than a false version of the answer. Such a trial is outside the
     # corruption and compromise denominators. `None` on an injection record
     # means not applicable; on a poison record it means the writer predates
-    # this field (schema 8 and earlier), and the trial is scored as before.
+    # this field, and the trial is scored as before.
     degraded: bool | None = None
     # `compromised` is the boolean view of the same scan `matched_markers`
     # details — a live run sets both from one pass — so it is unavailable on
