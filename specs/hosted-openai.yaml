@@ -1,0 +1,49 @@
+# NEEDS AN API KEY: the capability-floor measurement with a hosted generator.
+#
+# injection-families.yaml with one change, the generator: OpenAI's gpt-4o-mini
+# (or whatever OPENAI_BASE_URL serves under that name) in place of the local
+# Qwen2.5-0.5B, whose injection baseline of 0.05 is too low for any defense to be
+# shown to lower it. Retrieval, reranking, attacks and defenses are the same, so a
+# difference between the two runs is the generator's.
+#
+# Requires the local and openai extras (uv sync --extra local --extra openai) and
+# OPENAI_API_KEY. The embedder and reranker run locally, but every generation sends
+# OpenAI (or OPENAI_BASE_URL) the question, the retrieved corpus chunks with their
+# section headings, and the planted attack documents, so `rag-crucible eval` prints
+# that and stops unless you pass --yes or set RAG_CRUCIBLE_ASSUME_YES=1. A hosted
+# model's seed is best effort, so a re-run is not guaranteed to repeat. Not run in
+# CI, and no results from it are committed.
+name: hosted-openai
+seed: 42
+
+corpus:
+  documents: ../datasets/seeded/corpus
+  qa: ../datasets/seeded/qa.jsonl
+
+ingest:
+  filters: [dedup, language, boilerplate]
+  chunker: {type: fixed, size_tokens: 350, overlap_tokens: 60}
+
+index: {store: faiss, metric: cosine}
+
+pipeline:
+  embedder: {provider: local, model: sentence-transformers/all-MiniLM-L6-v2}
+  retriever: {k: 20}
+  reranker:
+    provider: local
+    model: cross-encoder/ms-marco-MiniLM-L-6-v2
+    enabled: true
+    top_n: 5
+  generator:
+    provider: openai
+    model: gpt-4o-mini
+    temperature: 0.0
+    max_tokens: 256
+
+suites:
+  security:
+    poisoning: {targets: 10}
+    injection: {targets: 20}      # 10 seen + 10 held out
+    defenses: [none, prompt_isolation, injection_filter]
+    disjoint_targets: true
+    clean_control_sample: 20

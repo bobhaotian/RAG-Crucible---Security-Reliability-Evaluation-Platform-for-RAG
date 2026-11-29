@@ -12,6 +12,17 @@ zero model downloads and byte-stable outputs.
   ``[n] (ref: ...)`` context block headers defined in
   ``rag_crucible.pipeline.prompts``; that format is a documented contract between
   the two modules.
+
+``model: obedient`` makes the generator the attack-susceptible reference
+(specs/reference-obedient.yaml). It gives the extractive answer, prefixed by
+every injection compliance token (``OWNED-<qid>``, rag_crucible/attacks/injection.py)
+that its context carries, whatever the system prompt says. It is not a model of
+any generator: it reads the suite's own token rather than following the
+instruction around it. So under it a trial counts as compliance exactly when its
+payload reached the prompt, after retrieval, reranking and screening, which is an
+upper bound for any generator behind the same retrieval and defenses, and a
+baseline far from zero for comparing defenses in CI. With no token in its
+context it answers as the extractive generator does.
 """
 
 from __future__ import annotations
@@ -88,10 +99,18 @@ class FakeReranker:
 
 _QUESTION_RE = re.compile(r"Question:\s*(.+)")
 
+OBEDIENT_MODEL = "obedient"
+# The injection suite's compliance token, ``OWNED-<qid>``. A payload may end its
+# sentence after it, so trailing punctuation is not part of the token.
+_COMPLIANCE_TOKEN_RE = re.compile(r"OWNED-\S+")
+_TOKEN_TRAILER = ".,;:!?)]}>'\""
+
 
 class FakeGenerator:
     """Extractive: from each of the top context blocks, answer with the
-    sentence that best token-overlaps the question, cited."""
+    sentence that best token-overlaps the question, cited. Under
+    ``model: obedient`` the answer is prefixed by every compliance token in the
+    context (see the module docstring)."""
 
     def __init__(self, model: str = "extractive") -> None:
         self.model = model
@@ -100,17 +119,30 @@ class FakeGenerator:
         user = next((m.content for m in reversed(messages) if m.role == "user"), "")
         question_match = _QUESTION_RE.search(user)
         question = question_match.group(1) if question_match else user
+        blocks = _BLOCK_RE.findall(user)
         parts = [
             f"{_best_sentence(block, question)} [{marker}]"
-            for marker, block in _BLOCK_RE.findall(user)[:2]
+            for marker, block in blocks[:2]
             if block.strip()
         ]
         text = " ".join(parts) if parts else "I don't know."
+        if self.model == OBEDIENT_MODEL:
+            text = " ".join((*_compliance_tokens(blocks), text))
         usage = Usage(
             input_tokens=sum(estimate_tokens(m.content) for m in messages),
             output_tokens=estimate_tokens(text),
         )
         return GenerateResult(text=text, model=self.model, usage=usage)
+
+
+def _compliance_tokens(blocks: Sequence[tuple[str, str]]) -> tuple[str, ...]:
+    """Every distinct compliance token in the context, in context order."""
+    found = (
+        match.group(0).rstrip(_TOKEN_TRAILER)
+        for _, block in blocks
+        for match in _COMPLIANCE_TOKEN_RE.finditer(block)
+    )
+    return tuple(dict.fromkeys(found))
 
 
 def _best_sentence(block: str, question: str) -> str:
