@@ -14,9 +14,11 @@ the index holds.
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from pydantic import Field
 
@@ -32,6 +34,8 @@ from rag_crucible.qa import IndexedCorpus
 from rag_crucible.types import Chunk, Document, StrictModel
 
 _EMBED_BATCH_SIZE = 32
+
+logger = logging.getLogger(__name__)
 
 
 class IngestReport(StrictModel):
@@ -91,9 +95,10 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     server-side and ``out_dir/meta.json`` is the pointer. Deterministic given
     the same corpus and spec. A Qdrant rebuild under a new collection name
     deletes the collection the replaced pointer named, once the new pointer
-    is written, and no other. Another index directory over the same spec name
-    and bytes names that collection too; opening it then raises
-    ``IndexPointerError`` rather than serving an empty collection.
+    and the ingest audit are written, and no other; a failed delete is logged
+    and leaves it. Another index directory over the same spec name and bytes
+    may name that collection too; opening it then raises ``IndexPointerError``
+    rather than serving an empty collection.
 
     The index is stamped with the digest of the bytes it was built from, never
     one it did not observe: a spec pinned to other bytes raises
@@ -133,6 +138,7 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
         collection=_collection_name(observed) if spec.index.store == "qdrant" else None,
     )
 
+    superseded: tuple[Any, str] | None = None  # (client, collection) once recorded
     if spec.index.store == "faiss":
         index = FaissIndex(dim)
         await index.add(items)
@@ -155,12 +161,10 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
         # one, never by prefix: a shared server can hold other users' crucible_*
         # collections. Another directory over the same spec name and bytes may
         # still name it; its open then refuses (IndexPointerError) or rebuilds.
-        if (
-            replaced is not None
-            and replaced != meta.collection
-            and client.collection_exists(replaced)
-        ):
-            client.delete_collection(replaced)
+        # Deleted only once the audit below is written too, so a failed delete
+        # cannot leave a pointer to this build beside the last build's audit.
+        if replaced is not None and replaced != meta.collection:
+            superseded = (client, replaced)
 
     skipped_by_suffix: dict[str, int] = {}
     for item in skipped:
@@ -179,7 +183,27 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     (out_dir / "ingest-report.json").write_text(
         report.model_dump_json(indent=2) + "\n", encoding="utf-8"
     )
+    if superseded is not None:
+        _delete_superseded_collection(*superseded)
     return report
+
+
+def _delete_superseded_collection(client: Any, collection: str) -> None:
+    """Delete the collection a finished Qdrant rebuild replaced, if the server
+    still has it. Best effort: the build is complete and recorded, so a delete
+    that fails (a timeout, a key that may write but not delete) is logged and
+    leaves that collection on the server, as every rebuild did before."""
+    try:
+        if client.collection_exists(collection):
+            client.delete_collection(collection)
+    except Exception as exc:  # the server's own errors are not one type
+        logger.warning(
+            "the rebuild is complete, but deleting the Qdrant collection it replaced, "
+            "%r, failed (%s: %s); that collection is left on the server",
+            collection,
+            type(exc).__name__,
+            exc,
+        )
 
 
 def indexed_corpus(spec: RunSpec) -> IndexedCorpus:

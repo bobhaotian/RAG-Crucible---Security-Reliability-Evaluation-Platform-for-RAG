@@ -4,6 +4,7 @@ evaluate, all against one in-memory Qdrant client. Proves a spec with
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,7 @@ from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.index import IndexPointerError, open_saved_index
 from rag_crucible.index.factory import read_meta
 from rag_crucible.index.qdrant_index import QdrantIndex
-from rag_crucible.ingest import build_index, load_or_build_index
+from rag_crucible.ingest import build_index, load_ingest_report, load_or_build_index
 from rag_crucible.paths import index_dir_for
 from rag_crucible.pipeline import build_pipeline
 
@@ -296,3 +297,46 @@ def test_eval_refuses_and_ingest_rebuilds_after_the_server_lost_the_collection(
 def _recall_at_5(out: Path) -> float | None:
     result = EvalRunResult.model_validate_json((out / "results.json").read_text(encoding="utf-8"))
     return result.metric("retrieval", "recall@5", "rerank=on")
+
+
+async def test_a_rebuild_whose_delete_of_the_old_collection_fails_is_still_recorded(
+    shared_qdrant: QdrantClient,
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The delete ran after meta.json named the new collection and before
+    ingest-report.json was rewritten, and its error escaped: the build raised,
+    leaving the new pointer beside the old build's audit, which the next eval
+    recorded. It now runs last, and a failure is logged and leaves the old
+    collection, as every rebuild did before."""
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    out = tmp_path / "idx"
+    first = await build_index(_qdrant_spec(tiny_corpus), out)
+    old = read_meta(out).collection
+    (tiny_corpus / "handbook" / "warranty.txt").write_text(
+        "Warranty\n\nEvery product carries a two-year warranty against defects.\n",
+        encoding="utf-8",
+    )
+    real_delete = shared_qdrant.delete_collection
+
+    def delete_collection(collection_name: str, **kwargs: object) -> bool:
+        if collection_name == old:
+            raise ConnectionError(f"timed out deleting {collection_name}")
+        return bool(real_delete(collection_name, **kwargs))
+
+    monkeypatch.setattr(shared_qdrant, "delete_collection", delete_collection)
+
+    with caplog.at_level(logging.WARNING, logger="rag_crucible.ingest.build"):
+        report = await build_index(_qdrant_spec(tiny_corpus), out)
+
+    meta = read_meta(out)
+    assert meta.collection != old and meta.chunk_count == report.chunks
+    assert report.docs_loaded == first.docs_loaded + 1
+    assert load_ingest_report(out) == report
+    assert old in _collections(shared_qdrant)
+    assert f"deleting the Qdrant collection it replaced, {old!r}, failed" in caplog.text
+    assert "ConnectionError: timed out deleting" in caplog.text
+    index, _ = open_saved_index(out)
+    assert await index.count() == report.chunks
