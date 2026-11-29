@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -127,6 +128,100 @@ def test_a_misspelt_label_source_is_refused_with_its_line(tmp_path: Path) -> Non
     for value in ("none", "legacy", "confirmed"):
         row = {"qid": "q", "question": "?", "label_source": value}
         assert QAItem.model_validate(row).label_source == value
+
+
+# ------------------------------------------------------- plain-text questions (A3)
+
+
+def _txt_qid(question: str) -> str:
+    """The qid a .txt question gets: its text with spacing and case ignored."""
+    key = " ".join(question.split()).lower()
+    return "q-" + hashlib.sha256(key.encode()).hexdigest()[:10]
+
+
+def test_a_txt_file_is_one_unlabelled_question_per_line(tmp_path: Path) -> None:
+    path = tmp_path / "q.txt"
+    path.write_bytes(
+        "\ufeff# questions about the widget\n"
+        "What is the battery life of the Widget X1?\n"
+        "\n"
+        "   \n"
+        "  # an indented comment\n"
+        "  How long  is the returns\twindow?  \n"
+        "Does the Z9 store images?".encode()
+    )
+    items = load_qa(path)
+    assert [item.question for item in items] == [
+        "What is the battery life of the Widget X1?",
+        "How long is the returns window?",
+        "Does the Z9 store images?",
+    ]
+    assert [item.qid for item in items] == [_txt_qid(item.question) for item in items]
+    for item in items:
+        assert item.label_source == "none"
+        assert (item.answer, item.gold_fact, item.gold_docs, item.origin) == (None, None, (), None)
+        assert not item.scores_retrieval and not item.scores_answers
+
+
+def test_reordering_a_txt_file_keeps_every_question_its_qid(tmp_path: Path) -> None:
+    """The qid comes from the text, not the line number, so the attack targets
+    and the faithfulness sample, ranked by qid, survive a reordered file."""
+    lines = ["What is the battery life of the Widget X1?", "How long is the returns window?"]
+    forward, backward = tmp_path / "a.txt", tmp_path / "b.TXT"
+    forward.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    backward.write_text("\n".join(reversed(lines)) + "\n", encoding="utf-8")
+    by_question = {item.question: item.qid for item in load_qa(forward)}
+    assert by_question == {item.question: item.qid for item in load_qa(backward)}
+    assert len(set(by_question.values())) == 2
+
+
+def test_a_question_asked_twice_in_a_txt_file_is_refused_with_both_lines(tmp_path: Path) -> None:
+    path = tmp_path / "q.txt"
+    path.write_text(
+        "How long is the returns window?\n"
+        "# a comment\n"
+        "What is the battery life of the Widget X1?\n"
+        "how long is  the RETURNS window?\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        QADatasetError,
+        match=r"q\.txt:4: duplicate question \(first on line 1; spacing and case ignored\)",
+    ):
+        load_qa(path)
+
+
+def test_two_txt_questions_whose_qids_collide_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ten hex characters can collide; two items would then share a qid, which
+    load_qa refuses for a JSONL file too."""
+    monkeypatch.setattr("rag_crucible.qa.question_qid", lambda question: "q-0000000000")
+    path = tmp_path / "q.txt"
+    path.write_text("First question?\nSecond question?\n", encoding="utf-8")
+    with pytest.raises(
+        QADatasetError, match=r"q\.txt:2: question's qid 'q-0000000000' is also line 1's"
+    ):
+        load_qa(path)
+
+
+def test_a_jsonl_row_in_a_txt_file_is_refused_not_asked(tmp_path: Path) -> None:
+    """A .txt file holding JSONL would otherwise put each row's JSON to the
+    pipeline as a question and score it."""
+    path = tmp_path / "qa.txt"
+    path.write_text('What is X?\n{"qid": "q1", "question": "What is Y?"}\n', encoding="utf-8")
+    with pytest.raises(QADatasetError, match=r"qa\.txt:2: a JSON object, not a question"):
+        load_qa(path)
+    # Braces that are not a JSON object are a question like any other.
+    path.write_text("What does {x} mean?\n{not json}\n", encoding="utf-8")
+    assert [item.question for item in load_qa(path)] == ["What does {x} mean?", "{not json}"]
+
+
+def test_a_txt_file_with_no_question_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "q.txt"
+    path.write_text("# only a comment\n\n", encoding="utf-8")
+    with pytest.raises(QADatasetError, match=r"QA file holds no question: .*q\.txt"):
+        load_qa(path)
 
 
 _DOC = "Intro.\nThe X1 has a battery life\nof 72 hours. The X1 weighs 250 grams."

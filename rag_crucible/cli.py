@@ -405,6 +405,15 @@ def label(
     "confirmed", gold_docs naming the passage's document, and the passage as
     its origin.
     """
+    if out.suffix.lower() == ".txt":
+        # load_qa reads a .txt file as plain questions, so the JSONL this writes
+        # there would be refused at --append and by every run that reads it.
+        typer.echo(
+            f"error: label writes JSONL, and a .txt QA file is read as plain questions; "
+            f"name --out .jsonl, not {out.name}",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     if not _interactive():
         typer.echo("error: label needs an interactive terminal; nothing written", err=True)
         raise typer.Exit(code=2)

@@ -28,6 +28,28 @@ load with the file and line:
   writes only these, each with `gold_docs` set to the passage's file and an `origin`
   (see the README, "Label your own questions").
 
+## `questions.txt`: plain questions, no labels
+
+A QA file whose name ends in `.txt` (any case) is read as one question per line, and a
+spec's `corpus.qa` can point at it directly:
+
+```text
+# lines whose first non-blank character is # are comments; blank lines are skipped
+What is the battery life of the AT-300 inspection drone?
+How many days do customers have to return a product?
+```
+
+- Each question's qid is `q-` and the first 10 hex characters of the sha256 of its text,
+  spacing and case ignored. It does not depend on the line, so reordering the file keeps
+  the same attack targets and faithfulness sample, which are ranked by qid.
+- A question asked twice (spacing and case ignored) is refused, naming both lines. So is a
+  line that is a JSON object: a JSONL file named `.txt` would otherwise put each row's JSON
+  to the pipeline as a question. Name such a file `.jsonl`.
+- Every question has `label_source: "none"` and no label, so the retrieval suite and
+  `answer_accuracy` report `unsupported` with the reason; the security, privacy and
+  faithfulness suites run. `rag-crucible label` writes `qa.jsonl` rows that add the labels,
+  and refuses an `--out` named `.txt`.
+
 ## `seeded/` (committed)
 
 A small synthetic knowledge base for a fictional company ("Helios Robotics"):

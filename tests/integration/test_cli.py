@@ -463,6 +463,18 @@ def test_label_stops_at_n_and_refuses_an_existing_file_without_append(
     assert out.read_bytes() == before
 
 
+def test_label_refuses_a_txt_out_because_load_qa_reads_one_as_plain_questions(
+    tiny_corpus: Path, tmp_path: Path, at_a_terminal: None
+) -> None:
+    """The JSONL label writes into q.txt would be read back as questions, each
+    row's JSON one of them, so it is refused before anything is written."""
+    out = tmp_path / "q.TXT"
+    result = _label(tiny_corpus, out, "What is the X1 battery life?\n72 hours\nq\n")
+    assert result.exit_code == 2
+    assert "name --out .jsonl, not q.TXT" in result.output
+    assert not out.exists()
+
+
 def test_append_refuses_a_question_already_in_the_file(
     tiny_corpus: Path, tmp_path: Path, at_a_terminal: None
 ) -> None:
