@@ -22,6 +22,13 @@ and choose **Report a vulnerability**, or go to
 <https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/security/advisories/new>.
 Please do not open a public issue, pull request or discussion for it.
 
+If there is no **Report a vulnerability** button, private reporting is switched off
+for the repository. Then start a
+[discussion](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/discussions/new/choose)
+titled "Security contact request" that says only that you have a report, with no
+details: no affected component, no proof of concept. The maintainer will reply with a
+private way to send it.
+
 Include what you ran (spec, command, commit), what happened, and what you expected.
 This is a one-maintainer project, so responses are best effort. A fix and its
 advisory will credit you unless you ask otherwise.

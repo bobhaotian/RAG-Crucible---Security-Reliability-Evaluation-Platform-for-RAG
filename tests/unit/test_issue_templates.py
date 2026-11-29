@@ -61,3 +61,21 @@ def test_blank_issues_are_off_and_security_goes_private() -> None:
 def test_the_bug_form_routes_vulnerabilities_to_security_md() -> None:
     intro = _load(TEMPLATES / "bug_report.yml")["body"][0]["attributes"]["value"]
     assert "SECURITY.md" in intro
+
+
+def test_security_md_has_a_route_that_works_while_private_reporting_is_off() -> None:
+    # Private vulnerability reporting is a repository setting, and it was off
+    # when SECURITY.md first pointed every report at it (the API answered
+    # {"enabled": false}). With blank issues off, a reporter then had no private
+    # route at all. The fallback asks for a private channel without details.
+    text = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    start = text.index("## Reporting a vulnerability in rag-crucible")
+    section = " ".join(text[start : text.index("\n## ", start + 1)].split())
+    assert "/security/advisories/new" in section
+    assert "/discussions/new" in section and "Security contact request" in section
+    assert "no details" in section
+    config = _load(TEMPLATES / "config.yml")
+    security = next(
+        link for link in config["contact_links"] if link["url"].endswith("/advisories/new")
+    )
+    assert "SECURITY.md" in security["about"]
