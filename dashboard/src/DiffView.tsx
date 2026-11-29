@@ -49,7 +49,7 @@ export function DiffView({ runs, baseId }: { runs: RunRow[]; baseId: string | nu
   );
 }
 
-function DiffTable({ base, other }: { base: RunResults; other: RunResults }) {
+export function DiffTable({ base, other }: { base: RunResults; other: RunResults }) {
   const rows = diffRows(base, other);
   const footnote = diffFootnote(rows);
   return (

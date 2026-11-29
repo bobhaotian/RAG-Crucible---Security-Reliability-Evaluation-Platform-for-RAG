@@ -21,14 +21,17 @@ cd dashboard && npm install && npm run dev
 
 ```sh
 npm run build          # type-check + bundle to dist/
-npm test               # selector tests on Node's built-in runner (no extra dependency)
+npm test               # selector and render tests on Node's built-in runner (no extra dependency)
 docker compose up dashboard   # nginx serving the build, proxying to the api service
 ```
 
 A metric that was not measured arrives with `value: null`, a `state` and a `reason`.
 Every selector in `src/metrics.ts` keeps it apart from a measured zero and from a metric
 the run did not emit: it is never drawn as 0, never inverted to 1, and never feeds a
-delta. `npm test` checks those rules.
+delta. `npm test` checks those rules on the selectors, then server-renders the panels
+themselves (`vite build --ssr`, `react-dom/server`) over every catalogued metric in every
+state. A metric that was not measured must show its state, with no number, bar or `0.00 ✓`.
+A subset score must show its "53 of 56". A render that writes a React warning fails.
 
 Charts use Recharts; every chart returns null when its suite is absent, so
 partial runs still render. The dashboard holds no evaluation logic — it only

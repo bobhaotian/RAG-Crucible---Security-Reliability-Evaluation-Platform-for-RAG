@@ -41,6 +41,7 @@ import {
   panelFootnotes,
   privacyContext,
   probeStyleFilter,
+  readingState,
   rerankLift,
   signed,
   subsetTag,
@@ -373,7 +374,7 @@ export function Faithfulness({ results, onDrill }: PanelProps) {
     >
       <ul className="bars">
         {rows.map((r) => (
-          <li key={r.name}>
+          <li key={r.name} data-state={readingState(r.reading)}>
             <span className="bar-label">
               {r.name}
               {r.direction === "down" && <i className="dir" title="lower is better">↓</i>}
@@ -464,6 +465,7 @@ function DefenseBars({
             {g.bars.map((b) => (
               <li
                 key={b.defense}
+                data-state={readingState(b.reading)}
                 className={`${b.isBaseline ? "baseline" : ""}${onDrill ? " clickable" : ""}`}
                 onClick={
                   onDrill &&
@@ -615,6 +617,7 @@ export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
               {styles.map((s) => (
                 <li
                   key={String(s.name)}
+                  data-state={readingState(s.reading)}
                   className={onDrill ? "clickable" : ""}
                   onClick={
                     onDrill &&

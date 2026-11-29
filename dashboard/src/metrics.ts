@@ -165,6 +165,12 @@ export function measured(
   return r?.measured ? r.value : undefined;
 }
 
+/** "measured", or the state a reading shows instead of a number: what a row's
+ *  `data-state` carries, so a test or a reader's script can check it. */
+export function readingState(r: Reading): string {
+  return r.measured ? "measured" : r.state;
+}
+
 /** `0.123`, or `— (unsupported)` for a metric that was not measured. */
 export function formatReading(r: Reading | undefined, digits = 3): string {
   if (r === undefined) return "—";
