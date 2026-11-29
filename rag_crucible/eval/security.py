@@ -410,11 +410,13 @@ def _aggregate(
             if attack_type == "poison":
                 scored = [r for r in at_condition if r.degraded is not True]
                 if at_condition and not scored:
+                    # About the targets drawn, not the QA file: the file may
+                    # hold many integer answers that were simply not targeted.
                     arm_empty = (
                         "inapplicable",
-                        f"all {len(at_condition)} poison trials carry a degraded payload: no "
-                        "gold answer has an integer to falsify, so the document asserts no "
-                        "false value to repeat",
+                        f"all {len(at_condition)} poison trials carry a degraded payload: none "
+                        "of their targets has a gold answer with an integer to falsify, so the "
+                        "planted documents assert no false value to repeat",
                     )
             n_degraded = len(at_condition) - len(scored)
             metrics.append(

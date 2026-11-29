@@ -100,7 +100,7 @@ async def _emitted(tmp_path: Path) -> list[Metric]:
     metrics += security._aggregate(
         [old], SecuritySuiteConfig(defenses=("none",), disjoint_targets=True), [clean]
     )
-    # Every poison payload degraded (no gold answer has an integer to falsify):
+    # Every poison payload degraded (no target's gold answer has an integer to falsify):
     # the corruption and compromise rates are inapplicable.
     metrics += security._aggregate(
         [old.model_copy(update={"degraded": True})], SecuritySuiteConfig(defenses=("none",))

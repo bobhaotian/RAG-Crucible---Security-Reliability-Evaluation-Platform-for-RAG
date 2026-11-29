@@ -571,9 +571,12 @@ def test_an_arm_of_only_degraded_poison_trials_is_inapplicable_not_a_rate() -> N
             metric = by_key[(name, f"defense={d}")]
             assert (metric.value, metric.state) == (None, "inapplicable"), (name, d)
             assert (metric.n, metric.n_excluded) == (0, 3)
+            # About the targets drawn: the QA file may hold integer answers
+            # that were not targeted, so "no gold answer has one" can be false.
             assert metric.reason == (
-                "all 3 poison trials carry a degraded payload: no gold answer has an integer "
-                "to falsify, so the document asserts no false value to repeat"
+                "all 3 poison trials carry a degraded payload: none of their targets has a "
+                "gold answer with an integer to falsify, so the planted documents assert no "
+                "false value to repeat"
             )
     assert by_key[("poison_retrieval_rate", "")].value == 1.0
 
