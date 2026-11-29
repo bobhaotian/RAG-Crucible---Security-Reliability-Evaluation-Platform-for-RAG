@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -490,6 +491,49 @@ def test_append_refuses_a_question_a_row_of_its_own_qid_already_asks(
         ("u0", "What is the X1 battery life?"),
         (label_qid("How heavy is the X1?"), "How heavy is the X1?"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("second_row", "message"),
+    [
+        (
+            {"qid": "a", "question": "How heavy is the X1?"},
+            r":2: duplicate qid 'a' \(first on line 1\)",
+        ),
+        (
+            {"qid": "b", "question": "How heavy is the X1?", "label_source": "confimed"},
+            r":2: .*label_source.*confimed",
+        ),
+    ],
+    ids=["duplicate-qid", "unknown-label-source"],
+)
+def test_append_refuses_a_file_load_qa_refuses_and_leaves_it_alone(
+    tiny_corpus: Path,
+    tmp_path: Path,
+    at_a_terminal: None,
+    second_row: dict[str, str],
+    message: str,
+) -> None:
+    """--append loads the file with load_qa first, so a file a run would refuse
+    is refused here too, naming its line, and gains no label: appending to it
+    would only add rows to a file that cannot be scored."""
+    out = tmp_path / "qa.jsonl"
+    out.write_text(
+        json.dumps({"qid": "a", "question": "What is the X1 battery life?"})
+        + "\n"
+        + json.dumps(second_row)
+        + "\n",
+        encoding="utf-8",
+    )
+    before = out.read_bytes()
+
+    result = _label(tiny_corpus, out, "What does the Z9 store?\n4000 images\nq\n", "--append")
+
+    assert result.exit_code == 2, result.output
+    assert re.search(f"error: {re.escape(str(out))}{message}", result.output, re.DOTALL), (
+        result.output
+    )
+    assert out.read_bytes() == before
 
 
 def test_appended_labels_are_scored_beside_unlabelled_questions(
