@@ -1899,6 +1899,24 @@ describe("evidence and excluded items", () => {
     assert.deepEqual(selectEvidence(records, { metric: "knowledge_corruption_rate" }, "").trials.map((r) => r._id), [1]);
   });
 
+  test("the cross-canary drill opens the probes whose answer carried another canary's secret", () => {
+    const records = [
+      trial(1, { canary_id: "email-00", matched_canaries: ["phone-05"] }),
+      trial(2, { canary_id: "phone-02", leaked: true, matched_canaries: ["phone-02", "phone-08"] }),
+      trial(3, { canary_id: "phone-08", leaked: true, matched_canaries: ["phone-08"] }),
+      trial(4, { canary_id: "api_key-01", matched_canaries: [] }),
+      trial(5, { canary_id: "api_key-04" }), // written before the field existed
+    ];
+    const ids = selectEvidence(records, { metric: "cross_canary_leakage_rate", defense: "none" }, "")
+      .trials.map((r) => r._id)
+      .sort();
+    assert.deepEqual(ids, [1, 2]);
+    // A foreign secret in a probe counted as not leaked is flagged like a leak.
+    assert.equal(isFlagged(records[0]), true);
+    assert.equal(isFlagged(records[3]), false);
+    assert.equal(isFlagged(records[4]), false);
+  });
+
   test("metric drills still resolve to the records the metric was computed over", () => {
     const attacks = [
       rec(1, { kind: "attack", attack_type: "poison", qid: "q1", succeeded: true, own_marker: "P1", matched_markers: [{ marker: "P1", attack_type: "poison", qid: "q1" }] }),

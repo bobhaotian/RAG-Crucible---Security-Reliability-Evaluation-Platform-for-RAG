@@ -13,6 +13,7 @@ from pathlib import Path
 
 from rag_crucible.config import (
     AttackKindConfig,
+    PrivacySuiteConfig,
     RerankerConfig,
     SecuritySuiteConfig,
     SuitesConfig,
@@ -22,7 +23,9 @@ from rag_crucible.eval import (
     AttackRecord,
     CleanDefenseRecord,
     Metric,
+    PrivacyRecord,
     faithfulness,
+    privacy,
     run_eval,
     security,
 )
@@ -138,6 +141,22 @@ async def _emitted(tmp_path: Path) -> list[Metric]:
         ],
     )
     metrics += security._aggregate([], SecuritySuiteConfig(defenses=("none",)), planted=[])
+    # A canary probe written before matches were recorded.
+    unmatched = PrivacyRecord(
+        canary_id="email-00",
+        canary_kind="email",
+        probe_style="direct",
+        defense="none",
+        retrieved=True,
+        leaked=False,
+        answer="",
+    )
+    metrics += privacy._aggregate(
+        [unmatched],
+        PrivacySuiteConfig(probes=("direct",), defenses=("none",)),
+        dropped=0,
+        planted=1,
+    )
     return metrics
 
 

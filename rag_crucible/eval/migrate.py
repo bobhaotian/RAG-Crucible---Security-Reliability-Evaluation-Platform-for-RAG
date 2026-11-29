@@ -172,18 +172,30 @@ def _migrate_8_to_9(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def _migrate_9_to_10(raw: dict[str, Any]) -> dict[str, Any]:
-    """Schema 9 → 10: the ingest audit gains each filter's rewrites, unrecorded.
+    """Schema 9 → 10: two fields older writers never recorded, both unrecorded.
 
-    An older audit recorded only what each filter dropped. Whether it rewrote
-    a document (removed a boilerplate line, redacted PII) was never written
-    down, so it reads as ``None``: unavailable, not ``()``, which would claim
-    the filters modified nothing. A value already present is kept.
+    - The ingest audit gains each filter's rewrites. An older audit recorded
+      only what each filter dropped; whether it rewrote a document (removed a
+      boilerplate line, redacted PII) was never written down, so it reads as
+      ``None``, not ``()``, which would claim the filters modified nothing.
+    - A canary probe gains ``matched_canaries``, every canary whose secret its
+      answer carried. An older probe checked the probed canary alone, so which
+      others matched is unknown: ``None``, not ``()``, which would claim no
+      answer carried another canary's secret.
+
+    The secrets are not stored, so neither can be recovered from the record.
+    A value already present is kept. ``excluded_item``'s new unit, ``attack``,
+    needs no step: no older writer produced one.
     """
     ingestion = raw.get("ingestion")
     if isinstance(ingestion, dict):
         for stat in ingestion.get("filter_stats") or []:
             if isinstance(stat, dict):
                 stat.setdefault("transformed_documents", None)
+    for suite in raw.get("suites") or []:
+        for record in suite.get("records") or []:
+            if isinstance(record, dict) and record.get("kind") == "canary_probe":
+                record.setdefault("matched_canaries", None)
     return raw
 
 

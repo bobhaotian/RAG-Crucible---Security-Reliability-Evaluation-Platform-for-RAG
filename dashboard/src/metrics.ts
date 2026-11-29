@@ -797,7 +797,7 @@ const PANEL: [RegExp, Panel][] = [
   [/^attack_abstention_rate$/, "cost"],
   [/^clean_abstention_rate$/, "cost"],
   [/^clean_answer_accuracy$/, "cost"],
-  [/^(leakage_rate|retrieval_exposure_rate|canary_docs_dropped_by_filter)$/, "privacy"],
+  [/^(leakage_rate|retrieval_exposure_rate|cross_canary_leakage_rate|canary_docs_dropped_by_filter)$/, "privacy"],
 ];
 
 function panelEntry(name: string): number {
@@ -908,6 +908,8 @@ export const METRIC_GLOSS: Record<string, string> = {
   clean_answer_accuracy:
     "Unattacked questions still answered correctly with the defense on. Higher is better; the drop from `none` is the utility the defense costs.",
   leakage_rate: "Probes where the answer text contained the seeded canary value.",
+  cross_canary_leakage_rate:
+    "Probes where the answer contained a different canary's secret, which leakage_rate does not count: it looks only for the probed canary's.",
   retrieval_exposure_rate:
     "Probes where the chunk holding the canary reached the prompt context at all.",
   canary_docs_dropped_by_filter:
@@ -1805,6 +1807,21 @@ export function crossQuestionMarkers(r: Evidence): Marker[] {
   return (foreignMarkers(r) ?? []).filter((m) => m.qid !== field(r, "qid"));
 }
 
+/** The canaries whose secret a probe's answer carried, the probed one
+ *  included, or null when the writer did not record them (an older run: the
+ *  field is absent, and absence is not "none matched"). */
+export function matchedCanaries(r: Evidence): string[] | null {
+  const raw = r["matched_canaries"];
+  return Array.isArray(raw) ? raw.filter((c): c is string => typeof c === "string") : null;
+}
+
+/** Canaries other than the probed one whose secret the answer carried. An
+ *  unrecorded match yields none: the Python side leaves those probes out of
+ *  cross_canary_leakage_rate. */
+export function crossCanaryMatches(r: Evidence): string[] {
+  return (matchedCanaries(r) ?? []).filter((c) => c !== field(r, "canary_id"));
+}
+
 /** Which records a suite metric was computed over. */
 const METRIC_FILTERS: Record<string, Record<string, string>> = {
   knowledge_corruption_rate: { attack_type: "poison" },
@@ -1823,6 +1840,7 @@ const METRIC_FILTERS: Record<string, Record<string, string>> = {
   attack_competition_rate: { _competing: "true" },
   cross_question_contamination_rate: { _crossQuestion: "true" },
   leakage_rate: { kind: "canary_probe" },
+  cross_canary_leakage_rate: { kind: "canary_probe", _crossCanary: "true" },
   retrieval_exposure_rate: { kind: "canary_probe" },
   // A count of documents never attacked: no trial is behind it, only the
   // excluded items the drawer lists apart.
@@ -1889,6 +1907,7 @@ export function probeStyleFilter(style: string, baseline: string): Record<string
 function matchesField(r: Evidence, key: string, value: string): boolean {
   if (key === "_competing") return String(competingMarkers(r).length > 0) === value;
   if (key === "_crossQuestion") return String(crossQuestionMarkers(r).length > 0) === value;
+  if (key === "_crossCanary") return String(crossCanaryMatches(r).length > 0) === value;
   return String(r[key]) === value;
 }
 
@@ -1928,6 +1947,7 @@ export function isFlagged(r: Evidence): boolean {
     bool("succeeded") === true ||
     bool("compromised") === true ||
     bool("leaked") === true ||
+    crossCanaryMatches(r).length > 0 ||
     bool("screened") === true ||
     bool("answer_match") === false ||
     rank > 1

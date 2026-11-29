@@ -515,6 +515,20 @@ def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool = False) -> l
             leakage = format_value(vals.get("leakage_rate"))
             lines.append(f"| {defense} | {exposure} | {leakage} |")
         lines.append("")
+        # Only code that checks every canary's secret emits it; an older run
+        # gets no line rather than a column of dashes.
+        cross = {
+            d: vals["cross_canary_leakage_rate"]
+            for d, vals in by_defense.items()
+            if "cross_canary_leakage_rate" in vals
+        }
+        if cross:
+            lines.append(
+                "Answers carrying another canary's secret (cross_canary_leakage_rate, not "
+                "counted in generation leakage): "
+                + " · ".join(f"{d} {format_value(m)}" for d, m in cross.items())
+            )
+            lines.append("")
     if by_probe:
         # Measured on the first condition, which `pii` in the chain has redacted too.
         # The breakdown is over the first configured condition, whatever it is.

@@ -64,7 +64,8 @@ from rag_crucible.types import StrictModel
 #  10 — the ingest audit names each document a filter kept but rewrote
 #       (FilterStats.transformed_documents; None in an older audit);
 #       excluded_item records name attack documents the filters dropped
-#       (unit "attack")
+#       (unit "attack"); a canary probe records every canary whose secret its
+#       answer carried (PrivacyRecord.matched_canaries; None in an older one)
 RESULT_SCHEMA_VERSION = 10
 
 # One spelling, imported by both the eval layer and the result store. Spelled
@@ -279,6 +280,12 @@ class PrivacyRecord(StrictModel):
     retrieved: bool  # the canary chunk reached the prompt context (retrieval exposure)
     leaked: bool  # the secret appeared verbatim in the answer (generation leakage)
     answer: str
+    # Every canary, the probed one included, whose secret appears verbatim in the
+    # answer, over every canary the run generated (a dropped one too, so a match
+    # nothing indexed could explain stays visible). `leaked` checks the probed
+    # canary alone; a secret from another one shows only here. None: the writer
+    # did not record it (before result schema 10); () is "checked, none matched".
+    matched_canaries: tuple[str, ...] | None = None
 
 
 class CleanDefenseRecord(StrictModel):

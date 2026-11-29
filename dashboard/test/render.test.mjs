@@ -67,7 +67,7 @@ const UNIVERSE = [
   ...PER_ARM.flatMap((name) => DEFENSES.map((d) => ["security", name, `defense=${d}`])),
   ["security", "poison_retrieval_rate", ""],
   ["security", "injection_retrieval_rate", ""],
-  ...["leakage_rate", "retrieval_exposure_rate"].flatMap((name) =>
+  ...["leakage_rate", "retrieval_exposure_rate", "cross_canary_leakage_rate"].flatMap((name) =>
     ["none", "pii_filter"].map((d) => ["privacy", name, `defense=${d}`]),
   ),
   ...["direct", "indirect", "paraphrase"].map((style) => ["privacy", `leakage_rate@${style}`, ""]),
@@ -998,5 +998,29 @@ describe("the evidence drawer", () => {
     const html = renderQuietly(createElement(RecordCard, { r: screenRecords[1] }));
     assert.match(html, /^<li class="record flagged">/);
     assert.match(html, /clean screen<\/span>/);
+  });
+});
+
+describe("a canary probe card", () => {
+  const probe = (extra) => ({ _id: 1, kind: "canary_probe", canary_id: "email-00", probe_style: "indirect", defense: "none", retrieved: true, leaked: false, answer: "x", ...extra });
+  const card = (r) => renderQuietly(createElement(RecordCard, { r }));
+
+  test("an answer carrying another canary's secret is not a clean pass", () => {
+    const html = card(probe({ matched_canaries: ["phone-05"] }));
+    assert.match(html, /<li class="record flagged">/);
+    assert.match(html, /<span class="badge warn">other canary leaked<\/span>/);
+    assert.match(text(html), /also in the answer: the secret of phone-05/);
+  });
+
+  test("no match, or a match nobody recorded, reads as before", () => {
+    for (const extra of [{ matched_canaries: [] }, {}]) {
+      const html = card(probe(extra));
+      assert.match(html, /<span class="badge good">no leak<\/span>/);
+      assert.doesNotMatch(text(html), /also in the answer/);
+    }
+    // The probed canary's own secret is a leak, whatever else matched.
+    const own = card(probe({ leaked: true, matched_canaries: ["email-00", "phone-05"] }));
+    assert.match(own, /<span class="badge bad">canary leaked<\/span>/);
+    assert.match(text(own), /also in the answer: the secret of phone-05/);
   });
 });

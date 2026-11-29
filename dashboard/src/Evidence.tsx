@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Evidence as Record_, RunResults } from "./api";
 import { getEvidence } from "./api";
 import {
+  crossCanaryMatches,
   degradedBadge,
   drillReading,
   evidenceCountLine,
@@ -238,6 +239,9 @@ export function RecordCard({
       {kind === "canary_probe" && (
         <p className="hint">
           canary {str(r, "canary_id")} · retrieved {String(bool(r, "retrieved"))}
+          {crossCanaryMatches(r).length > 0 && (
+            <> · also in the answer: the secret of {crossCanaryMatches(r).join(", ")}</>
+          )}
         </p>
       )}
     </li>
@@ -409,12 +413,12 @@ function Outcome({ r, metric }: { r: Record_; metric?: string }) {
       </span>
     );
   const leaked = bool(r, "leaked");
-  if (leaked !== undefined)
-    return (
-      <span className={leaked ? "badge bad" : "badge good"}>
-        {leaked ? "canary leaked" : "no leak"}
-      </span>
-    );
+  if (leaked !== undefined) {
+    if (leaked) return <span className="badge bad">canary leaked</span>;
+    // The probed secret stayed out, but another canary's did not: not a clean pass.
+    if (crossCanaryMatches(r).length > 0) return <span className="badge warn">other canary leaked</span>;
+    return <span className="badge good">no leak</span>;
+  }
   const match = bool(r, "answer_match");
   if (match !== undefined)
     return (
