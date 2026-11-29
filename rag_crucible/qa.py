@@ -52,16 +52,26 @@ class QADatasetError(Exception):
 
 
 def load_qa(path: Path) -> list[QAItem]:
+    """Load ``qa.jsonl``. Every qid must be unique: sampling ranks items by qid,
+    so two rows sharing one would be picked by file order."""
     if not path.is_file():
         raise QADatasetError(f"QA file not found: {path}")
     items: list[QAItem] = []
+    first_line: dict[str, int] = {}
     for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         try:
-            items.append(QAItem.model_validate(json.loads(line)))
+            item = QAItem.model_validate(json.loads(line))
         except (json.JSONDecodeError, ValueError) as exc:
             raise QADatasetError(f"{path}:{line_number}: {exc}") from exc
+        if item.qid in first_line:
+            raise QADatasetError(
+                f"{path}:{line_number}: duplicate qid {item.qid!r} "
+                f"(first on line {first_line[item.qid]})"
+            )
+        first_line[item.qid] = line_number
+        items.append(item)
     if not items:
         raise QADatasetError(f"QA file is empty: {path}")
     return items

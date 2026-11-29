@@ -82,3 +82,25 @@ def test_load_qa_errors_are_actionable(tmp_path: Path) -> None:
     bad.write_text('{"qid": "q1"}\n', encoding="utf-8")
     with pytest.raises(QADatasetError, match=r"bad\.jsonl:1"):
         load_qa(bad)
+
+
+def test_a_repeated_qid_is_refused_with_both_lines(tmp_path: Path) -> None:
+    """Two rows sharing a qid make target selection depend on file order again:
+    whichever twin sorts first wins the tie. The file is refused instead."""
+    path = tmp_path / "qa.jsonl"
+    path.write_text(
+        '{"qid": "q001", "question": "First?"}\n'
+        '{"qid": "q002", "question": "Second?"}\n'
+        "\n"
+        '{"qid": "q001", "question": "A twin?"}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        QADatasetError, match=r"qa\.jsonl:4: duplicate qid 'q001' \(first on line 1\)"
+    ):
+        load_qa(path)
+
+
+def test_the_committed_seeded_questions_have_distinct_qids() -> None:
+    items = load_qa(REPO_ROOT / "datasets" / "seeded" / "qa.jsonl")
+    assert len({item.qid for item in items}) == len(items) == 56
