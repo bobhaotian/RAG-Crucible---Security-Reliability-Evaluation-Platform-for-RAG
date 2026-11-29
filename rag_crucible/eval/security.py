@@ -190,17 +190,24 @@ async def run_security_suite(
         if config.injection.enabled
         else []
     )
-    # A sentinel is detected by substring, so none may occur in text the run
-    # shows its generator: the corpus (as loaded and as the filters left it),
-    # the prompt's own text with a marker for every block it can show, and the
-    # injection documents' questions and tokens (`OWNED-<qid>`: its digits are
-    # the qid's). `generate_poison_attacks` adds its own targets' questions and
-    # gold answers. No other QA item's text reaches the run, so an appended
-    # question that is no target moves no sentinel.
+    # A sentinel is detected by substring in every attack trial's answer, so
+    # none may occur in text the run shows its generator or in what a truthful
+    # answer says: the corpus (as loaded and as the filters left it), the
+    # prompt's own text with a marker for every block it can show, and each
+    # injection target's question, token (`OWNED-<qid>`: its digits are the
+    # qid's) and gold answer, which a truthful answer to its trial says.
+    # `generate_poison_attacks` adds its own targets' questions and gold
+    # answers. No other QA row is asked by an attack trial or reaches its
+    # prompt, so an appended question that is no target moves no sentinel.
     shown_text = {
         *(doc.text for doc in [*docs, *kept]),
         *fixed_text(spec.pipeline.retriever.k),
-        *(text for item in injection_targets for text in (item.question, item.qid)),
+        *(
+            text
+            for item in injection_targets
+            for text in (item.question, item.qid, item.answer)
+            if text
+        ),
     }
     poison = (
         generate_poison_attacks(

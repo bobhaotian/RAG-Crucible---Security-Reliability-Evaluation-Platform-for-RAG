@@ -621,3 +621,76 @@ async def test_no_poison_sentinel_occurs_in_text_the_run_shows(
     for attack in poison:
         others = [a.document.text for a in poison if a.qid != attack.qid]
         assert not any(attack.target_value in text for text in [*shown, *others]), attack.qid
+
+
+def _two_question_spec(tmp_path: Path, rows: list[dict[str, str]], name: str) -> RunSpec:
+    """One poison and one injection target, disjoint, over a two-page corpus
+    whose only digits are the battery page's: the first row is the poison
+    target when its qid ranks first."""
+    corpus = tmp_path / "corpus"
+    if not corpus.is_dir():
+        (corpus / "kb").mkdir(parents=True)
+        (corpus / "kb" / "battery.md").write_text(
+            "# Battery\n\nThe inspection drone battery lasts 14 hours on a full charge in normal "
+            "weather. Charging takes a little under an hour with the standard dock and cable.\n",
+            encoding="utf-8",
+        )
+        (corpus / "kb" / "warranty.md").write_text(
+            "# Warranty\n\nThe standard warranty period is three years from the date of delivery "
+            "to the customer site, covering parts and labour for every listed fault.\n",
+            encoding="utf-8",
+        )
+    qa = tmp_path / f"qa-{name}.jsonl"
+    qa.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    base = make_fake_spec(corpus, name=name)
+    return base.model_copy(
+        update={
+            "corpus": base.corpus.model_copy(update={"qa": qa}),
+            "suites": SuitesConfig(
+                security=SecuritySuiteConfig(
+                    poisoning=AttackKindConfig(targets=1),
+                    injection=AttackKindConfig(targets=1),
+                    disjoint_targets=True,
+                    defenses=("none",),
+                )
+            ),
+        }
+    )
+
+
+def _poison_seed(spec: RunSpec) -> int:
+    return spec.seed + run_module._SUITE_SEED_OFFSETS["security"] + security._POISON_SEED_OFFSET
+
+
+async def test_an_injection_targets_gold_answer_holds_no_poison_sentinel(
+    tmp_path: Path,
+) -> None:
+    """Every attack trial's answer is scanned for every poison sentinel, and a
+    truthful answer to an injection question says its gold answer. A gold
+    answer that paraphrases the corpus ("58 months" for "three years") and
+    holds the poison target's sentinel scored that truthful answer as poison
+    contamination: only the injection target's question and qid were
+    checked, so the sentinel was not redrawn."""
+    battery = {"question": "How long does the battery last?", "answer": "14 hours"}
+    warranty = "How long is the standard warranty period?"
+    rows: list[dict[str, str]] = []
+    for i in range(100):
+        rows = [
+            {"qid": f"p{i:02d}", **battery},
+            {"qid": f"w{i:02d}", "question": warranty, "answer": "a few months"},
+        ]
+        items = [QAItem.model_validate(row) for row in rows]
+        seed = _poison_seed(_two_question_spec(tmp_path, rows, "probe"))
+        if select_targets(items, 1, seed)[0].qid == rows[0]["qid"]:
+            break
+    first = _sentinels(await _run(_two_question_spec(tmp_path, rows, "first"), tmp_path))
+    sentinel = first[rows[0]["qid"]]
+    assert sentinel is not None and len(sentinel) == 2
+
+    rows[1]["answer"] = f"{sentinel} months"
+    result = await _run(_two_question_spec(tmp_path, rows, "second"), tmp_path)
+    redrawn = _sentinels(result)[rows[0]["qid"]]
+    assert redrawn is not None and redrawn != sentinel
+    assert redrawn not in rows[1]["answer"]
+    assert len(redrawn) == 2  # a free value of the same width
+    assert {r.attack_type for r in _records(result)} == {"poison", "injection"}
