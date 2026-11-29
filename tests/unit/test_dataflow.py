@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from rag_crucible.config import (
     FaithfulnessSuiteConfig,
@@ -340,3 +341,26 @@ def test_submit_and_the_worker_disclose_the_index_build_and_the_run() -> None:
 def test_assume_yes_from_env(value: str, yes: bool) -> None:
     assert assume_yes_from_env({"RAG_CRUCIBLE_ASSUME_YES": value}) is yes
     assert assume_yes_from_env({}) is False
+
+
+REPO_SPECS = sorted((Path(__file__).resolve().parents[2] / "specs").glob("*.yaml"))
+COMMANDS = ("ingest", "query", "eval", "submit", "worker", "serve")
+# The committed specs that send run content to a hosted provider when evaluated.
+HOSTED_SPECS = {"cohere.yaml", "hosted-openai.yaml"}
+
+
+@pytest.mark.parametrize("path", REPO_SPECS, ids=lambda p: p.name)
+def test_only_the_hosted_committed_specs_ask(path: Path) -> None:
+    """make demo, make demo-fake, make serve, the compose default and CI run
+    keyless specs; none of those may ever stop to ask."""
+    spec = RunSpec.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    asks = {cmd for cmd in COMMANDS if needs_acknowledgement(describe_flows(spec, cmd, environ={}))}
+    if path.name in HOSTED_SPECS:
+        assert {"eval", "submit", "worker"} <= asks
+    else:
+        assert asks == set(), asks
+    if path.name in {"smoke-fake.yaml", "reference-obedient.yaml"}:
+        assert render_disclosure(describe_flows(spec, "eval", environ={})) == [NONE_LINE]
+    if path.name == "demo.yaml":
+        flows = describe_flows(spec, "eval", environ={})
+        assert [f.role for f in flows if f.leaves_process] == ["model hub"]
