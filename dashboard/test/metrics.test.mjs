@@ -1398,3 +1398,32 @@ describe("evidence and excluded items", () => {
     assert.deepEqual(metricFilter("attack_competition_rate@seen"), { _competing: "true" });
   });
 });
+
+describe("layout at phone width", () => {
+  // CI has no browser, so these read the stylesheet. Verified headless at
+  // 390px: the page's scroll width equals the viewport on every run and in the
+  // compare view (it was 412px, and 514-588px in the compare view).
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  /** The body of the first `<head> {` block in `text`, braces matched. */
+  const block = (head, text = css) => {
+    const start = text.indexOf(`${head} {`);
+    assert.notEqual(start, -1, `${head} not found`);
+    let depth = 0;
+    for (let i = text.indexOf("{", start); i < text.length; i++) {
+      if (text[i] === "{") depth++;
+      if (text[i] === "}" && --depth === 0) return text.slice(text.indexOf("{", start) + 1, i);
+    }
+    throw new Error(`${head} is not closed`);
+  };
+
+  test("no grid column has a minimum wider than the page", () => {
+    assert.match(block(".grid"), /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(380px,\s*100%\),\s*1fr\)\)/);
+    assert.match(block(".layout"), /grid-template-columns:\s*280px\s+minmax\(0,\s*1fr\)/);
+    assert.match(block(".layout", block("@media (max-width: 860px)")), /grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  });
+
+  test("the compare table scrolls inside the page, and a long run name wraps", () => {
+    assert.match(block(".diff-scroll"), /overflow-x:\s*auto/);
+    assert.match(block(".run-header h2"), /overflow-wrap:\s*anywhere/);
+  });
+});

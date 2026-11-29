@@ -54,32 +54,34 @@ function DiffTable({ base, other }: { base: RunResults; other: RunResults }) {
   const footnote = diffFootnote(rows);
   return (
     <>
-      <table className="diff">
-        <thead>
-          <tr>
-            <th>metric</th>
-            <th>{base.run.name}</th>
-            <th>{other.run.name}</th>
-            <th>Δ</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => {
-            const d = diffDelta(row);
-            return (
-              <tr key={row.key}>
-                <td>{row.key}</td>
-                <Cell r={row.a} text={diffCell(row.a, row.count)} />
-                <Cell r={row.b} text={diffCell(row.b, row.count)} />
-                <td className={`${d.tone}${d.mark ? " ndiff" : ""}`.trim() || undefined} title={d.title}>
-                  {d.text}
-                  {d.mark && <i className="ndiff-mark"> {d.mark}</i>}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className="diff-scroll">
+        <table className="diff">
+          <thead>
+            <tr>
+              <th>metric</th>
+              <th>{base.run.name}</th>
+              <th>{other.run.name}</th>
+              <th>Δ</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => {
+              const d = diffDelta(row);
+              return (
+                <tr key={row.key}>
+                  <td>{row.key}</td>
+                  <Cell r={row.a} text={diffCell(row.a, row.count)} />
+                  <Cell r={row.b} text={diffCell(row.b, row.count)} />
+                  <td className={`${d.tone}${d.mark ? " ndiff" : ""}`.trim() || undefined} title={d.title}>
+                    {d.text}
+                    {d.mark && <i className="ndiff-mark"> {d.mark}</i>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
       {footnote && <p className="hint">{footnote}</p>}
     </>
   );
