@@ -30,7 +30,7 @@ typecheck: ## mypy --strict over rag_crucible/ and scripts/
 test: ## unit + integration tests (no model downloads)
 	$(UV) run pytest -q
 
-test-local: ## also run tests that exercise real local models
+test-local: ## run only the tests that load real local models (make test runs the rest)
 	$(UV) run pytest -q -m local_models
 
 corpus: ## regenerate the seeded corpus + QA labels (deterministic)

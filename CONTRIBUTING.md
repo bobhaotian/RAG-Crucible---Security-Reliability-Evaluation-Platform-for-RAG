@@ -35,8 +35,9 @@ cd dashboard && npm run build && npm test   # when you touch dashboard/
 ```
 
 `make test` uses the deterministic `fake` provider only, with no downloads, so it
-gives the same result on every machine. `make test-local` also runs the tests that
-load real local models. `make format` fixes lint and formatting.
+gives the same result on every machine; it leaves out the few tests that load real
+local models. `make test-local` runs only those tests, downloading the models on first
+use. `make format` fixes lint and formatting.
 
 A quick end-to-end check is `make demo-fake`. It writes a fresh run to
 `artifacts/results/smoke-fake/`, which is git-ignored.

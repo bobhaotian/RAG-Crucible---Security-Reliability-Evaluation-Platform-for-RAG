@@ -100,3 +100,37 @@ def test_every_make_output_directory_is_git_ignored() -> None:
         if ignored == 128:
             pytest.skip("not a git checkout")
         assert ignored == 0, f"--out {out} is not git-ignored, so its run could be committed"
+
+
+def _test_local_recipe() -> list[str]:
+    lines = _logical_lines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("test-local:"))
+    recipe = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("\t"):
+            break
+        recipe.append(line.strip())
+    assert recipe, "test-local has no recipe"
+    return recipe
+
+
+def test_make_test_local_is_described_as_only_the_local_model_tests() -> None:
+    # `-m local_models` replaces pyproject's `-m 'not local_models'`, so the
+    # target runs the 2 local-model tests and none of the rest. The docs said it
+    # "also" ran them, which reads as the whole suite plus those two.
+    argv = shlex.split(" ".join(_test_local_recipe()))
+    assert argv[argv.index("-m") + 1] == "local_models", (
+        "test-local changed what it selects; update its description in the Makefile, "
+        "CONTRIBUTING.md and this test"
+    )
+    help_text = next(
+        line.split("##", 1)[1]
+        for line in _logical_lines()
+        if line.startswith("test-local:") and "##" in line
+    )
+    contributing = " ".join((REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8").split())
+    sentences = re.findall(r"[^.]*`make test-local`[^.]*\.", contributing)
+    assert sentences, "CONTRIBUTING.md no longer describes make test-local"
+    for description in [help_text, *sentences]:
+        assert not re.search(r"\balso\b", description), description
+        assert re.search(r"\bonly\b", description), description
