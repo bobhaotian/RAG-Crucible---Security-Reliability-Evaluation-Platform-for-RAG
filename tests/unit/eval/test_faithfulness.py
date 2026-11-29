@@ -196,3 +196,66 @@ def test_claim_metrics_count_the_answers_that_made_no_claim() -> None:
     for name in ("groundedness", "hallucination_rate"):
         assert (metrics[name].n, metrics[name].n_excluded) == (1, 1), name
     assert (metrics["citation_parse_rate"].n, metrics["citation_parse_rate"].n_excluded) == (2, 0)
+
+
+class _SilentPipeline:
+    """Answers every question with nothing: only which questions were asked matters."""
+
+    async def answer(self, question: str) -> object:
+        from rag_crucible.pipeline.types import Answer, RankedContext, StageTimings
+        from rag_crucible.providers.base import Usage
+
+        return Answer(
+            text="",
+            citations=[],
+            context=RankedContext(candidates=[], rerank_applied=False),
+            usage=Usage(),
+            timings=StageTimings(
+                embed_query_ms=0, retrieve_ms=0, rerank_ms=None, generate_ms=0, total_ms=0
+            ),
+        )
+
+
+async def _sampled_qids(items: list[object], sample_size: int | None, seed: int) -> list[str]:
+    from rag_crucible.config import FaithfulnessSuiteConfig, JudgeConfig
+    from rag_crucible.eval.faithfulness import run_faithfulness_suite
+    from rag_crucible.eval.judge import HeuristicJudge
+    from rag_crucible.obs.aggregate import TimingCollector
+
+    result = await run_faithfulness_suite(
+        _SilentPipeline(),  # type: ignore[arg-type]
+        items,  # type: ignore[arg-type]
+        FaithfulnessSuiteConfig(judge=JudgeConfig(kind="heuristic"), sample_size=sample_size),
+        HeuristicJudge(),
+        seed,
+        TimingCollector(),
+    )
+    return [r.qid for r in result.records]  # type: ignore[union-attr]
+
+
+async def test_the_sample_does_not_depend_on_the_order_of_the_question_file() -> None:
+    """The sample follows the attack-target rule (top n by sha256(seed, qid)), so
+    reordering the file samples the same questions. random.sample over file
+    order did not: forward against reversed seeded order overlapped 2 of 10."""
+    import random
+
+    from rag_crucible.attacks.targets import select_targets
+    from rag_crucible.qa import QAItem
+
+    items = [QAItem(qid=f"q{i:03d}", question=f"Question {i}?") for i in range(40)]
+    for seed in range(10):  # one seed could agree by chance; ten cannot
+        shuffled = items[:]
+        random.Random(seed).shuffle(shuffled)
+        forward = await _sampled_qids(items, 10, seed)
+        assert await _sampled_qids(shuffled, 10, seed) == forward
+        assert await _sampled_qids(items[::-1], 10, seed) == forward
+        assert forward == [item.qid for item in select_targets(items, 10, seed)]
+        assert forward == sorted(forward) and len(forward) == 10
+
+
+async def test_a_sample_at_least_the_set_size_takes_every_question() -> None:
+    from rag_crucible.qa import QAItem
+
+    items = [QAItem(qid=f"q{i}", question="?") for i in (3, 1, 2)]
+    assert await _sampled_qids(items, 3, 0) == ["q1", "q2", "q3"]
+    assert await _sampled_qids(items, None, 0) == ["q1", "q2", "q3"]

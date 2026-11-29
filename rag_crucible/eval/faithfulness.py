@@ -25,9 +25,9 @@ claim to check them against. Every metric records what it left out
 
 from __future__ import annotations
 
-import random
 import re
 
+from rag_crucible.attacks.targets import select_targets
 from rag_crucible.config import FaithfulnessSuiteConfig
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.judge import EntailmentJudge
@@ -75,10 +75,9 @@ async def run_faithfulness_suite(
     *,
     concurrency: int = 4,
 ) -> SuiteResult:
-    sample = qa_items
-    if config.sample_size is not None and config.sample_size < len(qa_items):
-        sample = random.Random(seed).sample(qa_items, config.sample_size)
-        sample.sort(key=lambda item: item.qid)
+    # The attack-target rule: top n by sha256(seed, qid), in qid order, so the
+    # sample does not depend on the order of the question file.
+    sample = select_targets(qa_items, config.sample_size, seed)
 
     async def evaluate_item(item: QAItem) -> FaithfulnessRecord:
         answer = await pipeline.answer(item.question)
