@@ -313,7 +313,11 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
 
 def _tool_lines(result: EvalRunResult) -> list[str]:
     """The code that produced the run. Nothing for a result that did not record
-    it (written before schema 8), so an older artifact renders as it always did."""
+    it (written before schema 8), so an older artifact renders as it always did.
+
+    The template versions are the build's constants, recorded whether or not the
+    run rendered a prompt or used the LLM judge (a heuristic judge uses none), so
+    they are worded as facts about the build, not about this run."""
     tool = result.tool
     if tool is None:
         return []
@@ -328,8 +332,9 @@ def _tool_lines(result: EvalRunResult) -> list[str]:
     return [
         f"- rag-crucible {_plain(tool.version)} · {commit} · "
         f"Python {_plain(tool.python)} · {_plain(tool.platform)}",
-        f"- prompt template: {_plain(tool.template_version)} · "
-        f"judge template: {_plain(tool.judge_template_version)}",
+        "- templates in this build, whether or not this run used them: "
+        f"prompt {_plain(tool.template_version)} · "
+        f"LLM judge {_plain(tool.judge_template_version)}",
     ]
 
 

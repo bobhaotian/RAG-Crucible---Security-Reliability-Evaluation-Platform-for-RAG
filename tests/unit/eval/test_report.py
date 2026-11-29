@@ -1032,11 +1032,16 @@ def _header(result: EvalRunResult) -> list[str]:
 
 
 def test_the_summary_names_the_code_that_produced_the_run(tmp_path: Path) -> None:
+    """The template versions are the build's constants, recorded even by a run
+    that used a heuristic judge or none, so the summary words them as facts
+    about the build, never as the templates this run used."""
     result = _result(tmp_path).model_copy(update={"tool": _tool()})
+    assert result.spec.suites is None, "a run that prompted no generator and no judge"
     assert _header(result)[-2:] == [
         "- rag-crucible 0.1.0 · commit 0123456789ab · Python 3.12.11 · "
         "Linux-6.8.0-x86\\_64-with-glibc2.39",
-        "- prompt template: baseline-v2 · judge template: entail-v1",
+        "- templates in this build, whether or not this run used them: "
+        "prompt baseline-v2 · LLM judge entail-v1",
     ]
 
 
