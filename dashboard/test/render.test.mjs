@@ -13,7 +13,7 @@ import { createElement } from "react";
 import server from "react-dom/server";
 
 import { DiffTable, EvidenceView, RecordCard, SingleRun } from "../.test-build/ssr/render-entry.js";
-import { betterOf } from "../.test-build/metrics.js";
+import { betterOf, panelOf } from "../.test-build/metrics.js";
 
 const { renderToStaticMarkup } = server;
 
@@ -143,6 +143,36 @@ describe("the fixture covers the catalog", () => {
     assert.ok(names.length >= 26, `parsed only ${names.length} names`);
     const have = new Set([...UNIVERSE, COUNT].map(([, name]) => name.replace(/@.*/, "@")));
     for (const name of names) assert.ok(have.has(name.replace(/@.*/, "@")), name);
+  });
+});
+
+/** Each panel on the page: its title and its markup. */
+function panels(html) {
+  return html
+    .split('<section class="panel">')
+    .slice(1)
+    .map((chunk) => ({ title: /<h3>([^<]+)<\/h3>/.exec(chunk)[1], html: chunk.split("</section>")[0] }));
+}
+
+describe("each security panel draws the metrics the catalog puts in it", () => {
+  test("attack, compromise and cost groups land in their own panels, each once", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))));
+    const byTitle = {
+      "Attack success by defense": "attack",
+      "Model compromise by defense": "compromise",
+      "What the defenses cost": "cost",
+    };
+    const seen = [];
+    for (const p of panels(html)) {
+      const panel = byTitle[p.title];
+      if (panel === undefined) continue;
+      for (const g of defenseGroups(p.html)) {
+        assert.equal(panelOf(g.metric), panel, `${g.metric} is drawn in "${p.title}"`);
+        seen.push(g.metric);
+      }
+    }
+    const security = PER_ARM.filter((name) => panelOf(name) !== undefined);
+    assert.deepEqual([...seen].sort(), [...security].sort());
   });
 });
 

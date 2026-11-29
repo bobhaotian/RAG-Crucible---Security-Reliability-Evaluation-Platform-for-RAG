@@ -20,8 +20,6 @@ import type { Metric, RunResults } from "./api";
 import type { Drill } from "./Evidence";
 import type { DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
 import {
-  COMPROMISE_METRICS,
-  COST_METRICS,
   METRIC_GLOSS,
   barText,
   betterOf,
@@ -524,9 +522,7 @@ function DefenseBars({
 }
 
 export function AttackSuccess({ results, onDrill }: PanelProps) {
-  const groups = defenseGroups(results, "security", {
-    except: [...COMPROMISE_METRICS, ...COST_METRICS],
-  });
+  const groups = defenseGroups(results, "security", { panel: "attack" });
   // Arms scoring worse than `none`, each in its metric's own direction: a rise in
   // the share of attack documents screened out is the defense working. Deliberately
   // NOT called a backfire: the panel has no significance test to justify that word,
@@ -661,7 +657,7 @@ export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
  *  attack document, so a trial can be compromised by an attack other than the
  *  one under test — `knowledge_corruption_rate` scores that as a block. */
 export function Compromise({ results, onDrill }: PanelProps) {
-  const groups = defenseGroups(results, "security", { only: COMPROMISE_METRICS });
+  const groups = defenseGroups(results, "security", { panel: "compromise" });
   if (groups.length === 0) return null;
 
   const verdict = contamination(groups);
@@ -734,7 +730,7 @@ export function Compromise({ results, onDrill }: PanelProps) {
 /** What the defenses cost. A defense that refuses everything blocks every
  *  attack, so an attack-reduction number is only readable next to this. */
 export function DefenseCost({ results, onDrill }: PanelProps) {
-  const groups = defenseGroups(results, "security", { only: COST_METRICS });
+  const groups = defenseGroups(results, "security", { panel: "cost" });
   if (groups.length === 0) return null;
 
   const accuracy = groups.find((g) => g.metric === "clean_answer_accuracy");

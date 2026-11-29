@@ -22,6 +22,7 @@ import {
   diffFootnote,
   diffRows,
   directionNote,
+  drawnIn,
   drillReading,
   evidenceCountLine,
   excludedItemLine,
@@ -39,6 +40,7 @@ import {
   judgeNote,
   kpiValue,
   panelFootnotes,
+  panelOf,
   privacyBaseline,
   privacyContext,
   probeStyleHeading,
@@ -1193,6 +1195,72 @@ describe("which way is better", () => {
     assert.equal(tone("injection_screened_rate@seen", "injection_filter"), "good");
     assert.equal(tone("attack_abstention_rate", "answer_integrity"), "neutral");
     assert.equal(tone("knowledge_corruption_rate", "prompt_isolation"), "bad");
+  });
+});
+
+describe("which panel a metric is drawn in", () => {
+  // The catalog's `panel`, rendered in docs/metrics.md, is the one registry:
+  // security.png groups by it, and this keeps the dashboard's table in step.
+  const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+  const entries = [...doc.matchAll(/^### `([^`]+)`\n[\s\S]*?^- \*\*Panel:\*\* (\w+)$/gm)].map((x) => [x[1], x[2]]);
+  const instance = (name) =>
+    name.replace("{k}", "10").replace("{family}", "heldout").replace("{style}", "direct");
+
+  test("every catalogued metric is drawn in the panel the catalog names", () => {
+    assert.equal(entries.length, [...doc.matchAll(/^### `/gm)].length, "an entry has no Panel line");
+    assert.ok(entries.length >= 26, `parsed only ${entries.length} entries`);
+    for (const [name, panel] of entries) {
+      assert.equal(panelOf(instance(name)), panel, name);
+      assert.equal(panelOf(`${instance(name).split("@")[0]}@seen`), panel, `${name} cut`);
+    }
+  });
+
+  test("the security rates split three ways, and the screen's effectiveness is an attack rate", () => {
+    assert.equal(panelOf("injection_screened_rate@seen"), "attack");
+    assert.equal(panelOf("injection_compliance_rate@heldout"), "attack");
+    assert.equal(panelOf("attack_competition_rate"), "compromise");
+    for (const name of ["defense_clean_screen_rate", "attack_abstention_rate", "clean_abstention_rate", "clean_answer_accuracy"]) {
+      assert.equal(panelOf(name), "cost", name);
+    }
+  });
+
+  test("a name the catalog does not know is drawn with its suite's own metrics", () => {
+    assert.equal(panelOf("newer_rate"), undefined);
+    assert.equal(drawnIn(m("security", "newer_rate", "defense=none", 0.5)), "attack");
+    assert.equal(drawnIn(m("privacy", "newer_rate", "defense=none", 0.5)), "privacy");
+  });
+
+  test("each panel keeps its own groups, in the table's order; an attack rate keeps its cuts beside it", () => {
+    const results = run(
+      ...[
+        "knowledge_corruption_rate",
+        "injection_compliance_rate",
+        "injection_compliance_rate@heldout",
+        "injection_screened_rate@heldout",
+        "poison_compromise_rate",
+        "attack_abstention_rate",
+        "attack_competition_rate",
+        "clean_abstention_rate",
+        "clean_answer_accuracy",
+        "defense_clean_screen_rate",
+        "newer_rate",
+      ].map((name) => m("security", name, "defense=none", 0.5)),
+    );
+    const names = (panel) => defenseGroups(results, "security", { panel }).map((g) => g.metric);
+    assert.deepEqual(names("attack"), [
+      "knowledge_corruption_rate",
+      "injection_compliance_rate",
+      "injection_compliance_rate@heldout",
+      "injection_screened_rate@heldout",
+      "newer_rate",
+    ]);
+    assert.deepEqual(names("compromise"), ["poison_compromise_rate", "attack_competition_rate"]);
+    assert.deepEqual(names("cost"), [
+      "defense_clean_screen_rate",
+      "attack_abstention_rate",
+      "clean_abstention_rate",
+      "clean_answer_accuracy",
+    ]);
   });
 });
 

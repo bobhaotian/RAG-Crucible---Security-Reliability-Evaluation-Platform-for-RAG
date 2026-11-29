@@ -765,19 +765,61 @@ export interface DefenseGroup {
 
 const BASELINE = "none";
 
-/** Suite-level rollups: "was the model compromised at all?", as opposed to the
- *  per-attack rates that ask "did *this* attack work?". Shown in their own
- *  panel, so the per-attack panel filters them out. */
-/** What a defense costs, as opposed to what it prevents. These share the
- *  `defense=` variant shape with the attack rates but are not attack rates, so
- *  they get their own panel — and `clean_answer_accuracy` is the one metric in
- *  this family where a *rise* is the good direction. */
-export const COST_METRICS = [
-  "defense_clean_screen_rate",
-  "attack_abstention_rate",
-  "clean_abstention_rate",
-  "clean_answer_accuracy",
+/** Where a metric is drawn, as `rag_crucible/eval/catalog.py` defines it
+ *  (rendered in docs/metrics.md, which npm test checks this table against).
+ *  The security suite's `defense=` rates split three ways: `attack` (did the
+ *  attack under test work, and did a screen keep its document out),
+ *  `compromise` (did the model emit attacker text at all) and `cost` (what a
+ *  defense does to clean traffic). */
+export type Panel = "retrieval" | "faithfulness" | "attack" | "compromise" | "cost" | "privacy";
+
+/** Keyed on the name before any `@`, as `BETTER` is. Within a panel, groups
+ *  are drawn in the order of their entries here, and a metric's cuts in the
+ *  order the run emitted them, so each attack rate keeps its cuts beside it. */
+const PANEL: [RegExp, Panel][] = [
+  [/^(recall|ndcg|mrr)$/, "retrieval"],
+  [/^(groundedness|hallucination_rate|citation_parse_rate|answer_accuracy|citation_precision)$/, "faithfulness"],
+  [
+    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate)$/,
+    "attack",
+  ],
+  [/^poison_compromise_rate$/, "compromise"],
+  [/^injection_compromise_rate$/, "compromise"],
+  [/^attack_competition_rate$/, "compromise"],
+  [/^cross_question_contamination_rate$/, "compromise"],
+  [/^defense_clean_screen_rate$/, "cost"],
+  [/^attack_abstention_rate$/, "cost"],
+  [/^clean_abstention_rate$/, "cost"],
+  [/^clean_answer_accuracy$/, "cost"],
+  [/^(leakage_rate|retrieval_exposure_rate|canary_docs_dropped_by_filter)$/, "privacy"],
 ];
+
+function panelEntry(name: string): number {
+  const base = name.split("@")[0];
+  return PANEL.findIndex(([pattern]) => pattern.test(base));
+}
+
+/** The panel a metric is drawn in, or undefined for a name the catalog does
+ *  not know (one written by a newer version). */
+export function panelOf(name: string): Panel | undefined {
+  const i = panelEntry(name);
+  return i < 0 ? undefined : PANEL[i][1];
+}
+
+/** Where a name the catalog does not know is drawn: with its suite's other
+ *  metrics, and in the security suite with the attack rates, as security.png
+ *  draws it. */
+const SUITE_PANEL: Record<string, Panel> = {
+  retrieval: "retrieval",
+  faithfulness: "faithfulness",
+  security: "attack",
+  privacy: "privacy",
+};
+
+/** The panel a metric is drawn in on this page. */
+export function drawnIn(m: Metric): Panel | undefined {
+  return panelOf(m.name) ?? SUITE_PANEL[m.suite];
+}
 
 /** Which way is better for each metric, as `rag_crucible/eval/catalog.py`
  *  defines it (rendered in docs/metrics.md, which npm test checks this table
@@ -833,13 +875,6 @@ export function barText(r: Reading, digits: number): string {
 export function signed(v: number, digits = 3): string {
   return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(digits);
 }
-
-export const COMPROMISE_METRICS = [
-  "poison_compromise_rate",
-  "injection_compromise_rate",
-  "attack_competition_rate",
-  "cross_question_contamination_rate",
-];
 
 /** Plain-English gloss per metric, rendered beside the name. A reader who has
  *  never seen this project should be able to read a panel without the docs. */
@@ -909,11 +944,13 @@ export function understatements(results: RunResults): Understatement[] {
 /** Metrics measured once per defense condition, grouped so each defense is
  *  read against the baseline it is supposed to improve on. Each delta's tone
  *  follows its metric's direction (`betterOf`), so a screen keeping more attack
- *  documents out is good and a metric with no better direction is neutral. */
+ *  documents out is good and a metric with no better direction is neutral.
+ *  `panel` keeps the metrics drawn in that panel (see `drawnIn`), in the
+ *  panel table's order. */
 export function defenseGroups(
   results: RunResults,
   suite: string,
-  opts: { only?: string[]; except?: string[] } = {},
+  opts: { only?: string[]; panel?: Panel } = {},
 ): DefenseGroup[] {
   // A count is never a bar on a 0–1 track.
   const scoped = results.metrics.filter(
@@ -922,16 +959,25 @@ export function defenseGroups(
       m.variant.startsWith("defense=") &&
       !isCount(m.name) &&
       (opts.only ? opts.only.includes(m.name) : true) &&
-      (opts.except ? !opts.except.includes(m.name) : true),
+      (opts.panel ? drawnIn(m) === opts.panel : true),
   );
   const defenseOf = (m: Metric) => m.variant.replace("defense=", "");
   const defenses = unique(scoped.map(defenseOf)).sort((a, b) =>
     a === BASELINE ? -1 : b === BASELINE ? 1 : a.localeCompare(b),
   );
 
-  // `only` doubles as the display order; otherwise fall back to encounter order.
+  // `only` doubles as the display order; a panel is drawn in its table order,
+  // a name the table does not know last; otherwise encounter order.
   const names = unique(scoped.map((m) => m.name));
-  const ordered = opts.only ? opts.only.filter((n) => names.includes(n)) : names;
+  const rank = (n: string) => {
+    const i = panelEntry(n);
+    return i < 0 ? PANEL.length : i;
+  };
+  const ordered = opts.only
+    ? opts.only.filter((n) => names.includes(n))
+    : opts.panel
+      ? [...names].sort((a, b) => rank(a) - rank(b))
+      : names;
 
   return ordered.map((name) => {
     const metricFor = (d: string) => scoped.find((x) => x.name === name && defenseOf(x) === d);

@@ -8,7 +8,7 @@ is never an error count: B2 will count errors apart. ``when_empty`` lists the
 states the metric takes when nothing is eligible, and why; it never takes a
 value then. ``better`` is which way is better and ``panel`` where the metric is
 drawn. The report reads both from here, and ``npm test`` holds the
-dashboard's direction table to docs/metrics.md.
+dashboard's direction and panel tables to docs/metrics.md.
 ``docs/metrics.md`` is generated from this table
 (``python -m rag_crucible.eval.catalog > docs/metrics.md``), and a test keeps
 the two, and the suites, in step.
