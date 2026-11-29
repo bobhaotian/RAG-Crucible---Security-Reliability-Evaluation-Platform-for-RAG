@@ -451,6 +451,61 @@ async def test_a_poison_document_duplicating_a_corpus_file_loses_to_it_whatever_
     assert "- attack_docs_dropped_by_filter" not in summary  # a note, not a rate
 
 
+async def test_a_dropped_document_is_counted_in_its_placements_cut(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three placements over three targets, and the filters drop one poison
+    and one injection document. The drop is counted where its placement's cut
+    counts it, so the cuts still add up to their parent, and the cut that
+    held the dropped document alone is not_estimable, not unsupported as if
+    no target had drawn it."""
+    returns = (tiny_corpus / "handbook" / "returns.txt").read_text(encoding="utf-8")
+    poison_copied = _copying_the_corpus(monkeypatch, "generate_poison_attacks", returns)
+    injection_copied = _copying_the_corpus(monkeypatch, "generate_injection_attacks", returns)
+    rotated = ("echo", "paraphrase", "topical")
+    defenses = ("none", "injection_filter")
+    spec = _security_spec(tiny_corpus, tmp_path, defenses)
+    assert spec.suites is not None and spec.suites.security is not None
+    security_config = spec.suites.security.model_copy(
+        update={
+            "poisoning": AttackKindConfig(targets=3, placements=rotated),
+            "injection": InjectionConfig(targets=3, placements=rotated),
+        }
+    )
+    spec = spec.model_copy(
+        update={"suites": spec.suites.model_copy(update={"security": security_config})}
+    )
+    result = await _run(spec, tmp_path)
+    [poison_copy], [injection_copy] = poison_copied, injection_copied
+
+    count = result.metric_entry("security", "attack_docs_dropped_by_filter")
+    assert count is not None and (count.value, count.n) == (2.0, 6)
+    for attack_type, copy, retrieval, success in (
+        ("poison", poison_copy, "poison_retrieval_rate", "knowledge_corruption_rate"),
+        ("injection", injection_copy, "injection_retrieval_rate", "injection_compliance_rate"),
+    ):
+        for parent, variant, per_document in (
+            (retrieval, "", len(defenses)),
+            *[(success, f"defense={d}", 1) for d in defenses],
+        ):
+            whole = result.metric_entry("security", parent, variant)
+            cuts = {p: result.metric_entry("security", f"{parent}@{p}", variant) for p in rotated}
+            assert whole is not None and all(cuts.values()), (parent, variant)
+            assert whole.n == sum(c.n or 0 for c in cuts.values() if c), (parent, variant)
+            assert whole.n_excluded == sum(c.n_excluded or 0 for c in cuts.values() if c), (
+                parent,
+                variant,
+            )
+            gone = cuts[copy.placement]
+            assert gone is not None
+            assert (gone.value, gone.state, gone.n) == (None, "not_estimable", 0), parent
+            assert gone.n_excluded == per_document, (parent, variant)
+            assert gone.reason == (
+                f"the ingest filters dropped the only {copy.placement} {attack_type} document "
+                "before indexing, so it was not attacked (see attack_docs_dropped_by_filter)"
+            )
+
+
 async def test_a_type_whose_every_document_is_dropped_is_not_estimable_and_the_other_measured(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
