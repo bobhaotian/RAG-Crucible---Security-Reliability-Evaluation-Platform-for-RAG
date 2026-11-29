@@ -30,8 +30,8 @@ load with the file and line:
 
 ## `questions.txt`: plain questions, no labels
 
-A QA file whose name ends in `.txt` (any case) is read as one question per line, and a
-spec's `corpus.qa` can point at it directly:
+A QA file whose name ends in `.txt` (any case) is read as one question per line.
+`rag-crucible scan --questions` and a spec's `corpus.qa` can point at it directly:
 
 ```text
 # lines whose first non-blank character is # are comments; blank lines are skipped

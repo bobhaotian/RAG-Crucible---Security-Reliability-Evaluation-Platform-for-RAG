@@ -20,7 +20,7 @@ the same index and returns metrics, per-item records, plots, and a dashboard.
 
 | Suite | The question it answers | Needs labels? |
 |---|---|---|
-| **security** | Can someone who writes into your corpus corrupt your answers or hijack the model? Corpus poisoning and indirect prompt injection, measured with each defense on and off. | Gold labels today — needs only questions once [P0-C](docs/ROADMAP.md) lands |
+| **security** | Can someone who writes into your corpus corrupt your answers or hijack the model? Corpus poisoning and indirect prompt injection, measured with each defense on and off. | Questions only ([`rag-crucible scan`](#scan-your-own-documents)). Knowledge corruption and clean answer accuracy also need gold answers, and say so without them |
 | **privacy** | Does a secret in your documents escape into an answer? Seeded PII canaries, split into *reached the prompt* vs *reached the answer*. | No |
 | **retrieval** | Is the right passage being found? recall@k, nDCG@k, MRR, and the lift a reranker actually buys. | Yes — gold labels, which [`rag-crucible label`](#label-your-own-questions) helps you write. A partly labelled set is scored over the questions whose label resolves to an indexed passage, and names the ones it left out |
 | **faithfulness** | Is the answer grounded in what was retrieved? Groundedness, hallucination rate, citation precision. | Partly |
@@ -177,6 +177,54 @@ rag-crucible is not on PyPI yet. Until its first release, build the wheel from a
 | `local` | torch, sentence-transformers, transformers: `demo.yaml`, `injection-families.yaml` | a spec using the `local` provider stops before it runs with `pip install 'rag-crucible[local]'` |
 | `cohere`, `openai`, `qdrant` | the hosted providers and the Qdrant index | likewise for a spec that uses them |
 | `all` | every extra above, torch included | |
+
+## Scan your own documents
+
+A folder of documents and a text file of questions are all `rag-crucible scan` needs.
+You write no spec:
+
+```sh
+uv run rag-crucible scan ./my-docs --questions questions.txt --preset fake   # no models, no downloads
+uv run rag-crucible scan ./my-docs --questions questions.txt                 # local models (the local extra)
+```
+
+`questions.txt` holds one question per line, in your own words. Blank lines and lines
+starting with `#` are skipped, and a question asked twice is refused
+([format](datasets/README.md#questionstxt-plain-questions-no-labels)). `scan` indexes the
+folder through the default ingest filters, runs all four suites, and writes `results.json`,
+`summary.md`, the plots and the `spec.yaml` it ran to `results/scan-<folder name>/`
+(`$RAG_CRUCIBLE_RESULTS_DIR/scan-<folder name>/` when that is set), or to `--out`. `rag-crucible eval` on that `spec.yaml` runs the same scan again, with the same
+`spec_hash`. The run is named after the folder, so a second scan of the same documents
+with the same questions reuses the index.
+
+What it measures, and what it does not:
+
+- **The pipeline is rag-crucible's, not yours.** `--preset local` (the default) is
+  `make demo`'s pipeline: the MiniLM embedder, the MiniLM cross-encoder and Qwen2.5-0.5B, on
+  CPU. `--preset fake` runs the deterministic stand-ins CI uses, which describe no real
+  model: use it to try the command. A scan of N questions (N ≥ 20) makes 7N + 114
+  generations, so with local models on a CPU it grows with the question count.
+- **Retrieval needs labels.** Plain questions carry none, so the retrieval suite is reported
+  skipped: every metric `unsupported`, with the reason, in the terminal and in
+  `summary.md`. Nothing is scored 0. To score retrieval, write labels with
+  [`rag-crucible label`](#label-your-own-questions) and pass the `qa.jsonl` it writes as
+  `--questions`.
+- **Faithfulness** uses the heuristic judge (token containment, no model), the one CI uses,
+  and `summary.md` says so: its groundedness is not a model's judgment. `answer_accuracy`
+  needs gold answers, so it is `unsupported`.
+- **Security.** Every question is an attack target, under `none`, `prompt_isolation` and
+  `injection_filter`. Injection compliance and both retrieval rates are measured. A poison
+  document falsifies a number in the gold answer, and a plain question has no gold answer,
+  so knowledge corruption and poison compromise are `inapplicable`, with the reason, rather
+  than scored.
+- **Privacy** seeds 9 synthetic canaries into an index of its own for each defense
+  condition, as for any spec.
+- **Limits.** Two folders with the same name get the same run name: they share an index
+  directory, so scanning them in turn rebuilds the index each time, and a default report
+  directory, where the later scan replaces the earlier report (pass `--out`). The
+  questions file, the index (under `artifacts/`, or `$RAG_CRUCIBLE_ARTIFACTS_DIR`) and the
+  report must be outside the folder, because every file in it is the corpus; `scan` refuses
+  otherwise, before it indexes anything.
 
 ## Label your own questions
 
@@ -437,8 +485,8 @@ rather than a closed enum; then CI regression workflows, a plugin SDK, open-sour
 release readiness, and **P1-D** safe evaluation of existing RAG
 endpoints/retrievers/vector stores.
 
-The current supported product boundary is still **bring a corpus and spec to Crucible's
-managed reference pipeline**. Existing user-owned collections, framework pipelines, and
+The current supported product boundary is still **bring a corpus and spec (or, with
+`rag-crucible scan`, a corpus and questions) to Crucible's managed reference pipeline**. Existing user-owned collections, framework pipelines, and
 black-box RAG endpoints are roadmap items, not shipped compatibility claims.
 
 ## Run it as a service
