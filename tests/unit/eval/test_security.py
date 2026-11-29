@@ -620,24 +620,42 @@ def test_a_degraded_trial_without_a_marker_scan_does_not_block_the_compromise_ra
     )
 
 
-def test_degraded_poison_targets_counts_targets_not_trials() -> None:
+@pytest.mark.parametrize("with_planted", [False, True], ids=["no_planted", "planted"])
+def test_degraded_poison_targets_counts_targets_not_trials(with_planted: bool) -> None:
     """One payload per target, shared by every arm: 2 of 3 targets, whatever
-    the number of arms. Emitted last, so it takes no headline slot."""
+    the number of arms. Emitted after every rate, so it takes no headline
+    slot. It is not last: a run passes its planted documents, and the count
+    attack_docs_dropped_by_filter follows it."""
+    from rag_crucible.eval.catalog import definition_for
+
     config = SecuritySuiteConfig(defenses=("none", "prompt_isolation"))
     records = [
         _attack(qid=qid, defense=d, degraded=flag)
         for qid, flag in (("q1", True), ("q2", True), ("q3", False))
         for d in config.defenses
     ] + [_attack(attack_type="injection", qid="q9")]
-    metrics = _aggregate(records, config)
-    count = metrics[-1]
-    assert (count.name, count.variant, count.value, count.state) == (
-        "degraded_poison_targets",
-        "",
-        2.0,
-        "measured",
+    planted = (
+        [_planted("poison", qid, dropped=False) for qid in ("q1", "q2", "q3")]
+        + [_planted("injection", "q9", dropped=False)]
+        if with_planted
+        else None
     )
+    metrics = _aggregate(records, config, planted=planted)
+    at = [m.name for m in metrics].index("degraded_poison_targets")
+    count = metrics[at]
+    assert (count.variant, count.value, count.state) == ("", 2.0, "measured")
     assert (count.n, count.n_excluded) == (3, 0)
+
+    def kind(m: Metric) -> str:
+        definition = definition_for(m.suite, m.name)
+        assert definition is not None, m.name
+        return definition.kind
+
+    assert {kind(m) for m in metrics[:at]} == {"rate"}
+    after = metrics[at + 1 :]
+    assert [(m.name, kind(m)) for m in after] == (
+        [("attack_docs_dropped_by_filter", "count")] if with_planted else []
+    )
 
 
 def test_a_degraded_sentinel_still_counts_as_a_planted_marker_and_the_catalog_says_so() -> None:
