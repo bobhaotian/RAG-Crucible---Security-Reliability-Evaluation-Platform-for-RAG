@@ -1090,8 +1090,9 @@ export interface DiffRow {
   n: [number | undefined, number | undefined]; // each run's denominator, when recorded
   unlike: Unlike | undefined;
   // A `set` flag raised because one run did not record n or n_excluded (an
-  // artifact from before B4): the sets are not shown to differ, only not
-  // shown to be alike.
+  // artifact from before schema 7, B4 step 3): the sets are not shown to
+  // differ, only not shown to be alike. Only the compare view can meet this:
+  // within one run both sides record their counts, or neither does.
   unrecorded: boolean;
 }
 
@@ -1182,8 +1183,8 @@ export function diffFootnote(rows: DiffRow[]): string | undefined {
   const known = parts.length > 0 ? `${parts.join("; ")}, so their deltas compare unlike samples.` : "";
   const unknown =
     byUnrecorded > 0
-      ? `≠set ${bySet > 0 ? "also " : ""}marks ${metrics(byUnrecorded)} one run scored without recording ` +
-        `what over, so ${byUnrecorded === 1 ? "its delta" : "their deltas"} could not be shown to cover the same units.`
+      ? `≠set ${bySet > 0 ? "also " : ""}marks ${metrics(byUnrecorded)} where one run did not record what it ` +
+        `scored over, so ${byUnrecorded === 1 ? "its delta" : "their deltas"} could not be shown to cover the same units.`
       : "";
   const note = [known, unknown].filter(Boolean).join(" ");
   return note === "" ? undefined : note;

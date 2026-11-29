@@ -280,8 +280,8 @@ def _retrieval_table(suite: SuiteResult) -> list[str]:
         lines.append("")
         if flags - {"counts not recorded"}:
             lines += [
-                "A lift marked ≠ compares rerank off and on scored over different units, "
-                "so it is not like-for-like.",
+                "A lift marked ≠ n or ≠ different sets compares rerank off and on scored over "
+                "different units, so it is not like-for-like.",
                 "",
             ]
         if "counts not recorded" in flags:

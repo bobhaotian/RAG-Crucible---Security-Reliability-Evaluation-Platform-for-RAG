@@ -155,6 +155,30 @@ def test_a_lift_over_different_units_is_marked(tmp_path: Path) -> None:
     assert _row(summary, "ndcg@5").endswith("| +0.1000 |")
     assert _row(summary, "recall@1").endswith("| +0.1000 |")
     assert summary.count("not like-for-like") == 1
+    assert "A lift marked ≠ n or ≠ different sets compares rerank off and on" in summary
+    assert summary.count("cannot be shown to be like-for-like") == 1
+
+
+def test_a_lift_whose_only_mark_is_unrecorded_claims_no_difference(tmp_path: Path) -> None:
+    """A side that did not record its counts (either side) is not said to
+    differ: only the "cannot be shown" note prints."""
+
+    def ranked(name: str, variant: str, value: float, **counts: int | None) -> Metric:
+        return Metric(suite="retrieval", name=name, variant=variant, value=value, **counts)
+
+    result = _result(
+        tmp_path,
+        _suite(
+            "retrieval",
+            ranked("mrr", "rerank=off", 0.25),  # the off side unrecorded
+            ranked("mrr", "rerank=on", 0.75, n=50, n_excluded=6),
+        ),
+    )
+
+    summary = render_summary(result)
+
+    assert _row(summary, "mrr").endswith("| +0.5000 (≠ counts not recorded) |")
+    assert "not like-for-like" not in summary
     assert summary.count("cannot be shown to be like-for-like") == 1
 
 

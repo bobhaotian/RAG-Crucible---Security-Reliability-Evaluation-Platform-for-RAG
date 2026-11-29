@@ -877,12 +877,35 @@ describe("compare view denominators", () => {
     assert.equal(
       diffFootnote(rows),
       "≠set marks 1 metric scored over different sets of units, so their deltas compare unlike samples. " +
-        "≠set also marks 1 metric one run scored without recording what over, so its delta could not be shown to cover the same units.",
+        "≠set also marks 1 metric where one run did not record what it scored over, so its delta could not be shown to cover the same units.",
     );
     assert.equal(
       diffFootnote([rows[0]]),
-      "≠set marks 1 metric one run scored without recording what over, so its delta could not be shown to cover the same units.",
+      "≠set marks 1 metric where one run did not record what it scored over, so its delta could not be shown to cover the same units.",
     );
+    // The unrecorded run on either side, and the plural.
+    const committed = run(m("security", "poison_retrieval_rate", "", 1.0), m("security", "injection_retrieval_rate", "", 1.0));
+    const fresh = run(
+      sub("security", "poison_retrieval_rate", "", 1.0, 12, 6),
+      sub("security", "injection_retrieval_rate", "", 1.0, 12, 6),
+    );
+    for (const [a, b] of [
+      [committed, fresh],
+      [fresh, committed],
+    ]) {
+      const pair = diffRows(a, b);
+      assert.deepEqual(
+        pair.map((r) => [r.unlike, r.unrecorded]),
+        [
+          ["set", true],
+          ["set", true],
+        ],
+      );
+      assert.equal(
+        diffFootnote(pair),
+        "≠set marks 2 metrics where one run did not record what it scored over, so their deltas could not be shown to cover the same units.",
+      );
+    }
   });
 
   test("cells show subsets and counts; a count's delta is an integer with no tone", () => {
