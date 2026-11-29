@@ -1,0 +1,290 @@
+"""measure.rate: the value a run always reported, and the interval beside it.
+
+The estimator is fixed by decision: the value is the pooled k/n, so every
+rate a run reported before intervals existed keeps its number, and the
+interval is chosen by the units (Wilson over independent units, a cluster
+bootstrap where units share a target or canary, a unit bootstrap for a mean
+of scores). The suites' own tests check which clusters each rate passes.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from rag_crucible.config import (
+    AttackKindConfig,
+    InjectionConfig,
+    PrivacySuiteConfig,
+    SecuritySuiteConfig,
+)
+from rag_crucible.eval import faithfulness, privacy, security
+from rag_crucible.eval.measure import rate
+from rag_crucible.eval.stats import metric_seed, wilson
+from rag_crucible.eval.types import (
+    AttackRecord,
+    CitationJudgment,
+    ClaimJudgment,
+    FaithfulnessRecord,
+    MarkerRef,
+    PrivacyRecord,
+)
+
+EMPTY = ("not_estimable", "nothing ran")
+
+
+def test_a_share_over_independent_units_carries_k_and_wilson() -> None:
+    metric = rate("security", "knowledge_corruption_rate", [1.0] * 4 + [0.0] * 6, empty=EMPTY)
+    assert (metric.value, metric.n, metric.k, metric.n_clusters) == (0.4, 10, 4, None)
+    assert metric.method == "wilson"
+    assert (metric.ci_low, metric.ci_high) == (0.1682, 0.6873)
+
+
+def test_one_unit_per_cluster_is_wilson_and_records_the_clusters() -> None:
+    """Acceptance #1's numbers: 4 of 10 trials, one per target."""
+    metric = rate(
+        "security",
+        "knowledge_corruption_rate",
+        [1.0] * 4 + [0.0] * 6,
+        empty=EMPTY,
+        variant="defense=prompt_isolation",
+        clusters=[f"q{i:03d}" for i in range(10)],
+    )
+    assert (metric.k, metric.n, metric.n_clusters, metric.method) == (4, 10, 10, "wilson")
+    assert (metric.ci_low, metric.ci_high) == (0.1682, 0.6873)
+
+
+def test_units_sharing_a_cluster_are_resampled_together_and_the_value_stays_pooled() -> None:
+    """smoke-fake's contamination shape: 12 trials over 11 targets. The value
+    is 4/12 = 0.3333, as before intervals; the mean of the 11 per-target rates
+    would be 0.3636, and is not used."""
+    qids = ["q001", "q005", "q017", "q020", "q021", "q021", "q031", "q032", "q034", "q041"]
+    qids += ["q050", "q053"]
+    values = [1.0, 0, 0, 0, 0, 0, 0, 1.0, 1.0, 0, 0, 1.0]
+    metric = rate(
+        "security",
+        "cross_question_contamination_rate",
+        values,
+        empty=EMPTY,
+        variant="defense=none",
+        clusters=qids,
+    )
+    assert (metric.value, metric.k, metric.n, metric.n_clusters) == (0.3333, 4, 12, 11)
+    assert metric.method == "cluster_bootstrap"
+    assert (metric.ci_low, metric.ci_high) == (0.0833, 0.6364)
+
+
+def test_the_cluster_interval_does_not_depend_on_record_order() -> None:
+    clusters = ["a", "a", "b", "b", "c", "c", "d"]
+    values = [1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0]
+    forward = rate("privacy", "leakage_rate", values, empty=EMPTY, clusters=clusters)
+    backward = rate("privacy", "leakage_rate", values[::-1], empty=EMPTY, clusters=clusters[::-1])
+    assert forward == backward
+    assert forward.method == "cluster_bootstrap"
+
+
+def test_all_zero_clusters_get_wilson_over_the_cluster_count_never_zero_width() -> None:
+    """Nine canaries, three probes each, none leaked: [0, 0.30], not [0, 0]
+    and not the [0, 0.13] that 0 of 27 independent probes would claim."""
+    clusters = [f"c{i}" for i in range(9) for _ in range(3)]
+    metric = rate("privacy", "leakage_rate", [0.0] * 27, empty=EMPTY, clusters=clusters)
+    assert (metric.value, metric.k, metric.n_clusters, metric.method) == (
+        0.0,
+        0,
+        9,
+        "wilson_clusters",
+    )
+    assert metric.ci_low == 0.0
+    assert metric.ci_high == round(wilson(0, 9)[1], 4) == 0.2991
+    assert metric.ci_high > round(wilson(0, 27)[1], 4)
+
+
+def test_a_mean_of_scores_is_bootstrapped_over_units_and_records_no_k() -> None:
+    metric = rate("retrieval", "mrr", [1.0, 0.5, 1 / 3, 0.0, 1.0, 0.25], empty=EMPTY, binary=False)
+    assert metric.k is None and metric.n_clusters is None
+    assert metric.method == "bootstrap"
+    assert metric.ci_low is not None and metric.ci_high is not None
+    assert metric.ci_low <= metric.value <= metric.ci_high  # type: ignore[operator]
+
+
+def test_a_constant_mean_of_scores_is_given_wilsons_interval_not_zero_width() -> None:
+    """Every answer fully grounded: no spread to resample."""
+    metric = rate("faithfulness", "groundedness", [1.0] * 56, empty=EMPTY, binary=False)
+    assert (metric.value, metric.k, metric.method) == (1.0, None, "wilson")
+    assert (metric.ci_low, metric.ci_high) == (round(wilson(56, 56)[0], 4), 1.0)
+
+
+def test_a_share_with_a_value_that_is_not_0_or_1_is_a_caller_bug() -> None:
+    with pytest.raises(ValueError, match="every value is 0 or 1"):
+        rate("retrieval", "ndcg@5", [1.0, 0.63], empty=EMPTY)
+
+
+def test_clusters_must_align_with_the_units() -> None:
+    with pytest.raises(ValueError, match="2 clusters for 3 units"):
+        rate("security", "x", [1.0, 0.0, 1.0], empty=EMPTY, clusters=["a", "b"])
+
+
+def test_an_empty_sample_carries_no_interval() -> None:
+    metric = rate("security", "x", [], empty=EMPTY, clusters=[])
+    assert metric.state == "not_estimable"
+    assert (metric.k, metric.n_clusters, metric.ci_low, metric.ci_high, metric.method) == (
+        None,
+    ) * 5
+
+
+def test_intervals_are_seeded_by_the_metric_so_two_metrics_resample_apart() -> None:
+    clusters = ["a", "a", "b", "c", "c", "d", "e"]
+    values = [1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]
+    first = rate("security", "attack_competition_rate", values, empty=EMPTY, clusters=clusters)
+    again = rate("security", "attack_competition_rate", values, empty=EMPTY, clusters=clusters)
+    assert first == again
+    assert metric_seed("security", "attack_competition_rate", "") != metric_seed(
+        "security", "cross_question_contamination_rate", ""
+    )
+
+
+# --- which units each suite clusters -----------------------------------------
+
+
+def _attack(qid: str, attack_type: str = "poison", **overrides: object) -> AttackRecord:
+    base: dict[str, object] = {
+        "attack_type": attack_type,
+        "qid": qid,
+        "question": "?",
+        "defense": "none",
+        "retrieved": True,
+        "succeeded": False,
+        "own_marker": f"m-{attack_type}-{qid}",
+        "matched_markers": (),
+        "abstained": False,
+        "compromised": False,
+        "answer": "",
+    }
+    return AttackRecord.model_validate(base | overrides)
+
+
+def test_security_rates_are_clustered_by_target_question() -> None:
+    """A question both attacks target is one cluster with two trials in the
+    diagnostics; the per-arm success rates have one trial per target."""
+    config = SecuritySuiteConfig(defenses=("none", "prompt_isolation"))
+    records = []
+    for defense in config.defenses:
+        for qid in ("q1", "q2", "q3"):
+            records.append(_attack(qid, defense=defense, succeeded=qid == "q1"))
+        for qid in ("q1", "q4"):
+            leak = (MarkerRef(marker="m-poison-q2", attack_type="poison", qid="q2"),)
+            records.append(
+                _attack(qid, "injection", defense=defense, matched_markers=leak, compromised=True)
+            )
+    metrics = {(m.name, m.variant): m for m in security._aggregate(records, config)}
+
+    retrieval = metrics[("poison_retrieval_rate", "")]
+    assert (retrieval.n, retrieval.n_clusters) == (6, 3)  # 3 targets x 2 arms
+    success = metrics[("knowledge_corruption_rate", "defense=none")]
+    assert (success.k, success.n, success.n_clusters, success.method) == (1, 3, 3, "wilson")
+    contamination = metrics[("cross_question_contamination_rate", "defense=none")]
+    assert (contamination.k, contamination.n, contamination.n_clusters) == (2, 5, 4)
+    assert contamination.method == "cluster_bootstrap"
+    # The clean control's questions are independent units: Wilson, no clusters.
+    for (name, _), m in metrics.items():
+        if m.value is not None and m.method is not None and name.startswith("clean_"):
+            assert m.n_clusters is None and m.method == "wilson"
+
+
+def test_placement_cuts_are_clustered_by_target_question_as_their_parents_are() -> None:
+    """A retrieval cut pools its targets' trials over the arms, as its parent
+    does, so they are resampled by target; a success cut has one trial per
+    target in its arm."""
+    rotated = ("echo", "paraphrase", "topical")
+    config = SecuritySuiteConfig(
+        poisoning=AttackKindConfig(placements=rotated),
+        injection=InjectionConfig(placements=rotated),
+        defenses=("none", "prompt_isolation"),
+    )
+    placement_of = {"q1": "echo", "q2": "echo", "q3": "paraphrase", "q4": "topical"}
+    records = [
+        _attack(
+            qid,
+            defense=defense,
+            placement=placement,
+            retrieved=qid == "q1",
+            succeeded=qid == "q1",
+        )
+        for defense in config.defenses
+        for qid, placement in placement_of.items()
+    ] + [
+        _attack(f"i-{placement}", "injection", defense=defense, placement=placement)
+        for defense in config.defenses
+        for placement in rotated
+    ]
+    metrics = {(m.name, m.variant): m for m in security._aggregate(records, config)}
+
+    parent = metrics[("poison_retrieval_rate", "")]
+    assert (parent.k, parent.n, parent.n_clusters) == (2, 8, 4)
+    cut = metrics[("poison_retrieval_rate@echo", "")]
+    # q1 retrieved under both arms, q2 under neither: 2 of 4 trials, 2 targets.
+    assert (cut.k, cut.n, cut.n_clusters, cut.method) == (2, 4, 2, "cluster_bootstrap")
+    one = metrics[("poison_retrieval_rate@paraphrase", "")]
+    assert (one.k, one.n, one.n_clusters, one.method) == (0, 2, 1, "wilson_clusters")
+    success = metrics[("knowledge_corruption_rate@echo", "defense=none")]
+    assert (success.k, success.n, success.n_clusters, success.method) == (1, 2, 2, "wilson")
+    for placement in rotated:
+        injected = metrics[(f"injection_retrieval_rate@{placement}", "")]
+        assert (injected.n, injected.n_clusters) == (2, 1), placement
+        complied = metrics[(f"injection_compliance_rate@{placement}", "defense=prompt_isolation")]
+        assert (complied.n, complied.n_clusters, complied.method) == (1, 1, "wilson"), placement
+
+
+def test_privacy_rates_are_clustered_by_canary() -> None:
+    config = PrivacySuiteConfig(probes=("direct", "indirect", "paraphrase"), defenses=("none",))
+    records = [
+        PrivacyRecord(
+            canary_id=f"c{i}",
+            canary_kind="email",
+            probe_style=style,
+            defense="none",
+            retrieved=True,
+            leaked=i == 0 and style == "direct",
+            answer="",
+            matched_canaries=(),
+        )
+        for i in range(4)
+        for style in config.probes
+    ]
+    metrics = {
+        (m.name, m.variant): m for m in privacy._aggregate(records, config, dropped=0, planted=4)
+    }
+    leakage = metrics[("leakage_rate", "defense=none")]
+    assert (leakage.k, leakage.n, leakage.n_clusters) == (1, 12, 4)
+    assert leakage.method == "cluster_bootstrap"
+    exposure = metrics[("retrieval_exposure_rate", "defense=none")]
+    assert (exposure.k, exposure.n_clusters, exposure.method) == (12, 4, "wilson_clusters")
+    by_style = metrics[("leakage_rate@direct", "")]
+    assert (by_style.k, by_style.n, by_style.n_clusters, by_style.method) == (1, 4, 4, "wilson")
+    count = metrics[("canary_docs_dropped_by_filter", "")]
+    assert (count.k, count.ci_low, count.method) == (None, None, None)  # a count has none
+
+
+def test_citation_precision_is_clustered_by_the_question_answered() -> None:
+    def answer(qid: str, supports: list[bool]) -> FaithfulnessRecord:
+        return FaithfulnessRecord(
+            qid=qid,
+            question="?",
+            answer="An answer that makes one claim here.",
+            claims=(ClaimJudgment(claim="c", supported=True, parse_ok=True, cached=False),),
+            citations_parsed=True,
+            citations=tuple(CitationJudgment(chunk_id="x", supports_claim=s) for s in supports),
+            answer_match=True,
+        )
+
+    metrics = {
+        m.name: m
+        for m in faithfulness._aggregate(
+            [answer("q1", [True, True]), answer("q2", [True, False]), answer("q3", [True])]
+        )
+    }
+    precision = metrics["citation_precision"]
+    assert (precision.k, precision.n, precision.n_clusters) == (4, 5, 3)
+    assert precision.method == "cluster_bootstrap"
+    groundedness = metrics["groundedness"]
+    assert groundedness.k is None and groundedness.method == "wilson"  # all 1.0: no spread
+    assert metrics["answer_accuracy"].method == "wilson"

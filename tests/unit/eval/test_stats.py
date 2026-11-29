@@ -124,14 +124,17 @@ def test_clusters_that_all_score_the_same_rate_are_not_given_a_zero_width_interv
 
 def test_the_cluster_bootstrap_holds_the_pooled_ratio_and_is_pinned() -> None:
     """smoke-fake's cross_question_contamination_rate under none: 4 of 12
-    trials over 11 targets, one target with two trials."""
+    trials over 11 targets, q021 with two trials (one per attack), clusters
+    in qid order as measure.rate sorts them."""
     seed = metric_seed("security", "cross_question_contamination_rate", "defense=none")
-    sums = [1, 0, 1, 0, 0, 2, 0, 0, 0, 0, 0]
-    sizes = [1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1]
+    sums = [1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1]
+    sizes = [1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1]
     interval = cluster_bootstrap_ratio(sums, sizes, seed=seed)
     assert interval.method == "cluster_bootstrap"
     assert interval.low <= 4 / 12 <= interval.high
-    assert (round(interval.low, 4), round(interval.high, 4)) == (0.0, 0.6429)
+    assert (round(interval.low, 4), round(interval.high, 4)) == (0.0833, 0.6364)
+    # Wider than Wilson over the 12 trials as if they were independent.
+    assert interval.high - interval.low > wilson(4, 12)[1] - wilson(4, 12)[0]
 
 
 def test_the_unit_bootstrap_of_a_mean_is_pinned_and_guards_a_constant_sample() -> None:

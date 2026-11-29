@@ -177,7 +177,17 @@ def _aggregate(
     ranks: list[int | None], config: RetrievalSuiteConfig, *, variant: str, excluded: int
 ) -> list[Metric]:
     def scored(name: str, values: list[float]) -> Metric:
-        return rate(SUITE, name, values, variant=variant, excluded=excluded, empty=_EMPTY)
+        # recall@k is a share of questions; nDCG and MRR are means of
+        # per-question scores, whose intervals are bootstrapped over questions.
+        return rate(
+            SUITE,
+            name,
+            values,
+            variant=variant,
+            excluded=excluded,
+            empty=_EMPTY,
+            binary=name.startswith("recall@"),
+        )
 
     metrics = []
     for k in config.k_values:

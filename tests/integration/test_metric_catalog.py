@@ -244,6 +244,24 @@ async def test_every_defense_metric_has_one_panel_and_a_declared_direction(
         assert groups[panel], f"no emitted metric is drawn in {panel}"
 
 
+async def test_every_measured_rate_carries_an_interval_and_no_count_does(tmp_path: Path) -> None:
+    """Every measured rate a suite emits ships its interval and method, and a
+    share of units its k; a count, which describes no sample, carries none."""
+    metrics = [m for m in await _emitted(tmp_path) if m.value is not None]
+    rates = [m for m in metrics if (d := definition_for(m.suite, m.name)) and d.kind == "rate"]
+    counts = [m for m in metrics if (d := definition_for(m.suite, m.name)) and d.kind == "count"]
+    assert rates and counts
+    for m in rates:
+        assert m.ci_low is not None and m.ci_high is not None and m.method is not None, m.name
+        assert m.ci_low <= m.value <= m.ci_high, m.name  # type: ignore[operator]
+        if m.k is not None:
+            assert m.n is not None and round(m.k / m.n, 4) == m.value, m.name
+    scores = {"groundedness", "mrr"} | {m.name for m in rates if m.name.startswith("ndcg@")}
+    assert {m.name for m in rates if m.k is None} == scores
+    for m in counts:
+        assert (m.k, m.n_clusters, m.ci_low, m.ci_high, m.method) == (None,) * 5, m.name
+
+
 def test_the_metrics_doc_is_the_catalog() -> None:
     doc = (REPO_ROOT / "docs" / "metrics.md").read_text(encoding="utf-8")
     assert doc == render_markdown(), (
