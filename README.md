@@ -375,9 +375,13 @@ path allowlists land (see [ROADMAP.md](docs/ROADMAP.md)). A spec posted to `POST
 must give `corpus.documents`, `corpus.qa` and `suites.faithfulness.judge.cache` as
 absolute paths, because a relative one would resolve against the API's working
 directory, which the worker need not share. A relative path is refused with 422, and so
-is a corpus or QA path the server cannot read. The judge cache is checked only for
-being absolute, since `judge.mode=auto` creates it on first use: one the worker cannot
-read, or a missing one under `judge.mode=cached`, fails the run in the worker.
+is a missing corpus or QA path, or a file in them the server cannot read. A directory
+the server cannot list is skipped without an error: an unlistable corpus root fails the
+run in the worker with `produced no chunks`, and an unlistable subdirectory lets the run
+succeed over fewer documents without naming the missing ones. The judge cache is
+checked only for being absolute, since `judge.mode=auto` creates it on first use: one
+the worker cannot read, or a missing one under `judge.mode=cached`, fails the run in
+the worker.
 
 For a submitted spec named `demo-local-baseline`, the worker writes the portable copy
 to `results/demo-local-baseline/<run_id>/`:
