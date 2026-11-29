@@ -45,6 +45,13 @@ def label_qid(question: str) -> str:
     return "lbl-" + hashlib.sha256(_tidy(question).encode()).hexdigest()[:10]
 
 
+def question_key(question: str) -> str:
+    """What two questions share when they are the same question: their text with
+    spacing and case ignored. A row this tool did not write has its own qid, so
+    ``--append`` matches the text, not just the qid."""
+    return _tidy(question).lower()
+
+
 def confirmed_label(passage: Chunk, question: str, answer: str | None = None) -> QAItem:
     """The label a person wrote for ``passage``. ``question`` must be theirs."""
     text = _tidy(question)

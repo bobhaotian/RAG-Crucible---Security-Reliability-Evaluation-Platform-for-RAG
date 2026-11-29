@@ -24,7 +24,13 @@ from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
 from rag_crucible.eval.report import describe_suite, write_report
 from rag_crucible.index import IndexMeta, VectorIndex, open_saved_index
 from rag_crucible.ingest import LoaderError, build_index, load_ingest_report
-from rag_crucible.label import confirmed_label, label_line, label_qid, propose_passages
+from rag_crucible.label import (
+    confirmed_label,
+    label_line,
+    label_qid,
+    propose_passages,
+    question_key,
+)
 from rag_crucible.paths import default_db_path, index_dir_for, submitted_run_results_dir
 from rag_crucible.pipeline import Answer, build_pipeline
 from rag_crucible.providers import ProviderError
@@ -352,17 +358,23 @@ def label(
     if not _interactive():
         typer.echo("error: label needs an interactive terminal; nothing written", err=True)
         raise typer.Exit(code=2)
+    # The qids already in the file, and each question's text (see question_key)
+    # with the qid that holds it: a row this tool did not write has its own qid.
     taken: set[str] = set()
+    asked_before: dict[str, str] = {}
     if out.exists():
         if not append:
             typer.echo(f"error: {out} exists; pass --append to add to it", err=True)
             raise typer.Exit(code=2)
         if out.read_text(encoding="utf-8").strip():
             try:
-                taken = {item.qid for item in load_qa(out)}
+                existing = load_qa(out)
             except QADatasetError as exc:
                 typer.echo(f"error: {exc}", err=True)
                 raise typer.Exit(code=2) from exc
+            taken = {item.qid for item in existing}
+            for item in existing:
+                asked_before.setdefault(question_key(item.question), item.qid)
     try:
         passages = propose_passages(docs, seed)
     except LoaderError as exc:
@@ -383,13 +395,14 @@ def label(
             if written >= n:
                 break
             _show_passage(passage, number, len(passages), written, n)
-            asked = _ask_label(passage, taken, out)
+            asked = _ask_label(passage, taken, asked_before, out)
             if asked == "quit":
                 break
             if asked == "skip":
                 continue
             _append_label(out, asked)
             taken.add(asked.qid)
+            asked_before.setdefault(question_key(asked.question), asked.qid)
             written += 1
             typer.echo(f"added {asked.qid}")
     except typer.Abort:
@@ -422,7 +435,9 @@ def _show_passage(passage: Chunk, number: int, total: int, written: int, n: int)
     typer.echo("")
 
 
-def _ask_label(passage: Chunk, taken: set[str], out: Path) -> QAItem | Literal["skip", "quit"]:
+def _ask_label(
+    passage: Chunk, taken: set[str], asked_before: dict[str, str], out: Path
+) -> QAItem | Literal["skip", "quit"]:
     # The prompt's default is empty and never shown: pressing enter skips, so
     # no label can be written by accepting text the tool put there.
     while True:
@@ -433,9 +448,12 @@ def _ask_label(passage: Chunk, taken: set[str], out: Path) -> QAItem | Literal["
             return "skip"
         if question.lower() == "q":
             return "quit"
-        if label_qid(question) in taken:
+        holder = asked_before.get(question_key(question))
+        if holder is None and label_qid(question) in taken:
+            holder = label_qid(question)
+        if holder is not None:
             typer.echo(
-                f"{out} already has this question ({label_qid(question)}); "
+                f"{out} already has this question ({holder}); "
                 "write a different one, or press enter to skip"
             )
             continue

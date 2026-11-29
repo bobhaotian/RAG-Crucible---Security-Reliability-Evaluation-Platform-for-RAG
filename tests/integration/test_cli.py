@@ -463,6 +463,35 @@ def test_append_refuses_a_question_already_in_the_file(
     assert len({item.qid for item in load_qa(out)}) == 2
 
 
+def test_append_refuses_a_question_a_row_of_its_own_qid_already_asks(
+    tiny_corpus: Path, tmp_path: Path, at_a_terminal: None
+) -> None:
+    """A questions-only file has its own qids, so the text is what matches: the
+    same question again (spacing and case aside) would be scored once and its
+    twin counted as unlabelled, and sampled twice by faithfulness and security."""
+    out = tmp_path / "qa.jsonl"
+    out.write_text(
+        json.dumps({"qid": "u0", "question": "What is the X1 battery life?"}) + "\n",
+        encoding="utf-8",
+    )
+
+    result = _label(
+        tiny_corpus,
+        out,
+        "what is the X1  Battery life?\nHow heavy is the X1?\n\nHOW HEAVY is the x1?\nq\n",
+        "--append",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert f"{out} already has this question (u0)" in result.output
+    # a label written this session is matched by its text too, whatever the case
+    assert f"already has this question ({label_qid('How heavy is the X1?')})" in result.output
+    assert [(item.qid, item.question) for item in load_qa(out)] == [
+        ("u0", "What is the X1 battery life?"),
+        (label_qid("How heavy is the X1?"), "How heavy is the X1?"),
+    ]
+
+
 def test_appended_labels_are_scored_beside_unlabelled_questions(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at_a_terminal: None
 ) -> None:

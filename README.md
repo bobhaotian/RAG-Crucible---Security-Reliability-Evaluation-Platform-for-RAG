@@ -185,9 +185,10 @@ prompt starts empty.
   writing a half-finished label.
 - Every label records where it came from: `label_source: "confirmed"`, and an `origin` naming
   the passage you saw (its document, `doc_id`, chunk and character span).
-- `--append` refuses a question already in the file. qids come from the question's text, and
-  `load_qa` refuses any file with a repeated qid. Without `--append`, an existing file is
-  refused.
+- `--append` refuses a question already in the file, whoever wrote that row: it compares the
+  question's text, ignoring spacing and case, and names the qid that already holds it. Two
+  questions worded differently are not caught. `load_qa` refuses any file with a repeated qid.
+  Without `--append`, an existing file is refused.
 
 **What a label means, and its limits.**
 
