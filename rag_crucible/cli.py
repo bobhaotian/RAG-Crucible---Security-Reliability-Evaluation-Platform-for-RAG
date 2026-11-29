@@ -23,6 +23,7 @@ from rag_crucible import __version__
 from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
 from rag_crucible.eval.report import describe_suite, read_plots_note, write_report
+from rag_crucible.extras import install_hint
 from rag_crucible.index import IndexMeta, VectorIndex, open_saved_index
 from rag_crucible.ingest import LoaderError, build_index, load_ingest_report
 from rag_crucible.label import (
@@ -541,9 +542,7 @@ def init(
     typer.echo("try the fake provider (no downloads, no keys):")
     typer.echo(f"  rag-crucible ingest {spec}")
     typer.echo(f"  rag-crucible eval {spec}")
-    typer.echo(
-        "demo.yaml and injection-families.yaml run local models: pip install 'rag-crucible[local]'"
-    )
+    typer.echo(f"demo.yaml and injection-families.yaml run local models: {install_hint('local')}")
 
 
 @app.command()

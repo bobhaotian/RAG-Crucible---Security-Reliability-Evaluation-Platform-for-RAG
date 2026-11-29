@@ -20,6 +20,7 @@ from typer.testing import CliRunner
 from rag_crucible import scaffold
 from rag_crucible.cli import app
 from rag_crucible.config import load_spec
+from rag_crucible.extras import install_hint
 from rag_crucible.scaffold import EXAMPLES, ExamplesError, copy_examples, examples_root
 
 REPO = Path(__file__).resolve().parents[2]
@@ -91,6 +92,19 @@ def test_the_copied_smoke_spec_ingests_and_evaluates(sandbox: Path) -> None:
         "security": "succeeded",
         "privacy": "succeeded",
     }
+
+
+def test_init_names_pip_and_uv_for_the_local_extra(sandbox: Path) -> None:
+    """As every other missing-extra message does: pip for a package, uv for a
+    checkout, where the pip command would fetch a release."""
+    result = runner.invoke(app, ["init", "ex"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output.endswith(
+        "demo.yaml and injection-families.yaml run local models: "
+        "pip install 'rag-crucible[local]' (in a checkout: `uv sync --extra local`)\n"
+    )
+    assert install_hint("local") in result.output
 
 
 def test_init_defaults_to_rag_crucible_examples(sandbox: Path) -> None:
