@@ -34,6 +34,19 @@ make lint typecheck test              # ruff check + ruff format --check, mypy -
 cd dashboard && npm run build && npm test   # when you touch dashboard/
 ```
 
+CI also checks the wheel and the Docker image on every pull request. Run these too
+before you open one that changes `pyproject.toml`, `uv.lock` or the `Dockerfile`: a
+second console script, for example, passes every check above and fails the wheel check.
+
+```sh
+uv build --wheel --out-dir dist/ci                  # dist/ is git-ignored
+uv run python scripts/check_wheel.py dist/ci/*.whl  # only rag_crucible/ and one command
+docker build -t rag-crucible:ci .
+docker run --rm rag-crucible:ci uv run --no-sync rag-crucible version
+```
+
+`tests/unit/test_contributing.py` fails if CI runs a check this section does not list.
+
 `make test` uses the deterministic `fake` provider only, with no downloads, so it
 gives the same result on every machine; it leaves out the few tests that load real
 local models. `make test-local` runs only those tests, downloading the models on first
