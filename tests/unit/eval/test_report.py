@@ -3,6 +3,7 @@ never as a number, a zero, or a bar."""
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 from matplotlib.colors import to_hex
 
 from rag_crucible.eval import MetricState
+from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.report import (
     _bars,
     describe_suite,
@@ -26,6 +28,7 @@ from ...conftest import make_fake_spec
 
 matplotlib.use("Agg")
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 NOT_MEASURED = tuple(s for s in get_args(MetricState) if s != "measured")
 NUMBER = re.compile(r"\d\.\d")
 
@@ -116,6 +119,39 @@ def test_a_lift_needs_both_sides_measured(tmp_path: Path) -> None:
     assert "- recall@5 [rerank=on] — error: why recall@5 rerank=on" in summary
     # one line per distinct state and reason
     assert "- ndcg@10 [rerank=off] — unsupported: why ndcg@10 rerank=off" in summary
+    assert "not like-for-like" not in summary  # no lift here compares unlike samples
+
+
+def test_a_lift_over_different_units_is_marked(tmp_path: Path) -> None:
+    """docs/metrics.md: a difference is flagged when its two sides were scored
+    over different units. Equal counts, or none recorded, add no mark, so a
+    fully measured run's summary is unchanged."""
+
+    def ranked(name: str, variant: str, value: float, **counts: int | None) -> Metric:
+        return Metric(suite="retrieval", name=name, variant=variant, value=value, **counts)
+
+    result = _result(
+        tmp_path,
+        _suite(
+            "retrieval",
+            ranked("mrr", "rerank=off", 0.25, n=53, n_excluded=3),
+            ranked("mrr", "rerank=on", 0.75, n=50, n_excluded=6),
+            ranked("recall@5", "rerank=off", 0.5, n=53, n_excluded=3),
+            ranked("recall@5", "rerank=on", 0.5, n_excluded=None),  # counts not recorded
+            ranked("ndcg@5", "rerank=off", 0.5, n=56, n_excluded=0),
+            ranked("ndcg@5", "rerank=on", 0.6, n=56, n_excluded=0),
+            ranked("recall@1", "rerank=off", 0.5),  # an older result: neither recorded
+            ranked("recall@1", "rerank=on", 0.6),
+        ),
+    )
+
+    summary = render_summary(result)
+
+    assert _row(summary, "mrr") == "| mrr | 0.2500 | 0.7500 | +0.5000 (≠ n 53 vs 50) |"
+    assert _row(summary, "recall@5").endswith("| +0.0000 (≠ different sets) |")
+    assert _row(summary, "ndcg@5").endswith("| +0.1000 |")
+    assert _row(summary, "recall@1").endswith("| +0.1000 |")
+    assert summary.count("not like-for-like") == 1
 
 
 def test_identical_reasons_are_listed_once(tmp_path: Path) -> None:
@@ -765,6 +801,29 @@ def test_a_skipped_suite_from_an_older_version_keeps_its_stored_reason(tmp_path:
     summary = render_summary(_result(tmp_path, old))
     assert "Reason: unsupported: retrieval labels missing for q001" in summary
     assert describe_suite(old) == "skipped · unsupported: retrieval labels missing for q001"
+    # Older code skipped the whole suite over a partly labelled set, so the
+    # suite may have had plenty to measure: it is not said to have had nothing.
+    assert "_Skipped._" in summary
+    assert "nothing in this suite could be measured" not in summary
+
+
+def test_an_older_artifact_that_skipped_a_partly_labelled_set_is_not_called_unmeasurable() -> None:
+    """Through the real migration chain: an artifact from before metric states
+    whose retrieval suite skipped 3 unlabelled questions of 56."""
+    raw = json.loads((REPO_ROOT / "results/smoke-fake/results.json").read_text(encoding="utf-8"))
+    retrieval = next(s for s in raw["suites"] if s["suite"] == "retrieval")
+    retrieval.update(
+        status="skipped",
+        error="unsupported: retrieval labels missing for q001, q002, q003",
+        metrics=[],
+        records=[],
+    )
+    summary = render_summary(load_result_json(json.dumps(raw)))
+    section = summary[summary.index("## Retrieval") : summary.index("## Faithfulness")]
+    assert section == (
+        "## Retrieval\n\n_Skipped._\n\n"
+        "Reason: unsupported: retrieval labels missing for q001, q002, q003\n\n"
+    )
 
 
 def test_left_out_items_are_named_under_the_subset_note(tmp_path: Path) -> None:

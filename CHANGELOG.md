@@ -25,7 +25,8 @@
   - **Privacy.** A dropped canary's probes are counted in `n_excluded` and the canary is named in an `excluded_item` record.
   - **Suite status and definitions.**
     - A failed suite is shown as failed, with its error, in `summary.md` and the dashboard, instead of an empty table.
-    - A skipped suite says so and lists its reasons, or its stored error if it was written before this change.
+    - A skipped suite says so and lists its reasons. One written before this change has no metrics, only its stored error, and may have skipped a partly labelled set (older code skipped retrieval over 3 unlabelled questions of 56), so `summary.md` writes `_Skipped._` and that error rather than saying nothing in it could be measured.
+    - `summary.md` marks a rerank lift whose two sides were scored over different units, e.g. `+0.5000 (≠ n 53 vs 50)` or `(≠ different sets)`, with a note under the table, by the same rule as the dashboard's two-run diff. A lift between equal counts, or counts never recorded, is unchanged. `summary.md` draws no other difference.
     - `rag_crucible/eval/catalog.py` defines every metric: what `n` counts, which units are eligible, what an empty sample means, which way is better, and how aggregates treat a metric that was not measured. `docs/metrics.md` is generated from it, and a test holds the catalog, the suites and the doc together.
   - **Dashboard.**
     - A subset score shows "53 of 56" beside its value, and panels with one say so.

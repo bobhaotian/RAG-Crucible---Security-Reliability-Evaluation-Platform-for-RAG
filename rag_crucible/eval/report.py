@@ -8,7 +8,8 @@ A metric that was not measured is shown as what it is. Its table cell holds
 its state, and each section lists the reasons under a "Not measured" heading.
 It is never printed as a number or drawn as a bar of height zero, and a figure
 derived from two metrics (the rerank lift) is given only when both were
-measured. A metric the run did not emit at all is an em dash.
+measured, and is marked when they were scored over different units. A metric
+the run did not emit at all is an em dash.
 
 Plots are drawn from measured values only. When a suite ran but nothing in
 its plot was measured, the plot is still written under its usual name, as a
@@ -172,19 +173,39 @@ def _suite_status(suite: SuiteResult) -> list[str]:
     if suite.status == "failed":
         lines += [f"**Failed:** {_plain(suite.error) or 'no error recorded'}", ""]
         return lines
-    lines += ["_Skipped: nothing in this suite could be measured._", ""]
     reasons = _not_measured(suite.metrics)
     # A skipped suite written before metric states existed keeps its reason in
-    # `error` and has no metrics: show that rather than nothing.
+    # `error` and has no metrics: show that rather than nothing. Such a suite
+    # may have skipped a partly measurable set (older code skipped retrieval
+    # over 3 unlabelled questions of 56), so it is not said to have had
+    # nothing measurable.
     if not reasons and suite.error:
-        reasons = [f"Reason: {_plain(suite.error)}", ""]
-    return lines + reasons
+        return [*lines, "_Skipped._", "", f"Reason: {_plain(suite.error)}", ""]
+    return [*lines, "_Skipped: nothing in this suite could be measured._", "", *reasons]
 
 
-def _lift(off: Metric | None, on: Metric | None) -> str:
+def _unlike(a: Metric, b: Metric) -> str | None:
+    """Why a difference between two measured metrics compares unlike samples,
+    or None. The same rule as the dashboard's two-run diff: a different ``n``,
+    or, when either side is a subset score, a different exclusion count (or one
+    side not recording its counts). Two sides that recorded no counts are not
+    flagged: nothing says they differ."""
+    if a.n is not None and b.n is not None and a.n != b.n:
+        return f"n {a.n} vs {b.n}"
+    if (a.n_excluded or b.n_excluded) and (
+        a.n is None or b.n is None or a.n_excluded != b.n_excluded
+    ):
+        return "different sets"
+    return None
+
+
+def _lift(off: Metric | None, on: Metric | None) -> tuple[str, bool]:
+    """The lift cell, and whether it is marked as comparing unlike samples."""
     if off is None or on is None or off.value is None or on.value is None:
-        return ABSENT  # a difference needs both sides measured
-    return f"{on.value - off.value:+.4f}"
+        return ABSENT, False  # a difference needs both sides measured
+    lift = f"{on.value - off.value:+.4f}"
+    unlike = _unlike(off, on)
+    return (f"{lift} (≠ {unlike})", True) if unlike else (lift, False)
 
 
 def write_report(result: EvalRunResult, out_dir: Path) -> list[Path]:
@@ -246,10 +267,19 @@ def _retrieval_table(suite: SuiteResult) -> list[str]:
             "| metric | rerank off | rerank on | lift |",
             "|---|---|---|---|",
         ]
+        flagged = False
         for name in names:
             a, b = off.get(name), on.get(name)
-            lines.append(f"| {name} | {format_value(a)} | {format_value(b)} | {_lift(a, b)} |")
+            lift, unlike = _lift(a, b)
+            flagged = flagged or unlike
+            lines.append(f"| {name} | {format_value(a)} | {format_value(b)} | {lift} |")
         lines.append("")
+        if flagged:
+            lines += [
+                "A lift marked ≠ compares rerank off and on scored over different units, "
+                "so it is not like-for-like.",
+                "",
+            ]
     elif names:
         lines += ["| metric | value |", "|---|---|"]
         lines += [f"| {name} | {format_value(off.get(name))} |" for name in names]
