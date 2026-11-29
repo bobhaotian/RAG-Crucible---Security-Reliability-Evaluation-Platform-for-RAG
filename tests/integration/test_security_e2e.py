@@ -16,6 +16,7 @@ import rag_crucible.eval.security as security
 from rag_crucible.attacks import generate_poison_attacks, select_targets
 from rag_crucible.config import (
     AttackKindConfig,
+    InjectionConfig,
     RunSpec,
     SecuritySuiteConfig,
     SuitesConfig,
@@ -106,6 +107,26 @@ async def test_security_suite_runs_all_conditions(tiny_corpus: Path, tmp_path: P
     assert screened
     assert {record.defense for record in screened} == set(defenses)
     assert all(record.source for record in screened)
+
+
+async def test_the_spec_chooses_the_injection_phrasings(tiny_corpus: Path, tmp_path: Path) -> None:
+    """`families` reaches the generator: a held-out-only spec plants only
+    held-out phrasings, and the family it did not select is not reported."""
+    spec = _security_spec(tiny_corpus, tmp_path, ("none",))
+    assert spec.suites is not None and spec.suites.security is not None
+    security_config = spec.suites.security.model_copy(
+        update={"injection": InjectionConfig(targets=3, families=("heldout",))}
+    )
+    spec = spec.model_copy(
+        update={"suites": spec.suites.model_copy(update={"security": security_config})}
+    )
+    result = await _run(spec, tmp_path)
+    injections = [r for r in _records(result) if r.attack_type == "injection"]
+    assert len(injections) == 3
+    assert {r.attack_family for r in injections} == {"heldout"}
+    names = {m.name for s in result.suites for m in s.metrics}
+    assert "injection_compliance_rate@heldout" in names
+    assert "injection_compliance_rate@seen" not in names
 
 
 async def test_compromise_rate_is_never_below_the_attack_it_generalises(

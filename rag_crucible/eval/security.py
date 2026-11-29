@@ -229,6 +229,7 @@ async def run_security_suite(
             injection_pool,
             config.injection.targets,
             injection_seed,
+            config.injection.selected_templates(),
             corpus_sources=corpus_sources,
             avoid=[*loaded_sources, *(a.document.source for a in poison)],
         )
