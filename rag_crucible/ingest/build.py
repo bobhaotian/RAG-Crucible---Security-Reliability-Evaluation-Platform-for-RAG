@@ -89,7 +89,9 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     """Run the full ingestion pipeline for ``spec`` and persist the index at
     ``out_dir``. FAISS stores everything on disk; Qdrant stores vectors
     server-side and ``out_dir/meta.json`` is the pointer. Deterministic given
-    the same corpus and spec.
+    the same corpus and spec. A Qdrant rebuild under a new collection name
+    deletes the collection the replaced pointer named, once the new pointer
+    is written, and no other.
 
     The index is stamped with the digest of the bytes it was built from, never
     one it did not observe: a spec pinned to other bytes raises
@@ -137,6 +139,7 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
         from rag_crucible.index.factory import connect_qdrant, qdrant_url
         from rag_crucible.index.qdrant_index import QdrantIndex
 
+        replaced = _qdrant_collection_pointed_at(out_dir)
         client = connect_qdrant(qdrant_url())
         assert meta.collection is not None
         if client.collection_exists(meta.collection):
@@ -144,6 +147,16 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
         await QdrantIndex(client, meta.collection, dim).add(items)
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "meta.json").write_text(meta.model_dump_json(indent=2), encoding="utf-8")
+        # The name embeds the ingest fingerprint, so a changed corpus or chunker
+        # builds beside the old collection, which nothing points at any more
+        # once meta.json names the new one. Delete exactly that one, never by
+        # prefix: a shared server can hold other users' crucible_* collections.
+        if (
+            replaced is not None
+            and replaced != meta.collection
+            and client.collection_exists(replaced)
+        ):
+            client.delete_collection(replaced)
 
     skipped_by_suffix: dict[str, int] = {}
     for item in skipped:
@@ -188,6 +201,22 @@ def load_ingest_report(directory: Path) -> IngestReport:
     if not path.is_file():
         raise FileNotFoundError(f"index at {directory} has no ingestion audit; rebuild it")
     return IngestReport.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def _qdrant_collection_pointed_at(out_dir: Path) -> str | None:
+    """The Qdrant collection ``out_dir/meta.json`` names now, if any.
+
+    ``None`` when there is no pointer, it names a FAISS index, or it cannot be
+    read: a rebuild replaces an unreadable pointer, as it always has, and
+    deletes nothing, since what it named is unknown.
+    """
+    from rag_crucible.index.factory import read_meta
+
+    try:
+        previous = read_meta(out_dir)
+    except (OSError, ValueError):  # missing, unreadable, or not a meta.json
+        return None
+    return previous.collection if previous.store == "qdrant" else None
 
 
 def _collection_name(spec: RunSpec) -> str:

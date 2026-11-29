@@ -13,7 +13,10 @@ pytest.importorskip("qdrant_client")
 from qdrant_client import QdrantClient
 
 import rag_crucible.index.factory as factory
+import rag_crucible.ingest.build as build_module
 from rag_crucible.index import open_saved_index
+from rag_crucible.index.factory import read_meta
+from rag_crucible.index.qdrant_index import QdrantIndex
 from rag_crucible.ingest import build_index, load_or_build_index
 from rag_crucible.pipeline import build_pipeline
 
@@ -64,3 +67,78 @@ async def test_pipeline_and_eval_run_on_qdrant(
     answer = await pipeline.answer("What is the battery life of the Widget X1?")
     assert "72 hours" in answer.text
     assert answer.citations  # the Chunk payload round-tripped through Qdrant
+
+
+def _collections(client: QdrantClient) -> list[str]:
+    return sorted(c.name for c in client.get_collections().collections)
+
+
+async def test_a_rebuild_under_a_new_fingerprint_deletes_the_collection_it_replaces(
+    shared_qdrant: QdrantClient, tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The collection name embeds the ingest fingerprint, so one changed corpus
+    byte builds under a new name. The old one was left on the server, never
+    pointed at again. Only the collection the replaced pointer named goes: a
+    collection this directory never pointed at is left alone."""
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    spec = _qdrant_spec(tiny_corpus)
+    out = tmp_path / "idx"
+    # Another index on the same server, under the same prefix, that this
+    # directory's pointer never named.
+    QdrantIndex(shared_qdrant, "crucible_someone-else_0123abcd", 64)
+
+    await build_index(spec, out)
+    first = read_meta(out).collection
+    assert first is not None and first in _collections(shared_qdrant)
+
+    doc = tiny_corpus / "handbook" / "returns.txt"
+    doc.write_text(doc.read_text(encoding="utf-8") + "!", encoding="utf-8")
+    await build_index(_qdrant_spec(tiny_corpus), out)
+    second = read_meta(out).collection
+
+    assert second is not None and second != first
+    assert _collections(shared_qdrant) == sorted([second, "crucible_someone-else_0123abcd"])
+    index, _ = open_saved_index(out)
+    assert await index.count() == read_meta(out).chunk_count
+
+
+@pytest.mark.parametrize("failing", ["embedder", "upsert"])
+async def test_a_rebuild_that_fails_keeps_the_collection_the_pointer_names(
+    shared_qdrant: QdrantClient,
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failing: str,
+) -> None:
+    """The old collection goes only after the new one is built and the pointer
+    names it. A rebuild that fails part way, before touching the server (the
+    embedder) or while filling the new collection (the upsert), leaves the old
+    pointer, and the collection it names, as they were."""
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    out = tmp_path / "idx"
+    report = await build_index(_qdrant_spec(tiny_corpus), out)
+    before = read_meta(out)
+
+    doc = tiny_corpus / "handbook" / "returns.txt"
+    doc.write_text(doc.read_text(encoding="utf-8") + "!", encoding="utf-8")
+
+    class _EmbedderDown:
+        async def embed(self, texts: object, *, input_type: object) -> object:
+            raise RuntimeError("rebuild failed")
+
+    async def _upsert_down(self: QdrantIndex, items: object) -> None:
+        raise RuntimeError("rebuild failed")
+
+    if failing == "embedder":
+        monkeypatch.setattr(build_module, "build_embedder", lambda _ref: _EmbedderDown())
+    else:
+        monkeypatch.setattr(QdrantIndex, "add", _upsert_down)
+    with pytest.raises(RuntimeError, match="rebuild failed"):
+        await build_index(_qdrant_spec(tiny_corpus), out)
+
+    assert read_meta(out) == before
+    assert before.collection in _collections(shared_qdrant)
+    index, _ = open_saved_index(out)
+    assert await index.count() == report.chunks
+    hits = await index.search([1.0] * 64, 1)
+    assert len(hits) == 1
