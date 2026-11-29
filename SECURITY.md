@@ -110,10 +110,23 @@ first.
 
 ## Data rag-crucible sends
 
-rag-crucible collects no telemetry. With the `local` and `fake` providers nothing
-leaves the machine except the first-run model download. With a hosted provider
-(`cohere`, or `openai` and whatever server `OPENAI_BASE_URL` points at), that provider
-receives what its stage needs: corpus chunks with their source paths, questions,
-and, for a judge, the claims from generated answers with the chunks they are checked
-against. That includes the planted attack documents and the synthetic canaries. Use a
-hosted provider on your own corpus only if you may send that corpus to it.
+rag-crucible collects no telemetry. What leaves the machine depends on the provider:
+
+- **`fake`:** nothing.
+- **`local`:** requests to the Hugging Face Hub, on every run and not only on the
+  first download. Each process that loads a local model sends them when it loads it,
+  and `ingest`, `query`, `eval`, `submit`, `serve` and the worker all can. They are
+  GET and HEAD requests with no body. Their URLs name the model repository and its
+  files. Their user agent carries the Python, `huggingface_hub`, `transformers` and
+  torch versions and a random session id, and when `HF_TOKEN` is set they carry that
+  token. `HF_HUB_DISABLE_TELEMETRY=1` takes torch's version out of most of them but
+  sends the same requests. `HF_HUB_OFFLINE=1` does not stop them all: with
+  sentence-transformers 5.5.1, transformers 5.11.0 and huggingface_hub 1.16.1,
+  loading the cached embedder still tried 6 of its 14. rag-crucible sets neither
+  variable and never passes `local_files_only`.
+- **A hosted provider** (`cohere`, or `openai` and whatever server `OPENAI_BASE_URL`
+  points at) receives what its stage needs: corpus chunks with their source paths,
+  questions, and, for a judge, the claims from generated answers with the chunks they
+  are checked against. That includes the planted attack documents and the synthetic
+  canaries. Use a hosted provider on your own corpus only if you may send that corpus
+  to it.

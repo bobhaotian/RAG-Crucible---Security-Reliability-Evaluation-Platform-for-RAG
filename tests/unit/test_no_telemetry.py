@@ -14,6 +14,12 @@ it does not name, or code that posts to an analytics endpoint by hand, passes.
 The optional Qdrant server in docker-compose.yml reports anonymous usage
 statistics to its developers unless told not to, so the compose file turns that
 off too.
+
+Not telemetry, but traffic the docs must own up to: the ``local`` provider's
+model libraries send requests to the Hugging Face Hub every time a process loads
+a model, even one already cached. README.md and SECURITY.md used to say only the
+first-run download left the machine. The doc checks below match wording, so a
+false claim worded differently passes.
 """
 
 from __future__ import annotations
@@ -205,6 +211,75 @@ def test_the_readme_says_so() -> None:
     assert "rag-crucible collects no telemetry" in (REPO_ROOT / "README.md").read_text(
         encoding="utf-8"
     )
+
+
+# sentence-transformers and transformers ask the Hub about a model's files each
+# time they load it: loading the cached MiniLM embedder tried 14 distinct requests
+# (sentence-transformers 5.5.1, transformers 5.11.0, huggingface_hub 1.16.1), and 6
+# with HF_HUB_OFFLINE=1.
+_HUB_DOCS = ("README.md", "SECURITY.md")
+_ONLY_THE_FIRST_DOWNLOAD = re.compile(
+    r"(?<!not )\b(?:only|except)\b.*\bfirst(?:-run| run)?(?: model)? download", re.IGNORECASE
+)
+
+
+def _sentences(markdown: str) -> list[str]:
+    """Each prose sentence, whitespace collapsed; each table row counts as one."""
+    sentences: list[str] = []
+    for block in re.split(r"\n\s*\n", markdown):
+        lines = block.strip().splitlines()
+        if lines and all(line.lstrip().startswith("|") for line in lines):
+            sentences.extend(line.strip() for line in lines)
+        else:
+            sentences.extend(re.split(r"(?<=[.!?])\s+", " ".join(block.split())))
+    return [sentence for sentence in sentences if sentence]
+
+
+def test_rag_crucible_does_not_load_models_cache_only() -> None:
+    """The Hub sentences in the docs hold only while no loader asks for the cache alone."""
+    offline: list[str] = []
+    for path in sorted((REPO_ROOT / "rag_crucible").rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        where = path.relative_to(REPO_ROOT)
+        if "HF_HUB_OFFLINE" in source:
+            offline.append(f"{where}: HF_HUB_OFFLINE")
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.keyword) and node.arg == "local_files_only":
+                offline.append(f"{where}:{node.lineno}: local_files_only")
+    assert not offline, (
+        f"rag-crucible now loads models cache-only ({offline}); measure what still reaches "
+        "the Hub, then update README.md, SECURITY.md and this test"
+    )
+
+
+@pytest.mark.parametrize("doc", _HUB_DOCS)
+def test_the_docs_say_the_local_provider_reaches_the_hub_on_every_run(doc: str) -> None:
+    sentences = _sentences((REPO_ROOT / doc).read_text(encoding="utf-8"))
+    assert any(
+        "Hugging Face Hub" in sentence and re.search(r"\bevery run\b", sentence)
+        for sentence in sentences
+    ), f"{doc} must say the local provider sends requests to the Hugging Face Hub on every run"
+    first_only = [sentence for sentence in sentences if _ONLY_THE_FIRST_DOWNLOAD.search(sentence)]
+    assert not first_only, f"{doc} says only the first download leaves the machine: {first_only}"
+    silenced = [s for s in sentences if "HF_HUB_OFFLINE" in s and not re.search(r"\bnot\b", s)]
+    assert not silenced, f"{doc}: HF_HUB_OFFLINE=1 does not stop the requests: {silenced}"
+
+
+@pytest.mark.parametrize(
+    ("sentence", "claims_first_only"),
+    [
+        (
+            "With the local and fake providers nothing leaves the machine except the "
+            "first-run model download.",
+            True,
+        ),
+        ("Everything runs locally; the only network use is the first-run model download", True),
+        ("It contacts the Hub on every run and not only on the first download.", False),
+        ("The first run downloads ~1.2 GB of open models and caches them.", False),
+    ],
+)
+def test_the_first_download_check_reads_the_claim(sentence: str, claims_first_only: bool) -> None:
+    assert bool(_ONLY_THE_FIRST_DOWNLOAD.search(sentence)) is claims_first_only
 
 
 def test_compose_turns_off_qdrant_usage_statistics() -> None:

@@ -112,8 +112,9 @@ flowchart LR
 
 ## Quickstart (no API keys)
 
-Requires [uv](https://docs.astral.sh/uv/). Everything runs locally; the only network
-use is the first-run model download (~1.2 GB of open models, cached afterwards).
+Requires [uv](https://docs.astral.sh/uv/). Everything runs locally. The first run
+downloads ~1.2 GB of open models from the Hugging Face Hub and caches them; each later
+run that loads one still sends the Hub the requests described below.
 
 **rag-crucible collects no telemetry.** It ships no analytics, tracing or
 crash-reporting SDK, and sends nothing about you, your corpus or your runs anywhere you
@@ -122,8 +123,13 @@ did not configure. `tests/unit/test_no_telemetry.py` fails if one of the SDKs it
 dependency or an import, or if the dashboard's `index.html` loads anything from another
 origin; an SDK it does not name would pass. The optional Qdrant container in
 `docker-compose.yml` has its usage statistics turned off.
-The model download's requests to the Hugging Face Hub carry library versions in their
-user agent; set `HF_HUB_DISABLE_TELEMETRY=1` to send fewer.
+The `local` provider's model libraries do contact the Hugging Face Hub, on every run
+and not only on the first download: each process that loads a model sends requests
+that name the model and its files, with library versions in their user agent.
+`HF_HUB_DISABLE_TELEMETRY=1` takes some of those versions out but sends the same
+requests, and `HF_HUB_OFFLINE=1` does not stop them all. The `fake` provider sends
+nothing. [SECURITY.md](SECURITY.md#data-rag-crucible-sends) lists what each provider
+sends.
 
 ```sh
 make setup       # install deps incl. local models extra
