@@ -70,8 +70,9 @@ There is no authentication, and:
 
 `rag-crucible serve` binds to `127.0.0.1` by default. Keep it there, and never put the
 API on a public or shared network. `docker compose up` publishes the API on port 8000
-and the dashboard on port 8080 on all of the host's interfaces, so run the compose stack
-only where every machine that can reach those ports is trusted. Authentication, an
+and the dashboard on port 8080 on all of the host's interfaces, and the optional Qdrant
+server (`--profile qdrant`) on port 6333 with no API key. Run the compose stack only
+where every machine that can reach those ports is trusted. Authentication, an
 allowlist of corpus roots and providers, quotas and a sandboxed worker are planned
 before any hosted or multi-user use ([docs/ROADMAP.md](docs/ROADMAP.md)).
 

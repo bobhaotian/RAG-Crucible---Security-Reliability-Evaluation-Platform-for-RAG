@@ -430,9 +430,11 @@ pipeline:
 | `fake` | hashed bag-of-words | token overlap | extractive | nothing, deterministic — used by CI |
 
 An evaluation run is fully described by one YAML spec (see [specs/](specs/)) —
-reproducible from the spec and the code version together, with fixed seeds throughout (a
-code change can alter what a spec does; the [CHANGELOG](CHANGELOG.md) says when). Details, contracts, and
-trade-off rationale: [docs/DESIGN.md](docs/DESIGN.md).
+reproducible from the spec together with the code version (which the artifact does not
+yet record; see the [CHANGELOG](CHANGELOG.md)), with fixed sampling seeds for the local
+and fake providers (the hosted providers are sent no seed). A code change can alter what
+a spec does, and the CHANGELOG says when. Details, contracts, and trade-off rationale:
+[docs/DESIGN.md](docs/DESIGN.md).
 
 ## Plugging in Cohere (and any new provider)
 
@@ -542,7 +544,12 @@ a change that moves a number owes. Report a vulnerability privately, as
 - Suite-item concurrency defaults to 1: the shipped local providers are CPU-bound,
   where parallel calls only inflate per-call wall times. The bounded-concurrency
   machinery exists and is tested; the hosted providers are what it's for.
-- The API has no authentication (out of scope for v1; documented in DESIGN.md).
+- **The API and dashboard are trusted-local only.** There is no authentication, and
+  anyone who can reach the API can make the worker read any directory it can read and
+  return that text in the run's records, quoted in generated answers. Bind to
+  127.0.0.1 (the `serve` default); never expose it. `docker compose up` publishes the
+  API (8000) and the dashboard (8080) on every host interface, so run it only on a
+  trusted machine and network. See [SECURITY.md](SECURITY.md#trusted-local-only).
 - Prompt-level defenses (`prompt_isolation`) are only as good as the generator that
   follows them, and **this repo cannot yet tell you how good that is**. On the 0.5B
   local model its corruption arm reads 6/10 against a 2/10 baseline, but the paired
