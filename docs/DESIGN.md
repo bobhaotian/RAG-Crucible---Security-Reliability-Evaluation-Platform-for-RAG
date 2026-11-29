@@ -436,12 +436,17 @@ their payload, so a later reader can migrate them; earlier rows hold NULL, meani
 The `metrics` CHECKs are `Metric`'s own rules, so SQL admits no row this build cannot
 read back, and adding a metric state is a store migration. Version 2 rebuilt `metrics`
 again to add `n` and `n_excluded` (a metric's sample size and the units it left out as
-ineligible) with CHECKs, which an `ADD COLUMN` would have placed after the table's
-constraints; existing rows hold NULL in both, meaning not recorded. A later column that
-stays unconstrained, such as an interval bound, can be a plain `ADD COLUMN` step; one with
-a CHECK needs another rebuild. A build that predates a version refuses the store, so the
-API and worker are upgraded together, and an upgrade cannot be undone in place: copy
-`crucible.db` first if a rollback may be needed.
+ineligible) with table-level CHECKs, so a migrated store's DDL matches a fresh one
+exactly; existing rows hold NULL in both, meaning not recorded. The rebuild was a choice,
+not a necessity: a later column, constrained or not, can be an `ADD COLUMN` step, since
+SQLite inserts it before the table constraints and enforces its CHECKs, including
+cross-column ones, provided `_SCHEMA` declares the same column-level constraint. Before
+the version-2 copy the open refuses, naming the rows, a legacy store holding a
+non-numeric value, which REAL affinity keeps as text and version 2's CHECK rejects. A
+build that predates a version, from versioning on (B4 step 1), refuses the store, so the
+API and worker are upgraded together; earlier builds do not check the version and fail on
+the first metric that was not measured, so do not point one at an upgraded store. An
+upgrade cannot be undone in place: copy `crucible.db` first if a rollback may be needed.
 
 ---
 

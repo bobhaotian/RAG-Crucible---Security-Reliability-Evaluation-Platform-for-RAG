@@ -440,6 +440,36 @@ def test_a_legacy_store_with_an_infinite_value_is_refused_unchanged(tmp_path: Pa
     assert _rows(path, METRICS) == metrics_before
 
 
+@pytest.mark.parametrize("start", [0, 1])
+def test_a_legacy_store_with_a_non_numeric_value_is_refused_unchanged(
+    tmp_path: Path, start: int
+) -> None:
+    """REAL affinity keeps a text value as text, and neither earlier shape
+    refused one. Version 2 requires a number, so the open names the row before
+    changing anything, instead of failing the copy with a raw IntegrityError."""
+    path = tmp_path / "crucible.db"
+    run_id, _ = _legacy_store(path)
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute(LEGACY_METRIC_INSERT, (run_id, "retrieval", "hand_edited", "", "n/a"))
+        if start == 1:
+            for statement in store_module._MIGRATIONS[0]:
+                conn.execute(statement)
+    conn.execute(f"PRAGMA user_version = {start}")
+    conn.close()
+    assert _rows(path, "SELECT typeof(value) FROM metrics WHERE name = 'hand_edited'") == [
+        ("text",)
+    ]
+    shape_before, metrics_before = _shape(path), _rows(path, METRICS)
+
+    with pytest.raises(StoreSchemaError, match=f"non-numeric.*run {run_id} retrieval/hand_edited"):
+        ResultStore(path)
+
+    assert _user_version(path) == start
+    assert _shape(path) == shape_before
+    assert _rows(path, METRICS) == metrics_before
+
+
 def test_an_unknown_negative_version_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "crucible.db"
     ResultStore(path)

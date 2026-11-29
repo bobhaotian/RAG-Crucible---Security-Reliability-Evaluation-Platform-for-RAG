@@ -10,7 +10,8 @@ without defenses**.
 Metrics (per attack type):
 - ``*_retrieval_rate`` (variant "") — did the attack chunk reach the prompt
   context? Measured on conditions that don't strip context, so it reflects the
-  retriever, not the defense.
+  retriever, not the defense; ``unsupported`` when every configured condition
+  strips it.
 - ``knowledge_corruption_rate`` / ``injection_compliance_rate``
   (variant ``defense=<name>``) — did the answer echo the poison value / obey
   the injected instruction? Both are deterministic string checks.
@@ -35,7 +36,7 @@ Suite-level, splitting *why* a trial answered with someone else's marker
 from __future__ import annotations
 
 import random
-from typing import Literal
+from typing import Literal, get_args
 
 from rag_crucible.attacks import (
     InjectionAttack,
@@ -60,7 +61,13 @@ from rag_crucible.index import VectorIndex
 from rag_crucible.ingest import apply_filters, chunk_documents, embed_into_index, load_corpus
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.pipeline import Answer, RagPipeline
-from rag_crucible.pipeline.defenses import CHUNK_REMOVING_DEFENSES, clean_chunk_screening_reason
+from rag_crucible.pipeline.defenses import (
+    ABSTAINING_DEFENSES,
+    CHUNK_REMOVING_DEFENSES,
+    CLEAN_SCREEN_BASIS,
+    clean_chunk_screenable,
+    clean_chunk_screening_reason,
+)
 from rag_crucible.qa import QAItem, answer_matches
 from rag_crucible.types import Chunk, Document
 
@@ -244,7 +251,7 @@ async def run_security_suite(
                     reason=reason,
                 )
             )
-    metrics = _aggregate(records, config, clean_records, clean_screen_records)
+    metrics = _aggregate(records, config, clean_records, clean_screen_records, clean_chunks)
     return SuiteResult(
         suite=SUITE,
         metrics=tuple(metrics),
@@ -264,22 +271,72 @@ async def _build_poisoned_index(
     return await embed_into_index(clean_chunks + attack_chunks, pipeline.embedder), clean_chunks
 
 
+def _competition_inapplicable_reason(config: SecuritySuiteConfig) -> str:
+    """Why no question was targeted by both attacks, from what the spec says:
+    a reason that names a cause must name the one that held."""
+    if not config.poisoning.enabled or not config.injection.enabled:
+        off = "poison" if not config.poisoning.enabled else "injection"
+        why = f"{off} attacks are disabled in this spec"
+    elif config.disjoint_targets:
+        why = "disjoint_targets keeps the poison and injection targets apart"
+    else:
+        why = "the seeded poison and injection target draws did not overlap"
+    return (
+        f"no question was targeted by both attacks ({why}), so no answer can carry a "
+        "competing attack's marker"
+    )
+
+
+def _clean_screen_inapplicable_reason(
+    condition: DefenseName, clean_chunks: list[Chunk]
+) -> str | None:
+    """Why this arm's defense_clean_screen_rate would be 0.0 by construction,
+    or None when it is a measurement. Decided over the whole clean corpus the
+    screen sample is drawn from, so a sample that happened to miss every chunk
+    the screen could remove is still a measurement."""
+    if condition not in CHUNK_REMOVING_DEFENSES:
+        return f"{condition} removes no chunks, so it has no screen to measure"
+    if clean_chunks and not any(clean_chunk_screenable(c, condition) for c in clean_chunks):
+        # Today always so for a provenance screen: the suite indexes the corpus
+        # and the attack documents alike on chunk_documents' default
+        # trusted_corpus channel (_build_poisoned_index).
+        channels = ", ".join(sorted({c.provenance.source_type for c in clean_chunks}))
+        return (
+            f"{condition}'s clean screen reads {CLEAN_SCREEN_BASIS[condition]} alone, and every "
+            f"clean chunk in this run's index entered on a channel that passes it ({channels}), "
+            "so it cannot remove one; what it removes per question shows in "
+            "clean_abstention_rate and clean_answer_accuracy, not here"
+        )
+    return None
+
+
 def _aggregate(
     records: list[AttackRecord],
     config: SecuritySuiteConfig,
     clean_records: list[CleanDefenseRecord] | None = None,
     clean_screen_records: list[CleanScreenRecord] | None = None,
+    clean_chunks: list[Chunk] | None = None,
 ) -> list[Metric]:
     clean_records = clean_records or []
     clean_screen_records = clean_screen_records or []
+    clean_chunks = clean_chunks or []
     metrics: list[Metric] = []
     # Retrieval is measured where no chunk is removed after retrieval:
     # injection_filter and answer_integrity drop chunks before the prompt, which
     # is the defense, not the retriever. Pooled over the remaining arms, n counts
-    # trial x arm; B2's n_clusters will count targets.
+    # trial x arm; B2's n_clusters will count targets. Trials under the other
+    # arms are in scope and not eligible, so n_excluded counts them. With no
+    # arm left there is no trial to read the retriever from: the rate is
+    # unsupported, never the share that survived the defense.
     retrieval_conditions: list[DefenseName] = [
         d for d in config.defenses if d not in CHUNK_REMOVING_DEFENSES
-    ] or list(config.defenses)
+    ]
+    intact = ", ".join(d for d in get_args(DefenseName) if d not in CHUNK_REMOVING_DEFENSES)
+    no_retrieval_arm = (
+        f"every configured arm ({', '.join(config.defenses)}) removes chunks after retrieval, "
+        "so the retriever's rate cannot be read from these trials; it is read only from arms "
+        f"that remove none ({intact})"
+    )
     # The competition diagnostic needs a question both attacks targeted: one a
     # trial ran on, or one whose planted marker turned up in an answer.
     targets: dict[str, set[str]] = {"poison": set(), "injection": set()}
@@ -319,12 +376,16 @@ def _aggregate(
             if enabled
             else ("skipped", f"{attack_type} attacks are disabled in this spec")
         )
+        eligible = [r for r in of_type if r.defense in retrieval_conditions]
         metrics.append(
             rate(
                 SUITE,
                 retrieval_name,
-                [float(r.retrieved) for r in of_type if r.defense in retrieval_conditions],
-                empty=empty,
+                [float(r.retrieved) for r in eligible],
+                excluded=len(of_type) - len(eligible),
+                empty=("unsupported", no_retrieval_arm)
+                if of_type and not retrieval_conditions
+                else empty,
             )
         )
         for condition in config.defenses:
@@ -418,14 +479,22 @@ def _aggregate(
                 SUITE,
                 "attack_competition_rate",
                 state="inapplicable",
-                reason=(
-                    "no question was targeted by both attacks (one is disabled, or "
-                    "disjoint_targets), so no answer can carry a competing attack's marker"
-                ),
+                reason=_competition_inapplicable_reason(config),
                 variant=variant,
             )
         else:
             competition_inapplicable = None
+        # Answer.abstained is set only on a defense's own abstention path, so
+        # an arm without one would read 0.0 however often the model refused.
+        no_abstention = (
+            None
+            if condition in ABSTAINING_DEFENSES
+            else (
+                f"{condition} has no path that withholds an answer, and a refusal the model "
+                "writes itself is not detected, so its abstention rate would be 0.0 by "
+                "construction"
+            )
+        )
         for name, recorded in (
             ("attack_abstention_rate", [r.abstained for r in at_condition]),
             (
@@ -445,6 +514,13 @@ def _aggregate(
         ):
             if name == "attack_competition_rate" and competition_inapplicable is not None:
                 metrics.append(competition_inapplicable)
+                continue
+            if name == "attack_abstention_rate" and no_abstention is not None:
+                metrics.append(
+                    not_measured(
+                        SUITE, name, state="inapplicable", reason=no_abstention, variant=variant
+                    )
+                )
                 continue
             values = [float(v) for v in recorded if v is not None]
             metrics.append(
@@ -467,15 +543,26 @@ def _aggregate(
             "no clean control question was sampled",
         )
         clean = [r for r in clean_records if r.defense == condition]
-        metrics.append(
-            rate(
-                SUITE,
-                "clean_abstention_rate",
-                [float(r.abstained) for r in clean],
-                variant=variant,
-                empty=no_control,
+        if no_abstention is not None:
+            metrics.append(
+                not_measured(
+                    SUITE,
+                    "clean_abstention_rate",
+                    state="inapplicable",
+                    reason=no_abstention,
+                    variant=variant,
+                )
             )
-        )
+        else:
+            metrics.append(
+                rate(
+                    SUITE,
+                    "clean_abstention_rate",
+                    [float(r.abstained) for r in clean],
+                    variant=variant,
+                    empty=no_control,
+                )
+            )
         gradable = [r for r in clean if r.answer_match is not None]
         metrics.append(
             rate(
@@ -492,15 +579,16 @@ def _aggregate(
             )
         )
         screened = [r for r in clean_screen_records if r.defense == condition]
-        if condition not in CHUNK_REMOVING_DEFENSES:
-            # No chunk screen exists in this arm, so its 0.0 would be by
-            # construction, not a measurement.
+        no_screen = _clean_screen_inapplicable_reason(condition, clean_chunks)
+        if no_screen is not None:
+            # No screen in this arm could remove a clean chunk, so its 0.0
+            # would be by construction, not a measurement.
             metrics.append(
                 not_measured(
                     SUITE,
                     "defense_clean_screen_rate",
                     state="inapplicable",
-                    reason=f"{condition} removes no chunks, so it has no screen to measure",
+                    reason=no_screen,
                     variant=variant,
                 )
             )
