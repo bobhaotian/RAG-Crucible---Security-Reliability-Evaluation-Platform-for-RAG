@@ -1,0 +1,79 @@
+name: Bug report
+description: Something in rag-crucible crashed, refused valid input, or did not do what its docs say.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Two things go elsewhere:
+        - **A security vulnerability in rag-crucible:** report it privately, as [SECURITY.md](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/blob/main/SECURITY.md) explains. Do not file it here.
+        - **A vulnerability rag-crucible revealed in someone else's model, defense or product:** report it to that vendor, and do not name the product here before it has been disclosed.
+
+        A number you think is wrong is welcome as a bug. If you are not sure it is wrong, the **Measurement question** template fits better.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The command you ran and what it did. Paste the error or the output, not a screenshot of it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: And where that expectation comes from (README, docs/metrics.md, a docstring, another run).
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: |
+        The smallest spec and commands that show it. `specs/smoke-fake.yaml` with the `fake` provider reproduces on any machine with no downloads, so start from it if you can.
+      placeholder: |
+        uv run rag-crucible ingest specs/smoke-fake.yaml
+        uv run rag-crucible eval specs/smoke-fake.yaml --out /tmp/out
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `git rev-parse --short HEAD` in your checkout, or `rag-crucible version` for an installed package.
+    validations:
+      required: true
+  - type: dropdown
+    id: providers
+    attributes:
+      label: Providers involved
+      multiple: true
+      options:
+        - fake
+        - local
+        - cohere
+        - openai (or OPENAI_BASE_URL)
+        - not sure
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - CLI (ingest / query / eval / submit)
+        - API or worker
+        - dashboard
+        - report (results.json / summary.md / plots)
+        - docker / compose
+        - docs
+        - other
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Python
+      placeholder: macOS 15 arm64, uv-managed CPython 3.12
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Logs, a results.json excerpt, or what you have already ruled out. Remove anything from your own corpus that you do not want public.

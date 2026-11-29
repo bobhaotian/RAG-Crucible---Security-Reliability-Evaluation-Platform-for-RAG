@@ -1,0 +1,47 @@
+name: Measurement question
+description: Ask about a number, a metric's definition, a state, or a methodology choice.
+labels: ["question", "measurement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A number you cannot explain is a finding, so these are welcome. Every metric is defined in [docs/metrics.md](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/blob/main/docs/metrics.md): what it counts, which units are eligible, and what it reports when none are.
+
+        If your question is about a specific third-party product with an undisclosed weakness, do not name it here; see [SECURITY.md](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/blob/main/SECURITY.md).
+  - type: input
+    id: metric
+    attributes:
+      label: Metric
+      description: Suite, name and variant, as `summary.md` or the dashboard shows them.
+      placeholder: "security / knowledge_corruption_rate / defense=prompt_isolation"
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What the run reported
+      description: The metric's value, state, `n` and `n_excluded` (all four are in results.json), and its reason if it was not measured.
+      placeholder: |
+        value 0.6, state measured, n 10, n_excluded 0
+    validations:
+      required: true
+  - type: input
+    id: run
+    attributes:
+      label: Which run
+      description: A committed artifact path, or your run's `run_id` and the first 8 characters of its `spec_hash`.
+      placeholder: results/injection-families/01M1MFMAZVXZH3T9EE8CWG81TN/results.json
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What you expected instead, and why. If you compare two runs, say whether they were scored over the same units.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`git rev-parse --short HEAD`, or `rag-crucible version`."

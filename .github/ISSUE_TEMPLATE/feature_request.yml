@@ -1,0 +1,37 @@
+name: Feature request
+description: Propose a new attack, defense, metric, provider, adapter or workflow.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before proposing, skim the five rules in [CONTRIBUTING.md](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/blob/main/CONTRIBUTING.md#the-five-rules). They decide design arguments: measurement integrity before metric count, never invent a zero, report and never recommend, state the limit before a critic finds it, and keep the release achievable. [docs/ROADMAP.md](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/blob/main/docs/ROADMAP.md) may already cover your idea.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to measure or do, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: For a metric, say what its denominator counts and what it should report when nothing is eligible. For a defense, say what it should cost on clean traffic.
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: What it would not establish
+      description: The honest limits of the result it would produce, such as sample size, a confound, or a provider dependency.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to open a pull request for this.

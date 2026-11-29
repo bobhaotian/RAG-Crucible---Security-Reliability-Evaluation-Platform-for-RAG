@@ -524,6 +524,10 @@ make corpus                # regenerate the seeded corpus deterministically
 make test-local            # tests that exercise the real local models
 ```
 
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the rules a change is held to, and what
+a change that moves a number owes. Report a vulnerability privately, as
+[SECURITY.md](SECURITY.md) explains.
+
 ## Limitations (current, honest)
 
 - The 0.5B local judge is weak: it under-credits grounded answers (groundedness 0.37

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability in rag-crucible
+    url: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/security/advisories/new
+    about: Report it privately. Do not open a public issue. See SECURITY.md.
+  - name: Found a vulnerability in someone else's model, defense or product?
+    url: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/blob/main/SECURITY.md#findings-about-third-parties
+    about: Report it to that vendor, not here, and name no product in public before it is disclosed.
