@@ -115,6 +115,13 @@ flowchart LR
 Requires [uv](https://docs.astral.sh/uv/). Everything runs locally; the only network
 use is the first-run model download (~1.2 GB of open models, cached afterwards).
 
+**rag-crucible collects no telemetry.** It ships no analytics, tracing or
+crash-reporting SDK, and sends nothing about you, your corpus or your runs anywhere you
+did not configure; `tests/unit/test_no_telemetry.py` keeps it that way, and the
+optional Qdrant container in `docker-compose.yml` has its usage statistics turned off.
+The model download's requests to the Hugging Face Hub carry library versions in their
+user agent; set `HF_HUB_DISABLE_TELEMETRY=1` to send fewer.
+
 ```sh
 make setup       # install deps incl. local models extra
 make demo        # ingest + live query + full evaluation with plots (~3-5 min after models cached)

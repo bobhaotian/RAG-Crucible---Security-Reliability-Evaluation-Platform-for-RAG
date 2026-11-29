@@ -1,0 +1,166 @@
+"""rag-crucible collects no telemetry, and this keeps it that way.
+
+The tool runs on people's own corpora, so it must not report anything about a
+run, a corpus or a user anywhere. Today nothing does: no analytics, tracing or
+crash-reporting SDK is a dependency, a locked package, or an import. Any future
+telemetry would have to be opt-in, and it would have to leave out corpus content,
+prompts, answers, credentials, payloads and canary values (plan, L5); adding an
+SDK means changing this test on purpose.
+
+The optional Qdrant server in docker-compose.yml reports anonymous usage
+statistics to its developers unless told not to, so the compose file turns that
+off too.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import tomllib
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DASHBOARD = REPO_ROOT / "dashboard"
+
+# Known telemetry SDKs, by the names their packages and modules carry:
+# sentry-sdk / sentry_sdk / @sentry/*, posthog / posthog-js, mixpanel(-browser),
+# @amplitude/*, @segment/* / segment-analytics-python, opentelemetry-* /
+# @opentelemetry/*, and Datadog's datadog / ddtrace / dd-trace / @datadog/*.
+_SDK = re.compile(
+    r"(?<![a-z0-9])"
+    r"(?:posthog|sentry|mixpanel|amplitude|segment|opentelemetry|datadog|ddtrace|dd-trace)"
+    r"(?![a-z0-9])"
+)
+
+
+def is_telemetry_sdk(name: str) -> bool:
+    return _SDK.search(name.lower()) is not None
+
+
+def _requirement_name(requirement: str) -> str:
+    match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", requirement)
+    assert match, f"unparsable requirement {requirement!r}"
+    return match.group(1)
+
+
+def _pyproject_dependencies() -> list[str]:
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    requirements = list(project["project"].get("dependencies", []))
+    for extra in project["project"].get("optional-dependencies", {}).values():
+        requirements += extra
+    for group in project.get("dependency-groups", {}).values():
+        requirements += [r for r in group if isinstance(r, str)]
+    return [_requirement_name(r) for r in requirements]
+
+
+def _uv_lock_packages() -> list[str]:
+    lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    return [package["name"] for package in lock["package"]]
+
+
+def _package_json_dependencies() -> list[str]:
+    manifest = json.loads((DASHBOARD / "package.json").read_text(encoding="utf-8"))
+    names: list[str] = []
+    for field in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+        names += manifest.get(field, {})
+    return names
+
+
+def _package_lock_packages() -> list[str]:
+    lock = json.loads((DASHBOARD / "package-lock.json").read_text(encoding="utf-8"))
+    names: list[str] = []
+    for path, entry in lock.get("packages", {}).items():
+        if path:
+            names.append(path.rsplit("node_modules/", 1)[-1])
+        names += entry.get("dependencies", {})
+        names += entry.get("optionalDependencies", {})
+    return names
+
+
+def _python_imports() -> list[str]:
+    modules: list[str] = []
+    for source in sorted((REPO_ROOT / "rag_crucible").rglob("*.py")):
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules += [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                modules.append(node.module)
+    return modules
+
+
+_TS_SPECIFIER = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"']+)["']""")
+
+
+def _dashboard_imports() -> list[str]:
+    specifiers: list[str] = []
+    for source in sorted((DASHBOARD / "src").rglob("*")):
+        if source.suffix in {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}:
+            specifiers += _TS_SPECIFIER.findall(source.read_text(encoding="utf-8"))
+    return specifiers
+
+
+SOURCES = {
+    "pyproject.toml": _pyproject_dependencies,
+    "uv.lock": _uv_lock_packages,
+    "dashboard/package.json": _package_json_dependencies,
+    "dashboard/package-lock.json": _package_lock_packages,
+    "imports under rag_crucible/": _python_imports,
+    "imports under dashboard/src/": _dashboard_imports,
+}
+
+
+@pytest.mark.parametrize("where", SOURCES)
+def test_no_telemetry_sdk(where: str) -> None:
+    names = SOURCES[where]()
+    assert names, f"found nothing to check in {where}; the parser is broken"
+    found = sorted({name for name in names if is_telemetry_sdk(name)})
+    assert not found, f"telemetry SDK in {where}: {found}"
+
+
+def test_the_readme_says_so() -> None:
+    assert "rag-crucible collects no telemetry" in (REPO_ROOT / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_compose_turns_off_qdrant_usage_statistics() -> None:
+    compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    environment = compose["services"]["qdrant"].get("environment") or {}
+    assert str(environment.get("QDRANT__TELEMETRY_DISABLED")).lower() == "true"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "sentry-sdk",
+        "sentry_sdk.integrations.fastapi",
+        "@sentry/react",
+        "posthog",
+        "posthog-js",
+        "mixpanel-browser",
+        "@amplitude/analytics-browser",
+        "@segment/analytics-next",
+        "segment-analytics-python",
+        "opentelemetry-api",
+        "opentelemetry.sdk.trace",
+        "@opentelemetry/api",
+        "ddtrace",
+        "dd-trace",
+        "@datadog/browser-rum",
+        "datadog",
+    ],
+)
+def test_the_guard_recognises_each_sdk(name: str) -> None:
+    assert is_telemetry_sdk(name)
+
+
+@pytest.mark.parametrize(
+    "name", ["react", "recharts", "qdrant-client", "sentence-transformers", "httpx", "./api"]
+)
+def test_the_guard_passes_ordinary_packages(name: str) -> None:
+    assert not is_telemetry_sdk(name)
