@@ -157,6 +157,47 @@ def test_a_file_where_a_folder_goes_is_refused_and_nothing_is_written(
     assert blocker.read_text(encoding="utf-8") == "mine\n"
 
 
+@pytest.mark.parametrize(
+    ("blocker", "directory"),
+    [("s", "s/sub"), ("s", "s/a/b"), ("d/f", "d/f/x/../y")],
+)
+def test_a_file_above_dir_is_refused_and_nothing_is_written(
+    sandbox: Path, blocker: str, directory: str
+) -> None:
+    """A file on the way to DIR, not only under it: mkdir would fail on it."""
+    (sandbox / blocker).parent.mkdir(parents=True, exist_ok=True)
+    (sandbox / blocker).write_text("mine\n", encoding="utf-8")
+    before = sorted(p.relative_to(sandbox).as_posix() for p in sandbox.rglob("*"))
+
+    result = runner.invoke(app, ["init", directory])
+
+    assert result.exit_code == 2, result.output
+    assert f"{blocker} exists and is not a directory" in result.output
+    assert "left in" not in result.output
+    assert sorted(p.relative_to(sandbox).as_posix() for p in sandbox.rglob("*")) == before
+    assert (sandbox / blocker).read_text(encoding="utf-8") == "mine\n"
+
+
+def test_a_dangling_symlink_above_dir_is_refused(sandbox: Path) -> None:
+    (sandbox / "link").symlink_to(sandbox / "nowhere")
+
+    result = runner.invoke(app, ["init", "link/sub"])
+
+    assert result.exit_code == 2, result.output
+    assert "link exists and is not a directory" in result.output
+    assert not (sandbox / "nowhere").exists()
+
+
+def test_a_symlink_to_a_folder_above_dir_is_followed(sandbox: Path) -> None:
+    (sandbox / "real").mkdir()
+    (sandbox / "link").symlink_to(sandbox / "real", target_is_directory=True)
+
+    result = runner.invoke(app, ["init", "link/sub"])
+
+    assert result.exit_code == 0, result.output
+    assert (sandbox / "real" / "sub" / "specs" / "smoke-fake.yaml").is_file()
+
+
 def test_an_error_part_way_through_says_what_it_copied_is_left(
     sandbox: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

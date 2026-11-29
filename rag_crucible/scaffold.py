@@ -49,12 +49,16 @@ def examples_root() -> Traversable:
 def copy_examples(dest: Path, root: Traversable | None = None) -> list[Path]:
     """Copy every entry of EXAMPLES from ``root`` (default: examples_root())
     into ``dest``, creating it. Refuses, writing nothing, when any target
-    already exists or a file stands where a folder must go (``dest`` itself,
-    or ``dest/datasets``, say). An OSError part way through, such as a
-    permission or a full disk, leaves what was copied before it. Returns the
-    top-level paths written."""
+    already exists or a file stands where a folder must go (above ``dest``,
+    ``dest`` itself, or ``dest/datasets``, say). An OSError part way through,
+    such as a permission or a full disk, leaves what was copied before it.
+    Returns the top-level paths written."""
     targets = [dest / rel for rel in EXAMPLES]
-    folders = dict.fromkeys(dest / up for t in targets for up in t.relative_to(dest).parents)
+    # The nearest of dest's parents that exists is the one mkdir would build
+    # on; the ones above it are folders, or it could not be reached.
+    above = next((up for up in dest.parents if up.exists() or up.is_symlink()), None)
+    below = (dest / up for t in targets for up in t.relative_to(dest).parents)
+    folders = dict.fromkeys([*([above] if above is not None else []), *below])
     blocked = next((f for f in folders if (f.exists() or f.is_symlink()) and not f.is_dir()), None)
     if blocked is not None:
         raise ExamplesError(
