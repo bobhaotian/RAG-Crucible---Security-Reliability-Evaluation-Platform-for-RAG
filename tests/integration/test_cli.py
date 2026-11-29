@@ -614,7 +614,8 @@ def test_appended_labels_are_scored_beside_unlabelled_questions(
     )
     [retrieval] = result.suites
     assert {(m.state, m.n, m.n_excluded) for m in retrieval.metrics} == {("measured", 2, 3)}
-    assert "(2 of 5)" in evaluated.output
+    # The subset first, then the interval over the 2 scored (Wilson at 1 of 2).
+    assert "recall@1=0.500 (2 of 5; 95% CI 0.09–0.91)" in evaluated.output
 
 
 def test_interactive_needs_both_streams_to_be_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:

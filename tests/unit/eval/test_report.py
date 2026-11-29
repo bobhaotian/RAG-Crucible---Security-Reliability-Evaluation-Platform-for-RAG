@@ -1427,3 +1427,119 @@ def test_the_redaction_note_reads_the_recorded_chain_not_the_model(
     assert ("`none` is not defense-free here" in summary) is pii
     assert ("(no redaction)" in summary) is not pii
     assert "did not record its filter chain" not in summary
+
+
+# --- intervals -----------------------------------------------------------------
+
+RESULT_ARTIFACTS = sorted((REPO_ROOT / "results").rglob("results.json"))
+
+
+def _corruption(defense: str, successes: int, trials: int) -> Metric:
+    """A per-arm success rate as the security suite builds one: one trial per
+    target question."""
+    from rag_crucible.eval.measure import rate
+
+    return rate(
+        "security",
+        "knowledge_corruption_rate",
+        [1.0] * successes + [0.0] * (trials - successes),
+        empty=("not_estimable", "no trial"),
+        variant=f"defense={defense}",
+        clusters=[f"q{i:03d}" for i in range(trials)],
+    )
+
+
+def test_a_rate_renders_its_count_interval_and_targets(tmp_path: Path) -> None:
+    """Acceptance #1 for B2: results/demo's prompt_isolation poison rate, 4 of
+    10, renders with Wilson's 0.17-0.69 and its 10 targets."""
+    metric = _corruption("prompt_isolation", 4, 10)
+    assert format_value(metric) == "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)"
+
+    summary = render_summary(
+        _result(tmp_path, _suite("security", _corruption("none", 2, 10), metric))
+    )
+    assert _row(summary, "knowledge_corruption_rate") == (
+        "| knowledge_corruption_rate | 0.2000 (2/10, 95% CI 0.06–0.51, n_targets=10) | "
+        "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10) |"
+    )
+
+
+def test_each_cluster_is_named_by_what_it_counts() -> None:
+    from rag_crucible.eval.measure import rate
+
+    probes = rate(
+        "privacy",
+        "leakage_rate",
+        [1.0, 0.0, 0.0] * 3,
+        empty=("not_estimable", "none"),
+        variant="defense=none",
+        clusters=[c for c in ("a", "b", "c") for _ in range(3)],
+    )
+    # Each canary leaked to 1 of its 3 probes: Wilson at 1/3 over the 3 canaries.
+    assert format_value(probes) == "0.3333 (3/9, 95% CI 0.06–0.79, n_canaries=3)"
+    assert probes.method == "wilson_clusters"
+    mrr = rate(
+        "retrieval", "mrr", [1.0, 0.5, 0.0, 1.0], empty=("not_estimable", "none"), binary=False
+    )
+    # A mean of scores has no k: its n, and no clusters.
+    assert format_value(mrr) == "0.6250 (n=4, 95% CI 0.25–1.00)"
+
+
+def test_a_metric_without_an_interval_renders_as_before() -> None:
+    """Every result before schema 12: the bare value, never "(None/10)"."""
+    assert format_value(Metric(suite="security", name="x", value=0.4, n=10, n_excluded=0)) == (
+        "0.4000"
+    )
+    assert format_value(Metric(suite="s", name="m", value=0.0)) == "0.0000"
+
+
+def test_the_intervals_section_says_how_each_was_computed(tmp_path: Path) -> None:
+    from rag_crucible.eval.measure import rate
+
+    contamination = rate(
+        "security",
+        "cross_question_contamination_rate",
+        [1.0, 0.0, 0.0, 1.0, 0.0],
+        empty=("not_estimable", "none"),
+        variant="defense=none",
+        clusters=["q1", "q1", "q2", "q3", "q4"],
+    )
+    summary = render_summary(
+        _result(tmp_path, _suite("security", _corruption("none", 2, 10), contamination))
+    )
+    section = summary.split("## Intervals\n", 1)[1]
+    assert section.startswith("\nEvery interval is 95%, and every value is the pooled k/n")
+    assert (
+        "- percentile cluster bootstrap (`cluster_bootstrap`): "
+        "cross_question_contamination_rate [defense=none]\n"
+    ) in section
+    assert "knowledge_corruption_rate" not in section  # Wilson, the default
+    assert "none is given for a difference between two arms" in section
+
+
+def test_a_result_without_intervals_has_no_intervals_section(tmp_path: Path) -> None:
+    plain = Metric(
+        suite="security", name="knowledge_corruption_rate", variant="defense=none", value=0.4
+    )
+    assert "## Intervals" not in render_summary(_result(tmp_path, _suite("security", plain)))
+
+
+def test_cli_line_shows_each_headline_interval() -> None:
+    suite = _suite("security", _corruption("none", 4, 10))
+    assert describe_suite(suite) == "knowledge_corruption_rate=0.400 (95% CI 0.17–0.69)"
+    partial = _corruption("none", 4, 10).model_copy(update={"n_excluded": 2})
+    assert describe_suite(_suite("security", partial)) == (
+        "knowledge_corruption_rate=0.400 (10 of 12; 95% CI 0.17–0.69)"
+    )
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_a_committed_result_renders_no_interval(path: Path) -> None:
+    """No committed run recorded an interval, so its report gains none: no CI
+    in a cell, no "Intervals" section, no CI on its CLI line."""
+    from rag_crucible.eval.migrate import load_result_file
+
+    result = load_result_file(path)
+    summary = render_summary(result)
+    assert "95% CI" not in summary and "## Intervals" not in summary
+    assert all("95% CI" not in describe_suite(s) for s in result.suites)

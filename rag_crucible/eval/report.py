@@ -37,6 +37,12 @@ tables; a skipped one says so and lists its metrics' reasons. A measured
 metric computed over part of its scope (a partially labelled question set,
 say) is listed under "Scored over part of the set" with how many units it
 used and how many were not eligible, so it never reads as a full-set score.
+
+A rate that carries an interval (result schema 12 on) is written with its
+numerator and denominator, its 95% interval and, where its units fall in
+clusters, how many: ``0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)``. An
+"Intervals" section says how each was computed. A result that recorded no
+interval renders exactly as before. The plots draw no interval.
 """
 
 from __future__ import annotations
@@ -48,7 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from rag_crucible.attacks.placements import PLACEMENTS
-from rag_crucible.eval.catalog import SECURITY_PANELS, Panel, definition_for
+from rag_crucible.eval.catalog import CLUSTER_LABELS, SECURITY_PANELS, Panel, definition_for
 from rag_crucible.eval.types import (
     UNRECORDED,
     EvalRunResult,
@@ -64,12 +70,41 @@ ABSENT = "—"
 
 def format_value(metric: Metric | None, digits: int = 4) -> str:
     """A metric as a table cell: its value, ``— (<state>)`` when it was not
-    measured, or an em dash when the run did not emit it."""
+    measured, or an em dash when the run did not emit it. A value that
+    carries an interval says so: ``0.4000 (4/10, 95% CI 0.17–0.69,
+    n_targets=10)``."""
     if metric is None:
         return ABSENT
     if metric.value is None:
         return f"{ABSENT} ({metric.state})"
-    return f"{metric.value:.{digits}f}"
+    detail = interval_detail(metric)
+    value = f"{metric.value:.{digits}f}"
+    return f"{value} ({detail})" if detail else value
+
+
+def interval_detail(metric: Metric) -> str:
+    """``4/10, 95% CI 0.17–0.69, n_targets=10``: what a measured rate's
+    interval fields record, or "" when it recorded none (every result before
+    schema 12), which leaves an older report unchanged. A mean of scores has
+    no k, so its n is given instead."""
+    parts: list[str] = []
+    if metric.k is not None and metric.n is not None:
+        parts.append(f"{metric.k}/{metric.n}")
+    elif metric.ci_low is not None and metric.n is not None:
+        parts.append(f"n={metric.n}")
+    if metric.ci_low is not None and metric.ci_high is not None:
+        parts.append(f"95% CI {metric.ci_low:.2f}–{metric.ci_high:.2f}")
+    if metric.n_clusters is not None:
+        parts.append(f"{cluster_label(metric)}={metric.n_clusters}")
+    return ", ".join(parts)
+
+
+def cluster_label(metric: Metric) -> str:
+    """What a metric's n_clusters counts, by its catalog entry: n_targets for
+    an attack's trials, n_canaries for probes, n_questions for citations."""
+    definition = definition_for(metric.suite, metric.name)
+    cluster = definition.cluster if definition is not None else ""
+    return CLUSTER_LABELS.get(cluster, "n_clusters")
 
 
 def describe_suite(suite: SuiteResult, limit: int = 4) -> str:
@@ -81,7 +116,8 @@ def describe_suite(suite: SuiteResult, limit: int = 4) -> str:
 
     Retrieval headlines are the rerank-on figures only when the suite measured
     at least one; otherwise rerank off. An ``inapplicable`` rerank-on metric
-    (no reranker configured) is not a figure to show in its place.
+    (no reranker configured) is not a figure to show in its place. A headline
+    that carries an interval shows it: ``recall@1=0.750 (95% CI 0.62–0.84)``.
     """
     rerank_on = any(m.variant == "rerank=on" and m.value is not None for m in suite.metrics)
     headline = ("", "rerank=on" if rerank_on else "rerank=off", "defense=none")
@@ -92,8 +128,13 @@ def describe_suite(suite: SuiteResult, limit: int = 4) -> str:
     for m in [m for m in suite.metrics if m.variant in headline][:limit]:
         if m.value is not None:
             part = f"{m.name}={m.value:.3f}"
+            notes = []
             if m.n is not None and m.n_excluded:  # never read as a full-set score
-                part += f" ({m.n} of {m.n + m.n_excluded})"
+                notes.append(f"{m.n} of {m.n + m.n_excluded}")
+            if m.ci_low is not None and m.ci_high is not None:
+                notes.append(f"95% CI {m.ci_low:.2f}–{m.ci_high:.2f}")
+            if notes:
+                part += f" ({'; '.join(notes)})"
             parts.append(part)
             continue
         key = (m.state, _one_line(m.reason))
@@ -324,9 +365,54 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
     elif privacy is not None:
         lines += _privacy_table(privacy, redacted_at_ingest=_canaries_redacted_at_ingest(result))
         lines += _privacy_ingest_notes(result, privacy)
+    lines += _intervals_note(result)
     if result.stage_stats:
         lines += _latency_table(result)
     return "\n".join(lines) + "\n"
+
+
+# How summary.md names each interval method, and what it is.
+_METHODS = {
+    "cluster_bootstrap": "percentile cluster bootstrap",
+    "wilson_clusters": "Wilson over the clusters, every cluster at one rate",
+    "bootstrap": "percentile bootstrap over units",
+}
+
+
+def _intervals_note(result: EvalRunResult) -> list[str]:
+    """How every interval in the report was computed, and its limits. Empty
+    for a result that recorded none, so an older report is unchanged."""
+    metrics = [m for s in result.suites for m in s.metrics if m.method is not None]
+    if not metrics:
+        return []
+    lines = [
+        "## Intervals",
+        "",
+        "Every interval is 95%, and every value is the pooled k/n (or the mean, for a "
+        "score that is not 0 or 1). A share of independent units gets Wilson's score "
+        "interval. Where several units share a cluster (an attack's trials on one target "
+        "question, a canary's probes, an answer's citations), the interval is the 2.5th to "
+        "97.5th percentile of k/n over 2,000 resamples of whole clusters, seeded by the "
+        "metric's name; where every cluster scored the same, so a resample has no spread, "
+        "it is Wilson's over the cluster count. A mean of scores (nDCG, MRR, groundedness) "
+        "is bootstrapped over its units, or gets Wilson's at that mean when every unit "
+        "scored the same. A bootstrap over few clusters is coarse. The intervals describe "
+        "this run's own questions, targets and canaries, and none is given for a "
+        "difference between two arms. Each metric's method is in results.json.",
+        "",
+    ]
+    grouped: dict[str, list[str]] = {}
+    for m in metrics:
+        if m.method in _METHODS:
+            grouped.setdefault(m.method, []).append(_label(m))
+    if grouped:
+        lines += ["Every interval is Wilson's over n except:", ""]
+        lines += [
+            f"- {_METHODS[method]} (`{method}`): {', '.join(labels)}"
+            for method, labels in grouped.items()
+        ]
+        lines.append("")
+    return lines
 
 
 def _tool_lines(result: EvalRunResult) -> list[str]:

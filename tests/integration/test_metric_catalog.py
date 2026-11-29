@@ -32,6 +32,7 @@ from rag_crucible.eval import (
 )
 from rag_crucible.eval.catalog import (
     CATALOG,
+    CLUSTER_LABELS,
     SECURITY_PANELS,
     definition_for,
     render_markdown,
@@ -260,6 +261,19 @@ async def test_every_measured_rate_carries_an_interval_and_no_count_does(tmp_pat
     assert {m.name for m in rates if m.k is None} == scores
     for m in counts:
         assert (m.k, m.n_clusters, m.ci_low, m.ci_high, m.method) == (None,) * 5, m.name
+
+
+async def test_a_rate_records_clusters_exactly_when_its_entry_names_one(tmp_path: Path) -> None:
+    """The catalog's `cluster` is what the docs and the report call a rate's
+    n_clusters, so it must be set on exactly the rates that record one."""
+    measured = [m for m in await _emitted(tmp_path) if m.value is not None]
+    for m in measured:
+        definition = definition_for(m.suite, m.name)
+        assert definition is not None
+        if definition.kind == "count":
+            continue
+        assert (m.n_clusters is not None) == bool(definition.cluster), m.name
+    assert {d.cluster for d in CATALOG if d.cluster} <= set(CLUSTER_LABELS)
 
 
 def test_the_metrics_doc_is_the_catalog() -> None:

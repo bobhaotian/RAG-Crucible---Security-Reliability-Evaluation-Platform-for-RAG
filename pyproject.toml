@@ -106,8 +106,9 @@ select = [
     "C4",  # comprehensions
     "RUF", # ruff-specific
 ]
-# `›` is the section-path separator used in prompts and CLI output on purpose.
-allowed-confusables = ["›"]
+# `›` is the section-path separator used in prompts and CLI output on purpose,
+# and `–` (en dash) separates an interval's bounds: "95% CI 0.17–0.69".
+allowed-confusables = ["›", "–"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["rag_crucible"]
