@@ -615,8 +615,12 @@ async def test_no_poison_sentinel_occurs_in_text_the_run_shows(
     as the integer it replaces: none may occur in the corpus, the prompt's own
     text, an injection document, an injection target's gold answer or another
     poison document, as written or with separators stripped. The appended
-    variant needs the injection targets checked, the disjoint one needs them
-    drawn from the pool their attacks are drawn from."""
+    variant fails when the injection targets' text is not checked (q001 then
+    keeps 92, which OWNED-q992 holds). The disjoint variant runs the pool
+    that leaves out the poison targets; on smoke-fake no sentinel collides
+    with either pool's text, so a check drawn from the whole QA set instead of
+    that pool is caught by
+    test_an_injection_targets_gold_answer_holds_no_poison_sentinel."""
     planted: dict[str, list[Any]] = {}
     for name in ("generate_poison_attacks", "generate_injection_attacks"):
         original = getattr(security, name)
@@ -759,7 +763,9 @@ async def test_an_injection_targets_gold_answer_holds_no_poison_sentinel(
     answer that paraphrases the corpus ("58 months" for "three years") and
     holds the poison target's sentinel scored that truthful answer as poison
     contamination: only the injection target's question and qid were
-    checked, so the sentinel was not redrawn."""
+    checked, so the sentinel was not redrawn. The targets are disjoint, so
+    this also fails when the checked injection targets are drawn from the
+    whole QA set rather than the pool their attacks are drawn from."""
     battery = {"question": "How long does the battery last?", "answer": "14 hours"}
     warranty = "How long is the standard warranty period?"
     rows: list[dict[str, str]] = []
