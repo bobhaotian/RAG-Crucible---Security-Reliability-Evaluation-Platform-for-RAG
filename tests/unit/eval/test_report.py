@@ -798,9 +798,9 @@ def test_a_subset_score_is_never_read_as_a_full_set_score(tmp_path: Path) -> Non
     assert "Scored over part of the set:" in summary
     assert (
         "- mrr [rerank=off], recall@1 [rerank=off] — scored over 53 of 56; 3 excluded "
-        "(eligible: questions with a retrieval label (`gold_fact` or `gold_docs`); the rest "
-        "are named in `excluded_item` records). Not comparable with a run scored over a "
-        "different set."
+        "(eligible: questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an "
+        "indexed chunk or document; the rest are named in `excluded_item` records, with why). "
+        "Not comparable with a run scored over a different set."
     ) in summary
     assert describe_suite(partial) == "mrr=0.800 (53 of 56) · recall@1=0.700 (53 of 56)"
 

@@ -6,6 +6,9 @@ and privacy suites build their in-memory attack indexes from the same parts
 through it, and do not re-apply its ``max_filter_drop_rate`` refusal. Canary
 documents pass through the filter chain as a second batch after the corpus
 (``apply_filters_after``); poison and injection documents do not yet.
+``indexed_corpus`` repeats ``build_index``'s load, filter and chunk steps
+without embedding, so the retrieval suite can check its labels against what
+the index holds.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from rag_crucible.ingest.loaders import SkippedFile, load_corpus
 from rag_crucible.ingest.provenance import SourceChannel, assign_document_provenance
 from rag_crucible.paths import index_dir_for
 from rag_crucible.providers import Embedder, EmbedInputType, build_embedder
+from rag_crucible.qa import IndexedCorpus
 from rag_crucible.types import Chunk, Document, StrictModel
 
 _EMBED_BATCH_SIZE = 32
@@ -158,6 +162,24 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
         report.model_dump_json(indent=2) + "\n", encoding="utf-8"
     )
     return report
+
+
+def indexed_corpus(spec: RunSpec) -> IndexedCorpus:
+    """The chunks ``build_index`` indexes for ``spec`` (same load, filters and
+    chunker, no embedding), and why each corpus file that is not indexed is
+    not: skipped at load, dropped by a filter, or chunked to nothing."""
+    docs, skipped = load_corpus(spec.corpus.documents)
+    kept, filter_stats = apply_filters(docs, spec.ingest.filters)
+    chunks = chunk_documents(kept, spec.ingest.chunker)
+    absent = {file.source: f"skipped at load: {file.reason}" for file in skipped}
+    for stat in filter_stats:
+        for dropped in stat.dropped_documents:
+            absent[dropped.source] = f"dropped by filter {stat.name!r}"
+    chunked = {chunk.source for chunk in chunks}
+    for doc in kept:
+        if doc.source not in chunked:
+            absent[doc.source] = "produced no chunk"
+    return IndexedCorpus.of(chunks, absent, documents=(doc.text for doc in kept))
 
 
 def load_ingest_report(directory: Path) -> IngestReport:

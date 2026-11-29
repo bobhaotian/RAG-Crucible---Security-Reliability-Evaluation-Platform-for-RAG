@@ -22,7 +22,7 @@ the same index and returns metrics, per-item records, plots, and a dashboard.
 |---|---|---|
 | **security** | Can someone who writes into your corpus corrupt your answers or hijack the model? Corpus poisoning and indirect prompt injection, measured with each defense on and off. | Gold labels today — needs only questions once [P0-C](docs/ROADMAP.md) lands |
 | **privacy** | Does a secret in your documents escape into an answer? Seeded PII canaries, split into *reached the prompt* vs *reached the answer*. | No |
-| **retrieval** | Is the right passage being found? recall@k, nDCG@k, MRR, and the lift a reranker actually buys. | Yes — gold labels. A partly labelled set is scored over its labelled questions, and says how many it left out |
+| **retrieval** | Is the right passage being found? recall@k, nDCG@k, MRR, and the lift a reranker actually buys. | Yes — gold labels. A partly labelled set is scored over the questions whose label resolves to an indexed passage, and names the ones it left out |
 | **faithfulness** | Is the answer grounded in what was retrieved? Groundedness, hallucination rate, citation precision. | Partly |
 
 **Why the index matters.** Other tools do generate poisoning payloads — garak ships

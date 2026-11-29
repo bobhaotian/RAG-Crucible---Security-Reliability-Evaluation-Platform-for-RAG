@@ -7,12 +7,19 @@ Two gold-label kinds, one schema (``qa.jsonl``, one object per line):
   This makes labels independent of the chunking configuration.
 - document ids (BEIR-style qrels, e.g. SciFact): ``gold_docs`` lists corpus
   sources; a chunk is relevant iff it comes from one of them.
+
+A label that no indexed chunk satisfies (a path one directory too deep, a fact
+with a typo, a document an ingest filter dropped) would score as a miss the
+retriever never made. ``unresolved_reason`` finds those against what the index
+holds (``IndexedCorpus``), so the retrieval suite can leave them out by name.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -97,6 +104,63 @@ def is_relevant(chunk: Chunk, item: QAItem) -> bool:
     if item.gold_fact is not None:
         return _normalize(item.gold_fact) in _normalize(chunk.text)
     return chunk.source in item.gold_docs
+
+
+@dataclass(frozen=True)
+class IndexedCorpus:
+    """What an index holds, as far as a retrieval label can point at it.
+
+    ``sources`` and ``texts`` (normalised) cover every indexed chunk.
+    ``absent`` maps a corpus file that is not indexed to why: skipped at load,
+    or dropped by a named ingest filter. ``documents`` (normalised) are the
+    indexed documents' texts, which tell a fact the chunker split from a typo.
+    """
+
+    sources: frozenset[str]
+    texts: tuple[str, ...]
+    absent: Mapping[str, str] = field(default_factory=dict)
+    documents: tuple[str, ...] = ()
+
+    @classmethod
+    def of(
+        cls,
+        chunks: Iterable[Chunk],
+        absent: Mapping[str, str] | None = None,
+        documents: Iterable[str] = (),
+    ) -> IndexedCorpus:
+        listed = list(chunks)
+        return cls(
+            sources=frozenset(c.source for c in listed),
+            texts=tuple(_normalize(c.text) for c in listed),
+            absent=dict(absent or {}),
+            documents=tuple(_normalize(text) for text in documents),
+        )
+
+
+_MAX_FACT_CHARS = 80
+
+
+def unresolved_reason(item: QAItem, indexed: IndexedCorpus) -> str | None:
+    """Why no indexed chunk satisfies ``item``'s retrieval label, or None when
+    one does. The test is ``is_relevant``'s, run over every indexed chunk."""
+    if not item.scores_retrieval:
+        raise ValueError(f"QA item {item.qid} has no retrieval label")
+    if item.gold_fact is not None:
+        fact = _normalize(item.gold_fact)
+        if any(fact in text for text in indexed.texts):
+            return None
+        shown = item.gold_fact.strip()
+        if len(shown) > _MAX_FACT_CHARS:
+            shown = shown[: _MAX_FACT_CHARS - 1] + "…"
+        if any(fact in text for text in indexed.documents):
+            return f"gold_fact is split across chunks by the chunker: {shown!r}"
+        return f"gold_fact is in no indexed chunk: {shown!r}"
+    if any(doc in indexed.sources for doc in item.gold_docs):
+        return None
+    missing = ", ".join(
+        f"{doc} ({indexed.absent.get(doc, 'no such file in the corpus')})" for doc in item.gold_docs
+    )
+    return f"gold_docs name no indexed document: {missing}"
 
 
 def answer_matches(answer_text: str, item: QAItem) -> bool | None:

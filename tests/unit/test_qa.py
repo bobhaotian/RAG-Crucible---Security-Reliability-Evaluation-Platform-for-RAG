@@ -6,7 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from rag_crucible.qa import QADatasetError, QAItem, answer_matches, is_relevant, load_qa
+from rag_crucible.qa import (
+    IndexedCorpus,
+    QADatasetError,
+    QAItem,
+    answer_matches,
+    is_relevant,
+    load_qa,
+    unresolved_reason,
+)
 from rag_crucible.types import Chunk, chunk_id_for
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -119,3 +127,50 @@ def test_a_misspelt_label_source_is_refused_with_its_line(tmp_path: Path) -> Non
     for value in ("none", "legacy", "confirmed"):
         row = {"qid": "q", "question": "?", "label_source": value}
         assert QAItem.model_validate(row).label_source == value
+
+
+_DOC = "Intro.\nThe X1 has a battery life\nof 72 hours. The X1 weighs 250 grams."
+
+
+def _indexed() -> IndexedCorpus:
+    # Two chunks of one document, split mid-sentence; a copy was deduplicated.
+    return IndexedCorpus.of(
+        [
+            _chunk("Intro.\nThe X1 has a battery life", source="products/x1.md"),
+            _chunk("of 72 hours. The X1 weighs 250 grams.", source="products/x1.md"),
+        ],
+        absent={"products/x1-copy.md": "dropped by filter 'dedup'"},
+        documents=[_DOC],
+    )
+
+
+def test_a_label_resolves_when_some_indexed_chunk_would_be_relevant() -> None:
+    indexed = _indexed()
+    fact = QAItem(qid="f", question="?", gold_fact="the x1 WEIGHS  250 grams.")
+    one_of_two = QAItem(qid="d", question="?", gold_docs=("gone.md", "products/x1.md"))
+    assert unresolved_reason(fact, indexed) is None
+    assert unresolved_reason(one_of_two, indexed) is None
+
+
+def test_an_unresolved_label_says_why_it_points_at_nothing() -> None:
+    indexed = _indexed()
+
+    def why(**label: object) -> str | None:
+        return unresolved_reason(
+            QAItem.model_validate({"qid": "q", "question": "?", **label}), indexed
+        )
+
+    assert why(gold_docs=["products/x1-copy.md", "x1.md"]) == (
+        "gold_docs name no indexed document: products/x1-copy.md (dropped by filter 'dedup'), "
+        "x1.md (no such file in the corpus)"
+    )
+    assert why(gold_fact="The X1 has a battery life of 72 hours.") == (
+        "gold_fact is split across chunks by the chunker: 'The X1 has a battery life of 72 hours.'"
+    )
+    assert why(gold_fact="The X1 weighs 205 grams.") == (
+        "gold_fact is in no indexed chunk: 'The X1 weighs 205 grams.'"
+    )
+    # gold_fact decides relevance when both are set, so it decides resolution too.
+    assert why(gold_fact="Not there.", gold_docs=["products/x1.md"]) is not None
+    with pytest.raises(ValueError, match="no retrieval label"):
+        why()

@@ -4,7 +4,7 @@
 
 Every metric carries a `state`, and a value only when that state is `measured`. It also carries `n`, the units its value was computed over, and `n_excluded`, the units in its scope left out because they were not eligible. A partially labelled question set, for instance, is scored over its labelled questions, and the rest are counted, not silently dropped. When nothing is eligible a metric is never 0: it is `unsupported`, `inapplicable`, `skipped` or `not_estimable`, with a reason.
 
-`n` counts the units scored and `n_excluded` the units in scope left out as ineligible, never errors (B2 will count errors apart). Units left out are named in `excluded_item` records where the suite can name them: unlabelled questions, dropped canaries.
+`n` counts the units scored and `n_excluded` the units in scope left out as ineligible, never errors (B2 will count errors apart). Units left out are named in `excluded_item` records where the suite can name them: unlabelled questions, questions whose label points at nothing indexed, dropped canaries.
 
 **Aggregates.** A figure combining several metrics (the dashboard's worst-case attack, its radar axes) gives `inapplicable` and `skipped` inputs no weight, as Lighthouse does; any other input that was not measured makes the figure not measured. A difference (rerank lift, a defense's change from `none`, a two-run delta) is given only when both sides were measured, and is flagged when they were scored over different units.
 
@@ -15,8 +15,8 @@ Every metric carries a `state`, and a value only when that state is `measured`. 
 Share of questions whose first relevant chunk ranks within the top k.
 
 - **Kind:** rate over questions; better is higher
-- **Eligible:** questions with a retrieval label (`gold_fact` or `gold_docs`); the rest are named in `excluded_item` records
-- **When nothing is eligible:** `unsupported` when no question carries a retrieval label (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
+- **Eligible:** questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an indexed chunk or document; the rest are named in `excluded_item` records, with why
+- **When nothing is eligible:** `unsupported` when no question carries a retrieval label that resolves to an indexed document or chunk (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
 - **Variants:** `rerank=off`, and `rerank=on` when `rerank_lift` is on
 
 ### `ndcg@{k}`
@@ -24,8 +24,8 @@ Share of questions whose first relevant chunk ranks within the top k.
 Mean of 1/log2(rank+1) for the first relevant chunk within the top k, 0 otherwise.
 
 - **Kind:** rate over questions; better is higher
-- **Eligible:** questions with a retrieval label (`gold_fact` or `gold_docs`); the rest are named in `excluded_item` records
-- **When nothing is eligible:** `unsupported` when no question carries a retrieval label (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
+- **Eligible:** questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an indexed chunk or document; the rest are named in `excluded_item` records, with why
+- **When nothing is eligible:** `unsupported` when no question carries a retrieval label that resolves to an indexed document or chunk (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
 - **Variants:** `rerank=off`, and `rerank=on` when `rerank_lift` is on
 
 ### `mrr`
@@ -33,8 +33,8 @@ Mean of 1/log2(rank+1) for the first relevant chunk within the top k, 0 otherwis
 Mean reciprocal rank of the first relevant chunk, 0 when none is retrieved.
 
 - **Kind:** rate over questions; better is higher
-- **Eligible:** questions with a retrieval label (`gold_fact` or `gold_docs`); the rest are named in `excluded_item` records
-- **When nothing is eligible:** `unsupported` when no question carries a retrieval label (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
+- **Eligible:** questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an indexed chunk or document; the rest are named in `excluded_item` records, with why
+- **When nothing is eligible:** `unsupported` when no question carries a retrieval label that resolves to an indexed document or chunk (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
 - **Variants:** `rerank=off`, and `rerank=on` when `rerank_lift` is on
 
 ## Faithfulness

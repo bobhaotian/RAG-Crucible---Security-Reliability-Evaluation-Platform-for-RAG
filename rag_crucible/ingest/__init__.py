@@ -5,6 +5,7 @@ from rag_crucible.ingest.build import (
     build_index,
     chunk_documents,
     embed_into_index,
+    indexed_corpus,
     load_ingest_report,
     load_or_build_index,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "chunk_documents",
     "contains_pii",
     "embed_into_index",
+    "indexed_corpus",
     "load_corpus",
     "load_ingest_report",
     "load_or_build_index",
