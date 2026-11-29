@@ -11,10 +11,13 @@ import {
   BY_CONSTRUCTION,
   CANNOT_WITHHOLD,
   METRIC_GLOSS,
+  NO_SCREEN,
   armCosts,
   barText,
   betterOf,
   breakdown,
+  byConstruction,
+  byConstructionNote,
   canariesRedactedAtIngest,
   codeSpans,
   contamination,
@@ -1352,6 +1355,101 @@ describe("each arm's cost, read beside its attack rates", () => {
     const named = /no path that withholds an answer \(([^)]*)\)/.exec(entry[1]);
     assert.ok(named, "the entry names no arm that cannot withhold an answer");
     assert.deepEqual([...named[1].matchAll(/`(\w+)`/g)].map((x) => x[1]), CANNOT_WITHHOLD);
+  });
+
+  test("the smoke-fake shape main recorded before these rates were typed inapplicable: every cost a measured 0.0", () => {
+    // A smoke-fake run at 64bcaa0, the main that stood before PR #17: every
+    // arm records 0.0 for clean chunks removed and for answers withheld.
+    // prompt_isolation removes no chunks, so its screen zero holds by
+    // construction; injection_filter's screen reads text, so its zero is a
+    // measurement.
+    const arms = armCosts(
+      run(
+        ...attacks,
+        ...ARMS.flatMap((d) => [
+          m("security", "attack_abstention_rate", `defense=${d}`, 0),
+          m("security", "clean_abstention_rate", `defense=${d}`, 0),
+          m("security", "clean_answer_accuracy", `defense=${d}`, 0.65),
+          m("security", "defense_clean_screen_rate", `defense=${d}`, 0),
+        ]),
+      ),
+    );
+    assert.deepEqual(arms.map(costLine), [
+      "injection_filter: clean chunks removed 0.00 · clean answers withheld 0.00 * · clean accuracy vs none ±0.00",
+      "prompt_isolation: clean chunks removed 0.00 * · clean answers withheld 0.00 * · clean accuracy vs none ±0.00",
+    ]);
+    const screen = Object.fromEntries(arms.map((a) => [a.defense, costCells(a)[0]]));
+    assert.deepEqual(
+      [screen.prompt_isolation.state, screen.prompt_isolation.text, screen.prompt_isolation.mark],
+      ["measured", "0.00", BY_CONSTRUCTION],
+    );
+    assert.match(
+      screen.prompt_isolation.title,
+      /^prompt_isolation removes no chunks, so it has no screen; this 0\.00 holds by construction and measures nothing\./,
+    );
+    assert.deepEqual([screen.injection_filter.mark, screen.injection_filter.title], [undefined, undefined]);
+  });
+
+  test("only an arm with no screen has its screen zero marked, and only a recorded zero", () => {
+    const zero = read(m("security", "defense_clean_screen_rate", "defense=x", 0));
+    for (const d of ["none", "prompt_isolation"]) {
+      assert.match(byConstruction("defense_clean_screen_rate", d, zero), new RegExp(`^${d} removes no chunks`), d);
+    }
+    // injection_filter reads text and answer_integrity reads provenance, so
+    // either could have removed a clean chunk: a zero is not by construction
+    // from the reading alone.
+    for (const d of ["injection_filter", "answer_integrity"]) {
+      assert.equal(byConstruction("defense_clean_screen_rate", d, zero), undefined, d);
+    }
+    assert.equal(
+      byConstruction("defense_clean_screen_rate", "prompt_isolation", read(m("security", "defense_clean_screen_rate", "defense=x", 0.1))),
+      undefined,
+    );
+    assert.equal(
+      byConstruction(
+        "defense_clean_screen_rate",
+        "prompt_isolation",
+        read(nm("security", "defense_clean_screen_rate", "defense=x", "inapplicable")),
+      ),
+      undefined,
+    );
+    assert.equal(byConstruction("defense_clean_screen_rate", "prompt_isolation", undefined), undefined);
+    // A metric with no by-construction rule is never marked.
+    assert.equal(byConstruction("attack_abstention_rate", "none", zero), undefined);
+  });
+
+  test("the arms marked for clean chunks removed are those the catalog says remove no chunks", () => {
+    const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+    const entry = /^### `defense_clean_screen_rate`\n([\s\S]*?)^### /m.exec(doc);
+    assert.ok(entry, "no defense_clean_screen_rate entry");
+    const named = /`inapplicable` in an arm that removes no chunks \(([^)]*)\)/.exec(entry[1]);
+    assert.ok(named, "the entry names no arm that removes no chunks");
+    assert.deepEqual([...named[1].matchAll(/`(\w+)`/g)].map((x) => x[1]), NO_SCREEN);
+  });
+
+  test("the note under a list or panel names only the costs whose zeros it marks", () => {
+    assert.equal(byConstructionNote([]), "");
+    assert.equal(byConstructionNote(["clean_answer_accuracy"]), "");
+    // Answers withheld alone: the note the list and the panel have always given.
+    assert.equal(
+      byConstructionNote(["clean_abstention_rate", "clean_abstention_rate"]),
+      "Only answer_integrity can withhold an answer. This run was recorded by an older version, " +
+        "which gives the other arms a 0.00 for answers withheld; that zero holds by construction and " +
+        "measures nothing.",
+    );
+    assert.equal(
+      byConstructionNote(["defense_clean_screen_rate"]),
+      "none and prompt_isolation remove no chunks. This run was recorded by an older version, " +
+        "which gives none and prompt_isolation a 0.00 for clean chunks removed; that zero holds by " +
+        "construction and measures nothing.",
+    );
+    assert.equal(
+      byConstructionNote(["defense_clean_screen_rate", "clean_abstention_rate"]),
+      "Only answer_integrity can withhold an answer, and none and prompt_isolation remove no chunks. " +
+        "This run was recorded by an older version, which gives the other arms a 0.00 for answers " +
+        "withheld, and none and prompt_isolation a 0.00 for clean chunks removed; each such zero holds " +
+        "by construction and measures nothing.",
+    );
   });
 
   test("a state is shown as itself, with its reason: an inapplicable rate is never 0.00", () => {

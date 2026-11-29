@@ -21,13 +21,13 @@ import type { Drill } from "./Evidence";
 import type { ArmCost, DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
 import {
   BY_CONSTRUCTION,
-  BY_CONSTRUCTION_NOTE,
   METRIC_GLOSS,
   armCosts,
   barText,
   betterOf,
   breakdown,
   byConstruction,
+  byConstructionNote,
   codeSpans,
   understatements,
   contamination,
@@ -461,9 +461,11 @@ function DefenseBars({
     ...extraSubsets,
   ];
   const unlikeFlags = unlikeNote(groups.flatMap((g) => g.bars.map((b) => b.unlike)), "none");
-  const anyByConstruction = groups.some((g) =>
-    g.bars.some((b) => byConstruction(g.metric, b.defense, b.reading) !== undefined),
-  );
+  // The metrics with a zero marked by construction, so the note under the
+  // groups explains only the marks it draws.
+  const marked = groups
+    .filter((g) => g.bars.some((b) => byConstruction(g.metric, b.defense, b.reading) !== undefined))
+    .map((g) => g.metric);
 
   return (
     <Panel title={title} drill={drill} onDrill={onDrill} notMeasured={missing} subsets={subsets}>
@@ -535,9 +537,9 @@ function DefenseBars({
         </div>
       ))}
       {unlikeFlags && <p className="hint">{unlikeFlags}</p>}
-      {anyByConstruction && (
+      {marked.length > 0 && (
         <p className="hint">
-          {BY_CONSTRUCTION} {BY_CONSTRUCTION_NOTE}
+          {BY_CONSTRUCTION} {byConstructionNote(marked)}
         </p>
       )}
       {context.length > 0 && (
@@ -556,11 +558,12 @@ function DefenseBars({
  *  on hover and in the panel's "Not measured" list. `costPanel` says whether
  *  the page draws the panel "What the defenses cost", which the note points
  *  to only when it does. A recorded zero from an arm that cannot withhold an
- *  answer carries the by-construction mark, explained under the list only
- *  when one is shown. */
+ *  answer, or that removes no chunks, carries the by-construction mark,
+ *  explained under the list only when one is shown, and only for the costs
+ *  it marks. */
 function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) {
   const lines = arms.map((a) => ({ defense: a.defense, cells: costCells(a) }));
-  const anyByConstruction = lines.some((l) => l.cells.some((c) => c.mark === BY_CONSTRUCTION));
+  const marked = lines.flatMap((l) => l.cells.filter((c) => c.mark === BY_CONSTRUCTION).map((c) => c.metric));
   return (
     <div className="arm-costs">
       <h4>What each defense cost on clean traffic</h4>
@@ -598,10 +601,10 @@ function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) 
         )}
         . An arm that removes or withholds enough clean traffic lowers attack success without
         defending anything.
-        {anyByConstruction && (
+        {marked.length > 0 && (
           <>
             {" "}
-            {BY_CONSTRUCTION} {BY_CONSTRUCTION_NOTE}
+            {BY_CONSTRUCTION} {byConstructionNote(marked)}
           </>
         )}
       </p>

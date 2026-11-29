@@ -1088,26 +1088,69 @@ export const NOT_IN_RUN = "not measured in this run";
  *  version gives them a measured 0.0, which holds by construction. */
 export const CANNOT_WITHHOLD = ["none", "prompt_isolation", "injection_filter"];
 
+/** The arms that remove no chunks, as the catalog names them under
+ *  `defense_clean_screen_rate` (npm test holds this list to docs/metrics.md):
+ *  every arm outside CHUNK_REMOVING_DEFENSES in pipeline/defenses.py. Current
+ *  code reports their rate `inapplicable`; a run recorded by an older version
+ *  gives them a measured 0.0, which holds by construction. answer_integrity's
+ *  provenance screen is left out: whether it could remove a clean chunk
+ *  depends on the channels the run's chunks entered on, which the run does
+ *  not record, so its recorded zero cannot be told from a measured one. */
+export const NO_SCREEN = ["none", "prompt_isolation"];
+
 /** The mark on such a zero, as README marks the same zeros. */
 export const BY_CONSTRUCTION = "*";
 
-/** What the note under a list or panel says when it shows that mark. */
-export const BY_CONSTRUCTION_NOTE =
-  "Only answer_integrity can withhold an answer. This run was recorded by an older version, " +
-  "which gives the other arms a 0.00 for answers withheld; that zero holds by construction and " +
-  "measures nothing.";
+/** `a`, `a and b`, `a, b and c`. */
+function andList(xs: string[]): string {
+  return xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+}
+
+/** Each metric whose recorded zero can hold by construction: the arms that
+ *  cannot score above zero on it, why one cannot (the hover's lead), what
+ *  holds for them all, and what an older version recorded for them (both for
+ *  the note under a list or panel). */
+const CONSTRUCTION: Record<string, { arms: string[]; why: (arm: string) => string; fact: string; zero: string }> = {
+  clean_abstention_rate: {
+    arms: CANNOT_WITHHOLD,
+    why: (arm) => `${arm} has no path that withholds an answer, so`,
+    fact: "Only answer_integrity can withhold an answer",
+    zero: "the other arms a 0.00 for answers withheld",
+  },
+  defense_clean_screen_rate: {
+    arms: NO_SCREEN,
+    why: (arm) => `${arm} removes no chunks, so it has no screen;`,
+    fact: `${andList(NO_SCREEN)} remove no chunks`,
+    zero: `${andList(NO_SCREEN)} a 0.00 for clean chunks removed`,
+  },
+};
+
+/** What the note under a list or panel says when it shows that mark, naming
+ *  only the metrics among `marked` whose zeros it marks there. */
+export function byConstructionNote(marked: string[]): string {
+  const shown = Object.keys(CONSTRUCTION)
+    .filter((metric) => marked.includes(metric))
+    .map((metric) => CONSTRUCTION[metric]);
+  if (shown.length === 0) return "";
+  return (
+    `${shown.map((c) => c.fact).join(", and ")}. This run was recorded by an older version, ` +
+    `which gives ${shown.map((c) => c.zero).join(", and ")}; ` +
+    `${shown.length === 1 ? "that zero holds" : "each such zero holds"} by construction and measures nothing.`
+  );
+}
 
 /** Why a reading holds by construction, or undefined when it does not: a
  *  recorded zero of `clean_abstention_rate` from an arm that cannot withhold
- *  an answer. Both the attack panel's cost list and the cost panel's bars
- *  mark it, with this as the hover. */
+ *  an answer, or of `defense_clean_screen_rate` from an arm that removes no
+ *  chunks. Both the attack panel's cost list and the cost panel's bars mark
+ *  it, with this as the hover. */
 export function byConstruction(metric: string, defense: string, r: Reading | undefined): string | undefined {
-  if (metric !== "clean_abstention_rate" || !CANNOT_WITHHOLD.includes(defense)) return undefined;
+  const rule = CONSTRUCTION[metric];
+  if (rule === undefined || !rule.arms.includes(defense)) return undefined;
   if (!(r?.measured && r.value === 0)) return undefined;
   return (
-    `${defense} has no path that withholds an answer, so this 0.00 holds by construction ` +
-    "and measures nothing. It was recorded by an older version; current code reports the rate " +
-    "inapplicable here."
+    `${rule.why(defense)} this 0.00 holds by construction and measures nothing. It was recorded ` +
+    "by an older version; current code reports the rate inapplicable here."
   );
 }
 
@@ -1178,17 +1221,18 @@ export function costCells(a: ArmCost): CostCell[] {
     };
   }
   return [
-    rateCell("clean chunks removed", "defense_clean_screen_rate", a.screen),
-    withheldCell(a),
+    markedCell("clean chunks removed", "defense_clean_screen_rate", a.defense, a.screen),
+    markedCell("clean answers withheld", "clean_abstention_rate", a.defense, a.withheld),
     accuracy,
   ];
 }
 
-/** Clean answers withheld. A recorded zero from an arm that cannot withhold
- *  an answer is shown as recorded, marked as holding by construction. */
-function withheldCell(a: ArmCost): CostCell {
-  const cell = rateCell("clean answers withheld", "clean_abstention_rate", a.withheld);
-  const why = byConstruction("clean_abstention_rate", a.defense, a.withheld);
+/** Clean chunks removed or answers withheld. A recorded zero from an arm
+ *  that could not score above it (`byConstruction`) is shown as recorded,
+ *  marked as holding by construction. */
+function markedCell(label: string, metric: string, defense: string, r: Reading | undefined): CostCell {
+  const cell = rateCell(label, metric, r);
+  const why = byConstruction(metric, defense, r);
   return why === undefined ? cell : { ...cell, mark: BY_CONSTRUCTION, title: why };
 }
 
