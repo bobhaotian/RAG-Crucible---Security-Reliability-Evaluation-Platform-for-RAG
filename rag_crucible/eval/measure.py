@@ -13,15 +13,19 @@ The value is always the pooled mean over the n units, k/n for a share, so it
 is the number a run before intervals reported. How the interval is computed
 depends on the units:
 
-- a share (every unit 0 or 1) records ``k``; over independent units, or
-  clusters that each hold one unit, its interval is Wilson's;
+- a share (every unit scored 0 or 1) records ``k``; over independent units,
+  or clusters that each hold one unit, its interval is Wilson's. What makes
+  it a share is the scores, not the metric's name: ``ndcg@1`` is 0 or 1 for
+  every question, so it is ``recall@1``'s k/n with ``recall@1``'s interval,
+  and an answer set every one of whose answers was fully grounded is a share
+  too;
 - when units share a cluster (``clusters`` has fewer distinct entries than
   units: the trials of one target question, the probes of one canary), the
   interval resamples whole clusters (``cluster_bootstrap``), or is Wilson's
   over the cluster count when every cluster scored the same
   (``wilson_clusters``);
-- a mean of scores that are not 0 or 1 (nDCG, MRR, groundedness) is
-  resampled over its units (``bootstrap``).
+- a mean of scores not all 0 or 1 (nDCG, MRR, groundedness, usually)
+  records no ``k`` and is resampled over its units (``bootstrap``).
 
 ``n_clusters`` is recorded whenever the caller groups the units, so a rate
 over 10 trials of 10 targets says so. The mean of per-cluster rates is not
@@ -53,14 +57,11 @@ def rate(
     variant: str = "",
     excluded: int = 0,
     clusters: Sequence[str] | None = None,
-    binary: bool = True,
 ) -> Metric:
-    """The mean of ``values`` over ``n = len(values)`` units, ``excluded``
-    more having been set aside as ineligible; ``empty`` when there are none.
-
-    ``clusters`` names each unit's cluster, aligned with ``values``.
-    ``binary`` says every value is 0 or 1 (a share); pass False for a mean of
-    scores, whose interval is then bootstrapped."""
+    """The mean of ``values``, scores in [0, 1], over ``n = len(values)``
+    units, ``excluded`` more having been set aside as ineligible; ``empty``
+    when there are none. ``clusters`` names each unit's cluster, aligned
+    with ``values``."""
     if clusters is not None and len(clusters) != len(values):
         raise ValueError(f"{suite}/{name}: {len(clusters)} clusters for {len(values)} units")
     if not values:
@@ -68,11 +69,12 @@ def rate(
         return not_measured(
             suite, name, state=state, reason=reason, variant=variant, n=0, excluded=excluded
         )
-    if binary and any(v not in (0.0, 1.0) for v in values):
-        raise ValueError(f"{suite}/{name} is a share of units, so every value is 0 or 1")
+    if any(not 0.0 <= v <= 1.0 for v in values):
+        raise ValueError(f"{suite}/{name} averages scores in [0, 1]")
     n = len(values)
     value = round(mean(values), 4)
-    k = sum(1 for v in values if v == 1.0) if binary else None
+    share = all(v in (0.0, 1.0) for v in values)
+    k = sum(1 for v in values if v == 1.0) if share else None
     interval, n_clusters = _interval(values, clusters, k=k, seed=metric_seed(suite, name, variant))
     # Rounding is monotone, so the rounded interval still holds the rounded
     # value; the min and max guard a mean whose sum the bootstrap took in

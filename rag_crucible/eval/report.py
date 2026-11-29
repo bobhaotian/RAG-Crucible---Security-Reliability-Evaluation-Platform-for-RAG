@@ -388,17 +388,18 @@ def _intervals_note(result: EvalRunResult) -> list[str]:
     lines = [
         "## Intervals",
         "",
-        "Every interval is 95%, and every value is the pooled k/n (or the mean, for a "
-        "score that is not 0 or 1). A share of independent units gets Wilson's score "
+        "Every interval is 95%, and every value is the pooled k/n (or the mean, for "
+        "scores not all 0 or 1). A share of independent units gets Wilson's score "
         "interval. Where several units share a cluster (an attack's trials on one target "
         "question, a canary's probes, an answer's citations), the interval is the 2.5th to "
         "97.5th percentile of k/n over 2,000 resamples of whole clusters, seeded by the "
         "metric's name; where every cluster scored the same, so a resample has no spread, "
-        "it is Wilson's over the cluster count. A mean of scores (nDCG, MRR, groundedness) "
-        "is bootstrapped over its units, or gets Wilson's at that mean when every unit "
-        "scored the same. A bootstrap over few clusters is coarse. The intervals describe "
-        "this run's own questions, targets and canaries, and none is given for a "
-        "difference between two arms. Each metric's method is in results.json.",
+        "it is Wilson's over the cluster count. A mean of scores not all 0 or 1 (nDCG, "
+        "MRR, groundedness, usually) is bootstrapped over its units, or gets Wilson's at "
+        "that mean when every unit scored the same. A bootstrap over few clusters is "
+        "coarse. The intervals describe this run's own questions, targets and canaries, "
+        "and none is given for a difference between two arms. Each metric's method is in "
+        "results.json.",
         "",
     ]
     grouped: dict[str, list[str]] = {}

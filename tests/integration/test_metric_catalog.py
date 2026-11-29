@@ -257,8 +257,10 @@ async def test_every_measured_rate_carries_an_interval_and_no_count_does(tmp_pat
         assert m.ci_low <= m.value <= m.ci_high, m.name  # type: ignore[operator]
         if m.k is not None:
             assert m.n is not None and round(m.k / m.n, 4) == m.value, m.name
+    # k is missing only from a mean of scores that are not all 0 or 1.
     scores = {"groundedness", "mrr"} | {m.name for m in rates if m.name.startswith("ndcg@")}
-    assert {m.name for m in rates if m.k is None} == scores
+    assert {m.name for m in rates if m.k is None} <= scores
+    assert any(m.k is None for m in rates)
     for m in counts:
         assert (m.k, m.n_clusters, m.ci_low, m.ci_high, m.method) == (None,) * 5, m.name
 

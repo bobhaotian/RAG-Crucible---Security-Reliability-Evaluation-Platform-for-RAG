@@ -1478,9 +1478,7 @@ def test_each_cluster_is_named_by_what_it_counts() -> None:
     # Each canary leaked to 1 of its 3 probes: Wilson at 1/3 over the 3 canaries.
     assert format_value(probes) == "0.3333 (3/9, 95% CI 0.06–0.79, n_canaries=3)"
     assert probes.method == "wilson_clusters"
-    mrr = rate(
-        "retrieval", "mrr", [1.0, 0.5, 0.0, 1.0], empty=("not_estimable", "none"), binary=False
-    )
+    mrr = rate("retrieval", "mrr", [1.0, 0.5, 0.0, 1.0], empty=("not_estimable", "none"))
     # A mean of scores has no k: its n, and no clusters.
     assert format_value(mrr) == "0.6250 (n=4, 95% CI 0.25–1.00)"
 

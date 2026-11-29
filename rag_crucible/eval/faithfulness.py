@@ -147,9 +147,7 @@ def _aggregate(records: list[FaithfulnessRecord]) -> list[Metric]:
     # precision is clustered by the question answered.
     judged = [(qid, c) for qid, c in citations if c.supports_claim is not None]
     return [
-        # A mean of per-answer shares, not a share of answers: its interval
-        # is bootstrapped over answers.
-        rate(SUITE, "groundedness", groundedness, excluded=no_claims, empty=no_claim, binary=False),
+        rate(SUITE, "groundedness", groundedness, excluded=no_claims, empty=no_claim),
         rate(SUITE, "hallucination_rate", hallucinated, excluded=no_claims, empty=no_claim),
         rate(
             SUITE,

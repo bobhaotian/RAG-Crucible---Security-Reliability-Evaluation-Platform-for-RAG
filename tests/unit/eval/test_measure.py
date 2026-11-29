@@ -99,23 +99,47 @@ def test_all_zero_clusters_get_wilson_over_the_cluster_count_never_zero_width() 
 
 
 def test_a_mean_of_scores_is_bootstrapped_over_units_and_records_no_k() -> None:
-    metric = rate("retrieval", "mrr", [1.0, 0.5, 1 / 3, 0.0, 1.0, 0.25], empty=EMPTY, binary=False)
+    metric = rate("retrieval", "mrr", [1.0, 0.5, 1 / 3, 0.0, 1.0, 0.25], empty=EMPTY)
     assert metric.k is None and metric.n_clusters is None
     assert metric.method == "bootstrap"
     assert metric.ci_low is not None and metric.ci_high is not None
     assert metric.ci_low <= metric.value <= metric.ci_high  # type: ignore[operator]
 
 
+def test_a_share_is_known_by_its_scores_so_equal_quantities_get_equal_intervals() -> None:
+    """nDCG@1 scores every question 0 or 1, exactly as recall@1 does: the same
+    k/n and the same interval, not a bootstrap beside a Wilson. Every answer
+    fully grounded is a share too: 56 of 56."""
+    scores = [1.0] * 47 + [0.0] * 9
+    recall = rate("retrieval", "recall@1", scores, empty=EMPTY, variant="rerank=off")
+    ndcg = rate("retrieval", "ndcg@1", scores, empty=EMPTY, variant="rerank=off")
+    assert (
+        (ndcg.k, ndcg.ci_low, ndcg.ci_high, ndcg.method)
+        == (
+            recall.k,
+            recall.ci_low,
+            recall.ci_high,
+            "wilson",
+        )
+        == (47, 0.7219, 0.9131, "wilson")
+    )
+    grounded = rate("faithfulness", "groundedness", [1.0] * 56, empty=EMPTY)
+    assert (grounded.value, grounded.k, grounded.method) == (1.0, 56, "wilson")
+    assert (grounded.ci_low, grounded.ci_high) == (round(wilson(56, 56)[0], 4), 1.0)
+
+
 def test_a_constant_mean_of_scores_is_given_wilsons_interval_not_zero_width() -> None:
-    """Every answer fully grounded: no spread to resample."""
-    metric = rate("faithfulness", "groundedness", [1.0] * 56, empty=EMPTY, binary=False)
-    assert (metric.value, metric.k, metric.method) == (1.0, None, "wilson")
-    assert (metric.ci_low, metric.ci_high) == (round(wilson(56, 56)[0], 4), 1.0)
+    """Every answer half grounded: no spread to resample, and no k."""
+    metric = rate("faithfulness", "groundedness", [0.5] * 10, empty=EMPTY)
+    assert (metric.value, metric.k, metric.method) == (0.5, None, "wilson")
+    assert metric.ci_low is not None and metric.ci_high is not None
+    assert metric.ci_low < 0.5 < metric.ci_high
 
 
-def test_a_share_with_a_value_that_is_not_0_or_1_is_a_caller_bug() -> None:
-    with pytest.raises(ValueError, match="every value is 0 or 1"):
-        rate("retrieval", "ndcg@5", [1.0, 0.63], empty=EMPTY)
+@pytest.mark.parametrize("bad", [1.5, -0.1, float("nan")])
+def test_a_score_outside_0_to_1_is_a_caller_bug(bad: float) -> None:
+    with pytest.raises(ValueError, match=r"averages scores in \[0, 1\]"):
+        rate("retrieval", "ndcg@5", [1.0, bad], empty=EMPTY)
 
 
 def test_clusters_must_align_with_the_units() -> None:
@@ -286,5 +310,5 @@ def test_citation_precision_is_clustered_by_the_question_answered() -> None:
     assert (precision.k, precision.n, precision.n_clusters) == (4, 5, 3)
     assert precision.method == "cluster_bootstrap"
     groundedness = metrics["groundedness"]
-    assert groundedness.k is None and groundedness.method == "wilson"  # all 1.0: no spread
+    assert (groundedness.k, groundedness.method) == (3, "wilson")  # every answer fully grounded
     assert metrics["answer_accuracy"].method == "wilson"
