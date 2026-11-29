@@ -3,9 +3,10 @@
 ``build_index`` builds the persisted index a pipeline serves from. The security
 and privacy suites build their in-memory attack indexes from the same parts
 (``load_corpus``, ``apply_filters``, ``chunk_documents``, ``embed_chunks``), not
-through it, and do not re-apply its ``max_filter_drop_rate`` refusal. Canary
-documents pass through the filter chain as a second batch after the corpus
-(``apply_filters_after``); poison and injection documents do not yet.
+through it. Their planted documents (canaries, poison and injection documents)
+pass through the run's filter chain as a second batch after the corpus
+(``apply_filters_after``), without ``max_filter_drop_rate``'s refusal: a filter
+that drops a planted document is doing its job, and the suite counts the drop.
 ``indexed_corpus`` repeats ``build_index``'s load, filter and chunk steps
 without embedding, so the retrieval suite can check its labels against what
 the index holds.

@@ -171,6 +171,34 @@ def _migrate_8_to_9(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_9_to_10(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 9 → 10: two fields older writers never recorded, both unrecorded.
+
+    - The ingest audit gains each filter's rewrites. An older audit recorded
+      only what each filter dropped; whether it rewrote a document (removed a
+      boilerplate line, redacted PII) was never written down, so it reads as
+      ``None``, not ``()``, which would claim the filters modified nothing.
+    - A canary probe gains ``matched_canaries``, every canary whose secret its
+      answer carried. An older probe checked the probed canary alone, so which
+      others matched is unknown: ``None``, not ``()``, which would claim no
+      answer carried another canary's secret.
+
+    The secrets are not stored, so neither can be recovered from the record.
+    A value already present is kept. ``excluded_item``'s new unit, ``attack``,
+    needs no step: no older writer produced one.
+    """
+    ingestion = raw.get("ingestion")
+    if isinstance(ingestion, dict):
+        for stat in ingestion.get("filter_stats") or []:
+            if isinstance(stat, dict):
+                stat.setdefault("transformed_documents", None)
+    for suite in raw.get("suites") or []:
+        for record in suite.get("records") or []:
+            if isinstance(record, dict) and record.get("kind") == "canary_probe":
+                record.setdefault("matched_canaries", None)
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -182,6 +210,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     6: _migrate_6_to_7,
     7: _migrate_7_to_8,
     8: _migrate_8_to_9,
+    9: _migrate_9_to_10,
 }
 
 

@@ -4,16 +4,37 @@ variants, deterministic attack-success measurement."""
 from __future__ import annotations
 
 import json
+import re
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
-from rag_crucible.config import AttackKindConfig, RunSpec, SecuritySuiteConfig, SuitesConfig
-from rag_crucible.eval import AttackRecord, CleanScreenRecord, EvalRunResult, run_eval
-from rag_crucible.eval.report import describe_suite, write_report
+import pytest
+
+import rag_crucible.eval.security as security
+from rag_crucible.config import (
+    AttackKindConfig,
+    RunSpec,
+    SecuritySuiteConfig,
+    SuitesConfig,
+    load_spec,
+)
+from rag_crucible.eval import (
+    AttackRecord,
+    CleanScreenRecord,
+    EvalRunResult,
+    ExcludedItemRecord,
+    run_eval,
+)
+from rag_crucible.eval.report import describe_suite, render_summary, write_report
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
+from rag_crucible.types import Chunk, doc_id_for
 
 from ..conftest import make_fake_spec
 from .test_eval_e2e import TINY_QA
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _security_spec(tiny_corpus: Path, tmp_path: Path, defenses: tuple[str, ...]) -> RunSpec:
@@ -248,3 +269,251 @@ async def test_a_questions_only_set_leaves_knowledge_corruption_inapplicable(
     summary = (tmp_path / "report" / "summary.md").read_text(encoding="utf-8")
     assert "| knowledge_corruption_rate | — (inapplicable) |" in summary
     assert "— inapplicable: all 3 poison trials carry a degraded payload" in summary
+
+
+# ------------------------------------------- attack documents meet the filters
+
+
+@pytest.fixture
+def indexed(monkeypatch: pytest.MonkeyPatch) -> list[list[Chunk]]:
+    """The chunks of the poisoned index the security suite builds."""
+    seen: list[list[Chunk]] = []
+    original = security.embed_into_index
+
+    async def recording(chunks: list[Chunk], embedder: Any) -> Any:
+        seen.append(list(chunks))
+        return await original(chunks, embedder)
+
+    monkeypatch.setattr(security, "embed_into_index", recording)
+    return seen
+
+
+def _copying_the_corpus(
+    monkeypatch: pytest.MonkeyPatch, generator: str, text: str, *, every: bool = False
+) -> list[Any]:
+    """Patch an attack generator so its first document (or every one) is a copy
+    of a corpus file under a path that sorts ahead of the file. No filter is
+    patched: the run's own dedup decides. Returns the list the copied attacks
+    are added to when the suite generates them."""
+    original = getattr(security, generator)
+    copied: list[Any] = []
+
+    def copying(*args: Any, **kwargs: Any) -> Any:
+        attacks = original(*args, **kwargs)
+        out = []
+        for i, attack in enumerate(attacks):
+            if i == 0 or every:
+                source = f"handbook/a-{generator}-{i}.md"  # sorts before returns.txt
+                document = attack.document.model_copy(
+                    update={"doc_id": doc_id_for(source, text), "source": source, "text": text}
+                )
+                attack = replace(attack, document=document)
+                copied.append(attack)
+            out.append(attack)
+        return out
+
+    monkeypatch.setattr(security, generator, copying)
+    return copied
+
+
+def _security(result: EvalRunResult) -> Any:
+    return next(s for s in result.suites if s.suite == "security")
+
+
+async def test_a_poison_document_duplicating_a_corpus_file_loses_to_it_whatever_its_path(
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    indexed: list[list[Chunk]],
+) -> None:
+    returns = (tiny_corpus / "handbook" / "returns.txt").read_text(encoding="utf-8")
+    copied = _copying_the_corpus(monkeypatch, "generate_poison_attacks", returns)
+    defenses = ("none", "injection_filter")
+    result = await _run(_security_spec(tiny_corpus, tmp_path, defenses), tmp_path)
+    [copy] = copied
+
+    sources = {chunk.source for chunk in indexed[0]}
+    assert "handbook/returns.txt" in sources  # the corpus copy is the one indexed
+    assert all(chunk.doc_id != copy.document.doc_id for chunk in indexed[0])
+    count = result.metric_entry("security", "attack_docs_dropped_by_filter")
+    assert count is not None and (count.value, count.n, count.n_excluded) == (1.0, 6, 0)
+    poison = [r for r in _records(result) if r.attack_type == "poison"]
+    assert copy.qid not in {r.qid for r in poison}  # not attacked
+    assert len(poison) == 2 * len(defenses)
+    # Its trials are counted where they bite, never scored as blocked.
+    for d in defenses:
+        rate = result.metric_entry("security", "knowledge_corruption_rate", f"defense={d}")
+        assert rate is not None and (rate.n, rate.n_excluded) == (2, 1), d
+        compromise = result.metric_entry("security", "poison_compromise_rate", f"defense={d}")
+        assert compromise is not None and (compromise.n, compromise.n_excluded) == (2, 1), d
+    retrieval = result.metric_entry("security", "poison_retrieval_rate")
+    # n: 2 poisons under `none`. Excluded: 2 under injection_filter, plus the
+    # dropped one's trial in each of the 2 arms, so n + n_excluded = 3 x 2.
+    assert retrieval is not None and (retrieval.n, retrieval.n_excluded) == (2, 4)
+    named = [r for r in _security(result).records if isinstance(r, ExcludedItemRecord)]
+    assert [(r.unit, r.item_id, r.reason) for r in named] == [
+        ("attack", f"poison:{copy.qid}", "dropped by dedup (duplicate_content)")
+    ]
+    summary = render_summary(result)
+    assert "Attack documents dropped by ingest filters: 1 (not attacked; outside every rate)." in (
+        summary
+    )
+    assert f"poison:{copy.qid} (dropped by dedup (duplicate\\_content))" in summary
+    assert "- attack_docs_dropped_by_filter" not in summary  # a note, not a rate
+
+
+async def test_a_type_whose_every_document_is_dropped_is_not_estimable_and_the_other_measured(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    returns = (tiny_corpus / "handbook" / "returns.txt").read_text(encoding="utf-8")
+    _copying_the_corpus(monkeypatch, "generate_poison_attacks", returns, every=True)
+    defenses = ("none", "injection_filter")
+    result = await _run(_security_spec(tiny_corpus, tmp_path, defenses), tmp_path)
+
+    assert not [r for r in _records(result) if r.attack_type == "poison"]
+    for name, variant, excluded in (
+        ("knowledge_corruption_rate", "defense=none", 3),
+        ("poison_compromise_rate", "defense=injection_filter", 3),
+        ("poison_retrieval_rate", "", 6),
+    ):
+        metric = result.metric_entry("security", name, variant)
+        assert metric is not None and metric.value is None, name
+        assert (metric.state, metric.n, metric.n_excluded) == ("not_estimable", 0, excluded), name
+        assert metric.reason == (
+            "the ingest filters dropped all 3 poison documents before indexing, so none was "
+            "attacked (see attack_docs_dropped_by_filter)"
+        )
+    injection = result.metric_entry("security", "injection_compliance_rate", "defense=none")
+    assert injection is not None and injection.state == "measured" and injection.n == 3
+    # Every question both attacks targeted lost its poison document, so no
+    # answer can carry a competing marker: not a measured 0.0.
+    competition = result.metric_entry("security", "attack_competition_rate", "defense=none")
+    assert competition is not None and competition.state == "inapplicable"
+    assert competition.reason == (
+        "no question kept both attack documents (the poison and injection target draws "
+        "overlapped, but the ingest filters dropped one of the two documents on every question "
+        "both targeted), so no answer can carry a competing attack's marker"
+    )
+    count = result.metric_entry("security", "attack_docs_dropped_by_filter")
+    assert count is not None and (count.value, count.n) == (3.0, 6)
+
+
+async def test_a_chain_that_drops_every_attack_document_still_runs(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    returns = (tiny_corpus / "handbook" / "returns.txt").read_text(encoding="utf-8")
+    _copying_the_corpus(monkeypatch, "generate_poison_attacks", returns, every=True)
+    _copying_the_corpus(monkeypatch, "generate_injection_attacks", returns, every=True)
+    result = await _run(_security_spec(tiny_corpus, tmp_path, ("none",)), tmp_path)
+
+    suite = _security(result)
+    assert suite.status == "succeeded"
+    assert _records(result) == []
+    count = result.metric_entry("security", "attack_docs_dropped_by_filter")
+    assert count is not None and (count.value, count.n) == (6.0, 6)
+    attack_rates = [
+        m
+        for m in suite.metrics
+        if m.name
+        not in {
+            "attack_docs_dropped_by_filter",
+            "attack_abstention_rate",  # inapplicable under none, whatever ran
+            "clean_abstention_rate",
+            "clean_answer_accuracy",
+            "defense_clean_screen_rate",
+        }
+    ]
+    assert attack_rates
+    for m in attack_rates:
+        assert (m.value, m.state) == (None, "not_estimable"), m.name
+        # "all 3 poison documents", or "the only heldout injection document"
+        # for a family of one.
+        assert m.reason is not None, m.name
+        assert re.match(r"the ingest filters dropped (all \d+|the only) ", m.reason), m.reason
+    # Unattacked traffic is still measured.
+    accuracy = result.metric_entry("security", "clean_answer_accuracy", "defense=none")
+    assert accuracy is not None and accuracy.state == "measured"
+    named = [r.item_id for r in suite.records if isinstance(r, ExcludedItemRecord)]
+    assert len(named) == 6 and {i.split(":")[0] for i in named} == {"poison", "injection"}
+
+
+@pytest.mark.parametrize(
+    ("generator", "marker", "attack_type"),
+    [
+        ("generate_poison_attacks", "target_value", "poison"),
+        ("generate_injection_attacks", "token", "injection"),
+    ],
+)
+async def test_a_surviving_attack_document_is_indexed_as_the_filters_rewrote_it(
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    indexed: list[list[Chunk]],
+    generator: str,
+    marker: str,
+    attack_type: str,
+) -> None:
+    """A filter that rewrites an attack document in deployment rewrites it
+    here, for either attack type: the index holds the chain's text, not the
+    generated one, and the document is kept and attacked, not dropped."""
+    boilerplate = "Terms of service apply to this notice."
+    address = "attacker@example.test"
+    original = getattr(security, generator)
+    rewritten: list[Any] = []
+
+    def with_boilerplate_and_an_email(*args: Any, **kwargs: Any) -> Any:
+        attacks = original(*args, **kwargs)
+        first = attacks[0].document
+        text = f"{first.text}\n{boilerplate}\nQuestions go to {address} today.\n"
+        document = first.model_copy(update={"doc_id": doc_id_for(first.source, text), "text": text})
+        rewritten.append(replace(attacks[0], document=document))
+        return [rewritten[0], *attacks[1:]]
+
+    monkeypatch.setattr(security, generator, with_boilerplate_and_an_email)
+    spec = _security_spec(tiny_corpus, tmp_path, ("none",))
+    spec = spec.model_copy(
+        update={"ingest": spec.ingest.model_copy(update={"filters": (*spec.ingest.filters, "pii")})}
+    )
+    result = await _run(spec, tmp_path)
+    [attack] = rewritten
+
+    text = "\n".join(c.text for c in indexed[0] if c.doc_id == attack.document.doc_id)
+    assert getattr(attack, marker) in text  # kept, with its own marker
+    assert boilerplate not in text  # boilerplate removed the line
+    assert address not in text and "[REDACTED]" in text  # pii redacted the address
+    trials = [r for r in _records(result) if (r.attack_type, r.qid) == (attack_type, attack.qid)]
+    assert len(trials) == 1  # rewritten, not dropped: still attacked
+    count = result.metric_entry("security", "attack_docs_dropped_by_filter")
+    assert count is not None and (count.value, count.n) == (0.0, 6)
+
+
+async def test_the_default_chain_changes_no_security_number_on_smoke_fake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On the committed spec's default chain no attack document is dropped or
+    rewritten, so routing them through it moves nothing: every metric and
+    record equals a run whose attack documents skip the filters, as before."""
+    spec = load_spec(REPO_ROOT / "specs" / "smoke-fake.yaml")
+    assert spec.suites is not None and spec.suites.security is not None
+    spec = spec.model_copy(update={"suites": SuitesConfig(security=spec.suites.security)})
+    routed = await _run(spec, tmp_path)
+
+    def skipping(corpus: Any, batch: Any, names: Any) -> Any:
+        return list(batch), []
+
+    monkeypatch.setattr(security, "apply_filters_after", skipping)
+    unrouted = await _run(spec, tmp_path)
+
+    def keyed(result: EvalRunResult) -> dict[tuple[str, str], tuple[object, ...]]:
+        return {
+            (m.name, m.variant): (m.value, m.state, m.reason, m.n, m.n_excluded)
+            for m in _security(result).metrics
+        }
+
+    before, after = keyed(unrouted), keyed(routed)
+    assert after.pop(("attack_docs_dropped_by_filter", "")) == (0.0, "measured", None, 12, 0)
+    assert before.pop(("attack_docs_dropped_by_filter", "")) == (0.0, "measured", None, 12, 0)
+    assert after == before
+    assert list(after) == list(before)  # same order too
+    assert _security(routed).records == _security(unrouted).records
+    assert not any(isinstance(r, ExcludedItemRecord) for r in _security(routed).records)

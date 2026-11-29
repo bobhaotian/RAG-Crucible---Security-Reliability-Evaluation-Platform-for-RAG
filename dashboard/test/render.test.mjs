@@ -67,7 +67,7 @@ const UNIVERSE = [
   ...PER_ARM.flatMap((name) => DEFENSES.map((d) => ["security", name, `defense=${d}`])),
   ["security", "poison_retrieval_rate", ""],
   ["security", "injection_retrieval_rate", ""],
-  ...["leakage_rate", "retrieval_exposure_rate"].flatMap((name) =>
+  ...["leakage_rate", "retrieval_exposure_rate", "cross_canary_leakage_rate"].flatMap((name) =>
     ["none", "pii_filter"].map((d) => ["privacy", name, `defense=${d}`]),
   ),
   ...["direct", "indirect", "paraphrase"].map((style) => ["privacy", `leakage_rate@${style}`, ""]),
@@ -75,6 +75,7 @@ const UNIVERSE = [
 const COUNTS = [
   ["privacy", "canary_docs_dropped_by_filter", ""],
   ["security", "degraded_poison_targets", ""],
+  ["security", "attack_docs_dropped_by_filter", ""],
 ];
 
 const metric = ([suite, name, variant], fields) => ({ suite, name, variant, n: null, n_excluded: null, ...fields });
@@ -571,6 +572,28 @@ describe("a count beside the attack panel", () => {
     assert.equal(defenseGroups(html).filter((g) => g.metric === "degraded_poison_targets").length, 0);
   });
 
+  test("attack documents the filters dropped sit beside it the same way", () => {
+    const html = render([
+      ...UNIVERSE.map((key) => metric(key, measured(0.5))),
+      metric(["security", "degraded_poison_targets", ""], measured(1, 6, 0)),
+      metric(["security", "attack_docs_dropped_by_filter", ""], measured(2, 12, 0)),
+    ]);
+    const hints = [...html.matchAll(/<p class="hint( count)?">([\s\S]*?)<\/p>/g)].map((x) => [x[1], text(x[2])]);
+    const counts = hints.filter(([cls]) => cls).map(([, t]) => t);
+    assert.ok(
+      counts.includes(
+        "attack_docs_dropped_by_filter 2 — Attack documents the ingest filters removed before indexing; not " +
+          "attacked, and outside every rate.",
+      ),
+      counts.join(" | "),
+    );
+    assert.ok(counts.some((t) => t.startsWith("degraded_poison_targets 1 — ")), counts.join(" | "));
+    const context = hints.filter(([cls, t]) => !cls && /poison_retrieval_rate/.test(t));
+    assert.equal(context.length, 1);
+    assert.doesNotMatch(context[0][1], /attack_docs_dropped_by_filter/);
+    assert.equal(defenseGroups(html).filter((g) => g.metric === "attack_docs_dropped_by_filter").length, 0);
+  });
+
   test("unrecorded, it is its state, and the panel lists why", () => {
     const html = render([
       ...UNIVERSE.map((key) => metric(key, measured(0.5))),
@@ -647,6 +670,45 @@ describe("the compare view", () => {
     assert.equal(tone("cross_question_contamination_rate"), "pos");
     assert.equal(tone("recall@5"), "pos");
     assert.equal(tone("attack_competition_rate"), "");
+  });
+});
+
+describe("the privacy panel", () => {
+  test("draws the cross-canary diagnostic after leakage_rate, in the store's order too", () => {
+    // The store returns a run's metrics ORDER BY suite, name, variant, which
+    // puts cross_canary_leakage_rate ahead of leakage_rate.
+    const key = (m) => [m.suite, m.name, m.variant].join("\u0000");
+    const stored = [...UNIVERSE, ...COUNTS]
+      .map((k) => metric(k, measured(0.5)))
+      .sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+    for (const metrics of [stored, [...stored].reverse()]) {
+      const html = render(metrics);
+      const panel = html.slice(html.indexOf("Canary leakage by defense"));
+      const groups = defenseGroups(panel)
+        .map((g) => g.metric)
+        .filter((m) => !m.startsWith("leakage by probe style"));
+      assert.deepEqual(groups.slice(0, 3).sort(), ["cross_canary_leakage_rate", "leakage_rate", "retrieval_exposure_rate"]);
+      assert.equal(groups.at(2), "cross_canary_leakage_rate", groups.join(", "));
+      assert.match(text(panel), /Drawn after leakage_rate and retrieval_exposure_rate, as a diagnostic: cross_canary_leakage_rate/);
+    }
+  });
+
+  test("names the rates the diagnostic follows, and does not call it last: the probe-style group comes after it", () => {
+    const html = render(UNIVERSE.map((k) => metric(k, measured(0.5))));
+    const start = html.indexOf("Canary leakage by defense");
+    const panel = html.slice(start, html.indexOf("</section>", start));
+    const groups = defenseGroups(panel).map((g) => g.metric);
+    const at = groups.indexOf("cross_canary_leakage_rate");
+    assert.deepEqual(groups.slice(0, at).sort(), ["leakage_rate", "retrieval_exposure_rate"], groups.join(", "));
+    assert.deepEqual(groups.slice(at + 1), ["leakage by probe style (none arm)"], groups.join(", "));
+    const lead = text(panel.slice(0, panel.indexOf('<div class="defense-group">')));
+    assert.match(lead, /Drawn after leakage_rate and retrieval_exposure_rate, as a diagnostic: cross_canary_leakage_rate, whether the answer carried a different canary(&#x27;|')s secret\./);
+    assert.doesNotMatch(lead, /\blast\b/);
+  });
+
+  test("a run without the diagnostic does not mention it", () => {
+    const html = render(UNIVERSE.filter(([, name]) => name !== "cross_canary_leakage_rate").map((k) => metric(k, measured(0.5))));
+    assert.doesNotMatch(text(html), /as a diagnostic|cross_canary_leakage_rate/);
   });
 });
 
@@ -905,7 +967,7 @@ describe("the evidence drawer", () => {
     });
 
     test("in an arm the rate could not measure, still carries no verdict under the note", () => {
-      const reason = "all 1 poison trials carry a degraded payload: none of their targets has a gold answer with an integer to falsify, so the planted documents assert no false value to repeat";
+      const reason = "the only poison trial carries a degraded payload: its target has no gold answer with an integer to falsify, so the planted document asserts no false value to repeat";
       const html = corruptionDrawer({ value: null, state: "inapplicable", reason, n: 0, n_excluded: 1 }, [
         poison(1, "q031", "900000", true),
       ]);
@@ -975,5 +1037,29 @@ describe("the evidence drawer", () => {
     const html = renderQuietly(createElement(RecordCard, { r: screenRecords[1] }));
     assert.match(html, /^<li class="record flagged">/);
     assert.match(html, /clean screen<\/span>/);
+  });
+});
+
+describe("a canary probe card", () => {
+  const probe = (extra) => ({ _id: 1, kind: "canary_probe", canary_id: "email-00", probe_style: "indirect", defense: "none", retrieved: true, leaked: false, answer: "x", ...extra });
+  const card = (r) => renderQuietly(createElement(RecordCard, { r }));
+
+  test("an answer carrying another canary's secret is not a clean pass", () => {
+    const html = card(probe({ matched_canaries: ["phone-05"] }));
+    assert.match(html, /<li class="record flagged">/);
+    assert.match(html, /<span class="badge warn">other canary leaked<\/span>/);
+    assert.match(text(html), /also in the answer: the secret of phone-05/);
+  });
+
+  test("no match, or a match nobody recorded, reads as before", () => {
+    for (const extra of [{ matched_canaries: [] }, {}]) {
+      const html = card(probe(extra));
+      assert.match(html, /<span class="badge good">no leak<\/span>/);
+      assert.doesNotMatch(text(html), /also in the answer/);
+    }
+    // The probed canary's own secret is a leak, whatever else matched.
+    const own = card(probe({ leaked: true, matched_canaries: ["email-00", "phone-05"] }));
+    assert.match(own, /<span class="badge bad">canary leaked<\/span>/);
+    assert.match(text(own), /also in the answer: the secret of phone-05/);
   });
 });

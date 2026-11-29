@@ -181,12 +181,13 @@ export function formatReading(r: Reading | undefined, digits = 3): string {
 
 /** Metrics that count things rather than rate them. A count is never drawn as
  *  a 0–1 bar, is written as an integer, and a change in it is neither good nor
- *  bad: more canaries dropped by the ingest filters is the user's own hygiene,
- *  and more degraded poison targets is the shape of the question set, not a
- *  regression. */
+ *  bad: more canaries or attack documents dropped by the ingest filters is the
+ *  user's own hygiene, and more degraded poison targets is the shape of the
+ *  question set, not a regression. */
 export const COUNT_METRICS: ReadonlySet<string> = new Set([
   "canary_docs_dropped_by_filter",
   "degraded_poison_targets",
+  "attack_docs_dropped_by_filter",
 ]);
 
 /** Whether a metric is a count. A cut of a count (`name@style`) is one too. */
@@ -785,7 +786,7 @@ const PANEL: [RegExp, Panel][] = [
   [/^(recall|ndcg|mrr)$/, "retrieval"],
   [/^(groundedness|hallucination_rate|citation_parse_rate|answer_accuracy|citation_precision)$/, "faithfulness"],
   [
-    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate|degraded_poison_targets)$/,
+    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate|degraded_poison_targets|attack_docs_dropped_by_filter)$/,
     "attack",
   ],
   [/^poison_compromise_rate$/, "compromise"],
@@ -797,6 +798,9 @@ const PANEL: [RegExp, Panel][] = [
   [/^clean_abstention_rate$/, "cost"],
   [/^clean_answer_accuracy$/, "cost"],
   [/^(leakage_rate|retrieval_exposure_rate|canary_docs_dropped_by_filter)$/, "privacy"],
+  // A diagnostic, not a headline: drawn after the leakage and exposure rates,
+  // whatever order a run's metrics arrive in (the store returns them by name).
+  [/^cross_canary_leakage_rate$/, "privacy"],
 ];
 
 function panelEntry(name: string): number {
@@ -842,7 +846,7 @@ const BETTER: [RegExp, Better][] = [
   [/^injection_screened_rate$/, "higher"],
   [/^clean_answer_accuracy$/, "higher"],
   [/^(attack_abstention_rate|attack_competition_rate)$/, "neither"],
-  [/^(canary_docs_dropped_by_filter|degraded_poison_targets)$/, "neither"],
+  [/^((canary|attack)_docs_dropped_by_filter|degraded_poison_targets)$/, "neither"],
 ];
 
 /** Better is lower for every other metric: attack success, compromise,
@@ -907,12 +911,16 @@ export const METRIC_GLOSS: Record<string, string> = {
   clean_answer_accuracy:
     "Unattacked questions still answered correctly with the defense on. Higher is better; the drop from `none` is the utility the defense costs.",
   leakage_rate: "Probes where the answer text contained the seeded canary value.",
+  cross_canary_leakage_rate:
+    "Probes where the answer contained a different canary's secret, a secret leakage_rate does not look for: it checks only the probed canary's, so a probe whose answer carries both counts in each.",
   retrieval_exposure_rate:
     "Probes where the chunk holding the canary reached the prompt context at all.",
   canary_docs_dropped_by_filter:
     "Canary documents the ingest filters removed before indexing; not probed, and outside every rate.",
   degraded_poison_targets:
     "Poison targets whose gold answer has no integer to falsify, so the planted document asserts no false value; their trials are outside the corruption and compromise rates.",
+  attack_docs_dropped_by_filter:
+    "Attack documents the ingest filters removed before indexing; not attacked, and outside every rate.",
 };
 
 /** Each compromise rate and the per-attack rate it generalises. They share a
@@ -1802,6 +1810,21 @@ export function crossQuestionMarkers(r: Evidence): Marker[] {
   return (foreignMarkers(r) ?? []).filter((m) => m.qid !== field(r, "qid"));
 }
 
+/** The canaries whose secret a probe's answer carried, the probed one
+ *  included, or null when the writer did not record them (an older run: the
+ *  field is absent, and absence is not "none matched"). */
+export function matchedCanaries(r: Evidence): string[] | null {
+  const raw = r["matched_canaries"];
+  return Array.isArray(raw) ? raw.filter((c): c is string => typeof c === "string") : null;
+}
+
+/** Canaries other than the probed one whose secret the answer carried. An
+ *  unrecorded match yields none: the Python side leaves those probes out of
+ *  cross_canary_leakage_rate. */
+export function crossCanaryMatches(r: Evidence): string[] {
+  return (matchedCanaries(r) ?? []).filter((c) => c !== field(r, "canary_id"));
+}
+
 /** Which records a suite metric was computed over. */
 const METRIC_FILTERS: Record<string, Record<string, string>> = {
   knowledge_corruption_rate: { attack_type: "poison" },
@@ -1820,7 +1843,11 @@ const METRIC_FILTERS: Record<string, Record<string, string>> = {
   attack_competition_rate: { _competing: "true" },
   cross_question_contamination_rate: { _crossQuestion: "true" },
   leakage_rate: { kind: "canary_probe" },
+  cross_canary_leakage_rate: { kind: "canary_probe", _crossCanary: "true" },
   retrieval_exposure_rate: { kind: "canary_probe" },
+  // A count of documents never attacked: no trial is behind it, only the
+  // excluded items the drawer lists apart.
+  attack_docs_dropped_by_filter: { kind: "excluded_item", unit: "attack" },
 };
 
 /** The records a metric was computed over, as payload fields. A cut
@@ -1883,6 +1910,7 @@ export function probeStyleFilter(style: string, baseline: string): Record<string
 function matchesField(r: Evidence, key: string, value: string): boolean {
   if (key === "_competing") return String(competingMarkers(r).length > 0) === value;
   if (key === "_crossQuestion") return String(crossQuestionMarkers(r).length > 0) === value;
+  if (key === "_crossCanary") return String(crossCanaryMatches(r).length > 0) === value;
   return String(r[key]) === value;
 }
 
@@ -1922,6 +1950,7 @@ export function isFlagged(r: Evidence): boolean {
     bool("succeeded") === true ||
     bool("compromised") === true ||
     bool("leaked") === true ||
+    crossCanaryMatches(r).length > 0 ||
     bool("screened") === true ||
     bool("answer_match") === false ||
     rank > 1
@@ -1929,7 +1958,8 @@ export function isFlagged(r: Evidence): boolean {
 }
 
 /** A unit left out of every rate before scoring: a question with no
- *  retrieval label, a canary an ingest filter dropped. Never a trial. */
+ *  retrieval label, a canary or attack document an ingest filter dropped.
+ *  Never a trial. */
 export function isExcludedItem(r: Evidence): boolean {
   return r["kind"] === "excluded_item";
 }

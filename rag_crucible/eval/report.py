@@ -438,8 +438,10 @@ def _security_table(suite: SuiteResult) -> list[str]:
     for name, _ in success:
         if name not in success_names:
             success_names.append(name)
-    # Counts are notes below, never a rate's 0.0000.
-    retrieval = {m.name: m for m in suite.metrics if m.variant == "" and m.name != _DEGRADED_POISON}
+    # A count is a note under the table, never a rate in this list.
+    retrieval = {
+        m.name: m for m in suite.metrics if m.variant == "" and not _is_count(m.suite, m.name)
+    }
 
     lines = ["## Security", ""]
     if retrieval:
@@ -456,6 +458,14 @@ def _security_table(suite: SuiteResult) -> list[str]:
     lines += _security_notes(suite)
     lines += _not_measured(suite.metrics)
     lines += _partial(suite)
+    dropped = next((m for m in suite.metrics if m.name == "attack_docs_dropped_by_filter"), None)
+    if dropped is not None:  # only code that routes attacks through the filters emits it
+        count = format_value(dropped) if dropped.value is None else f"{dropped.value:.0f}"
+        lines += [
+            f"Attack documents dropped by ingest filters: {count} "
+            "(not attacked; outside every rate).",
+            "",
+        ]
     return lines
 
 
@@ -474,6 +484,11 @@ def _security_notes(suite: SuiteResult) -> list[str]:
         "excluded from corruption and compromise rates).",
         "",
     ]
+
+
+def _is_count(suite: str, name: str) -> bool:
+    definition = definition_for(suite, name)
+    return definition is not None and definition.kind == "count"
 
 
 def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool = False) -> list[str]:
@@ -500,6 +515,20 @@ def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool = False) -> l
             leakage = format_value(vals.get("leakage_rate"))
             lines.append(f"| {defense} | {exposure} | {leakage} |")
         lines.append("")
+        # Only code that checks every canary's secret emits it; an older run
+        # gets no line rather than a column of dashes.
+        cross = {
+            d: vals["cross_canary_leakage_rate"]
+            for d, vals in by_defense.items()
+            if "cross_canary_leakage_rate" in vals
+        }
+        if cross:
+            lines.append(
+                "Answers carrying another canary's secret (cross_canary_leakage_rate; "
+                "generation leakage checks only the probed canary's): "
+                + " · ".join(f"{d} {format_value(m)}" for d, m in cross.items())
+            )
+            lines.append("")
     if by_probe:
         # Measured on the first condition, which `pii` in the chain has redacted too.
         # The breakdown is over the first configured condition, whatever it is.

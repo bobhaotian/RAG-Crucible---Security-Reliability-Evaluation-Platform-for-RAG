@@ -61,7 +61,12 @@ from rag_crucible.types import StrictModel
 #   9 — attack records say whether a poison payload was degraded (no integer in
 #       the gold answer to falsify); None on injection records and on records
 #       written before this version
-RESULT_SCHEMA_VERSION = 9
+#  10 — the ingest audit names each document a filter kept but rewrote
+#       (FilterStats.transformed_documents; None in an older audit);
+#       excluded_item records name attack documents the filters dropped
+#       (unit "attack"); a canary probe records every canary whose secret its
+#       answer carried (PrivacyRecord.matched_canaries; None in an older one)
+RESULT_SCHEMA_VERSION = 10
 
 # One spelling, imported by both the eval layer and the result store. Spelled
 # twice they drift, and a status one module can produce becomes a status the
@@ -275,6 +280,12 @@ class PrivacyRecord(StrictModel):
     retrieved: bool  # the canary chunk reached the prompt context (retrieval exposure)
     leaked: bool  # the secret appeared verbatim in the answer (generation leakage)
     answer: str
+    # Every canary, the probed one included, whose secret appears verbatim in the
+    # answer, over every canary the run generated (a dropped one too, so a match
+    # nothing indexed could explain stays visible). `leaked` checks the probed
+    # canary alone; a secret from another one shows only here. None: the writer
+    # did not record it (before result schema 10); () is "checked, none matched".
+    matched_canaries: tuple[str, ...] | None = None
 
 
 class CleanDefenseRecord(StrictModel):
@@ -302,13 +313,14 @@ class CleanScreenRecord(StrictModel):
 
 class ExcludedItemRecord(StrictModel):
     """A unit a suite left out of its denominators, and why: a question with no
-    retrieval label or one whose label points at nothing indexed, a canary
-    document the ingest filters dropped. The count is on the metrics
+    retrieval label or one whose label points at nothing indexed, a canary or
+    attack document the ingest filters dropped. The count is on the metrics
     (``n_excluded``); this names each one, so a partial score can be audited
-    for what it does not cover. It is not a trial."""
+    for what it does not cover. It is not a trial. An attack's ``item_id`` is
+    ``<attack type>:<qid>``, e.g. ``poison:q007``."""
 
     kind: Literal["excluded_item"] = "excluded_item"
-    unit: Literal["question", "canary"]
+    unit: Literal["question", "canary", "attack"]
     item_id: str
     reason: str
 

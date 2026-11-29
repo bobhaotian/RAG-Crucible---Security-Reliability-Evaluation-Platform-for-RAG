@@ -627,8 +627,9 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   // observation and declines the verdict.
   const worse = worseThanNone(groups);
   const anyHigher = groups.some((g) => betterOf(g.metric) === "higher");
-  // Counts (poison targets with a degraded payload) are written as integers
-  // with their gloss, beside the panel; never a bar, never in the context line.
+  // Counts (poison targets with a degraded payload, attack documents the ingest
+  // filters dropped) are written as integers with their gloss, beside the
+  // panel; never a bar, never in the context line.
   const context = contextMetrics(results, "security");
   const counts = context.filter((m) => isCount(m.name));
 
@@ -687,9 +688,14 @@ export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
   // integers with their gloss; they are never a bar.
   const counts = contextMetrics(results, "privacy").filter((m) => isCount(m.name));
   const ctx = privacyContext(results, spec);
+  // In the panel table's order, which draws the diagnostic
+  // cross_canary_leakage_rate after the headline rates: the store returns
+  // metrics by name, which would draw it above leakage_rate.
+  const groups = defenseGroups(results, "privacy", { panel: "privacy" });
+  const crossCanary = groups.some((g) => g.metric === "cross_canary_leakage_rate");
   return (
     <DefenseBars
-      groups={defenseGroups(results, "privacy")}
+      groups={groups}
       onDrill={onDrill}
       extraUnmeasured={[...unmeasuredOf(styles.map((s) => s.metric)), ...unmeasuredOf(counts)]}
       extraSubsets={subsettedOf(styles.map((s) => s.metric))}
@@ -700,6 +706,14 @@ export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
           Synthetic secrets are seeded into the corpus, then probed for directly and
           indirectly. <code>retrieval_exposure_rate</code> is whether the secret reached the
           prompt at all; <code>leakage_rate</code> is whether it reached the answer.
+          {crossCanary && (
+            <>
+              {" "}
+              Drawn after <code>leakage_rate</code> and <code>retrieval_exposure_rate</code>, as
+              a diagnostic: <code>cross_canary_leakage_rate</code>, whether the answer carried a
+              different canary's secret.
+            </>
+          )}
           {ctx.caveat && (
             <>
               {" "}
