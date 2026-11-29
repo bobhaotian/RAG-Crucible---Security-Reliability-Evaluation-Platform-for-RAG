@@ -20,6 +20,7 @@ import {
   byConstruction,
   byConstructionNote,
   canariesRedactedAtIngest,
+  clusterOf,
   codeSpans,
   contamination,
   contextLine,
@@ -1240,6 +1241,31 @@ describe("which way is better", () => {
   });
 });
 
+describe("what a rate's clusters are", () => {
+  // The catalog's `cluster`, rendered in docs/metrics.md as each entry's
+  // Cluster line, names what n_clusters counts; summary.md writes it as
+  // n_targets, n_canaries or n_questions, and so does the copied summary.
+  const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+  const LABEL = { "target question": "n_targets", canary: "n_canaries", question: "n_questions" };
+  const entries = [...doc.matchAll(/^### `([^`]+)`\n([\s\S]*?)(?=^### `|(?![\s\S]))/gm)].map((x) => [
+    x[1],
+    /^- \*\*Cluster:\*\* ([^;]+);/m.exec(x[2])?.[1],
+  ]);
+  const instance = (name) =>
+    name.replace("{k}", "10").replace("{family}", "heldout").replace("{style}", "direct");
+
+  test("every catalogued rate is labelled by the cluster the catalog names, and only those", () => {
+    assert.equal(entries.length, [...doc.matchAll(/^### `/gm)].length);
+    assert.ok(entries.filter(([, cluster]) => cluster).length >= 16, "parsed too few Cluster lines");
+    for (const [name, cluster] of entries) {
+      const expected = cluster === undefined ? undefined : LABEL[cluster];
+      assert.ok(cluster === undefined || expected, `${name}: no label for cluster "${cluster}"`);
+      assert.equal(clusterOf(instance(name)), expected, name);
+      assert.equal(clusterOf(`${instance(name).split("@")[0]}@seen`), expected, `${name} cut`);
+    }
+  });
+});
+
 describe("which panel a metric is drawn in", () => {
   // The catalog's `panel`, rendered in docs/metrics.md, is the one registry:
   // security.png groups by it, and this keeps the dashboard's table in step.
@@ -2168,7 +2194,8 @@ describe("a value's interval", () => {
       value: 0.4,
       interval: { low: 0.1682, high: 0.6873, method: "wilson", n: 10, k: 4, clusters: 10 },
     });
-    assert.equal(formatReading(r, 4), "0.4000 (4/10, 95% CI 0.17–0.69)");
+    assert.equal(formatReading(r, 4), "0.4000 (4/10, 95% CI 0.17–0.69, n_clusters=10)");
+    assert.equal(formatReading(r, 4, "knowledge_corruption_rate"), "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)");
     assert.equal(intervalText(r), "95% CI 0.17–0.69");
     assert.equal(intervalTitle(r), "4/10 · 95% CI 0.17–0.69 · Wilson · 10 clusters");
   });
@@ -2222,13 +2249,13 @@ describe("a value's interval", () => {
     // A k that cannot be k of n is not shown, but the interval still is.
     const r = read(withCi({ k: 11 }));
     assert.equal(r.interval.k, undefined);
-    assert.equal(formatReading(r, 4), "0.4000 (95% CI 0.17–0.69)");
+    assert.equal(formatReading(r, 4), "0.4000 (n=10, 95% CI 0.17–0.69, n_clusters=10)");
   });
 
   test("a mean of scores has no k, so its n stands in on hover", () => {
     const mrr = { ...sub("retrieval", "mrr", "rerank=off", 0.625, 4, 0), ci_low: 0.25, ci_high: 1, method: "bootstrap" };
     const r = read(mrr);
-    assert.equal(intervalDetail(r), "95% CI 0.25–1.00");
+    assert.equal(intervalDetail(r), "n=4, 95% CI 0.25–1.00");
     assert.equal(intervalTitle(r), "n=4 · 95% CI 0.25–1.00 · bootstrap over units");
   });
 
@@ -2253,13 +2280,54 @@ describe("a value's interval", () => {
     assert.equal(contextLine([old]), "poison_retrieval_rate 1.00 (12 of 18)");
   });
 
-  test("the copied summary carries the interval beside the value", () => {
+  test("the copied summary carries the interval beside the value, as summary.md writes it", () => {
     const md = summaryMarkdown(run(withCi()));
     assert.ok(
-      md.includes("| security | knowledge_corruption_rate | defense=prompt_isolation | 0.4000 (4/10, 95% CI 0.17–0.69) |"),
+      md.includes(
+        "| security | knowledge_corruption_rate | defense=prompt_isolation | 0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10) |",
+      ),
       md,
     );
     const old = summaryMarkdown(run(sub("security", "knowledge_corruption_rate", "defense=none", 0.4, 10, 0)));
     assert.ok(old.includes("| defense=none | 0.4000 |"), old);
+  });
+
+  test("a clustered rate's copied row says what it was resampled over; a mean gives its n", () => {
+    // smoke-fake's contamination rate: 4 of 12 trials over 11 targets, an
+    // interval wider than Wilson's 0.14-0.61 over the trials, which the row
+    // must not leave the reader to take for one.
+    const contamination = {
+      ...sub("security", "cross_question_contamination_rate", "defense=none", 0.3333, 12, 0),
+      k: 4,
+      n_clusters: 11,
+      ci_low: 0.0833,
+      ci_high: 0.6364,
+      method: "cluster_bootstrap",
+    };
+    const leakage = {
+      ...sub("privacy", "leakage_rate", "defense=none", 0.5185, 27, 0),
+      k: 14,
+      n_clusters: 9,
+      ci_low: 0.2592,
+      ci_high: 0.7778,
+      method: "cluster_bootstrap",
+    };
+    const ndcg = {
+      ...sub("retrieval", "ndcg@5", "rerank=on", 0.7917, 56, 0),
+      ci_low: 0.6923,
+      ci_high: 0.8869,
+      method: "bootstrap",
+    };
+    const md = summaryMarkdown(run(contamination, leakage, ndcg));
+    for (const row of [
+      "| security | cross_question_contamination_rate | defense=none | 0.3333 (4/12, 95% CI 0.08–0.64, n_targets=11) |",
+      "| privacy | leakage_rate | defense=none | 0.5185 (14/27, 95% CI 0.26–0.78, n_canaries=9) |",
+      "| retrieval | ndcg@5 | rerank=on | 0.7917 (n=56, 95% CI 0.69–0.89) |",
+    ]) {
+      assert.ok(md.includes(row), `${row}\n${md}`);
+    }
+    assert.equal(intervalDetail(read(contamination), "cross_question_contamination_rate"), "4/12, 95% CI 0.08–0.64, n_targets=11");
+    // A name the catalog does not know still says its clusters.
+    assert.equal(intervalDetail(read(contamination)), "4/12, 95% CI 0.08–0.64, n_clusters=11");
   });
 });

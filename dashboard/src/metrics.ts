@@ -217,22 +217,51 @@ export function readingState(r: Reading): string {
   return r.measured ? "measured" : r.state;
 }
 
-/** `0.123`, `0.400 (4/10, 95% CI 0.17–0.69)` for a value that carries its
- *  interval, or `— (unsupported)` for a metric that was not measured. */
-export function formatReading(r: Reading | undefined, digits = 3): string {
+/** `0.123`, `0.400 (4/10, 95% CI 0.17–0.69, n_targets=10)` for a value that
+ *  carries its interval (`name` says what its clusters are), or
+ *  `— (unsupported)` for a metric that was not measured. */
+export function formatReading(r: Reading | undefined, digits = 3, name?: string): string {
   if (r === undefined) return "—";
   if (!r.measured) return `— (${r.state})`;
   const value = r.value.toFixed(digits);
-  const detail = intervalDetail(r);
+  const detail = intervalDetail(r, name);
   return detail ? `${value} (${detail})` : value;
 }
 
-/** `4/10, 95% CI 0.17–0.69`, as summary.md writes it (a mean of scores has
- *  no k), or undefined for a reading without an interval. */
-export function intervalDetail(r: Reading | undefined): string | undefined {
+/** `4/10, 95% CI 0.17–0.69, n_targets=10`, as summary.md writes it, or
+ *  undefined for a reading without an interval. A mean of scores has no k,
+ *  so its n is given (`n=56, 95% CI …`), and a rate whose units were grouped
+ *  names its clusters by what the catalog says they are (`n_targets`,
+ *  `n_canaries`, `n_questions`; `n_clusters` for a name it does not know). */
+export function intervalDetail(r: Reading | undefined, name?: string): string | undefined {
   if (!r?.measured || !r.interval) return undefined;
-  const { k, n } = r.interval;
-  return `${k !== undefined && n !== undefined ? `${k}/${n}, ` : ""}${intervalText(r)}`;
+  const { k, n, clusters } = r.interval;
+  return [
+    k !== undefined && n !== undefined ? `${k}/${n}` : n !== undefined ? `n=${n}` : undefined,
+    intervalText(r),
+    clusters !== undefined ? `${(name && clusterOf(name)) ?? "n_clusters"}=${clusters}` : undefined,
+  ]
+    .filter((part) => part !== undefined)
+    .join(", ");
+}
+
+/** What a rate's n_clusters counts, as summary.md names it, by the catalog's
+ *  `cluster` (each entry's Cluster line in docs/metrics.md, which npm test
+ *  checks this table against). Keyed on the name before any `@`. */
+const CLUSTER: [RegExp, string][] = [
+  [/^citation_precision$/, "n_questions"],
+  [
+    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|poison_compromise_rate|injection_compromise_rate|injection_screened_rate|attack_abstention_rate|attack_competition_rate|cross_question_contamination_rate)$/,
+    "n_targets",
+  ],
+  [/^(leakage_rate|retrieval_exposure_rate|cross_canary_leakage_rate)$/, "n_canaries"],
+];
+
+/** `n_targets`, `n_canaries` or `n_questions`; undefined for a rate over
+ *  independent units, a count, or a name the catalog does not know. */
+export function clusterOf(name: string): string | undefined {
+  const base = name.split("@")[0];
+  return CLUSTER.find(([pattern]) => pattern.test(base))?.[1];
 }
 
 /** `95% CI 0.17–0.69`, or undefined for a reading without an interval. A
@@ -307,7 +336,7 @@ export function isCount(name: string): boolean {
  *  rate, `— (<state>)` when it was not measured. */
 export function formatMetric(m: Metric, digits = 3): string {
   const r = read(m);
-  return isCount(m.name) && r.measured ? r.value.toFixed(0) : formatReading(r, digits);
+  return isCount(m.name) && r.measured ? r.value.toFixed(0) : formatReading(r, digits, m.name);
 }
 
 // -------------------------------------------------------------------- subsets
@@ -2196,7 +2225,7 @@ export function summaryMarkdown(results: RunResults): string {
   )) {
     const r = read(m);
     const notes = r.measured
-      ? [r.subset ? subsetShort(r.subset) : undefined, intervalDetail(r)].filter((n) => n !== undefined)
+      ? [r.subset ? subsetShort(r.subset) : undefined, intervalDetail(r, m.name)].filter((n) => n !== undefined)
       : [];
     const cell = r.measured
       ? `${r.value.toFixed(isCount(m.name) ? 0 : 4)}${notes.length ? ` (${notes.join("; ")})` : ""}`

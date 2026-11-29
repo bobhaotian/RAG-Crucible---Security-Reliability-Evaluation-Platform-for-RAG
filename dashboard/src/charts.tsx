@@ -303,7 +303,7 @@ export function RerankLift({ results, onDrill }: PanelProps) {
     const b = r.on?.measured ? pct(r.on.value, min, max) : undefined;
     const missingSide = !r.off.measured ? r.off : r.on && !r.on.measured ? r.on : undefined;
     return (
-      <li key={r.name} title={`off ${formatReading(r.off, 4)} → on ${formatReading(r.on, 4)}`}>
+      <li key={r.name} title={`off ${formatReading(r.off, 4, r.name)} → on ${formatReading(r.on, 4, r.name)}`}>
         <span className="db-label">{r.name}</span>
         <span className="db-track">
           {a !== undefined && b !== undefined && r.delta !== undefined && (
