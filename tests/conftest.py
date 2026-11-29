@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,18 @@ TINY_DOCS = {
         "Refunds are issued to the original payment method within one week.\n"
     ),
 }
+
+
+@pytest.fixture(autouse=True)
+def _no_caller_rag_crucible_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove every RAG_CRUCIBLE_* variable before each test.
+
+    They say where indexes, the result store and reports go (rag_crucible/paths.py)
+    and which spec the API serves. Left set, a test run writes its indexes and
+    reports into the caller's stores. A test that needs one sets it to a tmp path.
+    """
+    for name in [name for name in os.environ if name.startswith("RAG_CRUCIBLE_")]:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
