@@ -758,6 +758,7 @@ def test_scan_folder_and_text_file_produce_a_report(
     assert {(m.state, m.reason) for m in retrieval.metrics} == {("unsupported", reason)}
     summary = (out / "summary.md").read_text(encoding="utf-8")
     assert reason.replace("_", "\\_") in summary  # the summary escapes markdown
+    assert "answers judged by the heuristic judge (token containment, no model)_" in summary
 
     faithfulness = _suite_of(report, "faithfulness")
     [accuracy] = [m for m in faithfulness.metrics if m.name == "answer_accuracy"]

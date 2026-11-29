@@ -15,6 +15,7 @@ import matplotlib
 import pytest
 from matplotlib.colors import to_hex
 
+from rag_crucible.config import FaithfulnessSuiteConfig, JudgeConfig, SuitesConfig
 from rag_crucible.eval import MetricState
 from rag_crucible.eval.catalog import CATALOG
 from rag_crucible.eval.migrate import load_result_json
@@ -950,6 +951,45 @@ def test_privacy_series_keep_their_own_colours(tmp_path: Path, figures: dict[str
         "generation leakage": to_hex("C1"),
     }
     assert _bar_colours(fig) == {to_hex("C0")}
+
+
+def test_the_faithfulness_section_names_the_judge_that_judged_it(tmp_path: Path) -> None:
+    """The heuristic judge is token containment, no model: named, its
+    groundedness does not read as a model's judgment. The judge named is the
+    one the run recorded, not today's model view of its spec."""
+    suite = _suite("faithfulness", Metric(suite="faithfulness", name="groundedness", value=0.5))
+    bare = _result(tmp_path, suite)
+
+    def recorded(judge: JudgeConfig, *, kind_recorded: bool = True) -> EvalRunResult:
+        identity = bare.spec.model_dump(mode="json")
+        faithfulness = FaithfulnessSuiteConfig(judge=judge)
+        identity["suites"] = SuitesConfig(faithfulness=faithfulness).model_dump(mode="json")
+        if not kind_recorded:
+            del identity["suites"]["faithfulness"]["judge"]["kind"]
+        return _receipted(bare, identity)
+
+    heuristic_line = "_0 answers judged by the heuristic judge (token containment, no model)_"
+    heuristic = recorded(JudgeConfig(kind="heuristic"))
+    assert heuristic_line in render_summary(heuristic)
+    qwen = JudgeConfig(
+        kind="llm", provider="local", model="Qwen/Qwen2.5-0.5B-Instruct", mode="live"
+    )
+    llm = recorded(qwen)
+    assert "_0 answers judged by the LLM judge (local Qwen/Qwen2.5-0.5B-Instruct)_" in (
+        render_summary(llm)
+    )
+    # A spec that configures no faithfulness suite names no judge.
+    assert "_0 answers judged_" in render_summary(bare)
+    # Nor does a run that recorded no judge kind, though today's model reads
+    # its default, `llm`, in.
+    unrecorded = recorded(qwen, kind_recorded=False)
+    assert unrecorded.spec.suites is not None and unrecorded.spec.suites.faithfulness is not None
+    assert unrecorded.spec.suites.faithfulness.judge.kind == "llm"
+    assert "_0 answers judged_" in render_summary(unrecorded)
+    # The recorded judge holds against an in-memory spec that says otherwise (a
+    # copy made with `model_copy`, which skips validation).
+    copied = heuristic.model_copy(update={"spec": llm.spec})
+    assert heuristic_line in render_summary(copied)
 
 
 def test_a_failed_suite_shows_its_error_in_place_of_empty_tables(tmp_path: Path) -> None:
