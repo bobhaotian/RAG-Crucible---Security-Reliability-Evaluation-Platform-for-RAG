@@ -34,6 +34,7 @@ import {
   isCount,
   judgeGap,
   judgeNote,
+  kpiValue,
   panelFootnotes,
   privacyBaseline,
   privacyContext,
@@ -55,6 +56,7 @@ import {
   unmeasuredOf,
   worseThanNone,
   worseThanNoneLine,
+  worstFloor,
   worstOf,
 } from "../.test-build/metrics.js";
 
@@ -309,6 +311,62 @@ describe("KPI cards", () => {
     );
     assert.equal(card.reading.measured, false);
     assert.equal(card.reading.reason, "injection_compliance_rate: generator failed");
+  });
+
+  test("an attack with no target leaves the worst case unmeasured, but floored by the one measured", () => {
+    const disjoint =
+      "the question set left no target for injection once poisoning took its targets (disjoint_targets)";
+    const [card] = kpis(
+      run(
+        m("security", "knowledge_corruption_rate", "defense=none", 1.0),
+        nm("security", "injection_compliance_rate", "defense=none", "unsupported", disjoint),
+      ),
+    );
+    // The figure itself stays not measured, with its reason: the rule is unchanged.
+    assert.deepEqual(card.reading, {
+      measured: false,
+      state: "unsupported",
+      reason: `injection_compliance_rate: ${disjoint}`,
+    });
+    assert.equal(card.floor, 1.0);
+    assert.deepEqual(kpiValue(card), { kind: "floor", text: "≥ 1.000" });
+    assert.equal(card.detail, "poison only, no defense; injection unsupported");
+    // A floor keeps its input's subset.
+    const [subset] = kpis(
+      run(
+        sub("security", "knowledge_corruption_rate", "defense=none", 0.4, 8, 2),
+        nm("security", "injection_compliance_rate", "defense=none", "unsupported", disjoint),
+      ),
+    );
+    assert.equal(subset.detail, "poison only, no defense; injection unsupported · 8 of 10");
+  });
+
+  test("no floor when an input errored or could not be estimated, or when nothing counted was measured", () => {
+    for (const state of ["error", "not_estimable", "bogus"]) {
+      const [card] = kpis(
+        run(
+          m("security", "knowledge_corruption_rate", "defense=none", 0.3),
+          nm("security", "injection_compliance_rate", "defense=none", state, "why"),
+        ),
+      );
+      assert.equal(card.floor, undefined, state);
+      assert.equal(kpiValue(card).kind, "state", state);
+      assert.equal(card.detail, "poison vs injection, no defense", state);
+    }
+    const parts = (a, b) => [
+      ["poison", read(a)],
+      ["injection", read(b)],
+    ];
+    assert.equal(worstFloor(parts(nm("s", "a", "", "unsupported"), nm("s", "b", "", "skipped"))), undefined);
+    assert.equal(worstFloor(parts(m("s", "a", "", 0.3), m("s", "b", "", 0.1))), undefined); // measured: no floor needed
+    const both = kpis(
+      run(
+        m("security", "knowledge_corruption_rate", "defense=none", 0.3),
+        m("security", "injection_compliance_rate", "defense=none", 0.1),
+      ),
+    );
+    assert.deepEqual(kpiValue(both[0]), { kind: "value", text: "0.300" });
+    assert.equal(both[0].floor, undefined);
   });
 
   test("a skipped attack carries no weight, and the card names what it set aside", () => {

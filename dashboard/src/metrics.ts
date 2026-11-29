@@ -370,6 +370,36 @@ export function worstCaseScope(parts: [string, Reading | undefined][], qualifier
   return `${names(counted)} only${qualifier}${aside.length > 0 ? `; ${aside.join(", ")}` : ""}`;
 }
 
+/** A floor under a worst case that is not measured only because an input is
+ *  `unsupported`: the question set gave that attack nothing to run on (under
+ *  `disjoint_targets`, once the other attack took every question), so the
+ *  worst case is at least the largest rate that was measured. The worst case
+ *  itself stays not measured. Undefined when it was measured, when no input
+ *  that counts was, or when one errored, could not be estimated or broke the
+ *  API's contract: those were supposed to count, and a floor would stand in
+ *  for them. `scope` reads like `worstCaseScope`, e.g. "poison only, no
+ *  defense; injection unsupported". */
+export function worstFloor(
+  parts: [string, Reading | undefined][],
+  qualifier = "",
+): { reading: Extract<Reading, { measured: true }>; scope: string } | undefined {
+  const counted = parts.filter((p): p is [string, Reading] => p[1] !== undefined && applicable(p[1]) !== undefined);
+  const known = counted.flatMap(([name, r]) => (r.measured ? [[name, r] as const] : []));
+  const unknown = counted.flatMap(([name, r]) => (r.measured ? [] : [[name, r] as const]));
+  if (known.length === 0 || unknown.length === 0) return undefined;
+  if (unknown.some(([, r]) => r.state !== "unsupported")) return undefined;
+  let top = known[0][1];
+  for (const [, r] of known) if (r.value > top.value) top = r;
+  const aside = [
+    ...unknown.map(([name, r]) => `${name} ${r.state}`),
+    ...setAside(parts).map(([name, state]) => `${name} ${state}`),
+  ];
+  return {
+    reading: top,
+    scope: `${known.map(([name]) => name).join(" vs ")} only${qualifier}; ${aside.join(", ")}`,
+  };
+}
+
 function invert(r: Reading | undefined): Reading | undefined {
   return r?.measured ? { ...r, value: 1 - r.value } : r;
 }
@@ -390,6 +420,16 @@ export interface Kpi {
   reading: Reading;
   direction: Direction; // which way is better
   suite: string; // which evidence the card drills into
+  /** For a figure that is not measured, a known floor under it (see `worstFloor`). */
+  floor?: number;
+}
+
+/** What a KPI card shows as its value: the number, a floor under a figure
+ *  that was not measured ("≥ 1.000"), or the state. */
+export function kpiValue(k: Kpi): { kind: "value" | "floor" | "state"; text: string } {
+  if (k.reading.measured) return { kind: "value", text: k.reading.value.toFixed(3) };
+  if (k.floor !== undefined) return { kind: "floor", text: `≥ ${k.floor.toFixed(3)}` };
+  return { kind: "state", text: k.reading.state };
 }
 
 /** The four properties in tension, each in its natural direction — no inverted
@@ -403,6 +443,7 @@ export function kpis(results: RunResults): Kpi[] {
   const retrieval = firstApplicable(on, off);
   const parts = attackParts(results);
   const attack = worstOf(parts.map(([name, r]) => [ATTACK_RATE[name], r]));
+  const floor = attack === undefined || attack.measured ? undefined : worstFloor(parts, ", no defense");
 
   const cards: (Omit<Kpi, "reading"> & { reading: Reading | undefined })[] = [
     {
@@ -427,13 +468,16 @@ export function kpis(results: RunResults): Kpi[] {
     {
       key: "security",
       label: "Worst-case attack",
-      detail: withSubset(
-        attack?.measured ? worstCaseScope(parts, ", no defense") : "poison vs injection, no defense",
-        attack,
-      ),
+      detail: floor
+        ? withSubset(floor.scope, floor.reading)
+        : withSubset(
+            attack?.measured ? worstCaseScope(parts, ", no defense") : "poison vs injection, no defense",
+            attack,
+          ),
       reading: attack,
       direction: "down",
       suite: "security",
+      ...(floor ? { floor: floor.reading.value } : {}),
     },
     {
       key: "privacy",
