@@ -48,7 +48,13 @@ services:
       - api
 
   qdrant:
-    image: qdrant/qdrant:v1.12.1
+    # Within one minor version of the qdrant-client uv.lock installs, or the
+    # client warns on connect (tests/unit/test_qdrant_versions.py). A
+    # qdrant-data volume from an older server holds only collections
+    # `rag-crucible ingest` rebuilds: if this server will not open it, remove
+    # that one volume (not `down -v`, which deletes crucible-data, the result
+    # store too) and ingest again.
+    image: qdrant/qdrant:v1.18.3
     profiles: ["qdrant"]
     environment:
       # Qdrant sends anonymous usage statistics to its developers unless this is
