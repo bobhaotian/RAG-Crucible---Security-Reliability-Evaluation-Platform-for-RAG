@@ -135,7 +135,9 @@ def create_app(*, db_path: Path | None = None, serve_spec_path: Path | None = No
         try:
             run_id = store.submit_run(spec, force=force)
         except DuplicateRunError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            # `force` is a query parameter here; the body is the spec itself.
+            detail = exc.with_hint("submit again with ?force=true")
+            raise HTTPException(status_code=409, detail=detail) from exc
         except (ValueError, OSError) as exc:  # pinning the content digests read the paths
             raise HTTPException(
                 status_code=422, detail=f"spec paths are not readable by the server: {exc}"

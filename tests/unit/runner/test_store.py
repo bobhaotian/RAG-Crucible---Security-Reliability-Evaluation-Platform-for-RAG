@@ -82,6 +82,12 @@ def test_duplicate_spec_requires_force(store: ResultStore, tmp_path: Path) -> No
     with pytest.raises(DuplicateRunError) as excinfo:
         store.submit_run(spec)
     assert excinfo.value.existing_run_id == first
+    # A Python caller is told its own keyword; the CLI and API name theirs.
+    assert str(excinfo.value).endswith("; pass force=True to re-run")
+    assert (
+        excinfo.value.with_hint("pass --force")
+        == f"{excinfo.value.conflict}; pass --force to re-run"
+    )
     second = store.submit_run(spec, force=True)
     assert second != first
 

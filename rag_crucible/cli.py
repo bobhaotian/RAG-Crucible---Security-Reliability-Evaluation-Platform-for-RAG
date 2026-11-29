@@ -276,7 +276,7 @@ def submit(
     except DuplicateRunError as exc:
         existing = store.get_run(exc.existing_run_id)
         if queue_only or existing.status not in ("pending", "running"):
-            typer.echo(f"error: {exc}", err=True)
+            typer.echo(f"error: {exc.with_hint('pass --force')}", err=True)
             raise typer.Exit(code=1) from exc
         # A matching active job may be left from an earlier queue-only
         # submission or already owned by a background worker. Attach to it so
