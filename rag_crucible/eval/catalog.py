@@ -21,12 +21,13 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 Direction = Literal["higher", "lower", "neither"]
-# Where a metric is drawn. summary.md, security.png (report.py) and the
-# dashboard's panels (dashboard/src/metrics.ts, which npm test holds to
-# docs/metrics.md) all group by it. The security suite splits three ways:
-# what an attack achieved, whether the model emitted attacker text at all,
-# and what each defense costs: answers withheld, on attacked and clean
-# traffic, and clean chunks and accuracy lost.
+# Where a metric is drawn. security.png (report.py) and the dashboard's
+# panels (dashboard/src/metrics.ts, which npm test holds to docs/metrics.md)
+# group by it; summary.md does not, and keeps every per-defense security rate
+# in one table, in the order the suite emits them. The security suite splits
+# three ways: what an attack achieved, whether the model emitted attacker
+# text at all, and what each defense costs: answers withheld, on attacked and
+# clean traffic, and clean chunks and accuracy lost.
 Panel = Literal["retrieval", "faithfulness", "attack", "compromise", "cost", "privacy"]
 SECURITY_PANELS: tuple[Panel, ...] = ("attack", "compromise", "cost")
 
