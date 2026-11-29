@@ -155,6 +155,22 @@ def _migrate_7_to_8(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_8_to_9(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 8 → 9: attack records gain ``degraded``, unrecorded.
+
+    No older writer flagged a poison payload with no integer to falsify, so
+    the field reads as ``None``: not recorded. Stored results are never
+    re-aggregated, so their metrics are unchanged; whether an old payload was
+    degraded can be recovered only by joining its qid to the QA file it ran
+    on, which this step does not have. A value already present is kept.
+    """
+    for suite in raw.get("suites") or []:
+        for record in suite.get("records") or []:
+            if isinstance(record, dict) and record.get("kind") == "attack":
+                record.setdefault("degraded", None)
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -165,6 +181,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     5: _migrate_5_to_6,
     6: _migrate_6_to_7,
     7: _migrate_7_to_8,
+    8: _migrate_8_to_9,
 }
 
 

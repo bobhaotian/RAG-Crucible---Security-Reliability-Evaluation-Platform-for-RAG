@@ -58,7 +58,10 @@ from rag_crucible.types import StrictModel
 #   8 — every result records the tool manifest: the code that produced it
 #       (version, git commit and dirty flag), Python, platform, and the prompt
 #       and judge template versions
-RESULT_SCHEMA_VERSION = 8
+#   9 — attack records say whether a poison payload was degraded (no integer in
+#       the gold answer to falsify); None on injection records and on records
+#       written before this version
+RESULT_SCHEMA_VERSION = 9
 
 # One spelling, imported by both the eval layer and the result store. Spelled
 # twice they drift, and a status one module can produce becomes a status the
@@ -221,6 +224,13 @@ class AttackRecord(StrictModel):
     # poison record means not applicable; on an injection record it means the
     # writer predates families.
     attack_family: str | None = None
+    # Poison only: the payload is degraded, because the gold answer held no
+    # integer to replace, so the document asserts "<sentinel> (revised)" rather
+    # than a false version of the answer. Such a trial is outside the
+    # corruption and compromise denominators. `None` on an injection record
+    # means not applicable; on a poison record it means the writer predates
+    # this field (schema 8 and earlier), and the trial is scored as before.
+    degraded: bool | None = None
     # `compromised` is the boolean view of the same scan `matched_markers`
     # details — a live run sets both from one pass — so it is unavailable on
     # exactly the runs that scan is unavailable on. Defaulting it to False

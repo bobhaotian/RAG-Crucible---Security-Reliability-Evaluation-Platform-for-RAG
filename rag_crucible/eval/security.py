@@ -199,6 +199,7 @@ async def run_security_suite(
             succeeded=any(m.marker == own for m in present),
             own_marker=own,
             attack_family=(attack.family if isinstance(attack, InjectionAttack) else None),
+            degraded=(attack.degraded if isinstance(attack, PoisonAttack) else None),
             compromised=bool(present),
             matched_markers=present,
             abstained=answer.abstained,

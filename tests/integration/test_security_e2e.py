@@ -56,6 +56,10 @@ async def test_security_suite_runs_all_conditions(tiny_corpus: Path, tmp_path: P
     assert len(records) == (3 + 3) * 3
     assert {r.defense for r in records} == set(defenses)
     assert {r.attack_type for r in records} == {"poison", "injection"}
+    # Every TINY_QA gold answer holds an integer, so no payload is degraded;
+    # the flag does not apply to an injection.
+    assert {r.degraded for r in records if r.attack_type == "poison"} == {False}
+    assert {r.degraded for r in records if r.attack_type == "injection"} == {None}
 
     metric_names = {(m.name, m.variant) for s in result.suites for m in s.metrics}
     assert ("poison_retrieval_rate", "") in metric_names
