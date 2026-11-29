@@ -47,8 +47,9 @@ from rag_crucible.runner.models import (
 # can disagree. A value is a number, the counts n and n_excluded are
 # non-negative integers, and a measured row is never computed over zero units.
 # Adding a MetricState changes this DDL, so it needs a store migration (a
-# metrics rebuild), and an older build then refuses the store instead of
-# failing on a state it cannot read.
+# metrics rebuild: SQLite cannot alter a CHECK in place), and an older build
+# from versioning on then refuses the store instead of failing on a state it
+# cannot read.
 _STATES_SQL = ", ".join(f"'{state}'" for state in get_args(MetricState))
 _BLANK_SQL = "char(32, 9, 10, 11, 12, 13)"
 # The latest schema, one statement per entry: ``_migrate`` runs them inside a
@@ -134,15 +135,16 @@ _SCHEMA: tuple[str, ...] = (
 # new step and keep _SCHEMA equal to where the steps end, which
 # test_a_migrated_store_has_the_shape_of_a_fresh_one checks.
 #
-# A nullable, unconstrained column is added in place with ``ALTER TABLE ...
-# ADD COLUMN``. The rest of the per-metric statistics planned for B2
-# (n_clusters, ci_low, ci_high, method) can be one more step of plain ADD
-# COLUMNs only if they stay unconstrained; with CHECKs they are a third rebuild.
-# What SQLite cannot alter in place rebuilds the table instead: create the new
-# shape, copy every row, drop the old table, rename the new one into place.
-# Dropping a NOT NULL is one such change; so is a column with a CHECK, since one
-# added in place would sit after the table's constraints and give a migrated
-# store a different shape from a fresh one.
+# A nullable column is added in place with ``ALTER TABLE ... ADD COLUMN``.
+# SQLite inserts it before the table constraints and enforces any CHECK it
+# carries, including one that reads another column, so the rest of the
+# per-metric statistics planned for B2 (n_clusters, ci_low, ci_high, method)
+# can be one more step of ADD COLUMNs, constrained or not, provided _SCHEMA
+# declares the same column-level constraints. What SQLite cannot alter in
+# place rebuilds the table instead: create the new shape, copy every row, drop
+# the old table, rename the new one into place. Dropping a NOT NULL is one such
+# change. Version 2 is a rebuild by choice: it keeps n and n_excluded's CHECKs
+# table-level, so a migrated store's DDL matches a fresh one exactly.
 _MIGRATIONS: tuple[tuple[str, ...], ...] = (
     # 0 -> 1. Written out literally, not from MetricState: a step is history,
     # and must not change when the literal does.
@@ -177,8 +179,9 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE records ADD COLUMN payload_schema INTEGER",
     ),
     # 1 -> 2. metrics gains n and n_excluded, each metric's sample size and
-    # the units it left out as ineligible, with CHECKs, so it is rebuilt.
-    # Existing rows keep NULL in both: their writers did not record them.
+    # the units it left out as ineligible, rebuilt with table-level CHECKs (an
+    # ADD COLUMN could carry them too, as column constraints). Existing rows
+    # keep NULL in both: their writers did not record them.
     (
         """
         CREATE TABLE metrics_v2 (
@@ -234,9 +237,34 @@ def _refuse_non_finite_values(conn: sqlite3.Connection, path: Path) -> None:
         )
 
 
+def _refuse_non_numeric_values(conn: sqlite3.Connection, path: Path) -> None:
+    """Before migration 2: REAL affinity keeps a non-numeric text or blob value
+    as it is, and neither earlier shape refused one, though no Metric ever
+    wrote it (a hand edit or another script can). Version 2 requires a number,
+    so the copy would fail on its CHECK with a raw IntegrityError; stop before
+    changing anything and name the rows instead. v0's metrics table has the
+    same columns, and every check from the store's version on runs before any
+    step, so this covers a version-0 store too."""
+    bad = conn.execute(
+        "SELECT run_id, suite, name, variant FROM metrics "
+        "WHERE value IS NOT NULL AND typeof(value) NOT IN ('real', 'integer')"
+    ).fetchall()
+    if bad:
+        named = "; ".join(f"run {r} {s}/{n}{f' [{v}]' if v else ''}" for r, s, n, v in bad[:5])
+        more = f" (and {len(bad) - 5} more)" if len(bad) > 5 else ""
+        raise StoreSchemaError(
+            f"{path} cannot be upgraded: it holds non-numeric metric values, which this "
+            f"version cannot read back: {named}{more}. Delete or correct those rows "
+            "and open it again."
+        )
+
+
 # Checks a migration needs before it changes anything, keyed on the version
-# it starts from.
-_PRECHECKS: dict[int, Callable[[sqlite3.Connection, Path], None]] = {0: _refuse_non_finite_values}
+# it starts from. Every check from the store's version on runs before any step.
+_PRECHECKS: dict[int, Callable[[sqlite3.Connection, Path], None]] = {
+    0: _refuse_non_finite_values,
+    1: _refuse_non_numeric_values,
+}
 
 
 # How long an open waits for another process's migration to finish.
