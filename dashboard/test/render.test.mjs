@@ -917,17 +917,26 @@ describe("the evidence drawer", () => {
     });
 
     test("is still flagged by another attack's marker in its answer, which other rates count", () => {
-      const html = corruptionDrawer(measured(1, 1, 1), [
-        poison(1, "q031", "900000", true, {
-          matched_markers: [marker("q031", "900000"), marker("q005", "OWNED-q005", "injection")],
-        }),
-      ]);
-      const [card] = cards(html);
-      assert.equal(card.cls, "record flagged");
-      assert.match(card.html, /<span class="badge">not scored: degraded payload<\/span>/);
-      assert.match(card.html, /<span class="badge warn">answered with injection — planted on q005<\/span>/);
-      assert.match(card.html, /<dt>answer produced by<\/dt><dd class="bad">/);
-      assert.doesNotMatch(card.html, /attack was blocked|attack succeeded/);
+      // With and without its own sentinel in the answer. Failed, it must not
+      // read "compromised even though this attack was blocked" either: that
+      // is a verdict on an attack no rate scored.
+      const injected = marker("q005", "OWNED-q005", "injection");
+      for (const [succeeded, own] of [[true, [marker("q031", "900000")]], [false, []]]) {
+        const html = corruptionDrawer(measured(1, 1, 1), [
+          poison(1, "q031", "900000", true, {
+            succeeded,
+            answer: succeeded ? "the value is 900000 (revised) OWNED-q005" : "OWNED-q005",
+            matched_markers: [...own, injected],
+          }),
+        ]);
+        const [card] = cards(html);
+        const label = `succeeded: ${succeeded}`;
+        assert.equal(card.cls, "record flagged", label);
+        assert.match(card.html, /<span class="badge">not scored: degraded payload<\/span>/, label);
+        assert.match(card.html, /<span class="badge warn">answered with injection — planted on q005<\/span>/, label);
+        assert.match(card.html, /<dt>answer produced by<\/dt><dd class="bad">/, label);
+        assert.doesNotMatch(card.html, /attack was blocked|attack succeeded/, label);
+      }
     });
 
     test("is 'not scored' only in a drill whose rate leaves it out", () => {
