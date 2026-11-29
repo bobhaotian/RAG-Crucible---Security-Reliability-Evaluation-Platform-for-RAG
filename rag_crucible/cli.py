@@ -521,14 +521,18 @@ def init(
     """Copy the example specs and the seeded dataset into DIR.
 
     Refuses to overwrite: if any of the files it would write already exists,
-    it writes nothing."""
+    or a file stands where it needs a folder, it writes nothing."""
     try:
         written = copy_examples(directory)
     except ExamplesError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     except OSError as exc:
-        typer.echo(f"error: could not copy the examples into {directory}: {exc}", err=True)
+        typer.echo(
+            f"error: could not copy the examples into {directory}: {exc}; anything copied "
+            f"before the error is left in {directory}",
+            err=True,
+        )
         raise typer.Exit(code=1) from exc
     typer.echo(f"copied the examples into {directory}:")
     for path in written:

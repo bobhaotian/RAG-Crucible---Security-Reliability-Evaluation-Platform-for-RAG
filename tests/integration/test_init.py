@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import tomllib
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 import pytest
@@ -124,6 +125,42 @@ def test_one_clashing_file_means_nothing_is_written(sandbox: Path) -> None:
         "ex/specs/demo.yaml",
     ]
     assert mine.read_text(encoding="utf-8") == "mine\n"
+
+
+@pytest.mark.parametrize("in_the_way", ["datasets", "specs"])
+def test_a_file_where_a_folder_goes_is_refused_and_nothing_is_written(
+    sandbox: Path, in_the_way: str
+) -> None:
+    (sandbox / "p").mkdir()
+    blocker = sandbox / "p" / in_the_way
+    blocker.write_text("mine\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["init", "p"])
+
+    assert result.exit_code == 2, result.output
+    assert f"p/{in_the_way} exists and is not a directory" in result.output
+    assert [p.name for p in (sandbox / "p").iterdir()] == [in_the_way]
+    assert blocker.read_text(encoding="utf-8") == "mine\n"
+
+
+def test_an_error_part_way_through_says_what_it_copied_is_left(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = scaffold._copy
+
+    def copy_but_the_dataset(source: Traversable, target: Path) -> None:
+        if target.name == "seeded":
+            raise PermissionError(13, "Permission denied", str(target))
+        copy(source, target)
+
+    monkeypatch.setattr(scaffold, "_copy", copy_but_the_dataset)
+
+    result = runner.invoke(app, ["init", "p"])
+
+    assert result.exit_code == 1, result.output
+    assert "Permission denied" in result.output
+    assert "anything copied before the error is left in p" in result.output
+    assert (sandbox / "p" / "specs" / "smoke-fake.yaml").is_file()  # what it says is left
 
 
 def test_an_existing_empty_directory_is_fine_and_a_file_is_refused(sandbox: Path) -> None:
