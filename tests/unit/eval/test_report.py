@@ -828,6 +828,50 @@ def test_no_cost_or_compromise_rate_is_drawn_under_attack_success(
     assert cost.get_ylabel() == "share of attack trials, clean questions\nor clean chunks"
 
 
+def test_a_placement_cut_is_marked_exploratory_in_the_plot_and_the_summary(
+    tmp_path: Path, figures: dict[str, Any]
+) -> None:
+    """A rate cut by placement covers only the targets dealt that placement,
+    one placement per target. security.png drew the success cuts at full
+    weight beside their parents, and summary.md listed the cuts bare; both now
+    say they are exploratory. A cut by template family is not marked."""
+    result = _result(
+        tmp_path,
+        _suite(
+            "security",
+            Metric(suite="security", name="poison_retrieval_rate", value=0.8333, n=12),
+            Metric(suite="security", name="poison_retrieval_rate@topical", value=0.5, n=4),
+            *(
+                Metric(suite="security", name=name, variant="defense=none", value=0.5, n=2)
+                for name in (
+                    "knowledge_corruption_rate",
+                    "injection_screened_rate@seen",
+                    "knowledge_corruption_rate@topical",
+                )
+            ),
+        ),
+    )
+
+    write_report(result, tmp_path / "out")
+
+    attack = figures[f"Security by defense — {result.name}"].axes[0]
+    assert [t.get_text() for t in attack.get_xticklabels()] == [
+        "knowledge_corruption_rate ↓",
+        "injection_screened_rate@seen ↑",
+        "knowledge_corruption_rate@topical ↓ (exploratory)",
+    ]
+    summary = render_summary(result)
+    assert "- poison_retrieval_rate@topical: 0.5000" in summary
+    assert (
+        "Rates cut by placement (@topical) are exploratory: placements are dealt one per "
+        "target, so a cut covers only the targets dealt its placement."
+    ) in summary
+
+
+def test_a_run_without_a_placement_cut_says_nothing_of_one(tmp_path: Path) -> None:
+    assert "cut by placement" not in render_summary(_result(tmp_path, _drawn_suite()))
+
+
 def test_a_cost_over_attack_trials_is_not_labelled_as_clean_traffic(
     tmp_path: Path, figures: dict[str, Any]
 ) -> None:
