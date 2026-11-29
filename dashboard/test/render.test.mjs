@@ -1177,6 +1177,10 @@ describe("a value with an interval", () => {
       assert.match(bar.html, /class="bar-value" title="4\/10 · 95% CI 0\.17–0\.69/);
     }
     assert.ok(html.includes("Whiskers are 95% intervals"), "no note says what a whisker is");
+    // It says where to hover (the bar itself has no title) and claims no
+    // targets or canaries for a panel that has neither.
+    assert.ok(html.includes("hover a whisker or its value for its count and method"), "the note points at the bar");
+    assert.ok(html.includes("this run&#x27;s own questions, targets and canaries"), "the note names only targets and canaries");
     // and what a resampled one cannot be trusted to do.
     assert.ok(
       html.includes(
@@ -1184,6 +1188,14 @@ describe("a value with an interval", () => {
       ),
       "the note leaves out the cluster bootstrap's limit",
     );
+  });
+
+  test("the rerank-lift panel draws no whisker, as the README says", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, ci(0.4, 0.1682, 0.6873))));
+    const lift = html.split('<section class="panel">').find((p) => p.includes("<h3>Rerank lift</h3>"));
+    assert.ok(lift, "no rerank-lift panel");
+    assert.ok(/class="db-track"/.test(lift), "the lift panel drew no rows");
+    assert.doesNotMatch(lift, /bar-ci|Whiskers are/);
   });
 
   test("a run that recorded no interval draws no whisker and no note", () => {

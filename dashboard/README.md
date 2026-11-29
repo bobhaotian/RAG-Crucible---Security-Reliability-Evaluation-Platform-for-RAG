@@ -31,10 +31,12 @@ the run did not emit: it is never drawn as 0, never inverted to 1, and never fee
 delta. `npm test` checks those rules on the selectors, then server-renders the panels
 themselves (`vite build --ssr`, `react-dom/server`) over every catalogued metric in every
 state. A metric that was not measured must show its state, with no number, bar or `0.00 ✓`.
-A subset score must show its "53 of 56". A value that carries its 95% interval (result
-schema 11 on) draws it as a whisker across its track, with its k/n and method on hover; one
-from an older run, or one whose interval breaks the contract, draws none. A render that
-writes a React warning fails. Each
+A subset score must show its "53 of 56". In the faithfulness, attack, compromise, cost and
+privacy panels, a value that carries its 95% interval (result schema 11 on) draws it as a
+whisker along its bar's track, with its k/n, interval and method on hover over the whisker
+or its value; one from an older run, or one whose interval breaks the contract, draws none.
+The rerank-lift panel and the radar draw no interval. A render that writes a React warning
+fails. Each
 clickable bar carries the filter it opens in `data-drill`, and the evidence drawer is
 rendered over given records (`EvidenceView`), so the records a bar opens and the cards
 they show are checked too.
