@@ -299,6 +299,12 @@ describe("each arm's cost inside the attack panel", () => {
         ),
       ].map((c) => ({ metric: c[1], state: c[2], title: c[3], text: c[4] })),
     }));
+  /** The notes under the cost list, as text. */
+  const costNote = (html) => {
+    const list = /<div class="arm-costs">([\s\S]*?)<\/div>/.exec(attackPanel(html).html);
+    assert.ok(list, "the attack panel has no cost list");
+    return [...list[1].matchAll(/<p class="hint">([\s\S]*?)<\/p>/g)].map((x) => text(x[1])).join(" ");
+  };
 
   test("lists every arm but none, each with its three costs, above the attack groups", () => {
     const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))));
@@ -338,6 +344,14 @@ describe("each arm's cost inside the attack panel", () => {
       assert.doesNotMatch(l.text, /\d/);
     }
     assert.equal(panels(html).some((p) => p.title === "What the defenses cost"), false);
+    // So the list's note does not send the reader to that panel.
+    assert.doesNotMatch(costNote(html), /What the defenses cost/);
+  });
+
+  test("the cost list points to the cost panel only when the page draws it", () => {
+    const html = render(UNIVERSE.map((key) => metric(key, measured(0.5))));
+    assert.ok(panels(html).some((p) => p.title === "What the defenses cost"));
+    assert.match(costNote(html), /the panel What the defenses cost draws each one against none/);
   });
 
   test("an arm that cannot withhold an answer shows inapplicable and why, never 0.00", () => {

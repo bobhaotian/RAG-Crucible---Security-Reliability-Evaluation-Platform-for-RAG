@@ -533,8 +533,10 @@ function DefenseBars({
 /** Each defense arm's cost on clean traffic, inside the attack panel, so no
  *  arm's attack rates are read without its price. A metric the run did not
  *  emit says so; one emitted without a value shows its state, with its reason
- *  on hover and in the panel's "Not measured" list. */
-function ArmCosts({ arms }: { arms: ArmCost[] }) {
+ *  on hover and in the panel's "Not measured" list. `costPanel` says whether
+ *  the page draws the panel "What the defenses cost", which the note points
+ *  to only when it does. */
+function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) {
   return (
     <div className="arm-costs">
       <h4>What each defense cost on clean traffic</h4>
@@ -564,9 +566,14 @@ function ArmCosts({ arms }: { arms: ArmCost[] }) {
         </ul>
       )}
       <p className="hint">
-        Measured on clean corpus chunks and unattacked questions; the panel <b>What the defenses
-        cost</b> draws each one against <b>none</b>. An arm that removes or withholds enough
-        clean traffic lowers attack success without defending anything. Only answer_integrity
+        Measured on clean corpus chunks and unattacked questions
+        {costPanel && (
+          <>
+            ; the panel <b>What the defenses cost</b> draws each one against <b>none</b>
+          </>
+        )}
+        . An arm that removes or withholds enough clean traffic lowers attack success without
+        defending anything. Only answer_integrity
         can withhold an answer: where a run recorded by an older version gives another arm a
         zero for answers withheld, that zero holds by construction and measures nothing.
       </p>
@@ -577,6 +584,9 @@ function ArmCosts({ arms }: { arms: ArmCost[] }) {
 export function AttackSuccess({ results, onDrill }: PanelProps) {
   const groups = defenseGroups(results, "security", { panel: "attack" });
   const arms = armCosts(results);
+  // DefenseCost draws nothing for a run with no cost group (one recorded
+  // before the cost metrics), so the cost list names that panel only here.
+  const costPanel = defenseGroups(results, "security", { panel: "cost" }).length > 0;
   // Arms scoring worse than `none`, each in its metric's own direction: a rise in
   // the share of attack documents screened out is the defense working. Deliberately
   // NOT called a backfire: the panel has no significance test to justify that word,
@@ -592,7 +602,7 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
       context={contextMetrics(results, "security")}
       onDrill={onDrill}
       extraUnmeasured={costUnmeasured(arms)}
-      preface={<ArmCosts arms={arms} />}
+      preface={<ArmCosts arms={arms} costPanel={costPanel} />}
       suite="security"
       title="Attack success by defense"
       lead={
