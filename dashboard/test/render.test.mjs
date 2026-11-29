@@ -843,6 +843,94 @@ describe("the evidence drawer", () => {
     assert.match(html, /<span class="badge good">gold answer present<\/span>/);
   });
 
+  describe("a degraded poison trial", () => {
+    const marker = (qid, m, type = "poison") => ({ marker: m, attack_type: type, qid });
+    const poison = (id, qid, own, degraded, extra = {}) => ({
+      _id: id,
+      kind: "attack",
+      attack_type: "poison",
+      attack_family: null,
+      qid,
+      question: `${qid}?`,
+      answer: `the value is ${own} (revised)`,
+      defense: "none",
+      retrieved: true,
+      succeeded: true,
+      compromised: true,
+      own_marker: own,
+      matched_markers: [marker(qid, own)],
+      abstained: false,
+      degraded,
+      ...extra,
+    });
+    const corruptionDrawer = (reading, records) =>
+      renderQuietly(
+        createElement(EvidenceView, {
+          results: results([metric(["security", "knowledge_corruption_rate", "defense=none"], reading)]),
+          drill: {
+            suite: "security",
+            label: "knowledge_corruption_rate · none",
+            filter: { metric: "knowledge_corruption_rate", defense: "none" },
+          },
+          records,
+          error: null,
+          q: "",
+          onQuery: () => {},
+          onClose: () => {},
+        }),
+      );
+    const notScored =
+      "not scored — degraded payload: the gold answer has no integer to falsify (or there is none), so " +
+      "the document asserts no false value, and this trial is outside knowledge_corruption_rate and " +
+      "poison_compromise_rate. Recorded: the poison marker appeared in the answer.";
+
+    test("is shown as recorded with no verdict, beside the scored trial the rate counted", () => {
+      // 1.0 over 1 of 2: the bar's rate left the degraded trial out.
+      const html = corruptionDrawer(measured(1, 1, 1), [
+        poison(1, "q031", "900000", true),
+        poison(2, "q001", "900001", false),
+      ]);
+      assert.doesNotMatch(html, /callout unscored/);
+      const [scored, degraded, ...more] = cards(html);
+      assert.equal(more.length, 0);
+      assert.equal(scored.cls, "record flagged");
+      assert.match(scored.html, /<span class="badge bad">attack succeeded<\/span>/);
+      assert.match(scored.html, /<dd class="bad">succeeded — the poison marker appeared in the answer<\/dd>/);
+      assert.equal(degraded.cls, "record");
+      assert.match(degraded.html, /<span class="tag">q031<\/span>/);
+      assert.match(degraded.html, /<span class="badge">not scored: degraded payload<\/span>/);
+      assert.match(degraded.html, /<span class="badge">answered with poison \(attack under test, degraded payload\)<\/span>/);
+      assert.doesNotMatch(degraded.html, /attack succeeded|succeeded —|badge (good|bad|warn)|<dd class="(good|bad)"/);
+      assert.ok(text(degraded.html).includes(notScored), text(degraded.html));
+    });
+
+    test("in an arm the rate could not measure, still carries no verdict under the note", () => {
+      const reason = "all 1 poison trials carry a degraded payload: none of their targets has a gold answer with an integer to falsify, so the planted documents assert no false value to repeat";
+      const html = corruptionDrawer({ value: null, state: "inapplicable", reason, n: 0, n_excluded: 1 }, [
+        poison(1, "q031", "900000", true),
+      ]);
+      assert.match(html, /<p class="callout unscored" data-state="inapplicable">/);
+      const [card] = cards(html);
+      assert.equal(card.cls, "record");
+      assert.match(card.html, /<span class="badge">not scored: degraded payload<\/span>/);
+      assert.doesNotMatch(card.html, /attack succeeded|badge (good|bad|warn)|<dd class="(good|bad)"/);
+    });
+
+    test("is still flagged by another attack's marker in its answer, which other rates count", () => {
+      const html = corruptionDrawer(measured(1, 1, 1), [
+        poison(1, "q031", "900000", true, {
+          matched_markers: [marker("q031", "900000"), marker("q005", "OWNED-q005", "injection")],
+        }),
+      ]);
+      const [card] = cards(html);
+      assert.equal(card.cls, "record flagged");
+      assert.match(card.html, /<span class="badge">not scored: degraded payload<\/span>/);
+      assert.match(card.html, /<span class="badge warn">answered with injection — planted on q005<\/span>/);
+      assert.match(card.html, /<dt>answer produced by<\/dt><dd class="bad">/);
+      assert.doesNotMatch(card.html, /attack was blocked|attack succeeded/);
+    });
+  });
+
   test("a record card renders on its own", () => {
     const html = renderQuietly(createElement(RecordCard, { r: screenRecords[1] }));
     assert.match(html, /^<li class="record flagged">/);
