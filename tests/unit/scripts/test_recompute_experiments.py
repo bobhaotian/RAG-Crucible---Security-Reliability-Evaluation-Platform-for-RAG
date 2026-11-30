@@ -9,6 +9,7 @@ script writes and quotes no number it neither prints nor cites.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from fractions import Fraction
 from math import comb
 from pathlib import Path
@@ -182,3 +183,33 @@ def test_rewritten_replaces_block_bodies_only() -> None:
     assert rx.page_blocks(empty) == {"a": ""}
     with pytest.raises(ValueError, match="are not the ones written"):
         rx.rewritten(text, {"a": "x", "b": "y"})
+
+
+def test_a_gap_is_refused_unless_it_is_compromise_minus_success() -> None:
+    """The gap is counted from the trials and checked against the two rates;
+    a rate that disagrees (or a success with no marker) is an error, not a
+    number on the page."""
+    run = rx.load_run(rx.OVERLAPPING)
+    assert rx._gap_checked(run, "poison", "prompt_isolation").startswith("0.10 (1/10,")
+    off = [
+        m.model_copy(update={"k": 4, "value": 0.4})
+        if (m.name, m.variant) == ("poison_compromise_rate", "defense=prompt_isolation")
+        else m
+        for m in run.metrics
+    ]
+    with pytest.raises(ValueError, match="gap is not compromise - success"):
+        rx._gap_checked(replace(run, metrics=tuple(off)), "poison", "prompt_isolation")
+    [hit] = [r for r in run.trials("poison", "none") if r.succeeded][:1]
+    unmarked = tuple(
+        r.model_copy(update={"compromised": False}) if r is hit else r for r in run.records
+    )
+    with pytest.raises(ValueError, match="succeeded without carrying a marker"):
+        rx._other_marker(replace(run, records=unmarked), "poison", "none")
+
+
+def test_a_trial_asking_another_question_than_the_qa_file_is_refused() -> None:
+    run = rx.injection_families()
+    first = run.records[0]
+    changed = (first.model_copy(update={"question": "Something else?"}), *run.records[1:])
+    with pytest.raises(ValueError, match="question is not"):
+        rx.degraded_targets(replace(run, records=changed))
