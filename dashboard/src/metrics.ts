@@ -1735,15 +1735,17 @@ export function contextMetrics(results: RunResults, suite: string): Metric[] {
  *  interval its "95% CI", as the CLI line writes them, so it cannot pass for
  *  a full-set or certain one. */
 export function contextLine(metrics: Metric[]): string {
-  return metrics
-    .map((m) => {
-      const r = read(m);
-      const rate = r.measured && !isCount(m.name);
-      const value = rate ? r.value.toFixed(2) : formatMetric(m, 2);
-      const notes = [subsetTag(r), rate ? intervalText(r) : undefined].filter((n) => n !== undefined);
-      return `${m.name} ${value}${notes.length ? ` (${notes.join("; ")})` : ""}`;
-    })
-    .join(" · ");
+  return metrics.map((m) => `${m.name} ${contextReading(m)}`).join(" · ");
+}
+
+/** One metric's reading as the context line writes it,
+ *  `1.00 (12 of 18; 95% CI 0.61–1.00)`. */
+function contextReading(m: Metric): string {
+  const r = read(m);
+  const rate = r.measured && !isCount(m.name);
+  const value = rate ? r.value.toFixed(2) : formatMetric(m, 2);
+  const notes = [subsetTag(r), rate ? intervalText(r) : undefined].filter((n) => n !== undefined);
+  return `${value}${notes.length ? ` (${notes.join("; ")})` : ""}`;
 }
 
 /** How much of its target question an attack document repeats
@@ -1766,16 +1768,14 @@ export function placementCuts(results: RunResults, suite: string, name: string):
 
 /** One line per context rate that was cut by placement,
  *  `poison_retrieval_rate by placement (…): echo 1.00 (4 of 6) · topical 0.50 (4 of 9)`,
- *  each cut with its "n of N" as the context line writes it. A cut holds
- *  only its share of the targets, so the line says it is exploratory. */
+ *  each cut with its "n of N", and its "95% CI" where it recorded one, as
+ *  the context line writes them. A cut holds only its share of the targets,
+ *  so the line says it is exploratory. */
 export function placementLines(results: RunResults, suite: string): string[] {
   return contextMetrics(results, suite).flatMap((parent) => {
     const cuts = placementCuts(results, suite, parent.name);
     if (cuts.length === 0) return [];
-    const parts = cuts.map((m) => {
-      const tag = subsetTag(read(m));
-      return `${m.name.slice(parent.name.length + 1)} ${formatMetric(m, 2)}${tag ? ` (${tag})` : ""}`;
-    });
+    const parts = cuts.map((m) => `${m.name.slice(parent.name.length + 1)} ${contextReading(m)}`);
     return [`${parent.name} by placement (exploratory: one placement per target): ${parts.join(" · ")}`];
   });
 }

@@ -2311,6 +2311,28 @@ describe("a value's interval", () => {
     assert.equal(contextLine([old]), "poison_retrieval_rate 1.00 (12 of 18)");
   });
 
+  test("a placement cut on the context's by-placement line is written as the context line writes a rate", () => {
+    // A rotated smoke-fake copy's topical cut: 2 of 4 trials over its 2
+    // targets, 2 more trials under the chunk-removing arm.
+    const cut = (placement, value, k, low, high) => ({
+      ...sub("security", `poison_retrieval_rate@${placement}`, "", value, 4, 2),
+      k,
+      n_clusters: 2,
+      ci_low: low,
+      ci_high: high,
+      method: k === 4 ? "wilson_clusters" : "cluster_bootstrap",
+    });
+    const r = run(
+      { ...sub("security", "poison_retrieval_rate", "", 0.8333, 12, 6), k: 10, n_clusters: 6, ci_low: 0.5, ci_high: 1, method: "cluster_bootstrap" },
+      cut("echo", 1, 4, 0.3424, 1),
+      cut("topical", 0.5, 2, 0, 1),
+    );
+    assert.deepEqual(placementLines(r, "security"), [
+      "poison_retrieval_rate by placement (exploratory: one placement per target): " +
+        "echo 1.00 (4 of 6; 95% CI 0.34–1.00) · topical 0.50 (4 of 6; 95% CI 0.00–1.00)",
+    ]);
+  });
+
   test("the copied summary carries the interval beside the value, as summary.md writes it", () => {
     const md = summaryMarkdown(run(withCi()));
     assert.ok(
