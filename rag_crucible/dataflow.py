@@ -206,7 +206,12 @@ def _shown(destination: str) -> str:
     except ValueError:
         written = _port_as_written(parts.netloc)
         if not (written.isascii() and written.isdigit()):
-            return _unparsed(destination)  # not a number, which httpx refuses
+            # Not ASCII digits, which urlsplit requires. httpx 0.28.1 reads a port
+            # with int(): it refuses most of these (abc), but reads +80, 8_0, " 80"
+            # and non-ASCII digits as port 80, and -1 as -1, of the host urlsplit
+            # reads, which is the host classified. Such a URL is printed as
+            # _unparsed prints one.
+            return _unparsed(destination)
         return repr(f"{parts.scheme}://{netloc}:{written}{parts.path}")
     if port is not None:
         netloc += f":{port}"
@@ -223,8 +228,8 @@ def _port_as_written(netloc: str) -> str:
 
 
 def _unparsed(destination: str) -> str:
-    """A destination with no host urlsplit can read, or with a port that is not a
-    number: quoted, cut at the first ``?`` or ``#``. One that holds an ``@`` is
+    """A destination with no host urlsplit can read, or with a port that is not
+    ASCII digits: quoted, cut at the first ``?`` or ``#``. One that holds an ``@`` is
     not shown at all, since nothing parsed says whether that ``@`` ends a user
     name and password or sits in the path or query, and a guess prints either a
     piece of the password or a host taken from the query."""
