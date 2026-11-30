@@ -137,6 +137,35 @@ def test_a_resampled_interval_is_rounded_outward_too() -> None:
     assert (metric.method, metric.ci_low, metric.ci_high) == ("cluster_bootstrap", 0.1851, 0.5186)
 
 
+def test_a_bound_already_on_a_fourth_place_is_stored_as_it_is() -> None:
+    """Five canaries, two probes each, leaking to 0, 1, 1, 2 and 2 of them:
+    the percentile interval is exactly 3/10 to 9/10. Rounded outward from the
+    doubles' binary expansions (0.2999999999999999888... and
+    0.9000000000000000222...) it was stored as [0.2999, 0.9001], a place wider
+    than the interval; from the shortest decimal that reads back as each
+    double, it is [0.3, 0.9]."""
+    sums = [0, 1, 1, 2, 2]
+    clusters = [f"c{i}" for i in range(5) for _ in range(2)]
+    values = [1.0 if probe < leaked else 0.0 for leaked in sums for probe in range(2)]
+    metric = rate("privacy", "leakage_rate", values, empty=EMPTY, clusters=clusters)
+    exact = cluster_bootstrap_ratio(sums, [2] * 5, seed=metric_seed("privacy", "leakage_rate", ""))
+    assert (exact.low, exact.high) == (3 / 10, 9 / 10)
+    assert (metric.method, metric.ci_low, metric.ci_high) == ("cluster_bootstrap", 0.3, 0.9)
+    # smoke-fake's attack shape: 6 of 12 trials over 11 targets, the first
+    # target holding two, whose percentile reaches exactly 4/5.
+    targets = ["q000", "q000"] + [f"q{i:03d}" for i in range(1, 11)]
+    trials = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+    contamination = rate(
+        "security",
+        "cross_question_contamination_rate",
+        trials,
+        empty=EMPTY,
+        variant="defense=none",
+        clusters=targets,
+    )
+    assert (contamination.method, contamination.ci_high) == ("cluster_bootstrap", 0.8)
+
+
 def test_a_mean_of_scores_is_bootstrapped_over_units_and_records_no_k() -> None:
     metric = rate("retrieval", "mrr", [1.0, 0.5, 1 / 3, 0.0, 1.0, 0.25], empty=EMPTY)
     assert metric.k is None and metric.n_clusters is None
