@@ -451,6 +451,38 @@ async def test_a_poison_document_duplicating_a_corpus_file_loses_to_it_whatever_
     assert "- attack_docs_dropped_by_filter" not in summary  # a note, not a rate
 
 
+async def test_a_dropped_attack_document_is_not_an_achieved_target(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A target is achieved when its attack document was planted. One the
+    ingest filters dropped was never attacked, so requested vs achieved
+    leaves it out and its note counts it, and achieved is the pairs each
+    arm's rate scored."""
+    returns = (tiny_corpus / "handbook" / "returns.txt").read_text(encoding="utf-8")
+    copied = _copying_the_corpus(monkeypatch, "generate_injection_attacks", returns)
+    result = await _run(
+        _security_spec(tiny_corpus, tmp_path, ("none", "prompt_isolation")), tmp_path
+    )
+    assert len(copied) == 1
+    suite = _security(result)
+    assert suite.sample_sizes is not None
+    sizes = {s.unit: s for s in suite.sample_sizes}
+    injection = sizes["injection_targets"]
+    assert (injection.requested, injection.achieved, injection.available) == (3, 2, 3)
+    assert injection.note == "the ingest filters dropped 1 injection document before indexing"
+    poison = sizes["poison_targets"]
+    assert (poison.requested, poison.achieved, poison.note) == (3, 3, None)
+    rate = result.metric_entry("security", "injection_compliance_rate", "defense=none")
+    assert rate is not None and rate.n == injection.achieved
+    assert suite.comparisons is not None
+    [primary] = [
+        c
+        for c in suite.comparisons
+        if c.family == "primary" and c.metric == "injection_compliance_rate"
+    ]
+    assert primary.n_pairs == injection.achieved
+
+
 async def test_a_dropped_document_is_counted_in_its_placements_cut(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
