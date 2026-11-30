@@ -750,7 +750,7 @@ def _signed_bound(bound: float, other: float) -> str:
 def p_text(p: float) -> str:
     """A p-value to three significant figures, rounded up, so the printed p is
     never smaller than the computed one: 0.125, 0.0625, 0.0313 for 0.03125,
-    1.0, and 1.87e-09 below 0.001."""
+    1.0, and 1.87e-9 below 0.001."""
     if p >= 1.0:
         return "1.0"
     exact = Decimal(repr(p))
@@ -785,7 +785,7 @@ def floor_text(baseline: str, successes: int, n: int) -> str:
     """What floor_limited means for one baseline arm (B3), true at every count
     it applies to: the floor, and the levers that can raise the count. Both
     are named where both work; at 0 successes no target count is named, and
-    where the baseline won every pair, no attack can raise its rate."""
+    where the baseline succeeded on every pair, no attack can raise its rate."""
     lead = f"Baseline ({baseline}) succeeded on {successes} of {n} paired targets"
     immunity = "Low attack success is not evidence of immunity."
     if successes == 0:

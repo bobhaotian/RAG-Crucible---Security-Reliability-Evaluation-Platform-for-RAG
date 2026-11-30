@@ -160,7 +160,7 @@ def test_every_pair_count_is_the_arms_own_n(path: Path) -> None:
     for c in security_comparisons(records, clean, config, metrics):
         assert by_key[(c.metric, f"defense={c.arm}")].n == c.n_pairs
         assert by_key[(c.metric, f"defense={c.baseline}")].n == c.n_pairs
-        # The baseline's k is the pairs it won: a + b; the arm's is a + c.
+        # The baseline's k is the pairs it succeeded on: a + b; the arm's, a + c.
         assert by_key[(c.metric, f"defense={c.baseline}")].k == c.a + c.b
         assert by_key[(c.metric, f"defense={c.arm}")].k == c.a + c.c
 

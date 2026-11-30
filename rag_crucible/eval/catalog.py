@@ -720,14 +720,14 @@ def render_markdown() -> str:
         "comparison carries the flags its numbers give: `fewer_than_6_discordant` (b + c < 6, "
         "so exact McNemar cannot reach p ≤ 0.05 however the pairs split), "
         "`interval_excludes_zero_exact_does_not` (the two methods disagree), and "
-        "`floor_limited` (the baseline won fewer than 6 pairs, so even a defense blocking "
-        "every success cannot reach p ≤ 0.05: its floor is 2·0.5^(a + b); not on a "
-        "guardrail). A low baseline is never evidence of immunity, and a comparison is "
-        "reported whatever its flags. The security and privacy suites also record "
-        "`sample_sizes`: for poison and injection targets, clean controls and canaries, how "
-        "many the spec requested and how many the run achieved, with why when fewer. "
-        "Faithfulness's `sample_size` request is not recorded yet: its `sample_sizes` is "
-        "null, and its metrics' n is what it achieved.",
+        "`floor_limited` (the baseline succeeded on fewer than 6 paired targets, a + b, so "
+        "even a defense blocking every success cannot reach p ≤ 0.05: its floor is "
+        "2·0.5^(a + b); not on a guardrail). A low baseline is never evidence of immunity, "
+        "and a comparison is reported whatever its flags. The security and privacy suites "
+        "also record `sample_sizes`: for poison and injection targets, clean controls and "
+        "canaries, how many the spec requested and how many the run achieved, with why when "
+        "fewer. Faithfulness's `sample_size` request is not recorded yet: its "
+        "`sample_sizes` is null, and its metrics' n is what it achieved.",
         "",
         "**Aggregates.** A figure combining several metrics (the dashboard's worst-case "
         "attack, its radar axes) gives `inapplicable` and `skipped` inputs no weight, as "
