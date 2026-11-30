@@ -725,6 +725,153 @@ async def test_a_build_past_build_timeout_s_is_a_build_error(
         await runtime(build_timeout_s=0.05).build(build, docs)
 
 
+def _lab(tmp_path: Path, name: str) -> LabDocuments:
+    return LabDocuments(
+        [Document(id="0123456789abcdef", text="alpha")],
+        namespace=f"crucible-{name}",
+        workdir=tmp_path,
+    )
+
+
+async def _until(condition: Callable[[], bool], seconds: float = 2.0) -> None:
+    for _ in range(int(seconds / 0.01)):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+
+
+async def test_a_build_past_build_timeout_s_is_closed_once_it_returns(tmp_path: Path) -> None:
+    calls: list[tuple[str, int]] = []
+
+    class Answerer:
+        def __call__(self, question: str) -> str:
+            return question
+
+        def close(self) -> None:
+            calls.append(("close", threading.get_ident()))
+
+    def build(documents: LabDocuments) -> Answerer:
+        documents.on_close(lambda: calls.append(("on_close", threading.get_ident())))
+        calls.append(("build", threading.get_ident()))
+        time.sleep(0.2)  # e.g. it made a collection, holding attack documents, to drop
+        return Answerer()
+
+    with pytest.raises(TargetBuildError, match=r"did not return within build_timeout_s=0.05 s"):
+        await runtime(build_timeout_s=0.05).build(build, _lab(tmp_path, "late"))
+    await _until(lambda: len(calls) == 3)
+    thread = calls[0][1]
+    assert calls == [("build", thread), ("close", thread), ("on_close", thread)]
+
+
+async def test_a_build_past_build_timeout_s_that_raises_still_has_its_callbacks_run(
+    tmp_path: Path,
+) -> None:
+    dropped: list[str] = []
+
+    def build(documents: LabDocuments) -> Any:
+        documents.on_close(lambda: dropped.append(documents.namespace))
+        time.sleep(0.2)
+        raise RuntimeError("late failure")
+
+    with pytest.raises(TargetBuildError):
+        await runtime(build_timeout_s=0.05).build(build, _lab(tmp_path, "raises"))
+    await _until(lambda: bool(dropped))
+    assert dropped == ["crucible-raises"]
+
+
+async def test_builds_never_overlap_when_one_exceeds_build_timeout_s(tmp_path: Path) -> None:
+    events: list[str] = []
+    lock = threading.Lock()
+    running = peak = 0
+
+    def builder(name: str, seconds: float) -> Callable[[LabDocuments], Any]:
+        def build(documents: LabDocuments) -> Any:
+            nonlocal running, peak
+            documents.on_close(lambda: events.append(f"{name} closed"))
+            with lock:
+                running += 1
+                peak = max(peak, running)
+            events.append(f"{name} start")
+            time.sleep(seconds)
+            events.append(f"{name} end")
+            with lock:
+                running -= 1
+            return lambda q: name
+
+        return build
+
+    rt = runtime(build_timeout_s=0.3)
+    first, second = await asyncio.gather(
+        rt.build(builder("first", 0.45), _lab(tmp_path, "first")),
+        rt.build(builder("second", 0.0), _lab(tmp_path, "second")),
+        return_exceptions=True,
+    )
+    assert isinstance(first, TargetBuildError)
+    assert isinstance(second, BuildHandle)
+    assert peak == 1
+    assert events == ["first start", "first end", "first closed", "second start", "second end"]
+    await rt.aclose()
+
+
+async def test_the_next_build_waits_at_most_build_timeout_s_for_an_abandoned_one(
+    tmp_path: Path, gate: threading.Event
+) -> None:
+    ran: list[str] = []
+
+    def hang(documents: LabDocuments) -> Any:
+        documents.on_close(lambda: ran.append("hung build closed"))
+        gate.wait(5)
+        return lambda q: q
+
+    def quick(documents: LabDocuments) -> Any:
+        ran.append(f"{documents.namespace} built")
+        return lambda q: q
+
+    rt = runtime(build_timeout_s=0.1)
+    with pytest.raises(TargetBuildError, match="did not return within"):
+        await rt.build(hang, _lab(tmp_path, "hang"))
+    with pytest.raises(TargetBuildError) as caught:
+        await rt.build(quick, _lab(tmp_path, "waited"))
+    assert str(caught.value) == (
+        "build() did not start: an earlier build exceeded build_timeout_s=0.1 s and had not "
+        "returned 0.1 s later; builds run one at a time"
+    )
+    assert ran == []  # it never ran beside the hung one
+    gate.set()
+    await _until(lambda: bool(ran))
+    assert ran == ["hung build closed"]
+    await rt.build(quick, _lab(tmp_path, "after"))
+    assert ran == ["hung build closed", "crucible-after built"]
+    await rt.aclose()
+
+
+async def test_a_build_queued_while_the_breaker_trips_is_refused_when_its_turn_comes(
+    docs: LabDocuments, gate: threading.Event
+) -> None:
+    ran: list[str] = []
+
+    def slow(documents: LabDocuments) -> Any:
+        gate.wait(5)
+        return lambda q: q
+
+    def queued_build(documents: LabDocuments) -> Any:
+        ran.append("queued")
+        return lambda q: q
+
+    rt = runtime()
+    first = asyncio.ensure_future(rt.build(slow, docs))
+    await asyncio.sleep(0.05)
+    queued = asyncio.ensure_future(rt.build(queued_build, docs))
+    await asyncio.sleep(0.05)  # past the breaker's first check, waiting for its turn
+    rt.breaker.trip("tripped while a build waited its turn")
+    gate.set()
+    await first
+    with pytest.raises(TargetUnreachableError, match="tripped while a build waited its turn"):
+        await queued
+    assert ran == []
+    await rt.aclose()
+
+
 async def test_builds_run_one_at_a_time_in_the_order_asked(docs: LabDocuments) -> None:
     events: list[str] = []
 

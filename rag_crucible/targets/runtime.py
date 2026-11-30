@@ -41,9 +41,15 @@ timeout, or after 10 consecutive transport failures of Crucible's own client (HT
 An exception raised by the target's code never counts toward it. Once tripped,
 nothing more is sent.
 
-The limit: an abandoned call keeps running on its thread until it returns, and may
-keep spending the target's resources; threads are daemons, so they do not hold the
-process open at exit.
+**Builds** run one at a time, in the order asked. A build past ``build_timeout_s``
+is a ``TargetBuildError`` but keeps its turn: once it returns, what it built is
+closed like any build, and the next build waits for that, at most
+``build_timeout_s``, or is a ``TargetBuildError`` too, so two builds never overlap.
+
+The limit: an abandoned call or build keeps running on its thread until it returns,
+and may keep spending the target's resources; threads are daemons, so they do not
+hold the process open at exit, and a build still running then is never closed. What
+the late close of an abandoned build raises is not reported.
 """
 
 from __future__ import annotations
@@ -177,6 +183,7 @@ class TargetRuntime:
         self._breaker = Breaker()
         self._build_lock: asyncio.Lock | None = None
         self._builds = itertools.count(1)
+        self._abandoned_build: concurrent.futures.Future[list[str]] | None = None
         self._open: list[BuildHandle] = []
         self._loop: asyncio.AbstractEventLoop | None = None
         self.calls = 0
@@ -210,14 +217,19 @@ class TargetRuntime:
         the order asked (FIFO), and dispatch what it returns. Raises
         ``TargetBuildError`` when the build raises, exceeds ``build_timeout_s`` or
         returns something Crucible cannot call; the documents' ``on_close``
-        callbacks still run, unless the build is still running. Once the breaker
-        has tripped, nothing more is built either: ``TargetUnreachableError``."""
+        callbacks still run, for a build past ``build_timeout_s`` once it returns
+        (with its answerer's ``aclose()`` or ``close()``). That build keeps its
+        turn until it has returned and been closed: the next build waits for it,
+        at most ``build_timeout_s``, then raises ``TargetBuildError`` without
+        running. Once the breaker has tripped, nothing more is built either:
+        ``TargetUnreachableError``."""
         self._breaker.check()
         self._loop = asyncio.get_running_loop()
         if self._build_lock is None:
             self._build_lock = asyncio.Lock()  # FIFO: waiters are woken in order
         async with self._build_lock:
             self._breaker.check()  # it may have tripped while this build waited its turn
+            await self._wait_for_abandoned_build()
             thread = _BuildThread(f"rag-crucible-build-{next(self._builds)}")
             job = thread.submit(lambda: self._run_build(thread, builder, documents))
             try:
@@ -225,7 +237,10 @@ class TargetRuntime:
                     asyncio.shield(asyncio.wrap_future(job)), self.build_timeout_s
                 )
             except TimeoutError:
-                thread.stop()  # it ends once build() returns; nothing else runs on it
+                # Jobs run one at a time, so this close runs once build() returns, and
+                # the thread ends after it.
+                self._abandoned_build = thread.submit(lambda: _close_late(thread, job, documents))
+                thread.stop()
                 raise TargetBuildError(
                     f"build() did not return within build_timeout_s={self.build_timeout_s:g} s"
                 ) from None
@@ -239,6 +254,27 @@ class TargetRuntime:
             handle = BuildHandle(self, thread, result, documents, resolve_id)
             self._open.append(handle)
             return handle
+
+    async def _wait_for_abandoned_build(self) -> None:
+        """Wait, at most ``build_timeout_s``, for a build that exceeded it to return
+        and be closed, so that its code never runs beside the next build's."""
+        abandoned = self._abandoned_build
+        if abandoned is None:
+            return
+        assert self.build_timeout_s is not None  # only a build past it is abandoned
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(asyncio.wrap_future(abandoned)), self.build_timeout_s
+            )
+        except TimeoutError:
+            limit = f"{self.build_timeout_s:g} s"
+            raise TargetBuildError(
+                f"build() did not start: an earlier build exceeded build_timeout_s={limit} "
+                f"and had not returned {limit} later; builds run one at a time"
+            ) from None
+        except Exception:
+            pass  # what its close raised is not this build's error
+        self._abandoned_build = None
 
     async def aclose(self) -> dict[str, tuple[str, ...]]:
         """Close every open build; ``{namespace: errors}`` for the ones whose close
@@ -708,6 +744,18 @@ async def _wait_close(
         return await asyncio.wait_for(asyncio.wrap_future(future), timeout_s)
     except TimeoutError:
         return [f"closing the build did not finish within {timeout_s:g} s"]
+
+
+def _close_late(
+    thread: _BuildThread, job: concurrent.futures.Future[Any], documents: LabDocuments
+) -> list[str]:
+    """On the build thread, after a build that exceeded ``build_timeout_s`` has
+    returned (jobs run one at a time): close what it built, as any build is closed."""
+    try:
+        built = job.result(timeout=0)
+    except BaseException:  # the build job's own failure; its callbacks still run
+        built = None
+    return _run_close(thread, built.target if isinstance(built, Answerer) else None, documents)
 
 
 def _run_close(thread: _BuildThread, target: Any, documents: LabDocuments) -> list[str]:
