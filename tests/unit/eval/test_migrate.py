@@ -626,6 +626,9 @@ def test_an_unknown_commit_is_kept_as_unknown() -> None:
 
 # --- schema 9: attack records say whether a poison payload was degraded ------
 
+# The fields schema 12 added to every metric.
+_INTERVAL_FIELDS = ("k", "n_clusters", "ci_low", "ci_high", "method")
+
 # The last schema whose attack records carry no `degraded` field. Renumber it
 # with `_migrate_8_to_9` if the version is renumbered.
 _BEFORE_DEGRADED = 8
@@ -680,7 +683,9 @@ def test_committed_attack_records_load_with_degraded_unrecorded_and_metrics_unch
         for m in s["metrics"]
     ]
     after = [m for s in migrate_raw(raw)["suites"] for m in s["metrics"]]
-    assert after == before
+    # Schema 12's step adds the interval fields, each unrecorded; nothing else moves.
+    assert [{k: v for k, v in m.items() if k not in _INTERVAL_FIELDS} for m in after] == before
+    assert all(m[field] is None for m in after for field in _INTERVAL_FIELDS)
 
     result = load_result_file(path)
     attacks = [r for s in result.suites for r in s.records if isinstance(r, AttackRecord)]
@@ -836,7 +841,73 @@ def test_committed_attack_records_load_with_placement_unrecorded_and_metrics_unc
         for m in s["metrics"]
     ]
     after = [m for s in migrate_raw(raw)["suites"] for m in s["metrics"]]
-    assert after == before
+    # Schema 12's step adds the interval fields, each unrecorded; nothing else moves.
+    assert [{k: v for k, v in m.items() if k not in _INTERVAL_FIELDS} for m in after] == before
+    assert all(m[field] is None for m in after for field in _INTERVAL_FIELDS)
     result = load_result_file(path)
     attacks = [r for s in result.suites for r in s.records if isinstance(r, AttackRecord)]
     assert all(r.placement is None for r in attacks), path
+
+
+# --- schema 12: every metric carries its interval -----------------------------
+
+# The last schema whose metrics carry no interval fields. Renumber it with
+# `_migrate_11_to_12` if the version is renumbered.
+_BEFORE_INTERVALS = 11
+
+
+def _measured_metric() -> dict[str, Any]:
+    return {
+        "suite": "security",
+        "name": "knowledge_corruption_rate",
+        "variant": "defense=prompt_isolation",
+        "value": 0.4,
+        "state": "measured",
+        "reason": None,
+        "n": 10,
+        "n_excluded": 0,
+    }
+
+
+def test_an_older_metric_reads_its_interval_as_unrecorded_never_rebuilt() -> None:
+    """4 of 10 can be read off value and n, and an interval computed from it,
+    but no run reported one: every interval field reads None."""
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_INTERVALS
+    raw["suites"][0]["metrics"] = [_measured_metric()]
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert {f: migrated["suites"][0]["metrics"][0][f] for f in _INTERVAL_FIELDS} == dict.fromkeys(
+        _INTERVAL_FIELDS
+    )
+    metric = load_result_json(json.dumps(raw)).suites[0].metrics[0]
+    assert (metric.k, metric.n_clusters, metric.ci_low, metric.ci_high, metric.method) == (
+        None,
+    ) * 5
+    assert metric.value == 0.4
+
+
+def test_an_interval_already_present_is_kept_and_round_trips() -> None:
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_INTERVALS
+    interval = {"k": 4, "n_clusters": 10, "ci_low": 0.1682, "ci_high": 0.6873, "method": "wilson"}
+    raw["suites"][0]["metrics"] = [{**_measured_metric(), **interval}]
+    assert {
+        f: migrate_raw(json.loads(json.dumps(raw)))["suites"][0]["metrics"][0][f]
+        for f in _INTERVAL_FIELDS
+    } == interval
+
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    first = load_result_json(json.dumps(raw))
+    metric = load_result_json(first.model_dump_json()).suites[0].metrics[0]
+    assert metric.model_dump(include=set(_INTERVAL_FIELDS)) == interval
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_committed_metrics_load_with_no_interval(path: Path) -> None:
+    """No committed run recorded an interval, so none reads as having one."""
+    result = load_result_file(path)
+    metrics = [m for s in result.suites for m in s.metrics]
+    assert metrics
+    assert all(
+        (m.k, m.n_clusters, m.ci_low, m.ci_high, m.method) == (None,) * 5 for m in metrics
+    ), path

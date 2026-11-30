@@ -26,7 +26,14 @@ from pathlib import Path
 from typing import get_args
 
 from rag_crucible.config import RunSpec, identity_json_of
-from rag_crucible.eval.types import RESULT_SCHEMA_VERSION, EvalRunResult, Metric, MetricState
+from rag_crucible.eval.stats import IntervalMethod
+from rag_crucible.eval.types import (
+    K_TOLERANCE,
+    RESULT_SCHEMA_VERSION,
+    EvalRunResult,
+    Metric,
+    MetricState,
+)
 from rag_crucible.obs.aggregate import StageStats
 from rag_crucible.runner.ids import new_run_id
 from rag_crucible.runner.models import (
@@ -46,12 +53,20 @@ from rag_crucible.runner.models import (
 # str.strip also strips rarer Unicode spaces, which is the one place the two
 # can disagree. A value is a number, the counts n and n_excluded are
 # non-negative integers, and a measured row is never computed over zero units.
-# Adding a MetricState changes this DDL, so it needs a store migration (a
-# metrics rebuild: SQLite cannot alter a CHECK in place), and an older build
-# from versioning on then refuses the store instead of failing on a state it
-# cannot read.
+# The interval columns follow Metric's interval rules: all NULL on a row that
+# was not measured; k an integer between 0 and n that agrees with the value
+# to its four places; n_clusters an integer between 1 and n; both bounds or
+# neither, finite and holding the value; and a method, from IntervalMethod,
+# exactly when there are bounds.
+# Adding a MetricState or an IntervalMethod changes this DDL, so it needs a
+# store migration (a metrics rebuild: SQLite cannot alter a CHECK in place),
+# and an older build from versioning on then refuses the store instead of
+# failing on a state it cannot read.
 _STATES_SQL = ", ".join(f"'{state}'" for state in get_args(MetricState))
+_METHODS_SQL = ", ".join(f"'{method}'" for method in get_args(IntervalMethod))
 _BLANK_SQL = "char(32, 9, 10, 11, 12, 13)"
+# repr keeps the literal exact, so SQL and Metric round at the same place.
+_K_TOLERANCE_SQL = repr(K_TOLERANCE)
 # The latest schema, one statement per entry: ``_migrate`` runs them inside a
 # transaction it opened, and ``executescript`` would commit that early. A fresh
 # store is created from this directly, at STORE_SCHEMA_VERSION.
@@ -93,6 +108,11 @@ _SCHEMA: tuple[str, ...] = (
       reason   TEXT,
       n          INTEGER,
       n_excluded INTEGER,
+      k          INTEGER,
+      n_clusters INTEGER,
+      ci_low     REAL,
+      ci_high    REAL,
+      method     TEXT,
       PRIMARY KEY (run_id, suite, name, variant),
       CHECK (state IN ({_STATES_SQL})),
       CHECK ((value IS NULL) = (state != 'measured')),
@@ -101,7 +121,20 @@ _SCHEMA: tuple[str, ...] = (
       CHECK (value IS NULL OR typeof(value) IN ('real', 'integer')),
       CHECK (n IS NULL OR (typeof(n) = 'integer' AND n >= 0)),
       CHECK (n_excluded IS NULL OR (typeof(n_excluded) = 'integer' AND n_excluded >= 0)),
-      CHECK (state != 'measured' OR n IS NULL OR n >= 1)
+      CHECK (state != 'measured' OR n IS NULL OR n >= 1),
+      CHECK (state = 'measured' OR (k IS NULL AND n_clusters IS NULL AND ci_low IS NULL
+                                    AND ci_high IS NULL AND method IS NULL)),
+      CHECK (k IS NULL OR (typeof(k) = 'integer' AND n IS NOT NULL AND k >= 0 AND k <= n
+                           AND abs(value - CAST(k AS REAL) / n) <= {_K_TOLERANCE_SQL})),
+      CHECK (n_clusters IS NULL OR (typeof(n_clusters) = 'integer' AND n IS NOT NULL
+                                    AND n_clusters >= 1 AND n_clusters <= n)),
+      CHECK ((ci_low IS NULL) = (ci_high IS NULL)),
+      CHECK ((method IS NULL) = (ci_low IS NULL)),
+      CHECK (method IS NULL OR method IN ({_METHODS_SQL})),
+      CHECK (ci_low IS NULL OR (typeof(ci_low) IN ('real', 'integer')
+                                AND typeof(ci_high) IN ('real', 'integer')
+                                AND abs(ci_low) < 9e999 AND abs(ci_high) < 9e999
+                                AND ci_low <= value AND value <= ci_high))
     )
     """,
     """
@@ -137,14 +170,13 @@ _SCHEMA: tuple[str, ...] = (
 #
 # A nullable column is added in place with ``ALTER TABLE ... ADD COLUMN``.
 # SQLite inserts it before the table constraints and enforces any CHECK it
-# carries, including one that reads another column, so the rest of the
-# per-metric statistics planned for B2 (n_clusters, ci_low, ci_high, method)
-# can be one more step of ADD COLUMNs, constrained or not, provided _SCHEMA
-# declares the same column-level constraints. What SQLite cannot alter in
-# place rebuilds the table instead: create the new shape, copy every row, drop
-# the old table, rename the new one into place. Dropping a NOT NULL is one such
-# change. Version 2 is a rebuild by choice: it keeps n and n_excluded's CHECKs
-# table-level, so a migrated store's DDL matches a fresh one exactly.
+# carries, including one that reads another column, provided _SCHEMA declares
+# the same column-level constraints. What SQLite cannot alter in place
+# rebuilds the table instead: create the new shape, copy every row, drop the
+# old table, rename the new one into place. Dropping a NOT NULL is one such
+# change. Versions 2 and 3 are rebuilds by choice: they keep the new columns'
+# CHECKs table-level, beside the others, so a migrated store's DDL matches a
+# fresh one exactly.
 _MIGRATIONS: tuple[tuple[str, ...], ...] = (
     # 0 -> 1. Written out literally, not from MetricState: a step is history,
     # and must not change when the literal does.
@@ -211,6 +243,61 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "SELECT run_id, suite, name, variant, value, state, reason FROM metrics",
         "DROP TABLE metrics",
         "ALTER TABLE metrics_v2 RENAME TO metrics",
+    ),
+    # 2 -> 3. metrics gains each rate's interval: k (its successes),
+    # n_clusters, ci_low, ci_high and method, with CHECKs that are Metric's
+    # interval rules. Existing rows keep NULL in all five, which every CHECK
+    # admits: their writers did not compute them, and a row is never
+    # re-aggregated to fill them in.
+    (
+        """
+        CREATE TABLE metrics_v3 (
+          run_id   TEXT NOT NULL REFERENCES runs(id),
+          suite    TEXT NOT NULL,
+          name     TEXT NOT NULL,
+          variant  TEXT NOT NULL DEFAULT '',
+          value    REAL,
+          state    TEXT NOT NULL DEFAULT 'measured',
+          reason   TEXT,
+          n          INTEGER,
+          n_excluded INTEGER,
+          k          INTEGER,
+          n_clusters INTEGER,
+          ci_low     REAL,
+          ci_high    REAL,
+          method     TEXT,
+          PRIMARY KEY (run_id, suite, name, variant),
+          CHECK (state IN ('measured', 'unsupported', 'inapplicable', 'skipped', 'error',
+                           'not_estimable')),
+          CHECK ((value IS NULL) = (state != 'measured')),
+          CHECK (value IS NULL OR abs(value) < 9e999),
+          CHECK (state = 'measured'
+                 OR coalesce(length(trim(reason, char(32, 9, 10, 11, 12, 13))), 0) > 0),
+          CHECK (value IS NULL OR typeof(value) IN ('real', 'integer')),
+          CHECK (n IS NULL OR (typeof(n) = 'integer' AND n >= 0)),
+          CHECK (n_excluded IS NULL OR (typeof(n_excluded) = 'integer' AND n_excluded >= 0)),
+          CHECK (state != 'measured' OR n IS NULL OR n >= 1),
+          CHECK (state = 'measured' OR (k IS NULL AND n_clusters IS NULL AND ci_low IS NULL
+                                        AND ci_high IS NULL AND method IS NULL)),
+          CHECK (k IS NULL OR (typeof(k) = 'integer' AND n IS NOT NULL AND k >= 0 AND k <= n
+                               AND abs(value - CAST(k AS REAL) / n) <= 5.0001e-05)),
+          CHECK (n_clusters IS NULL OR (typeof(n_clusters) = 'integer' AND n IS NOT NULL
+                                        AND n_clusters >= 1 AND n_clusters <= n)),
+          CHECK ((ci_low IS NULL) = (ci_high IS NULL)),
+          CHECK ((method IS NULL) = (ci_low IS NULL)),
+          CHECK (method IS NULL OR method IN ('wilson', 'cluster_bootstrap', 'wilson_clusters',
+                                              'bootstrap')),
+          CHECK (ci_low IS NULL OR (typeof(ci_low) IN ('real', 'integer')
+                                    AND typeof(ci_high) IN ('real', 'integer')
+                                    AND abs(ci_low) < 9e999 AND abs(ci_high) < 9e999
+                                    AND ci_low <= value AND value <= ci_high))
+        )
+        """,
+        "INSERT INTO metrics_v3 "
+        "(run_id, suite, name, variant, value, state, reason, n, n_excluded) "
+        "SELECT run_id, suite, name, variant, value, state, reason, n, n_excluded FROM metrics",
+        "DROP TABLE metrics",
+        "ALTER TABLE metrics_v3 RENAME TO metrics",
     ),
 )
 STORE_SCHEMA_VERSION = len(_MIGRATIONS)
@@ -542,8 +629,9 @@ class ResultStore:
                 for metric in suite.metrics:
                     conn.execute(
                         "INSERT OR REPLACE INTO metrics "
-                        "(run_id, suite, name, variant, value, state, reason, n, n_excluded) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "(run_id, suite, name, variant, value, state, reason, n, n_excluded, "
+                        "k, n_clusters, ci_low, ci_high, method) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
                             run_id,
                             metric.suite,
@@ -554,6 +642,11 @@ class ResultStore:
                             metric.reason,
                             metric.n,
                             metric.n_excluded,
+                            metric.k,
+                            metric.n_clusters,
+                            metric.ci_low,
+                            metric.ci_high,
+                            metric.method,
                         ),
                     )
                 for record in suite.records:
@@ -616,7 +709,8 @@ class ResultStore:
                 (run_id,),
             ).fetchall()
             metric_rows = conn.execute(
-                "SELECT suite, name, variant, value, state, reason, n, n_excluded FROM metrics "
+                "SELECT suite, name, variant, value, state, reason, n, n_excluded, "
+                "k, n_clusters, ci_low, ci_high, method FROM metrics "
                 "WHERE run_id = ? ORDER BY suite, name, variant",
                 (run_id,),
             ).fetchall()

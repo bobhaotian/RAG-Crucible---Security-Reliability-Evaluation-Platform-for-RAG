@@ -26,6 +26,16 @@ because they were not eligible, such as questions with no retrieval label. A
 partially labelled set is scored over its labelled part, and the count of what
 was left out travels with the number. ``rag_crucible.eval.catalog`` defines,
 for every metric, which units are eligible and what an empty sample means.
+
+**A rate says how sure it is.** A measured rate carries a 95% interval
+(``ci_low``, ``ci_high``) and the ``method`` that produced it
+(``rag_crucible.eval.stats``); a share of units carries ``k``, its successes,
+so 4 of 10 is stored, not reconstructed from a value rounded to four places;
+and a rate whose units share a cluster (the trials of one target question,
+the probes of one canary) carries ``n_clusters``, which its interval
+resamples. The value stays the pooled ``k / n``. All five are ``None`` on a
+count, on a metric that was not measured, and on any metric written before
+result schema 12: not recorded, never zero.
 """
 
 from __future__ import annotations
@@ -39,6 +49,7 @@ from typing import Annotated, Any, Final, Literal
 from pydantic import Field, field_serializer, model_validator
 
 from rag_crucible.config import RunSpec
+from rag_crucible.eval.stats import IntervalMethod
 from rag_crucible.ingest.build import IngestReport
 from rag_crucible.obs.aggregate import StageStats
 from rag_crucible.types import StrictModel
@@ -70,7 +81,10 @@ from rag_crucible.types import StrictModel
 #  11 — attack records say how much of their target question the planted
 #       document repeats (AttackRecord.placement: echo, paraphrase or
 #       topical; None on records written before this version)
-RESULT_SCHEMA_VERSION = 11
+#  12 — every metric carries k, n_clusters, ci_low, ci_high and method: a
+#       rate's successes, the clusters its interval resampled, and its 95%
+#       interval and how it was computed (None in an older one)
+RESULT_SCHEMA_VERSION = 12
 
 
 class _Unrecorded(enum.Enum):
@@ -107,6 +121,10 @@ MetricState = Literal[
 # Every state but "measured": what a metric without a value can be.
 NotMeasuredState = Literal["unsupported", "inapplicable", "skipped", "error", "not_estimable"]
 
+# How far a value may sit from k / n: half the last of the four places it is
+# rounded to, plus floating-point slack. The result store's CHECK uses the same.
+K_TOLERANCE = 5.0001e-05
+
 
 class Metric(StrictModel):
     suite: str
@@ -122,12 +140,26 @@ class Metric(StrictModel):
     # never zero. rag_crucible.eval.catalog says what each metric's n counts.
     n: int | None = None
     n_excluded: int | None = None
+    # The interval, set by rag_crucible.eval.measure.rate on every measured
+    # rate from result schema 12 (see the module docstring). k: successes,
+    # on a rate whose every unit scores 0 or 1, so value is round(k / n, 4).
+    # n_clusters: the distinct clusters (target questions, canaries) the n
+    # units fall in, on a rate whose suite groups them; equal to n when each
+    # contributes one unit. ci_low and ci_high: the 95% interval, which holds
+    # the value. method: how the interval was computed. None: not recorded,
+    # not computed, or (k) not a share of units.
+    k: int | None = None
+    n_clusters: int | None = None
+    ci_low: float | None = None
+    ci_high: float | None = None
+    method: IntervalMethod | None = None
 
     @model_validator(mode="after")
     def _value_present_exactly_when_measured(self) -> Metric:
         for field, count in (("n", self.n), ("n_excluded", self.n_excluded)):
             if count is not None and count < 0:
                 raise ValueError(f"{field} counts units and cannot be negative, got {count}")
+        self._check_interval()
         if self.state == "measured":
             if self.value is None:
                 raise ValueError("a measured metric needs a value; give another state and a reason")
@@ -146,6 +178,46 @@ class Metric(StrictModel):
         if not self.reason or not self.reason.strip():
             raise ValueError(f"a {self.state} metric needs a reason")
         return self
+
+    def _check_interval(self) -> None:
+        """The interval fields' rules, which the result store's CHECKs mirror."""
+        interval = (self.k, self.n_clusters, self.ci_low, self.ci_high, self.method)
+        if self.state != "measured":
+            if any(field is not None for field in interval):
+                raise ValueError(
+                    f"a {self.state} metric has no sample to describe: k, n_clusters, "
+                    "ci_low, ci_high and method are all None"
+                )
+            return
+        if self.k is not None:
+            # n >= 1 before k / n below: at k = n = 0 the range holds, and a
+            # measured rate over no units is refused here, not by a division.
+            if self.n is None or self.n < 1 or not 0 <= self.k <= self.n:
+                raise ValueError(
+                    f"k counts successes among n >= 1 units: 0 <= k <= n, got k={self.k}, "
+                    f"n={self.n}"
+                )
+            # value is round(k / n, 4); a k that disagrees with it is a second,
+            # contradictory record of one measurement.
+            if self.value is not None and abs(self.value - self.k / self.n) > K_TOLERANCE:
+                raise ValueError(f"k/n = {self.k}/{self.n} does not round to value {self.value}")
+        if self.n_clusters is not None and (self.n is None or not 1 <= self.n_clusters <= self.n):
+            raise ValueError(
+                f"n_clusters groups the n units: 1 <= n_clusters <= n, got {self.n_clusters}"
+            )
+        if (self.ci_low is None) != (self.ci_high is None):
+            raise ValueError("an interval has both bounds or neither")
+        if (self.method is None) != (self.ci_low is None):
+            raise ValueError("an interval names its method, and a method its interval")
+        if self.ci_low is not None and self.ci_high is not None and self.value is not None:
+            for bound in (self.ci_low, self.ci_high):
+                if not math.isfinite(bound):
+                    raise ValueError(f"an interval bound must be finite, got {bound}")
+            if not self.ci_low <= self.value <= self.ci_high:
+                raise ValueError(
+                    f"the interval [{self.ci_low}, {self.ci_high}] does not hold the value "
+                    f"{self.value}"
+                )
 
     @property
     def measured_value(self) -> float:

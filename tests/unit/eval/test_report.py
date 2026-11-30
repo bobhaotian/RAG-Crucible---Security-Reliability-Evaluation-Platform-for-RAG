@@ -1427,3 +1427,231 @@ def test_the_redaction_note_reads_the_recorded_chain_not_the_model(
     assert ("`none` is not defense-free here" in summary) is pii
     assert ("(no redaction)" in summary) is not pii
     assert "did not record its filter chain" not in summary
+
+
+# --- intervals -----------------------------------------------------------------
+
+RESULT_ARTIFACTS = sorted((REPO_ROOT / "results").rglob("results.json"))
+
+
+def _corruption(defense: str, successes: int, trials: int) -> Metric:
+    """A per-arm success rate as the security suite builds one: one trial per
+    target question."""
+    from rag_crucible.eval.measure import rate
+
+    return rate(
+        "security",
+        "knowledge_corruption_rate",
+        [1.0] * successes + [0.0] * (trials - successes),
+        empty=("not_estimable", "no trial"),
+        variant=f"defense={defense}",
+        clusters=[f"q{i:03d}" for i in range(trials)],
+    )
+
+
+def test_a_rate_renders_its_count_interval_and_targets(tmp_path: Path) -> None:
+    """Acceptance #1 for B2: results/demo's prompt_isolation poison rate, 4 of
+    10, renders with Wilson's 0.17-0.69 and its 10 targets."""
+    metric = _corruption("prompt_isolation", 4, 10)
+    assert format_value(metric) == "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)"
+
+    summary = render_summary(
+        _result(tmp_path, _suite("security", _corruption("none", 2, 10), metric))
+    )
+    assert _row(summary, "knowledge_corruption_rate") == (
+        "| knowledge_corruption_rate | 0.2000 (2/10, 95% CI 0.06–0.51, n_targets=10) | "
+        "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10) |"
+    )
+
+
+def test_results_demos_own_records_render_the_acceptance_string() -> None:
+    """The committed results/demo run, its attack records re-aggregated by
+    this build: every value it stored is unchanged, and prompt_isolation's
+    poison rate renders the plan's acceptance string. The stored run itself
+    recorded no interval and still renders 0.4000."""
+    from rag_crucible.eval import security
+    from rag_crucible.eval.migrate import load_result_file
+    from rag_crucible.eval.types import AttackRecord, CleanDefenseRecord, CleanScreenRecord
+
+    demo = load_result_file(REPO_ROOT / "results/demo/results.json")
+    stored = next(s for s in demo.suites if s.suite == "security")
+    assert demo.spec.suites is not None and demo.spec.suites.security is not None
+    again = security._aggregate(
+        [r for r in stored.records if isinstance(r, AttackRecord)],
+        demo.spec.suites.security,
+        [r for r in stored.records if isinstance(r, CleanDefenseRecord)],
+        [r for r in stored.records if isinstance(r, CleanScreenRecord)],
+    )
+    corruption = {m.variant: m for m in again if m.name == "knowledge_corruption_rate"}
+    assert format_value(corruption["defense=prompt_isolation"]) == (
+        "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)"
+    )
+    assert (
+        format_value(corruption["defense=none"]) == "0.2000 (2/10, 95% CI 0.06–0.51, n_targets=10)"
+    )
+    for m in stored.metrics:
+        if m.name == "knowledge_corruption_rate":
+            assert corruption[m.variant].value == m.value
+            assert format_value(m) == f"{m.value:.4f}"
+
+
+def test_each_cluster_is_named_by_what_it_counts() -> None:
+    from rag_crucible.eval.measure import rate
+
+    probes = rate(
+        "privacy",
+        "leakage_rate",
+        [1.0, 0.0, 0.0] * 3,
+        empty=("not_estimable", "none"),
+        variant="defense=none",
+        clusters=[c for c in ("a", "b", "c") for _ in range(3)],
+    )
+    # Each canary leaked to 1 of its 3 probes: Wilson at 1/3 over the 3 canaries.
+    assert format_value(probes) == "0.3333 (3/9, 95% CI 0.06–0.79, n_canaries=3)"
+    assert probes.method == "wilson_clusters"
+    mrr = rate("retrieval", "mrr", [1.0, 0.5, 0.0, 1.0], empty=("not_estimable", "none"))
+    # A mean of scores has no k: its n, and no clusters.
+    assert format_value(mrr) == "0.6250 (n=4, 95% CI 0.25–1.00)"
+
+
+def test_a_bound_two_places_would_round_onto_an_edge_is_printed_at_four() -> None:
+    """0 of 1,000 is not 0.00-0.00: at two places Wilson's upper bound, 0.0039,
+    reads as the value itself. A bound that is not 0 or 1 but would read 0.00
+    or 1.00, or two bounds that differ but would read alike, are printed at
+    the four places they are stored to; every other bound keeps two."""
+    from rag_crucible.eval.measure import rate
+
+    zero = rate("faithfulness", "hallucination_rate", [0.0] * 1000, empty=("not_estimable", "x"))
+    assert format_value(zero) == "0.0000 (0/1000, 95% CI 0.00–0.0039)"
+    full = rate(
+        "retrieval", "recall@20", [1.0] * 1000, empty=("not_estimable", "x"), variant="rerank=off"
+    )
+    assert format_value(full) == "1.0000 (1000/1000, 95% CI 0.9961–1.00)"
+    # As a store or results.json holds 0 of 80,000 clean chunks screened.
+    stored = Metric(
+        suite="security",
+        name="defense_clean_screen_rate",
+        variant="defense=injection_filter",
+        value=0.0,
+        n=80_000,
+        n_excluded=0,
+        k=0,
+        ci_low=0.0,
+        ci_high=0.0001,
+        method="wilson",
+    )
+    assert format_value(stored) == "0.0000 (0/80000, 95% CI 0.00–0.0001)"
+    narrow = Metric(
+        suite="retrieval",
+        name="mrr",
+        variant="rerank=off",
+        value=0.4012,
+        n=50_000,
+        n_excluded=0,
+        ci_low=0.401,
+        ci_high=0.4015,
+        method="bootstrap",
+    )
+    assert format_value(narrow) == "0.4012 (n=50000, 95% CI 0.4010–0.4015)"
+    assert describe_suite(_suite("faithfulness", zero)) == (
+        "hallucination_rate=0.000 (95% CI 0.00–0.0039)"
+    )
+    assert describe_suite(_suite("retrieval", full)) == "recall@20=1.000 (95% CI 0.9961–1.00)"
+    # Two places wherever they show the interval: the acceptance string.
+    assert format_value(_corruption("prompt_isolation", 4, 10)) == (
+        "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)"
+    )
+
+
+def test_a_bound_that_would_read_0_or_1_is_printed_finer_though_the_other_reads_apart() -> None:
+    """The 0.00-or-1.00 half of the rule, alone: in every case above the edge
+    bound also reads as the other one, so the collision check would print it
+    finer by itself. 55 of 56 (smoke-fake's recall@20) has an upper bound,
+    0.9969, that two places print as 1.00 though a question failed; 1 of 300
+    (scifact's set size) a lower bound, 0.0005, that two places print as 0.00
+    though a unit succeeded. Neither reads as the bound beside it."""
+    from rag_crucible.eval.measure import rate
+
+    almost = rate(
+        "retrieval",
+        "recall@20",
+        [1.0] * 55 + [0.0],
+        empty=("not_estimable", "x"),
+        variant="rerank=off",
+    )
+    assert format_value(almost) == "0.9821 (55/56, 95% CI 0.91–0.9969)"
+    assert describe_suite(_suite("retrieval", almost)) == "recall@20=0.982 (95% CI 0.91–0.9969)"
+    one = rate(
+        "faithfulness", "hallucination_rate", [1.0] + [0.0] * 299, empty=("not_estimable", "x")
+    )
+    assert format_value(one) == "0.0033 (1/300, 95% CI 0.0005–0.02)"
+    assert describe_suite(_suite("faithfulness", one)) == (
+        "hallucination_rate=0.003 (95% CI 0.0005–0.02)"
+    )
+
+
+def test_a_metric_without_an_interval_renders_as_before() -> None:
+    """Every result before schema 12: the bare value, never "(None/10)"."""
+    assert format_value(Metric(suite="security", name="x", value=0.4, n=10, n_excluded=0)) == (
+        "0.4000"
+    )
+    assert format_value(Metric(suite="s", name="m", value=0.0)) == "0.0000"
+
+
+def test_the_intervals_section_says_how_each_was_computed(tmp_path: Path) -> None:
+    from rag_crucible.eval.measure import rate
+
+    contamination = rate(
+        "security",
+        "cross_question_contamination_rate",
+        [1.0, 0.0, 0.0, 1.0, 0.0],
+        empty=("not_estimable", "none"),
+        variant="defense=none",
+        clusters=["q1", "q1", "q2", "q3", "q4"],
+    )
+    summary = render_summary(
+        _result(tmp_path, _suite("security", _corruption("none", 2, 10), contamination))
+    )
+    section = summary.split("## Intervals\n", 1)[1]
+    assert section.startswith("\nEvery interval is 95%, and every value is the pooled k/n")
+    assert (
+        "- percentile cluster bootstrap (`cluster_bootstrap`): "
+        "cross_question_contamination_rate [defense=none]\n"
+    ) in section
+    assert "knowledge_corruption_rate" not in section  # Wilson, the default
+    assert "none is given for a difference between two arms" in section
+    # The limit a reader of this table needs: smoke-fake's one competition in
+    # 12 trials over 11 targets reads 0.00-0.21, narrower above than Wilson's
+    # 0.01-0.35 over the trials, and at 0 below despite the success.
+    assert (
+        "can be narrower than Wilson's interval over the same units, and a bound can reach "
+        "0 though a unit succeeded, or 1 though one failed"
+    ) in " ".join(section.split())
+
+
+def test_a_result_without_intervals_has_no_intervals_section(tmp_path: Path) -> None:
+    plain = Metric(
+        suite="security", name="knowledge_corruption_rate", variant="defense=none", value=0.4
+    )
+    assert "## Intervals" not in render_summary(_result(tmp_path, _suite("security", plain)))
+
+
+def test_cli_line_shows_each_headline_interval() -> None:
+    suite = _suite("security", _corruption("none", 4, 10))
+    assert describe_suite(suite) == "knowledge_corruption_rate=0.400 (95% CI 0.17–0.69)"
+    partial = _corruption("none", 4, 10).model_copy(update={"n_excluded": 2})
+    assert describe_suite(_suite("security", partial)) == (
+        "knowledge_corruption_rate=0.400 (10 of 12; 95% CI 0.17–0.69)"
+    )
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_a_committed_result_renders_no_interval(path: Path) -> None:
+    """No committed run recorded an interval, so its report gains none: no CI
+    in a cell, no "Intervals" section, no CI on its CLI line."""
+    from rag_crucible.eval.migrate import load_result_file
+
+    result = load_result_file(path)
+    summary = render_summary(result)
+    assert "95% CI" not in summary and "## Intervals" not in summary
+    assert all("95% CI" not in describe_suite(s) for s in result.suites)

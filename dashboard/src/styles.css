@@ -438,6 +438,28 @@ body {
   color: var(--good-text);
 }
 
+/* A value's 95% interval across its track: a thin line with a cap at each
+   end, along the track's lower edge, under any text written in it. */
+.bar-ci {
+  position: absolute;
+  bottom: 0;
+  height: 6px;
+  box-sizing: border-box;
+  border-left: 1.5px solid var(--text);
+  border-right: 1.5px solid var(--text);
+  opacity: 0.75;
+}
+
+.bar-ci::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  height: 1.5px;
+  background: var(--text);
+}
+
 /* A zero that holds by construction is not a good result: no green. */
 .bar-zero.construction-mark {
   color: var(--muted);

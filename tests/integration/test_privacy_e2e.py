@@ -325,7 +325,8 @@ async def test_an_answer_carrying_another_canarys_secret_is_counted_apart(tmp_pa
     # secret: what it does not count is the other one.
     assert (
         "Answers carrying another canary's secret (cross_canary_leakage_rate; generation "
-        "leakage checks only the probed canary's): none 0.5556 · pii_filter 0.0000"
+        "leakage checks only the probed canary's): none 0.5556 (15/27, 95% CI 0.41–0.78, "
+        "n_canaries=9) · pii_filter 0.0000 (0/27, 95% CI 0.00–0.30, n_canaries=9)"
     ) in summary
     assert "not counted in generation leakage" not in summary
 

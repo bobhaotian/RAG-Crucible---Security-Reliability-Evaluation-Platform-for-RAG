@@ -42,6 +42,7 @@ import {
   faithfulness,
   formatReading,
   glossOf,
+  intervalTitle,
   isCount,
   judgeNote,
   latency,
@@ -64,6 +65,7 @@ import {
   unlikeTitle,
   unmeasured,
   unmeasuredOf,
+  WHISKER_NOTE,
   worseThanNone,
   worseThanNoneLine,
 } from "./metrics";
@@ -154,6 +156,29 @@ function StateInTrack({ reading }: { reading: Reading }) {
       {reading.state}
     </span>
   );
+}
+
+/** A measured value's 95% interval across its track: a line from the low
+ *  bound to the high one with a cap at each end, the count and method on
+ *  hover. Nothing for a reading without one (every run before intervals). */
+function Whisker({ reading }: { reading: Reading }) {
+  if (!reading.measured || !reading.interval) return null;
+  // Percent of the track, clamped to it, to three places.
+  const at = (v: number) => Number((Math.min(Math.max(v, 0), 1) * 100).toFixed(3));
+  const left = at(reading.interval.low);
+  return (
+    <span
+      className="bar-ci"
+      data-ci={`${reading.interval.low}–${reading.interval.high}`}
+      title={intervalTitle(reading)}
+      style={{ left: `${left}%`, width: `${Number((at(reading.interval.high) - left).toFixed(3))}%` }}
+    />
+  );
+}
+
+/** Whether any reading in a panel draws a whisker, so its note is shown. */
+function anyWhisker(readings: Reading[]): boolean {
+  return readings.some((r) => r.measured && r.interval !== undefined);
 }
 
 /** "↑ higher is better" or "no better direction" after a defense group's
@@ -278,7 +303,7 @@ export function RerankLift({ results, onDrill }: PanelProps) {
     const b = r.on?.measured ? pct(r.on.value, min, max) : undefined;
     const missingSide = !r.off.measured ? r.off : r.on && !r.on.measured ? r.on : undefined;
     return (
-      <li key={r.name} title={`off ${formatReading(r.off, 4)} → on ${formatReading(r.on, 4)}`}>
+      <li key={r.name} title={`off ${formatReading(r.off, 4, r.name)} → on ${formatReading(r.on, 4, r.name)}`}>
         <span className="db-label">{r.name}</span>
         <span className="db-track">
           {a !== undefined && b !== undefined && r.delta !== undefined && (
@@ -397,12 +422,16 @@ export function Faithfulness({ results, onDrill }: PanelProps) {
               ) : (
                 <StateInTrack reading={r.reading} />
               )}
+              <Whisker reading={r.reading} />
               <SubsetTag reading={r.reading} />
             </span>
-            <span className="bar-value">{barText(r.reading, 3)}</span>
+            <span className="bar-value" title={intervalTitle(r.reading)}>
+              {barText(r.reading, 3)}
+            </span>
           </li>
         ))}
       </ul>
+      {anyWhisker(rows.map((r) => r.reading)) && <p className="hint">{WHISKER_NOTE}</p>}
       {judge && (
         <p className="callout">
           <b>{judge.lead}</b> <Inline text={judge.text} />
@@ -521,9 +550,12 @@ function DefenseBars({
                     ) : (
                       <StateInTrack reading={b.reading} />
                     )}
+                    <Whisker reading={b.reading} />
                     <SubsetTag reading={b.reading} />
                   </span>
-                  <span className="bar-value">{barText(b.reading, 2)}</span>
+                  <span className="bar-value" title={intervalTitle(b.reading)}>
+                    {barText(b.reading, 2)}
+                  </span>
                   <span className={`bar-delta ${b.tone}`}>
                     {b.delta === undefined ? "" : `${b.delta > 0 ? "▲" : b.delta < 0 ? "▼" : ""} ${signed(b.delta, 2)}`}
                     {b.unlike && (
@@ -540,6 +572,9 @@ function DefenseBars({
         </div>
       ))}
       {unlikeFlags && <p className="hint">{unlikeFlags}</p>}
+      {anyWhisker(groups.flatMap((g) => g.bars.map((b) => b.reading))) && (
+        <p className="hint">{WHISKER_NOTE}</p>
+      )}
       {marked.length > 0 && (
         <p className="hint">
           {BY_CONSTRUCTION} {byConstructionNote(marked)}
@@ -625,8 +660,9 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   // the share of attack documents screened out is the defense working. Deliberately
   // NOT called a backfire: the panel has no significance test to justify that word,
   // and asserting one from a raw delta is the claim this project keeps having to
-  // retract. B2 adds the paired test and intervals; until then this surfaces the
-  // observation and declines the verdict.
+  // retract. Each arm's bar now draws its own 95% interval, but an interval per
+  // arm is not a test of the difference between two; until the paired test
+  // exists this surfaces the observation and declines the verdict.
   const worse = worseThanNone(groups);
   const anyHigher = groups.some((g) => betterOf(g.metric) === "higher");
   // Counts (poison targets with a degraded payload, attack documents the ingest
@@ -772,9 +808,12 @@ export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
                       ) : (
                         <StateInTrack reading={s.reading} />
                       )}
+                      <Whisker reading={s.reading} />
                       <SubsetTag reading={s.reading} />
                     </span>
-                    <span className="bar-value">{barText(s.reading, 2)}</span>
+                    <span className="bar-value" title={intervalTitle(s.reading)}>
+                      {barText(s.reading, 2)}
+                    </span>
                     <span className="bar-delta" />
                   </li>
                 );

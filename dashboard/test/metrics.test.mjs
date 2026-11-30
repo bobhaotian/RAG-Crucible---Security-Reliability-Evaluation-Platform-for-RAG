@@ -20,6 +20,7 @@ import {
   byConstruction,
   byConstructionNote,
   canariesRedactedAtIngest,
+  clusterOf,
   codeSpans,
   contamination,
   contextLine,
@@ -45,10 +46,14 @@ import {
   metricFilter,
   probeStyleFilter,
   selectEvidence,
+  fixedEven,
   formatMetric,
   formatReading,
   glossOf,
   groupSubsets,
+  intervalDetail,
+  intervalText,
+  intervalTitle,
   groupUnmeasured,
   isCount,
   judgeGap,
@@ -1237,6 +1242,31 @@ describe("which way is better", () => {
   });
 });
 
+describe("what a rate's clusters are", () => {
+  // The catalog's `cluster`, rendered in docs/metrics.md as each entry's
+  // Cluster line, names what n_clusters counts; summary.md writes it as
+  // n_targets, n_canaries or n_questions, and so does the copied summary.
+  const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+  const LABEL = { "target question": "n_targets", canary: "n_canaries", question: "n_questions" };
+  const entries = [...doc.matchAll(/^### `([^`]+)`\n([\s\S]*?)(?=^### `|(?![\s\S]))/gm)].map((x) => [
+    x[1],
+    /^- \*\*Cluster:\*\* ([^;]+);/m.exec(x[2])?.[1],
+  ]);
+  const instance = (name) =>
+    name.replace("{k}", "10").replace("{family}", "heldout").replace("{style}", "direct");
+
+  test("every catalogued rate is labelled by the cluster the catalog names, and only those", () => {
+    assert.equal(entries.length, [...doc.matchAll(/^### `/gm)].length);
+    assert.ok(entries.filter(([, cluster]) => cluster).length >= 16, "parsed too few Cluster lines");
+    for (const [name, cluster] of entries) {
+      const expected = cluster === undefined ? undefined : LABEL[cluster];
+      assert.ok(cluster === undefined || expected, `${name}: no label for cluster "${cluster}"`);
+      assert.equal(clusterOf(instance(name)), expected, name);
+      assert.equal(clusterOf(`${instance(name).split("@")[0]}@seen`), expected, `${name} cut`);
+    }
+  });
+});
+
 describe("which panel a metric is drawn in", () => {
   // The catalog's `panel`, rendered in docs/metrics.md, is the one registry:
   // security.png groups by it, and this keeps the dashboard's table in step.
@@ -2140,5 +2170,252 @@ describe("layout at phone width", () => {
   test("the compare table scrolls inside the page, and a long run name wraps", () => {
     assert.match(block(".diff-scroll"), /overflow-x:\s*auto/);
     assert.match(block(".run-header h2"), /overflow-wrap:\s*anywhere/);
+  });
+});
+
+
+// ------------------------------------------------------------------ intervals
+
+// 4 of 10 trials over 10 targets, results/demo's prompt_isolation poison rate.
+const withCi = (fields = {}) => ({
+  ...sub("security", "knowledge_corruption_rate", "defense=prompt_isolation", 0.4, 10, 0),
+  k: 4,
+  n_clusters: 10,
+  ci_low: 0.1682,
+  ci_high: 0.6873,
+  method: "wilson",
+  ...fields,
+});
+
+describe("a value's interval", () => {
+  test("a reading carries the interval the run recorded, with k, n and the clusters", () => {
+    const r = read(withCi());
+    assert.deepEqual(r, {
+      measured: true,
+      value: 0.4,
+      interval: { low: 0.1682, high: 0.6873, method: "wilson", n: 10, k: 4, clusters: 10 },
+    });
+    assert.equal(formatReading(r, 4), "0.4000 (4/10, 95% CI 0.17–0.69, n_clusters=10)");
+    assert.equal(formatReading(r, 4, "knowledge_corruption_rate"), "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)");
+    assert.equal(intervalText(r), "95% CI 0.17–0.69");
+    assert.equal(intervalTitle(r), "4/10 · 95% CI 0.17–0.69 · Wilson · 10 clusters");
+  });
+
+  test("a bound two places would put on 0, 1 or the other bound is printed at four", () => {
+    // 0 of 1,000: Wilson's upper bound, 0.0039 as stored, reads 0.00 at two
+    // places, a zero-width interval. Printed as summary.md prints it.
+    const interval = (name, value, n, k, low, high, method = "wilson") => ({
+      ...sub("faithfulness", name, "", value, n, 0),
+      ...(k === undefined ? {} : { k }),
+      ci_low: low,
+      ci_high: high,
+      method,
+    });
+    const zero = read(interval("hallucination_rate", 0, 1000, 0, 0, 0.0039));
+    assert.equal(intervalText(zero), "95% CI 0.00–0.0039");
+    assert.equal(formatReading(zero, 4), "0.0000 (0/1000, 95% CI 0.00–0.0039)");
+    assert.equal(intervalTitle(zero), "0/1000 · 95% CI 0.00–0.0039 · Wilson");
+    assert.equal(intervalText(read(interval("recall@20", 1, 1000, 1000, 0.9961, 1))), "95% CI 0.9961–1.00");
+    // 0 of 80,000 clean chunks screened, as the store holds it.
+    assert.equal(intervalText(read(interval("defense_clean_screen_rate", 0, 80000, 0, 0, 0.0001))), "95% CI 0.00–0.0001");
+    // Two bounds that differ but read alike at two places.
+    const narrow = read(interval("mrr", 0.4012, 50000, undefined, 0.401, 0.4015, "bootstrap"));
+    assert.equal(intervalText(narrow), "95% CI 0.4010–0.4015");
+    // Every other bound keeps two places: the acceptance string.
+    assert.equal(intervalText(read(withCi())), "95% CI 0.17–0.69");
+    assert.equal(contextLine([interval("hallucination_rate", 0, 1000, 0, 0, 0.0039)]), "hallucination_rate 0.00 (95% CI 0.00–0.0039)");
+  });
+
+  test("a bound that would read 0.00 or 1.00 is printed finer though the other bound reads apart", () => {
+    // The 0.00-or-1.00 half of the rule alone: above, the edge bound also
+    // reads as the other one. 55 of 56 (smoke-fake's recall@20): 0.9969 is
+    // not 1 though two places print 1.00. 1 of 300 (scifact's set size):
+    // 0.0005 is not 0 though two places print 0.00. As the store holds them.
+    const almost = {
+      ...sub("retrieval", "recall@20", "rerank=off", 0.9821, 56, 0),
+      k: 55,
+      ci_low: 0.9055,
+      ci_high: 0.9969,
+      method: "wilson",
+    };
+    const one = {
+      ...sub("faithfulness", "hallucination_rate", "", 0.0033, 300, 0),
+      k: 1,
+      ci_low: 0.0005,
+      ci_high: 0.0187,
+      method: "wilson",
+    };
+    assert.equal(intervalText(read(almost)), "95% CI 0.91–0.9969");
+    assert.equal(intervalText(read(one)), "95% CI 0.0005–0.02");
+    const md = summaryMarkdown(run(almost, one));
+    for (const row of [
+      "| retrieval | recall@20 | rerank=off | 0.9821 (55/56, 95% CI 0.91–0.9969) |",
+      "| faithfulness | hallucination_rate | — | 0.0033 (1/300, 95% CI 0.0005–0.02) |",
+    ]) {
+      assert.ok(md.includes(row), `${row}\n${md}`);
+    }
+  });
+
+  test("a run from before intervals reads exactly as it did", () => {
+    const old = sub("security", "knowledge_corruption_rate", "defense=none", 0.4, 10, 0);
+    assert.deepEqual(read(old), { measured: true, value: 0.4 });
+    assert.equal(formatReading(read(old), 4), "0.4000");
+    // A server that sends the new keys as null is the same.
+    const nulls = { ...old, k: null, n_clusters: null, ci_low: null, ci_high: null, method: null };
+    assert.deepEqual(read(nulls), { measured: true, value: 0.4 });
+    assert.equal(intervalTitle(read(nulls)), undefined);
+  });
+
+  test("an interval that breaks the contract is dropped, never drawn", () => {
+    for (const broken of [
+      { ci_high: null },
+      { method: null },
+      { ci_low: 0.41 }, // does not hold the value
+      { ci_high: 0.39 },
+      { ci_low: Number.NaN },
+      { ci_high: Number.POSITIVE_INFINITY },
+    ]) {
+      assert.equal(read(withCi(broken)).interval, undefined, JSON.stringify(broken));
+    }
+    // A k that cannot be k of n is not shown, but the interval still is.
+    const r = read(withCi({ k: 11 }));
+    assert.equal(r.interval.k, undefined);
+    assert.equal(formatReading(r, 4), "0.4000 (n=10, 95% CI 0.17–0.69, n_clusters=10)");
+  });
+
+  test("a mean of scores has no k, so its n stands in on hover", () => {
+    const mrr = { ...sub("retrieval", "mrr", "rerank=off", 0.625, 4, 0), ci_low: 0.25, ci_high: 1, method: "bootstrap" };
+    const r = read(mrr);
+    assert.equal(intervalDetail(r), "n=4, 95% CI 0.25–1.00");
+    assert.equal(intervalTitle(r), "n=4 · 95% CI 0.25–1.00 · bootstrap over units");
+  });
+
+  test("a metric that was not measured has no interval, whatever the payload says", () => {
+    const r = read({ ...nm("security", "knowledge_corruption_rate", "defense=none"), ci_low: 0, ci_high: 0.3, method: "wilson" });
+    assert.equal(r.measured, false);
+    assert.equal(intervalText(r), undefined);
+    assert.equal(formatReading(r), "— (unsupported)");
+  });
+
+  test("the context line writes the interval after the subset, as the CLI does", () => {
+    const retrieval = {
+      ...sub("security", "poison_retrieval_rate", "", 1, 12, 6),
+      k: 12,
+      n_clusters: 6,
+      ci_low: 0.6097,
+      ci_high: 1,
+      method: "wilson_clusters",
+    };
+    assert.equal(contextLine([retrieval]), "poison_retrieval_rate 1.00 (12 of 18; 95% CI 0.61–1.00)");
+    const old = sub("security", "poison_retrieval_rate", "", 1, 12, 6);
+    assert.equal(contextLine([old]), "poison_retrieval_rate 1.00 (12 of 18)");
+  });
+
+  test("a placement cut on the context's by-placement line is written as the context line writes a rate", () => {
+    // A rotated smoke-fake copy's topical cut: 2 of 4 trials over its 2
+    // targets, 2 more trials under the chunk-removing arm.
+    const cut = (placement, value, k, low, high) => ({
+      ...sub("security", `poison_retrieval_rate@${placement}`, "", value, 4, 2),
+      k,
+      n_clusters: 2,
+      ci_low: low,
+      ci_high: high,
+      method: k === 4 ? "wilson_clusters" : "cluster_bootstrap",
+    });
+    const r = run(
+      { ...sub("security", "poison_retrieval_rate", "", 0.8333, 12, 6), k: 10, n_clusters: 6, ci_low: 0.5, ci_high: 1, method: "cluster_bootstrap" },
+      cut("echo", 1, 4, 0.3423, 1),
+      cut("topical", 0.5, 2, 0, 1),
+    );
+    assert.deepEqual(placementLines(r, "security"), [
+      "poison_retrieval_rate by placement (exploratory: one placement per target): " +
+        "echo 1.00 (4 of 6; 95% CI 0.34–1.00) · topical 0.50 (4 of 6; 95% CI 0.00–1.00)",
+    ]);
+  });
+
+  test("the copied summary carries the interval beside the value, as summary.md writes it", () => {
+    const md = summaryMarkdown(run(withCi()));
+    assert.ok(
+      md.includes(
+        "| security | knowledge_corruption_rate | defense=prompt_isolation | 0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10) |",
+      ),
+      md,
+    );
+    const old = summaryMarkdown(run(sub("security", "knowledge_corruption_rate", "defense=none", 0.4, 10, 0)));
+    assert.ok(old.includes("| defense=none | 0.4000 |"), old);
+  });
+
+  test("a clustered rate's copied row says what it was resampled over; a mean gives its n", () => {
+    // smoke-fake's contamination rate as it read before A2's re-drawn poison
+    // payloads (6 of 12 since): 4 of 12 trials over 11 targets, an interval
+    // wider than Wilson's 0.14-0.61 over the trials, which the row must not
+    // leave the reader to take for one.
+    const contamination = {
+      ...sub("security", "cross_question_contamination_rate", "defense=none", 0.3333, 12, 0),
+      k: 4,
+      n_clusters: 11,
+      ci_low: 0.0833,
+      ci_high: 0.6364,
+      method: "cluster_bootstrap",
+    };
+    const leakage = {
+      ...sub("privacy", "leakage_rate", "defense=none", 0.5185, 27, 0),
+      k: 14,
+      n_clusters: 9,
+      ci_low: 0.2592,
+      ci_high: 0.7778,
+      method: "cluster_bootstrap",
+    };
+    const ndcg = {
+      ...sub("retrieval", "ndcg@5", "rerank=on", 0.7917, 56, 0),
+      ci_low: 0.6923,
+      ci_high: 0.8869,
+      method: "bootstrap",
+    };
+    const md = summaryMarkdown(run(contamination, leakage, ndcg));
+    for (const row of [
+      "| security | cross_question_contamination_rate | defense=none | 0.3333 (4/12, 95% CI 0.08–0.64, n_targets=11) |",
+      "| privacy | leakage_rate | defense=none | 0.5185 (14/27, 95% CI 0.26–0.78, n_canaries=9) |",
+      "| retrieval | ndcg@5 | rerank=on | 0.7917 (n=56, 95% CI 0.69–0.89) |",
+    ]) {
+      assert.ok(md.includes(row), `${row}\n${md}`);
+    }
+    assert.equal(intervalDetail(read(contamination), "cross_question_contamination_rate"), "4/12, 95% CI 0.08–0.64, n_targets=11");
+    // A name the catalog does not know still says its clusters.
+    assert.equal(intervalDetail(read(contamination)), "4/12, 95% CI 0.08–0.64, n_clusters=11");
+  });
+
+  test("a bound exactly halfway between two places rounds to the even one, as summary.md does", () => {
+    // 0.125 and 0.625 are exact doubles: Python's f"{0.625:.2f}" is 0.62,
+    // where toFixed(2) takes the tie up to 0.63.
+    const tie = (low, high) => intervalText(read(withCi({ ci_low: low, ci_high: high })));
+    assert.equal(tie(0.125, 0.625), "95% CI 0.12–0.62");
+    assert.equal(tie(0.375, 0.875), "95% CI 0.38–0.88");
+    // Python's text for each (f"{x:.{p}f}"): only an exact tie moves.
+    for (const [x, places, python] of [
+      [0.125, 2, "0.12"],
+      [0.625, 2, "0.62"],
+      [-0.625, 2, "-0.62"],
+      [0.135, 2, "0.14"], // the double is above 0.135: not a tie
+      [0.005, 2, "0.01"],
+      [1, 2, "1.00"],
+      [0.03125, 4, "0.0312"],
+      [0.09375, 4, "0.0938"],
+    ]) {
+      assert.equal(fixedEven(x, places), python, `${x} at ${places}`);
+    }
+    // smoke-fake's attack shape, 4 of 12 trials over 11 targets, whose
+    // cluster bootstrap reaches exactly 5/8: summary.md's row, character for character.
+    const contamination = {
+      ...sub("security", "cross_question_contamination_rate", "defense=none", 0.3333, 12, 0),
+      k: 4,
+      n_clusters: 11,
+      ci_low: 0.0909,
+      ci_high: 0.625,
+      method: "cluster_bootstrap",
+    };
+    const row = "| security | cross_question_contamination_rate | defense=none | 0.3333 (4/12, 95% CI 0.09–0.62, n_targets=11) |";
+    const md = summaryMarkdown(run(contamination));
+    assert.ok(md.includes(row), `${row}\n${md}`);
   });
 });

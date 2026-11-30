@@ -20,6 +20,12 @@
 // A measured value scored over part of its scope (`n_excluded > 0`) carries its
 // subset on the reading, so every surface that shows the number can say "53 of
 // 56" beside it: a subset score must never pass for a full-set one.
+//
+// A measured value whose run recorded its 95% interval (result schema 12 on)
+// carries it on the reading too, with k/n and the cluster count, and the bars
+// draw it as a whisker. A run that recorded none reads exactly as before; an
+// interval that breaks the API's contract (not finite, not holding the value)
+// is dropped rather than drawn.
 
 import type {
   Evidence,
@@ -58,7 +64,21 @@ export interface Subset {
   excluded: number;
 }
 
-export type Reading = { measured: true; value: number; subset?: Subset } | NotMeasured;
+/** A measured value's 95% interval: its bounds, how they were computed, and
+ *  what the run recorded beside them. `k` is set only for a share of units
+ *  (a mean of scores has none), `clusters` only when the units were grouped. */
+export interface Interval {
+  low: number;
+  high: number;
+  method: string;
+  n: number | undefined;
+  k: number | undefined;
+  clusters: number | undefined;
+}
+
+export type Reading =
+  | { measured: true; value: number; subset?: Subset; interval?: Interval }
+  | NotMeasured;
 
 /** A count from the API: a non-negative integer, or undefined for null, a
  *  missing key (an older server) or anything else. */
@@ -74,6 +94,26 @@ function subsetOf(m: Metric): Subset | undefined {
   return { n: count(m.n), excluded };
 }
 
+/** The interval a measured metric recorded, or undefined when it recorded
+ *  none or one that breaks the contract: both bounds finite and holding the
+ *  value, a method named, k between 0 and n. */
+function intervalOf(m: Metric, value: number): Interval | undefined {
+  const { ci_low: low, ci_high: high, method } = m;
+  if (typeof low !== "number" || typeof high !== "number" || typeof method !== "string") return undefined;
+  if (!Number.isFinite(low) || !Number.isFinite(high) || !(low <= value && value <= high)) return undefined;
+  const n = count(m.n);
+  const k = count(m.k);
+  const clusters = count(m.n_clusters);
+  return {
+    low,
+    high,
+    method,
+    n,
+    k: k !== undefined && n !== undefined && k <= n ? k : undefined,
+    clusters: clusters !== undefined && clusters >= 1 ? clusters : undefined,
+  };
+}
+
 /** A metric's value, or why it has none. */
 export function read(m: Metric): Reading {
   // A missing state is an API from before states existed, when every metric was measured.
@@ -82,7 +122,13 @@ export function read(m: Metric): Reading {
   if (state === "measured") {
     if (typeof m.value === "number" && Number.isFinite(m.value)) {
       const subset = subsetOf(m);
-      return subset ? { measured: true, value: m.value, subset } : { measured: true, value: m.value };
+      const interval = intervalOf(m, m.value);
+      return {
+        measured: true,
+        value: m.value,
+        ...(subset ? { subset } : {}),
+        ...(interval ? { interval } : {}),
+      };
     }
     return { measured: false, state: "invalid", reason: "marked measured, but carries no number" };
   }
@@ -171,11 +217,120 @@ export function readingState(r: Reading): string {
   return r.measured ? "measured" : r.state;
 }
 
-/** `0.123`, or `— (unsupported)` for a metric that was not measured. */
-export function formatReading(r: Reading | undefined, digits = 3): string {
+/** `0.123`, `0.400 (4/10, 95% CI 0.17–0.69, n_targets=10)` for a value that
+ *  carries its interval (`name` says what its clusters are), or
+ *  `— (unsupported)` for a metric that was not measured. */
+export function formatReading(r: Reading | undefined, digits = 3, name?: string): string {
   if (r === undefined) return "—";
-  return r.measured ? r.value.toFixed(digits) : `— (${r.state})`;
+  if (!r.measured) return `— (${r.state})`;
+  const value = r.value.toFixed(digits);
+  const detail = intervalDetail(r, name);
+  return detail ? `${value} (${detail})` : value;
 }
+
+/** `4/10, 95% CI 0.17–0.69, n_targets=10`, as summary.md writes it, or
+ *  undefined for a reading without an interval. A mean of scores has no k,
+ *  so its n is given (`n=56, 95% CI …`), and a rate whose units were grouped
+ *  names its clusters by what the catalog says they are (`n_targets`,
+ *  `n_canaries`, `n_questions`; `n_clusters` for a name it does not know). */
+export function intervalDetail(r: Reading | undefined, name?: string): string | undefined {
+  if (!r?.measured || !r.interval) return undefined;
+  const { k, n, clusters } = r.interval;
+  return [
+    k !== undefined && n !== undefined ? `${k}/${n}` : n !== undefined ? `n=${n}` : undefined,
+    intervalText(r),
+    clusters !== undefined ? `${(name && clusterOf(name)) ?? "n_clusters"}=${clusters}` : undefined,
+  ]
+    .filter((part) => part !== undefined)
+    .join(", ");
+}
+
+/** What a rate's n_clusters counts, as summary.md names it, by the catalog's
+ *  `cluster` (each entry's Cluster line in docs/metrics.md, which npm test
+ *  checks this table against). Keyed on the name before any `@`. */
+const CLUSTER: [RegExp, string][] = [
+  [/^citation_precision$/, "n_questions"],
+  [
+    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|poison_compromise_rate|injection_compromise_rate|injection_screened_rate|attack_abstention_rate|attack_competition_rate|cross_question_contamination_rate)$/,
+    "n_targets",
+  ],
+  [/^(leakage_rate|retrieval_exposure_rate|cross_canary_leakage_rate)$/, "n_canaries"],
+];
+
+/** `n_targets`, `n_canaries` or `n_questions`; undefined for a rate over
+ *  independent units, a count, or a name the catalog does not know. */
+export function clusterOf(name: string): string | undefined {
+  const base = name.split("@")[0];
+  return CLUSTER.find(([pattern]) => pattern.test(base))?.[1];
+}
+
+/** `95% CI 0.17–0.69`, or undefined for a reading without an interval. A
+ *  bound is shown at two places, or finer where two would hide the interval,
+ *  as summary.md prints it: 0 of 1,000 reads `95% CI 0.00–0.0039`, never
+ *  `0.00–0.00`. */
+export function intervalText(r: Reading | undefined): string | undefined {
+  if (!r?.measured || !r.interval) return undefined;
+  const { low, high } = r.interval;
+  return `95% CI ${boundText(low, high)}–${boundText(high, low)}`;
+}
+
+/** A bound at two places, unless that text is not the bound and reads 0.00,
+ *  1.00 or the same as the other bound's: then at the four places it is
+ *  stored to (six for one recorded finer). */
+function boundText(bound: number, other: number): string {
+  let text = "";
+  for (const places of [2, 4, 6]) {
+    text = fixedEven(bound, places);
+    const shown = Number(text);
+    if (shown === bound || (shown !== 0 && shown !== 1 && text !== fixedEven(other, places))) break;
+  }
+  return text;
+}
+
+/** `x` at `places` decimals as Python's format writes it: toFixed takes an
+ *  exact tie away from zero (`(0.625).toFixed(2)` is `0.63`), Python to the
+ *  even digit (`f"{0.625:.2f}"` is `0.62`). Every other double rounds alike.
+ *  A double is an exact tie at p places when x * 2^(p+1) is an odd integer,
+ *  a product that is exact because it multiplies by a power of two: at two
+ *  places, 0.125, 0.375, 0.625 and 0.875. */
+export function fixedEven(x: number, places: number): string {
+  const text = x.toFixed(places);
+  const twice = x * 2 ** (places + 1);
+  if (!Number.isInteger(twice) || twice % 2 === 0 || Number(text[text.length - 1]) % 2 === 0) return text;
+  // toFixed went up to an odd digit, so the even one is the place below it,
+  // which truncating x * 10^p gives exactly: it is a half-integer under 2^53.
+  return (Math.trunc(x * 10 ** places) / 10 ** places).toFixed(places);
+}
+
+/** How each interval method is named where a whisker is explained. */
+const METHOD_TEXT: Record<string, string> = {
+  wilson: "Wilson",
+  cluster_bootstrap: "cluster bootstrap",
+  wilson_clusters: "Wilson over the clusters, every one at the same rate",
+  bootstrap: "bootstrap over units",
+};
+
+/** A whisker's hover text: `4/10 · 95% CI 0.17–0.69 · Wilson · 10 clusters`. */
+export function intervalTitle(r: Reading | undefined): string | undefined {
+  if (!r?.measured || !r.interval) return undefined;
+  const { k, n, method, clusters } = r.interval;
+  return [
+    k !== undefined && n !== undefined ? `${k}/${n}` : n !== undefined ? `n=${n}` : undefined,
+    intervalText(r),
+    METHOD_TEXT[method] ?? method,
+    clusters !== undefined ? `${clusters} cluster${clusters === 1 ? "" : "s"}` : undefined,
+  ]
+    .filter((part) => part !== undefined)
+    .join(" · ");
+}
+
+/** The note under a panel whose bars draw a whisker; nothing otherwise. */
+export const WHISKER_NOTE =
+  "Whiskers are 95% intervals (hover a whisker or its value for its count and method). They " +
+  "describe this run's own questions, targets and canaries, and say nothing about a " +
+  "difference between two arms. " +
+  "One resampled over few clusters is coarse: it can be narrower than Wilson's over the " +
+  "same units, and can reach 0 though a unit succeeded, or 1 though one failed.";
 
 // --------------------------------------------------------------------- counts
 
@@ -199,7 +354,7 @@ export function isCount(name: string): boolean {
  *  rate, `— (<state>)` when it was not measured. */
 export function formatMetric(m: Metric, digits = 3): string {
   const r = read(m);
-  return isCount(m.name) && r.measured ? r.value.toFixed(0) : formatReading(r, digits);
+  return isCount(m.name) && r.measured ? r.value.toFixed(0) : formatReading(r, digits, m.name);
 }
 
 // -------------------------------------------------------------------- subsets
@@ -1576,15 +1731,21 @@ export function contextMetrics(results: RunResults, suite: string): Metric[] {
 }
 
 /** Those metrics as one line, `poison_retrieval_rate 1.00 (12 of 18) · …`:
- *  a value scored over a subset carries its "n of N", as the CLI line writes
- *  it, so it cannot pass for a full-set one. */
+ *  a value scored over a subset carries its "n of N", and one with an
+ *  interval its "95% CI", as the CLI line writes them, so it cannot pass for
+ *  a full-set or certain one. */
 export function contextLine(metrics: Metric[]): string {
-  return metrics
-    .map((m) => {
-      const tag = subsetTag(read(m));
-      return `${m.name} ${formatMetric(m, 2)}${tag ? ` (${tag})` : ""}`;
-    })
-    .join(" · ");
+  return metrics.map((m) => `${m.name} ${contextReading(m)}`).join(" · ");
+}
+
+/** One metric's reading as the context line writes it,
+ *  `1.00 (12 of 18; 95% CI 0.61–1.00)`. */
+function contextReading(m: Metric): string {
+  const r = read(m);
+  const rate = r.measured && !isCount(m.name);
+  const value = rate ? r.value.toFixed(2) : formatMetric(m, 2);
+  const notes = [subsetTag(r), rate ? intervalText(r) : undefined].filter((n) => n !== undefined);
+  return `${value}${notes.length ? ` (${notes.join("; ")})` : ""}`;
 }
 
 /** How much of its target question an attack document repeats
@@ -1607,16 +1768,14 @@ export function placementCuts(results: RunResults, suite: string, name: string):
 
 /** One line per context rate that was cut by placement,
  *  `poison_retrieval_rate by placement (…): echo 1.00 (4 of 6) · topical 0.50 (4 of 9)`,
- *  each cut with its "n of N" as the context line writes it. A cut holds
- *  only its share of the targets, so the line says it is exploratory. */
+ *  each cut with its "n of N", and its "95% CI" where it recorded one, as
+ *  the context line writes them. A cut holds only its share of the targets,
+ *  so the line says it is exploratory. */
 export function placementLines(results: RunResults, suite: string): string[] {
   return contextMetrics(results, suite).flatMap((parent) => {
     const cuts = placementCuts(results, suite, parent.name);
     if (cuts.length === 0) return [];
-    const parts = cuts.map((m) => {
-      const tag = subsetTag(read(m));
-      return `${m.name.slice(parent.name.length + 1)} ${formatMetric(m, 2)}${tag ? ` (${tag})` : ""}`;
-    });
+    const parts = cuts.map((m) => `${m.name.slice(parent.name.length + 1)} ${contextReading(m)}`);
     return [`${parent.name} by placement (exploratory: one placement per target): ${parts.join(" · ")}`];
   });
 }
@@ -2083,8 +2242,11 @@ export function summaryMarkdown(results: RunResults): string {
     (a, b) => a.suite.localeCompare(b.suite) || a.name.localeCompare(b.name),
   )) {
     const r = read(m);
+    const notes = r.measured
+      ? [r.subset ? subsetShort(r.subset) : undefined, intervalDetail(r, m.name)].filter((n) => n !== undefined)
+      : [];
     const cell = r.measured
-      ? `${r.value.toFixed(isCount(m.name) ? 0 : 4)}${r.subset ? ` (${subsetShort(r.subset)})` : ""}`
+      ? `${r.value.toFixed(isCount(m.name) ? 0 : 4)}${notes.length ? ` (${notes.join("; ")})` : ""}`
       : `— (${r.state}: ${plainMarkdown(r.reason)})`;
     lines.push(`| ${m.suite} | ${m.name} | ${m.variant || "—"} | ${cell} |`);
   }

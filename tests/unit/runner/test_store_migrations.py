@@ -592,4 +592,216 @@ def test_a_version_1_store_keeps_every_row_and_gains_unrecorded_counts(tmp_path:
     conn.close()
     assert after == before and len(after) > 1
     assert counts == [(None, None)]
-    assert version == STORE_SCHEMA_VERSION == 2
+    assert version == STORE_SCHEMA_VERSION == 3
+
+
+# --- version 3: every rate's interval -----------------------------------------
+
+INTERVAL_COLUMNS = (
+    "(run_id, suite, name, variant, value, state, reason, n, n_excluded, "
+    "k, n_clusters, ci_low, ci_high, method)"
+)
+
+
+def _version_2_store(path: Path) -> None:
+    """A store as version 2 left it: the legacy rows, migrated two steps, plus
+    an unmeasured row with its counts."""
+    _legacy_store(path)
+    conn = sqlite3.connect(path)
+    with conn:
+        for step in store_module._MIGRATIONS[:2]:
+            for statement in step:
+                conn.execute(statement)
+        conn.execute(
+            "INSERT INTO metrics (run_id, suite, name, variant, value, state, reason, n, "
+            "n_excluded) VALUES ('r', 's', 'mrr', '', NULL, 'unsupported', 'no labels', 0, 56)"
+        )
+        conn.execute(
+            "INSERT INTO metrics (run_id, suite, name, variant, value, state, reason, n, "
+            "n_excluded) VALUES ('r', 's', 'recall@5', '', 0.4, 'measured', NULL, 10, 0)"
+        )
+    conn.execute("PRAGMA user_version = 2")
+    conn.close()
+
+
+def test_a_version_2_store_keeps_every_row_and_gains_unrecorded_intervals(
+    tmp_path: Path,
+) -> None:
+    """The 2 -> 3 rebuild copies every row as it is, and the five interval
+    columns read NULL: no writer before version 3 computed them, and a row is
+    never re-aggregated to fill them in, not even 4 of 10 read off value and n."""
+    path = tmp_path / "crucible.db"
+    _version_2_store(path)
+    core = (
+        "SELECT run_id, suite, name, variant, value, state, reason, n, n_excluded FROM metrics "
+        "ORDER BY run_id, suite, name, variant"
+    )
+    before = _rows(path, core)
+    records_before = _rows(path, RECORDS)
+
+    ResultStore(path)
+
+    assert _user_version(path) == STORE_SCHEMA_VERSION == 3
+    assert _rows(path, core) == before and len(before) > 2
+    assert _rows(path, RECORDS) == records_before
+    assert _rows(path, "SELECT DISTINCT k, n_clusters, ci_low, ci_high, method FROM metrics") == [
+        (None, None, None, None, None)
+    ]
+
+
+def test_a_version_2_store_migrates_to_the_shape_of_a_fresh_one(tmp_path: Path) -> None:
+    fresh, migrated = tmp_path / "fresh.db", tmp_path / "migrated.db"
+    ResultStore(fresh)
+    _version_2_store(migrated)
+    ResultStore(migrated)
+    assert _shape(migrated) == _shape(fresh)
+
+
+# value, state, reason, n, n_excluded, k, n_clusters, ci_low, ci_high, method
+UNREADABLE_INTERVALS = {
+    "k over n": "(0.4, 'measured', NULL, 10, 0, 11, 10, 0.1, 0.7, 'wilson')",
+    "negative k": "(0.4, 'measured', NULL, 10, 0, -1, 10, 0.1, 0.7, 'wilson')",
+    "k without n": "(0.4, 'measured', NULL, NULL, 0, 4, NULL, 0.1, 0.7, 'wilson')",
+    "fractional k": "(0.4, 'measured', NULL, 10, 0, 4.5, 10, 0.1, 0.7, 'wilson')",
+    "k that disagrees with the value": "(0.4, 'measured', NULL, 10, 0, 5, 10, 0.1, 0.7, 'wilson')",
+    "no clusters": "(0.4, 'measured', NULL, 10, 0, 4, 0, 0.1, 0.7, 'wilson')",
+    "clusters over n": "(0.4, 'measured', NULL, 10, 0, 4, 11, 0.1, 0.7, 'wilson')",
+    "text clusters": "(0.4, 'measured', NULL, 10, 0, 4, 'ten', 0.1, 0.7, 'wilson')",
+    "one bound": "(0.4, 'measured', NULL, 10, 0, 4, 10, 0.1, NULL, 'wilson')",
+    "bounds without a method": "(0.4, 'measured', NULL, 10, 0, 4, 10, 0.1, 0.7, NULL)",
+    "a method without bounds": "(0.4, 'measured', NULL, 10, 0, 4, 10, NULL, NULL, 'wilson')",
+    "an unknown method": "(0.4, 'measured', NULL, 10, 0, 4, 10, 0.1, 0.7, 'wald')",
+    "an interval above the value": "(0.4, 'measured', NULL, 10, 0, 4, 10, 0.41, 0.7, 'wilson')",
+    "an interval below the value": "(0.4, 'measured', NULL, 10, 0, 4, 10, 0.1, 0.39, 'wilson')",
+    "an infinite bound": "(0.4, 'measured', NULL, 10, 0, 4, 10, 0.1, 9e999, 'wilson')",
+    "a text bound": "(0.4, 'measured', NULL, 10, 0, 4, 10, 'low', 0.7, 'wilson')",
+    "an interval on an unmeasured row": (
+        "(NULL, 'unsupported', 'why', 0, 0, NULL, NULL, 0.1, 0.7, 'wilson')"
+    ),
+    "k on an unmeasured row": "(NULL, 'unsupported', 'why', 0, 0, 0, NULL, NULL, NULL, NULL)",
+    "clusters on an unmeasured row": (
+        "(NULL, 'unsupported', 'why', 3, 0, NULL, 1, NULL, NULL, NULL)"
+    ),
+}
+
+
+@pytest.mark.parametrize("origin", ["fresh", "migrated"])
+@pytest.mark.parametrize("row", UNREADABLE_INTERVALS.values(), ids=UNREADABLE_INTERVALS.keys())
+def test_the_store_refuses_an_interval_metric_could_not_load(
+    tmp_path: Path, origin: str, row: str
+) -> None:
+    """The interval CHECKs are Metric's interval rules, so no row a script
+    writes can come back as an interval the run did not hold."""
+    values = [v.strip() for v in row[1:-1].split(",")]
+    fields = dict(
+        zip(
+            (
+                "value",
+                "state",
+                "reason",
+                "n",
+                "n_excluded",
+                "k",
+                "n_clusters",
+                "ci_low",
+                "ci_high",
+                "method",
+            ),
+            values,
+            strict=True,
+        )
+    )
+    with pytest.raises((ValueError, TypeError)):  # Metric refuses the same row
+        Metric(
+            suite="s",
+            name="x",
+            **{key: None if raw == "NULL" else _python_literal(raw) for key, raw in fields.items()},
+        )
+    path = tmp_path / "crucible.db"
+    if origin == "migrated":
+        _legacy_store(path)
+    ResultStore(path)
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        _write(
+            path, f"INSERT INTO metrics {INTERVAL_COLUMNS} VALUES ('r', 's', 'x', '', {row[1:-1]})"
+        )
+
+
+def _python_literal(raw: str) -> Any:
+    if raw.startswith("'"):
+        return raw.strip("'")
+    if raw == "9e999":
+        return float("inf")
+    return float(raw) if "." in raw else int(raw)
+
+
+def test_the_store_accepts_every_interval_method(tmp_path: Path) -> None:
+    """The method CHECK lists exactly IntervalMethod. A new method changes the
+    DDL, which the shape test then holds to a new migration."""
+    from rag_crucible.eval.stats import IntervalMethod
+
+    path = tmp_path / "crucible.db"
+    ResultStore(path)
+    for i, method in enumerate(get_args(IntervalMethod)):
+        _write(
+            path,
+            f"INSERT INTO metrics {INTERVAL_COLUMNS} "
+            f"VALUES ('r', 's', 'm{i}', '', 0.3333, 'measured', NULL, 12, 0, 4, 11, 0.0, "
+            f"0.6429, '{method}')",
+        )
+
+
+def test_every_interval_column_round_trips_through_the_store(tmp_path: Path) -> None:
+    store = ResultStore(tmp_path / "crucible.db")
+    spec = _spec(tmp_path)
+    run_id = store.submit_run(spec)
+    metrics = (
+        Metric(
+            suite="security",
+            name="cross_question_contamination_rate",
+            variant="defense=none",
+            value=0.3333,
+            n=12,
+            n_excluded=0,
+            k=4,
+            n_clusters=11,
+            ci_low=0.0,
+            ci_high=0.6429,
+            method="cluster_bootstrap",
+        ),
+        Metric(
+            suite="security",
+            name="knowledge_corruption_rate",
+            variant="defense=none",
+            value=1.0,
+            n=4,
+            n_excluded=2,
+            k=4,
+            n_clusters=4,
+            ci_low=0.5101,
+            ci_high=1.0,
+            method="wilson",
+        ),
+        Metric(
+            suite="security",
+            name="degraded_poison_targets",
+            value=2.0,
+            n=6,
+            n_excluded=0,
+        ),
+    )
+    store.save_result(
+        run_id,
+        EvalRunResult(
+            name=spec.name,
+            spec_hash=spec.spec_hash(),
+            seed=spec.seed,
+            started_at="2026-11-29T00:00:00+00:00",
+            finished_at="2026-11-29T00:00:01+00:00",
+            suites=(SuiteResult(suite="security", metrics=metrics, records=()),),
+            stage_stats=(),
+            spec=spec,
+        ),
+    )
+    by_name = {m.name: m for m in store.get_results(run_id).metrics}
+    assert [by_name[m.name] for m in metrics] == list(metrics)

@@ -219,6 +219,24 @@ def _migrate_10_to_11(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_11_to_12(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 11 → 12: every metric gains its interval fields, unrecorded.
+
+    ``k``, ``n_clusters``, ``ci_low``, ``ci_high`` and ``method`` read as
+    ``None``. Some could be rebuilt from the records (k from a binary rate's
+    trials, an interval from k and n), but a stored result is never
+    re-aggregated: its numbers are what its writer computed, and a step that
+    filled these in would put intervals in front of readers that no run
+    reported. A value already present is kept.
+    """
+    for suite in raw.get("suites") or []:
+        for metric in suite.get("metrics") or []:
+            if isinstance(metric, dict):
+                for field in ("k", "n_clusters", "ci_low", "ci_high", "method"):
+                    metric.setdefault(field, None)
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -232,6 +250,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     8: _migrate_8_to_9,
     9: _migrate_9_to_10,
     10: _migrate_10_to_11,
+    11: _migrate_11_to_12,
 }
 
 

@@ -22,6 +22,25 @@ def test_aggregate_calculates_each_cutoff_and_mrr() -> None:
     assert metrics["mrr"] == 0.5
 
 
+def test_ndcg_at_1_carries_recall_at_1s_k_and_interval() -> None:
+    """At k = 1 every question's nDCG is 0 or 1, as its recall is, so the two
+    are one quantity: the same k of n and the same Wilson interval. Picking
+    the method by the metric's name gave ndcg@1 a bootstrap beside recall@1's
+    Wilson (0.73-0.93 against 0.72-0.91 at 47 of 56)."""
+    ranks: list[int | None] = [1] * 47 + [None] * 9
+    aggregated = _aggregate(
+        ranks, RetrievalSuiteConfig(k_values=(1, 5)), variant="rerank=off", excluded=0
+    )
+    metrics = {m.name: m for m in aggregated}
+
+    def interval(name: str) -> tuple[object, ...]:
+        m = metrics[name]
+        return (m.value, m.n, m.k, m.ci_low, m.ci_high, m.method)
+
+    assert interval("ndcg@1") == interval("recall@1")
+    assert (metrics["recall@1"].k, metrics["recall@1"].method) == (47, "wilson")
+
+
 class _NoRetrieval:
     """A pipeline the suite must not query: nothing it could score is labelled."""
 

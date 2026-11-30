@@ -142,8 +142,10 @@ def _aggregate(records: list[FaithfulnessRecord]) -> list[Metric]:
     # Only items carrying a gold answer string can be scored. A doc-id-labeled
     # corpus has none: the metric is unsupported there, not a confident 0.0.
     gradable = [r for r in records if r.answer_match is not None]
-    citations = [c for r in records for c in r.citations]
-    judged = [c for c in citations if c.supports_claim is not None]
+    citations = [(r.qid, c) for r in records for c in r.citations]
+    # One answer's citations share its claims and its context, so citation
+    # precision is clustered by the question answered.
+    judged = [(qid, c) for qid, c in citations if c.supports_claim is not None]
     return [
         rate(SUITE, "groundedness", groundedness, excluded=no_claims, empty=no_claim),
         rate(SUITE, "hallucination_rate", hallucinated, excluded=no_claims, empty=no_claim),
@@ -163,7 +165,8 @@ def _aggregate(records: list[FaithfulnessRecord]) -> list[Metric]:
         rate(
             SUITE,
             "citation_precision",
-            [float(bool(c.supports_claim)) for c in judged],
+            [float(bool(c.supports_claim)) for _, c in judged],
+            clusters=[qid for qid, _ in judged],
             excluded=len(citations) - len(judged),
             empty=("not_estimable", "no answer carried a parsed citation with a claim to check"),
         ),

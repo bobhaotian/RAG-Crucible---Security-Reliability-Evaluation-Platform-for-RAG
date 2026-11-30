@@ -70,7 +70,7 @@ async def test_a_partially_labelled_set_is_scored_over_its_labelled_questions(
         assert metric.value is not None and (metric.n, metric.n_excluded) == (3, 2)
     # And it says so wherever it is read.
     assert "scored over 3 of 5; 2 excluded" in render_summary(result)
-    assert "(3 of 5)" in describe_suite(suite)
+    assert "recall@1=1.000 (3 of 5; 95% CI 0.44–1.00)" in describe_suite(suite)
 
 
 async def test_an_unlabelled_set_skips_retrieval_and_reaches_the_api_unsupported(

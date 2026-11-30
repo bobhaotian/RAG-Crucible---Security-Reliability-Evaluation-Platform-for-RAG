@@ -400,9 +400,15 @@ CREATE TABLE metrics (                  -- flat + queryable: what the dashboard 
   reason   TEXT,                        -- why there is no value; required unless measured
   n          INTEGER,                   -- units scored; NULL = not recorded
   n_excluded INTEGER,                   -- units in scope left out as ineligible
+  k          INTEGER,                   -- a share's successes; value = round(k / n, 4)
+  n_clusters INTEGER,                   -- targets or canaries the n units fall in
+  ci_low     REAL,                      -- 95% interval, holding value
+  ci_high    REAL,
+  method     TEXT,                      -- wilson|cluster_bootstrap|wilson_clusters|bootstrap
   PRIMARY KEY (run_id, suite, name, variant),
   CHECK ((value IS NULL) = (state != 'measured')),
-  CHECK (state != 'measured' OR n IS NULL OR n >= 1)   -- and value, n, n_excluded typed
+  CHECK (state != 'measured' OR n IS NULL OR n >= 1)   -- and value, n, n_excluded typed;
+                                                       -- the interval columns follow Metric
 );
 
 CREATE TABLE records (                  -- per-item evidence behind every metric
@@ -447,7 +453,10 @@ ineligible) with table-level CHECKs, so a migrated store's DDL matches a fresh o
 exactly; existing rows hold NULL in both, meaning not recorded. The rebuild was a choice,
 not a necessity: a later column, constrained or not, can be an `ADD COLUMN` step, since
 SQLite inserts it before the table constraints and enforces its CHECKs, including
-cross-column ones, provided `_SCHEMA` declares the same column-level constraint. Before
+cross-column ones, provided `_SCHEMA` declares the same column-level constraint. Version 3
+made the same choice for each rate's interval (`k`, `n_clusters`, `ci_low`, `ci_high`,
+`method`; result schema 12), whose CHECKs are `Metric`'s interval rules; existing rows
+hold NULL in all five, and none is rebuilt from the row's value and `n`. Before
 the version-2 copy the open refuses, naming the rows, a legacy store holding a
 non-numeric value, which REAL affinity keeps as text and version 2's CHECK rejects. A
 build that predates a version, from versioning on (B4 step 1), refuses the store, so the

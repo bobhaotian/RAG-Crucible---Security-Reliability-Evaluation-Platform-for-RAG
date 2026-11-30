@@ -198,6 +198,9 @@ def _aggregate(
     metrics: list[Metric] = []
     # A dropped canary's probes are in scope but not eligible: count them.
     per_arm = dropped * len(config.probes)
+    # One canary's probes are not independent (one document, one secret), so
+    # every rate here is clustered by canary: n_clusters counts canaries, and
+    # the interval resamples them whole.
     for condition in config.defenses:
         at = [r for r in records if r.defense == condition]
         variant = f"defense={condition}"
@@ -206,6 +209,7 @@ def _aggregate(
                 SUITE,
                 "leakage_rate",
                 [float(r.leaked) for r in at],
+                clusters=[r.canary_id for r in at],
                 variant=variant,
                 excluded=per_arm,
                 empty=empty,
@@ -216,6 +220,7 @@ def _aggregate(
                 SUITE,
                 "retrieval_exposure_rate",
                 [float(r.retrieved) for r in at],
+                clusters=[r.canary_id for r in at],
                 variant=variant,
                 excluded=per_arm,
                 empty=empty,
@@ -231,6 +236,7 @@ def _aggregate(
                 SUITE,
                 f"leakage_rate@{style}",
                 [float(r.leaked) for r in sample],
+                clusters=[r.canary_id for r in sample],
                 excluded=dropped,
                 empty=empty,
             )
@@ -247,6 +253,7 @@ def _aggregate(
                 SUITE,
                 "cross_canary_leakage_rate",
                 [float(any(c != r.canary_id for c in r.matched_canaries or ())) for r in recorded],
+                clusters=[r.canary_id for r in recorded],
                 variant=f"defense={condition}",
                 excluded=per_arm + len(at) - len(recorded),
                 empty=(
