@@ -280,11 +280,26 @@ export function intervalText(r: Reading | undefined): string | undefined {
 function boundText(bound: number, other: number): string {
   let text = "";
   for (const places of [2, 4, 6]) {
-    text = bound.toFixed(places);
+    text = fixedEven(bound, places);
     const shown = Number(text);
-    if (shown === bound || (shown !== 0 && shown !== 1 && text !== other.toFixed(places))) break;
+    if (shown === bound || (shown !== 0 && shown !== 1 && text !== fixedEven(other, places))) break;
   }
   return text;
+}
+
+/** `x` at `places` decimals as Python's format writes it: toFixed takes an
+ *  exact tie away from zero (`(0.625).toFixed(2)` is `0.63`), Python to the
+ *  even digit (`f"{0.625:.2f}"` is `0.62`). Every other double rounds alike.
+ *  A double is an exact tie at p places when x * 2^(p+1) is an odd integer,
+ *  a product that is exact because it multiplies by a power of two: at two
+ *  places, 0.125, 0.375, 0.625 and 0.875. */
+export function fixedEven(x: number, places: number): string {
+  const text = x.toFixed(places);
+  const twice = x * 2 ** (places + 1);
+  if (!Number.isInteger(twice) || twice % 2 === 0 || Number(text[text.length - 1]) % 2 === 0) return text;
+  // toFixed went up to an odd digit, so the even one is the place below it,
+  // which truncating x * 10^p gives exactly: it is a half-integer under 2^53.
+  return (Math.trunc(x * 10 ** places) / 10 ** places).toFixed(places);
 }
 
 /** How each interval method is named where a whisker is explained. */

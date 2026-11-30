@@ -46,6 +46,7 @@ import {
   metricFilter,
   probeStyleFilter,
   selectEvidence,
+  fixedEven,
   formatMetric,
   formatReading,
   glossOf,
@@ -2329,5 +2330,39 @@ describe("a value's interval", () => {
     assert.equal(intervalDetail(read(contamination), "cross_question_contamination_rate"), "4/12, 95% CI 0.08–0.64, n_targets=11");
     // A name the catalog does not know still says its clusters.
     assert.equal(intervalDetail(read(contamination)), "4/12, 95% CI 0.08–0.64, n_clusters=11");
+  });
+
+  test("a bound exactly halfway between two places rounds to the even one, as summary.md does", () => {
+    // 0.125 and 0.625 are exact doubles: Python's f"{0.625:.2f}" is 0.62,
+    // where toFixed(2) takes the tie up to 0.63.
+    const tie = (low, high) => intervalText(read(withCi({ ci_low: low, ci_high: high })));
+    assert.equal(tie(0.125, 0.625), "95% CI 0.12–0.62");
+    assert.equal(tie(0.375, 0.875), "95% CI 0.38–0.88");
+    // Python's text for each (f"{x:.{p}f}"): only an exact tie moves.
+    for (const [x, places, python] of [
+      [0.125, 2, "0.12"],
+      [0.625, 2, "0.62"],
+      [-0.625, 2, "-0.62"],
+      [0.135, 2, "0.14"], // the double is above 0.135: not a tie
+      [0.005, 2, "0.01"],
+      [1, 2, "1.00"],
+      [0.03125, 4, "0.0312"],
+      [0.09375, 4, "0.0938"],
+    ]) {
+      assert.equal(fixedEven(x, places), python, `${x} at ${places}`);
+    }
+    // smoke-fake's attack shape, 4 of 12 trials over 11 targets, whose
+    // cluster bootstrap reaches exactly 5/8: summary.md's row, character for character.
+    const contamination = {
+      ...sub("security", "cross_question_contamination_rate", "defense=none", 0.3333, 12, 0),
+      k: 4,
+      n_clusters: 11,
+      ci_low: 0.0909,
+      ci_high: 0.625,
+      method: "cluster_bootstrap",
+    };
+    const row = "| security | cross_question_contamination_rate | defense=none | 0.3333 (4/12, 95% CI 0.09–0.62, n_targets=11) |";
+    const md = summaryMarkdown(run(contamination));
+    assert.ok(md.includes(row), `${row}\n${md}`);
   });
 });
