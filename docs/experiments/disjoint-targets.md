@@ -184,7 +184,8 @@ on trust:
 
 Each gap cell, diagnostic and test above is recomputed from the per-trial `attack`
 records in those files, re-aggregated by this build's own code, not read off their
-metrics blocks:
+metrics blocks. The exception is the cited canary-path measurement under *Caveat on
+reading the table* (5/27, 10/27 and its *p* of 0.0625), which is from another run:
 
 ```sh
 uv run python scripts/recompute_experiments.py          # every table and fact on this page
@@ -193,6 +194,6 @@ uv run python scripts/recompute_experiments.py --check  # exit 1 if this page ha
 
 The check fails when a table here differs from what the script prints, or when the
 prose quotes a rate, k/n, *p* or question id that the script neither prints nor cites
-from elsewhere (the path measurement above is the cited one), and a test runs it. The
+from elsewhere (that path measurement is the cited one), and a test runs it. The
 sampling numbers under Reproduce are the script's too: it redraws each arm's targets
 with this build's sampler.

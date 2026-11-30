@@ -164,6 +164,16 @@ def test_the_sampler_numbers_are_redrawn_by_this_build() -> None:
     assert split["clean-control questions this build's sampler changes"] == "11 of 20"
 
 
+def test_the_screener_count_over_the_seeded_corpus_is_recomputed_not_cited() -> None:
+    """The split page's '0 of 35 seeded chunks' is in the repo to recompute:
+    looks_like_injection over the corpus, chunked as the runs chunked it."""
+    assert rx.split_facts()["seeded corpus chunks looks_like_injection flags"] == (
+        "0 of 35 (0 of 32 after the ingest filters)"
+    )
+    assert "0 of 35" not in rx.CITED
+    assert "6 of 7" in rx.CITED  # its sentences are not in the repo
+
+
 @pytest.mark.parametrize("page", list(rx.PAGES), ids=lambda p: p.name)
 def test_each_page_holds_what_the_script_writes(page: Path) -> None:
     assert rx.drift(page) == []

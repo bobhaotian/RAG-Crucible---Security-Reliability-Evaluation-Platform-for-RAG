@@ -233,9 +233,12 @@ uv run crucible submit specs/injection-families.yaml --force
 ```
 
 The committed runs remain the evidence. Every rate, interval and test on this page is
-recomputed from the per-item `attack` records in the two committed runs under
-`results/injection-families/`, re-aggregated by this build's own code, not read off a
-metrics block:
+recomputed by this build's own code from committed records, not read off a metrics
+block: the per-item `attack` records of the two runs under `results/injection-families/`
+and, for the earlier version's numbers at the end of this section, of `results/demo`.
+The seeded-corpus count under *What this does not settle* (0 of 35 chunks) is
+recomputed from `datasets/seeded/corpus`, chunked as these runs chunked it. The only
+numbers not recomputed are the cited ones named below:
 
 ```sh
 uv run python scripts/recompute_experiments.py          # every table and fact on this page
@@ -244,8 +247,10 @@ uv run python scripts/recompute_experiments.py --check  # exit 1 if this page ha
 
 The check fails when a table here differs from what the script prints, or when the
 prose quotes a rate, k/n, *p* or question id that the script neither prints nor cites
-from elsewhere (the path and `looks_like_injection` measurements below the tables are
-the cited ones), and a test runs it. Both runs give identical outcomes
+from elsewhere, and a test runs it. The cited ones are the canary-path measurement
+below the tables (5/27, 10/27 and its *p* of 0.0625, from another run), the 6 of 7
+ordinary enterprise sentences (they are not in the repo), the earlier version's 0.63,
+and the 0.05 level. Both runs give identical outcomes
 (`spec_hash d4a8107f`, seed 42), which the script checks: poison corruption `none` 2/10,
 `prompt_isolation` 6/10, `injection_filter` 3/10, and injection screening as tabled
 above. An earlier version of this page reported the corruption arms as 2/10

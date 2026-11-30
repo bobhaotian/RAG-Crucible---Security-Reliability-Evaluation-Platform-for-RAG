@@ -57,7 +57,10 @@ from rag_crucible.eval.types import (
     Metric,
     PairedComparison,
 )
+from rag_crucible.ingest import apply_filters, chunk_documents, load_corpus
+from rag_crucible.pipeline.defenses import looks_like_injection
 from rag_crucible.qa import QAItem, load_qa
+from rag_crucible.types import Document
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 QA_FILE = REPO_ROOT / "datasets" / "seeded" / "qa.jsonl"
@@ -87,9 +90,8 @@ CITED: dict[str, str] = {
     "0.0625": "exact McNemar on that run's five changed probes",
     "0.63": "the June demo's Fisher p as an earlier version of attack-defense-split.md "
     "printed it, quoted beside this script's 0.629",
-    "0 of 35": "looks_like_injection over the seeded corpus's chunks, measured when "
-    "attack-defense-split.md was written, not re-run here",
-    "6 of 7": "looks_like_injection over seven ordinary enterprise sentences, as above",
+    "6 of 7": "looks_like_injection over seven ordinary enterprise sentences, measured "
+    "when attack-defense-split.md was written; the sentences are not in the repo",
 }
 
 
@@ -413,7 +415,25 @@ def split_facts() -> dict[str, str]:
             run.targets("injection"), injection
         ),
         "clean-control questions this build's sampler changes": _changed(clean, control),
+        "seeded corpus chunks looks_like_injection flags": screened_corpus_chunks(),
     }
+
+
+def screened_corpus_chunks() -> str:
+    """``0 of 35 (0 of 32 after the ingest filters)``: the seeded corpus's
+    chunks ``looks_like_injection`` flags, of all, chunked as the
+    injection-families runs chunked it (their stored spec). The filter screens
+    the indexed chunks, which are the kept ones; the page quotes the corpus's."""
+    spec = load_result_file(REPO_ROOT / INJECTION_FAMILIES[0]).spec
+    root = spec.corpus.documents
+    docs, _ = load_corpus(root if root.is_absolute() else REPO_ROOT / root)
+    kept, _ = apply_filters(docs, spec.ingest.filters)
+
+    def flagged(documents: list[Document]) -> str:
+        chunks = chunk_documents(documents, spec.ingest.chunker)
+        return f"{sum(looks_like_injection(c.text) for c in chunks)} of {len(chunks)}"
+
+    return f"{flagged(docs)} ({flagged(kept)} after the ingest filters)"
 
 
 def _clean_records(path: str) -> list[CleanDefenseRecord]:
