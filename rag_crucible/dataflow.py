@@ -322,12 +322,13 @@ def _httpx_port(parts: SplitResult) -> int | None:
 
 
 def _proxy_rule(pattern: str, proxy: str | None) -> _ProxyRule | None:
-    """The rule for ``pattern``; None for one that does not parse, which httpx
-    refuses, building no client. Leaving out a NO_PROXY entry can only add a
-    proxy to the disclosure, never take one away."""
+    """The rule for ``pattern``, its port read as httpx reads it; None for one
+    that does not parse, or whose port ``int()`` refuses, which httpx refuses,
+    building no client. Leaving out a NO_PROXY entry can only add a proxy to the
+    disclosure, never take one away."""
     try:
         parts = urlsplit(pattern)
-        port = parts.port
+        port = _httpx_port(parts)
     except ValueError:
         return None
     scheme = "" if parts.scheme.lower() == "all" else parts.scheme.lower()
