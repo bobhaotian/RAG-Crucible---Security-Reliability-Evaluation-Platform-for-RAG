@@ -20,7 +20,9 @@ from rag_crucible.eval.stats import (
     bootstrap_mean,
     cluster_bootstrap_ratio,
     exact_mcnemar,
+    floor_limited,
     holm,
+    mcnemar_floor,
     metric_seed,
     min_discordant,
     newcombe_paired_rd,
@@ -199,3 +201,30 @@ def test_metric_seeds_are_stable_and_distinct() -> None:
 def test_malformed_clusters_are_refused(sums: list[float], sizes: list[int]) -> None:
     with pytest.raises(ValueError):
         cluster_bootstrap_ratio(sums, sizes, seed=1)
+
+
+def test_the_mcnemar_floor_is_twice_a_half_to_the_baseline_successes() -> None:
+    """A defense that blocks all s baseline successes and adds none scores
+    exact McNemar 2 * 0.5**s, capped at 1."""
+    assert mcnemar_floor(0) == 1.0
+    assert mcnemar_floor(1) == 1.0
+    assert mcnemar_floor(2) == 0.5
+    assert mcnemar_floor(5) == 0.0625
+    assert mcnemar_floor(6) == 0.03125
+    with pytest.raises(ValueError):
+        mcnemar_floor(-1)
+
+
+@pytest.mark.parametrize("successes", range(12))
+def test_floor_limited_is_fewer_than_six_baseline_successes(successes: int) -> None:
+    """B3's flag: below 6 baseline successes no defense can reach p <= 0.05,
+    because the floor itself is above it. At 5 of 100 a defense blocking all
+    five scores 0.0625."""
+    assert floor_limited(successes) == (successes < 6)
+    assert floor_limited(successes) == (mcnemar_floor(successes) > 0.05)
+
+
+def test_floor_limited_follows_alpha() -> None:
+    assert floor_limited(4, alpha=0.125) and not floor_limited(5, alpha=0.125)
+    with pytest.raises(ValueError):
+        floor_limited(-1)

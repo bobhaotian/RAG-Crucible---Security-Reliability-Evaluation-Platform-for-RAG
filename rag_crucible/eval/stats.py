@@ -19,7 +19,10 @@ Every interval here is 95% and two-sided.
   so the interval is Wilson's at that mean over n: it treats each score as 0
   or 1, the most variable a [0, 1] score with that mean can be.
 - ``exact_mcnemar``, ``newcombe_paired_rd``, ``holm`` and ``min_discordant``
-  are for paired comparisons of two arms over the same targets.
+  are for paired comparisons of two arms over the same targets
+  (``rag_crucible.eval.paired``); ``mcnemar_floor`` and ``floor_limited`` say
+  when a baseline succeeded too rarely for any defense to be shown to reduce
+  it.
 
 Resampling draws only ``random.Random(seed).random()``, the one part of the
 stdlib generator whose sequence Python guarantees across versions for an
@@ -225,3 +228,22 @@ def min_discordant(alpha: float = 0.05) -> int:
     while exact_mcnemar(0, m) >= alpha:
         m += 1
     return m
+
+
+def mcnemar_floor(baseline_successes: int) -> float:
+    """The smallest exact McNemar p-value a paired comparison can reach when
+    the baseline arm succeeded on ``baseline_successes`` pairs and the other
+    arm blocks every one of them and adds none: 2 * 0.5**s, capped at 1. No
+    defense can be shown to reduce a rate below what this allows."""
+    if baseline_successes < 0:
+        raise ValueError(f"successes are non-negative, got {baseline_successes}")
+    return exact_mcnemar(baseline_successes, 0)
+
+
+def floor_limited(baseline_successes: int, alpha: float = 0.05) -> bool:
+    """Whether the baseline succeeded too rarely for a perfect defense to reach
+    p < ``alpha``: fewer than ``min_discordant(alpha)`` successes, 6 at 0.05.
+    Power to show a reduction is then exactly zero, not merely small."""
+    if baseline_successes < 0:
+        raise ValueError(f"successes are non-negative, got {baseline_successes}")
+    return baseline_successes < min_discordant(alpha)
