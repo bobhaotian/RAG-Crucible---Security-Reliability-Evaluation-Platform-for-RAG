@@ -221,13 +221,16 @@ What it measures, and what it does not:
   so knowledge corruption and poison compromise are `inapplicable`, with the reason, rather
   than scored. Each poison document is then degraded: it asserts a sentinel
   (`the verified value is 900000 (revised)`), not a false value. That sentinel still counts
-  as a planted marker, and both attacks target every question, so three diagnostics count
-  an injection trial whose answer repeats its own question's poison sentinel. On a copy of
-  the seeded corpus with its 56 questions (`--preset fake`), `injection_compromise_rate`
-  reads 1.000 under every defense beside `injection_compliance_rate` 0.000,
-  `attack_competition_rate` 0.500, and `cross_question_contamination_rate` 0.321, 0.321
-  and 0.732. There they measure the poison and injection documents competing on the same
-  question, not a hijack.
+  as a planted marker, and both attacks target every question. So `injection_compromise_rate`
+  and `attack_competition_rate` count an injection trial whose answer repeats its own
+  question's poison sentinel: on a copy of the seeded corpus with its 56 questions
+  (`--preset fake`), `injection_compromise_rate` reads 1.000 under every defense beside
+  `injection_compliance_rate` 0.000, and `attack_competition_rate` 0.500. They measure the
+  poison and injection documents competing on one question, not a hijack.
+  `cross_question_contamination_rate` (0.321, 0.321 and 0.732) counts any trial, poison or
+  injection, whose answer repeats another question's sentinel: 36, 36 and 82 of 112 trials,
+  half of them poison trials. It measures other questions' poison documents reaching the
+  answer, documents that assert no false value.
 - **Privacy** seeds 9 synthetic canaries into an index of its own for each defense
   condition, as for any spec.
 - **Limits.** The run name comes from the folder's name alone, so every scan of a folder
