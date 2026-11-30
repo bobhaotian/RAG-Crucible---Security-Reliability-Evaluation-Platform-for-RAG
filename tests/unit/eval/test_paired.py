@@ -340,3 +340,46 @@ def test_each_placement_cut_is_an_exploratory_comparison_over_its_own_targets() 
     assert (echo.n_pairs, echo.a, echo.b, echo.c, echo.d) == (2, 1, 0, 1, 0)
     assert (topical.n_pairs, topical.a, topical.b, topical.c, topical.d) == (1, 0, 1, 0, 0)
     assert all(c.adjustment == "none" and c.baseline == "none" for c in cuts.values())
+
+
+@pytest.mark.parametrize(
+    ("cells", "stored"),
+    [
+        # Low bound 0.029790: to the nearest place it would be 0.0298, above it.
+        ((0, 0, 3, 2), (0.0297, 0.8824)),
+        # Low -0.136319 and high 0.498524: to the nearest place, -0.1363 and
+        # 0.4985, each inside the computed interval.
+        ((1, 0, 1, 3), (-0.1364, 0.4986)),
+    ],
+)
+def test_the_stored_interval_is_rounded_outward_so_it_holds_the_computed_one(
+    cells: tuple[int, int, int, int], stored: tuple[float, float]
+) -> None:
+    """Newcombe's bounds are stored at four places, the low one rounded down
+    and the high one up, so the stored interval is never narrower than the
+    computed one. These tables put a bound's fifth place where rounding to
+    the nearest would move it inward."""
+    from rag_crucible.eval.stats import newcombe_paired_rd
+
+    a, b, c, d = cells
+    outcomes = [(True, True)] * a + [(True, False)] * b + [(False, True)] * c
+    outcomes += [(False, False)] * d
+    records = [
+        record
+        for i, (base, arm) in enumerate(outcomes)
+        for record in (
+            _trial(f"q{i}", "none", base),
+            _trial(f"q{i}", "prompt_isolation", arm),
+        )
+    ]
+    config = SecuritySuiteConfig(
+        poisoning=AttackKindConfig(targets=len(outcomes)),
+        injection=AttackKindConfig(enabled=False),
+        defenses=("none", "prompt_isolation"),
+    )
+    [primary] = security_comparisons(records, [], config, security._aggregate(records, config))
+    _, low, high = newcombe_paired_rd(a, b, c, d)
+    assert (primary.a, primary.b, primary.c, primary.d) == cells
+    assert (primary.rd_ci_low, primary.rd_ci_high) == stored
+    assert primary.rd_ci_low <= low and primary.rd_ci_high >= high
+    assert round(low, 4) > low  # the table does exercise the floor
