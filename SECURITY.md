@@ -143,8 +143,9 @@ rag-crucible collects no telemetry. What leaves the machine depends on the provi
 
 Every command that builds a provider prints these flows for its spec before it sends
 anything, with each destination's locality ([README](README.md#what-leaves-the-machine)).
-`ingest`, `query`, `eval` and `submit` then ask before run content goes to a remote or
-unknown destination, and `--yes` or `RAG_CRUCIBLE_ASSUME_YES=1` answer for a script.
+`ingest`, `query`, `eval`, `submit` and `scan` then ask before run content goes to a
+remote or unknown destination, and `--yes` or `RAG_CRUCIBLE_ASSUME_YES=1` answer for a
+script.
 The worker does not ask: started without either, it fails such a run unsent. `serve`
 does not ask either: it prints its `/query` spec's flows when it starts, and `/query`
 then sends that spec's run content wherever they go. **That is a disclosure, not

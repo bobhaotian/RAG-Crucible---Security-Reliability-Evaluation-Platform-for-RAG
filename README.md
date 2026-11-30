@@ -696,9 +696,10 @@ good templates; the `fake` one is the minimal reference.
 
 ## What leaves the machine
 
-Every command that builds a provider (`ingest`, `query`, `eval`, `submit`, `serve`, and
-the worker for each run it claims) first prints, on stderr, what it will send out of the
-process and where. A run that sends nothing, as on the `fake` provider, prints one line:
+Every command that builds a provider (`ingest`, `query`, `eval`, `submit`, `scan`,
+`serve`, and the worker for each run it claims) first prints, on stderr, what it will
+send out of the process and where. A run that sends nothing, as on the `fake` provider,
+prints one line:
 
 ```
 outbound: none (in-process)
@@ -740,13 +741,17 @@ error: run content would go to a remote or unknown destination listed above; pas
   forwards to a remote one reads as loopback.
 - **Asking.** When run content (anything from the corpus, the questions, the answers
   or the planted attack and canary documents) would go to a remote or unknown
-  destination, `ingest`, `query`, `eval` and `submit` ask at a terminal, and the
-  default is no. Without a terminal they exit 2 having sent nothing, and `submit`
+  destination, `ingest`, `query`, `eval`, `submit` and `scan` ask at a terminal, and
+  the default is no. Without a terminal they exit 2 having sent nothing, and `submit`
   queues nothing, unless given `--yes` or `RAG_CRUCIBLE_ASSUME_YES=1`. The worker and
   `serve` do not ask (below). A loopback or private-network
   destination does not ask, nor do the Hub's model requests. `make demo`,
   `make demo-fake`, the default `docker compose` stack and CI send no run content out
-  of the process, so they never ask.
+  of the process, so they never ask, and neither `scan` preset does: `--preset local`
+  sends the Hub only its model requests. `ingest` of a Qdrant spec asks before it
+  checks whether the server holds the saved index, since that check is a request to
+  the server, so at a remote or unknown server it asks even when the index is up to
+  date.
 - **The worker.** It prints each claimed run's disclosure before the run builds
   anything. Started without `--yes` (or the variable), it marks a run that would send
   run content to a remote or unknown destination as failed, with the disclosure as its
