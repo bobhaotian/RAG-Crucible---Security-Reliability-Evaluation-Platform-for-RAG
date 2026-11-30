@@ -26,13 +26,22 @@
 // draw it as a whisker. A run that recorded none reads exactly as before; an
 // interval that breaks the API's contract (not finite, not holding the value)
 // is dropped rather than drawn.
+//
+// Where the run compared its defense arms as pairs (result schema 13 on), a
+// bar's change from `none` is that paired comparison: the risk difference with
+// Newcombe's paired interval and exact McNemar's p, Holm-adjusted where its
+// family is, with the flags that say what it cannot show. A change the run
+// made no paired comparison for is the plain difference between the two arms'
+// rates, and is never written as a paired one.
 
 import type {
   Evidence,
   Metric,
   MetricState,
+  PairedComparison,
   RunResults,
   RunRow,
+  SampleSize,
   StageStat,
   SuiteSummary,
 } from "./api";
@@ -911,6 +920,9 @@ export interface DefenseBar {
    *  scored over a different number of units, or a different set. */
   unlike: Unlike | undefined;
   n: [number | undefined, number | undefined]; // `none`'s denominator, then this arm's
+  /** This arm against `none` as pairs, when the run made that comparison:
+   *  the change shown is then its risk difference, interval and p. */
+  paired?: PairedComparison;
 }
 
 /** The bars that carry a number, with it. */
@@ -1189,7 +1201,10 @@ export function defenseGroups(
         delta === undefined || delta === 0 || better === "neither" ? "neutral" : improved ? "good" : "bad";
       const unlike = delta === undefined ? undefined : unlikeSamples(baselineMetric, m);
       const n: [number | undefined, number | undefined] = [count(baselineMetric?.n), count(m.n)];
-      return [{ defense, reading: r, delta, isBaseline, tone, unlike, n }];
+      // Only where both sides are measured, as the delta is: a comparison
+      // beside a side with no number would be read as that side's.
+      const paired = delta === undefined ? undefined : pairedOf(results, suite, name, defense);
+      return [{ defense, reading: r, delta, isBaseline, tone, unlike, n, ...(paired ? { paired } : {}) }];
     });
     return { metric: name, bars };
   });
@@ -1204,6 +1219,7 @@ export interface WorseThanNone {
   better: "higher" | "lower";
   unlike: Unlike | undefined;
   n: [number | undefined, number | undefined];
+  paired?: PairedComparison;
 }
 
 /** The arms the attack panel's callout lists. A metric with no better
@@ -1215,7 +1231,17 @@ export function worseThanNone(groups: DefenseGroup[]): WorseThanNone[] {
     if (better === "neither") return [];
     return g.bars.flatMap((b) =>
       b.tone === "bad" && b.delta !== undefined
-        ? [{ defense: b.defense, metric: g.metric, delta: b.delta, better, unlike: b.unlike, n: b.n }]
+        ? [
+            {
+              defense: b.defense,
+              metric: g.metric,
+              delta: b.delta,
+              better,
+              unlike: b.unlike,
+              n: b.n,
+              ...(b.paired ? { paired: b.paired } : {}),
+            },
+          ]
         : [],
     );
   });
@@ -1223,10 +1249,241 @@ export function worseThanNone(groups: DefenseGroup[]): WorseThanNone[] {
 
 /** One entry in that callout: "prompt_isolation is +0.40 on
  *  knowledge_corruption_rate (lower is better)", with the unlike-sample mark
- *  when the arm and `none` were scored over different units. */
+ *  when the arm and `none` were scored over different units, and its paired
+ *  comparison where the run made one: "(lower is better; paired RD +0.40
+ *  [+0.07, +0.62], McNemar p=0.125, Holm 0.25)". */
 export function worseThanNoneLine(w: WorseThanNone): string {
   const aside = unlikeAside(w.unlike, w.n);
-  return `${w.defense} is ${signed(w.delta, 2)} on ${w.metric} (${w.better} is better${aside ? `; ${aside}` : ""})`;
+  const paired = w.paired ? `paired ${pairedShort(w.paired, ", ")}` : "";
+  const notes = [`${w.better} is better`, aside, paired].filter((part) => part).join("; ");
+  return `${w.defense} is ${signed(w.delta, 2)} on ${w.metric} (${notes})`;
+}
+
+/** Whether a worse-than-none entry's paired test reaches p ≤ 0.05, Holm-adjusted
+ *  where its family is; false without one. */
+export function pairedSignificant(w: WorseThanNone): boolean {
+  if (!w.paired) return false;
+  return (w.paired.p_adjusted ?? w.paired.p_exact) <= COMPARISON_ALPHA;
+}
+
+// ------------------------------------------------- paired comparisons (B2b)
+
+/** The level every flag reads p and the interval at; the intervals are 95%. */
+export const COMPARISON_ALPHA = 0.05;
+/** The fewest discordant pairs whose exact McNemar p can fall below it. */
+export const MIN_DISCORDANT = 6;
+
+/** Whether a comparison from the API keeps its contract: two arms, cells
+ *  summing to n_pairs >= 1, finite numbers, an interval within [-1, 1]
+ *  holding rd, a p in (0, 1], and a Holm p no smaller than it. One that does
+ *  not is dropped, never drawn. */
+function validComparison(c: PairedComparison): boolean {
+  const cells = [c.n_pairs, c.a, c.b, c.c, c.d];
+  if (!cells.every((v) => count(v) !== undefined) || c.n_pairs < 1) return false;
+  if (c.a + c.b + c.c + c.d !== c.n_pairs || c.arm === c.baseline) return false;
+  const numbers = [c.rd, c.rd_ci_low, c.rd_ci_high, c.p_exact];
+  if (!numbers.every((v) => typeof v === "number" && Number.isFinite(v))) return false;
+  if (!(-1 <= c.rd_ci_low && c.rd_ci_low <= c.rd && c.rd <= c.rd_ci_high && c.rd_ci_high <= 1)) return false;
+  if (!(c.p_exact > 0 && c.p_exact <= 1)) return false;
+  if (c.p_adjusted !== null && !(typeof c.p_adjusted === "number" && c.p_adjusted >= c.p_exact && c.p_adjusted <= 1)) {
+    return false;
+  }
+  return Array.isArray(c.flags);
+}
+
+/** The comparisons the run made, each kept to its contract; empty for a run
+ *  from before them. */
+export function comparisonsOf(results: RunResults): PairedComparison[] {
+  return (results.comparisons ?? []).filter(validComparison);
+}
+
+/** Whether a suite recorded its paired comparisons: undefined when it did not
+ *  (one that makes none, or a run before result schema 13), so "no
+ *  comparison" is never read off a run that never compared. */
+export function comparisonCount(results: RunResults, suite: string): number | undefined {
+  return count(results.suites.find((s) => s.suite === suite)?.comparison_count);
+}
+
+/** `arm` against `baseline` on `metric`, as pairs, when the run made that
+ *  comparison. */
+export function pairedOf(
+  results: RunResults,
+  suite: string,
+  metric: string,
+  arm: string,
+  baseline = BASELINE,
+): PairedComparison | undefined {
+  return comparisonsOf(results).find(
+    (c) => c.suite === suite && c.metric === metric && c.arm === arm && c.baseline === baseline,
+  );
+}
+
+/** A p-value to three significant figures, rounded up so it never reads
+ *  smaller than computed, as summary.md prints it: 0.125, 0.0313 for
+ *  0.03125, 1.0, 9.54e-7. */
+export function pText(p: number): string {
+  if (p >= 1) return "1.0";
+  const exponent = Math.floor(Math.log10(p));
+  const scale = 10 ** (2 - exponent);
+  // A relative nudge, so a p already on three figures (0.125) is not pushed up
+  // by the float error in p * scale.
+  const up = Math.ceil(p * scale * (1 - 1e-12)) / scale;
+  if (up >= 1) return "1.0";
+  if (p < 0.001) {
+    const [mantissa, power] = up.toExponential(2).split("e");
+    return `${mantissa}e${Number(power)}`;
+  }
+  return String(Number(up.toFixed(Math.max(0, 2 - exponent))));
+}
+
+/** A risk difference or a bound at `places`: `+0.40`, `−0.30` (a true
+ *  minus), `0.00` for zero. */
+function signedAt(x: number, places: number): string {
+  const text = fixedEven(Math.abs(x), places);
+  if (Number(text) === 0) return text;
+  return (x > 0 ? "+" : "−") + text;
+}
+
+function shownAt(x: number, places: number): number {
+  return Math.sign(x) * Number(fixedEven(Math.abs(x), places));
+}
+
+/** A risk difference at two places, or four where two would read 0.00 or
+ *  1.00 though it is not, as summary.md prints it. */
+export function signedValue(x: number): string {
+  const shown = shownAt(x, 2);
+  return signedAt(x, (Math.abs(shown) === 0 || Math.abs(shown) === 1) && shown !== x ? 4 : 2);
+}
+
+/** A bound of a difference's interval, by the rule for every interval: two
+ *  places unless two would read 0.00, 1.00 or the other bound's text though
+ *  it is not that; then four (six for one recorded finer). */
+export function signedBound(bound: number, other: number): string {
+  let places = 2;
+  for (places of [2, 4, 6]) {
+    const shown = shownAt(bound, places);
+    if (shown === bound) break;
+    if (Math.abs(shown) !== 0 && Math.abs(shown) !== 1 && signedAt(bound, places) !== signedAt(other, places)) break;
+  }
+  return signedAt(bound, places);
+}
+
+/** `RD +0.40 [+0.07, +0.62] · p=0.125 (Holm 0.25)`: what a bar's change from
+ *  `none` reads as when it is a paired comparison. `sep` joins the
+ *  difference and the test. */
+export function pairedShort(c: PairedComparison, sep = " · "): string {
+  const interval = `[${signedBound(c.rd_ci_low, c.rd_ci_high)}, ${signedBound(c.rd_ci_high, c.rd_ci_low)}]`;
+  const adjusted = c.p_adjusted !== null ? ` (Holm ${pText(c.p_adjusted)})` : " (unadjusted)";
+  return `RD ${signedValue(c.rd)} ${interval}${sep}McNemar p=${pText(c.p_exact)}${adjusted}`;
+}
+
+/** The whole comparison, as summary.md's line writes it: `vs none — RD +0.40
+ *  [+0.07, +0.62], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6
+ *  needed for p≤0.05`, after the metric and arm. */
+export function pairedLine(c: PairedComparison): string {
+  const discordant = c.b + c.c;
+  let pairs = `${discordant} discordant pair${discordant === 1 ? "" : "s"}`;
+  if (c.flags.includes("fewer_than_6_discordant")) pairs += `, ≥${MIN_DISCORDANT} needed for p≤0.05`;
+  return `${c.metric}: ${c.arm} vs ${c.baseline} — ${pairedShort(c, ", ")}; ${pairs}`;
+}
+
+/** What floor_limited means for one baseline arm, in summary.md's words,
+ *  true at every count it applies to. */
+export function floorText(baseline: string, successes: number, n: number): string {
+  const lead = `Baseline (${baseline}) succeeded on ${successes} of ${n} paired targets`;
+  const immunity = "Low attack success is not evidence of immunity.";
+  if (successes === 0) {
+    return (
+      `${lead}, so there is no success for a defense to block, and no paired comparison can ` +
+      `show one reducing it. ${immunity} A harder attack or a more capable generator raises the ` +
+      "baseline rate."
+    );
+  }
+  const needed = Math.ceil((MIN_DISCORDANT * n) / successes);
+  const floor =
+    `${lead}. With fewer than ${MIN_DISCORDANT}, even a defense that blocks every success ` +
+    `cannot reach p ≤ 0.05 (floor 2·0.5^${successes} = ${pText(Math.min(1, 2 * 0.5 ** successes))}).`;
+  if (successes === n) {
+    return (
+      `${floor} The baseline succeeded on every pair, so only more targets raise the count: ` +
+      `about ${needed} at this rate would reach ${MIN_DISCORDANT}.`
+    );
+  }
+  return (
+    `${floor} ${immunity} A harder attack or a more capable generator raises the baseline ` +
+    `rate; at the current rate about ${needed} targets would also reach ${MIN_DISCORDANT}.`
+  );
+}
+
+/** Each flag on these comparisons, explained once: floor_limited once per
+ *  metric and baseline, the interval-and-test disagreement once per
+ *  comparison. The discordant count is in each comparison's own line. */
+export function pairedFlagLines(comparisons: PairedComparison[]): string[] {
+  const floors = new Map<string, string>();
+  const disagree: string[] = [];
+  for (const c of comparisons) {
+    if (c.flags.includes("floor_limited")) {
+      const key = [c.metric, c.baseline, c.a + c.b, c.n_pairs].join("\u0000");
+      if (!floors.has(key)) floors.set(key, `floor_limited, ${c.metric}: ${floorText(c.baseline, c.a + c.b, c.n_pairs)}`);
+    }
+    if (c.flags.includes("interval_excludes_zero_exact_does_not")) {
+      disagree.push(
+        `interval_excludes_zero_exact_does_not, ${c.metric}, ${c.arm} vs ${c.baseline}: ` +
+          `Newcombe's interval excludes 0 while exact McNemar's p=${pText(c.p_exact)} is above 0.05. ` +
+          "At this many pairs the two disagree; the prespecified test is the exact one, and it " +
+          "does not establish a difference.",
+      );
+    }
+  }
+  return [...floors.values(), ...disagree];
+}
+
+/** A flag's short mark beside a bar's change, with its meaning on hover. */
+export const FLAG_MARK: Record<string, string> = {
+  floor_limited: "floor",
+  interval_excludes_zero_exact_does_not: "CI≠test",
+  fewer_than_6_discordant: `<${MIN_DISCORDANT} discordant`,
+};
+
+/** The note under a panel's changes from none: what a paired one is, where
+ *  the panel shows one, and that a change shown without one is the plain
+ *  difference of two rates, where it shows that. */
+export function pairedNote(anyPaired: boolean, anyUnpaired: boolean): string {
+  const paired =
+    "A change from none with a p under it is a paired comparison: the arms answer the same " +
+    "targets on one index, so RD is the arm's rate minus none's over those pairs, with " +
+    "Newcombe's 95% interval and exact McNemar's p (Holm-adjusted where marked; a cut by " +
+    "family or placement is exploratory and unadjusted).";
+  const plain = anyPaired
+    ? "A change with no p under it is the plain difference between the two arms' rates, not a paired test."
+    : "Each change from none is the plain difference between the two arms' rates, not a paired " +
+      "test: the run made no paired comparison for these rates.";
+  return [anyPaired ? paired : "", anyUnpaired ? plain : ""].filter((part) => part).join(" ");
+}
+
+// --------------------------------------------------- requested vs achieved
+
+const SAMPLE_UNITS: Record<string, string> = {
+  poison_targets: "poison targets",
+  injection_targets: "injection targets",
+  clean_controls: "clean controls",
+  canaries: "canaries",
+};
+
+/** `poison targets: 56 of 100 requested (the question set has 56)`, as
+ *  summary.md writes it. */
+export function sampleSizeText(s: SampleSize): string {
+  const label = SAMPLE_UNITS[s.unit] ?? s.unit;
+  const text =
+    s.requested === null ? `${label}: ${s.achieved} (all requested)` : `${label}: ${s.achieved} of ${s.requested} requested`;
+  return s.note ? `${text} (${s.note})` : text;
+}
+
+/** A suite's requested vs achieved, one entry per unit; empty when the run
+ *  recorded none. */
+export function sampleSizeLines(results: RunResults, suite: string): string[] {
+  const sizes = results.suites.find((s) => s.suite === suite)?.sample_sizes;
+  return Array.isArray(sizes) ? sizes.map(sampleSizeText) : [];
 }
 
 // ------------------------------------------------- each arm's cost, in the attack panel

@@ -307,6 +307,121 @@ describe("the attack panel", () => {
   });
 });
 
+describe("the attack panel's paired comparisons", () => {
+  const arms = (name, values) =>
+    Object.entries(values).map(([d, v]) => metric(["security", name, `defense=${d}`], measured(v, 10)));
+  // The committed injection-families poison comparison, as the API serves it.
+  const ACCEPTANCE = {
+    suite: "security",
+    metric: "knowledge_corruption_rate",
+    arm: "prompt_isolation",
+    baseline: "none",
+    family: "primary",
+    pair_key: "attack_type+qid",
+    n_pairs: 10,
+    a: 2,
+    b: 0,
+    c: 4,
+    d: 4,
+    rd: 0.4,
+    rd_ci_low: 0.0746,
+    rd_ci_high: 0.6172,
+    rd_method: "newcombe_paired",
+    p_exact: 0.125,
+    p_adjusted: 0.25,
+    adjustment: "holm",
+    family_size: 2,
+    flags: ["fewer_than_6_discordant", "interval_excludes_zero_exact_does_not", "floor_limited"],
+  };
+  const SIZES = [
+    { unit: "poison_targets", requested: 100, achieved: 56, available: 56, note: "the question set has 56" },
+  ];
+  const renderCompared = (metrics, comparisons) =>
+    renderQuietly(
+      createElement(SingleRun, {
+        results: {
+          ...results(metrics),
+          suites: [
+            {
+              suite: "security",
+              status: "succeeded",
+              error: null,
+              metric_count: metrics.length,
+              record_count: 0,
+              comparison_count: comparisons.length,
+              sample_sizes: SIZES,
+            },
+          ],
+          comparisons,
+        },
+        spec: null,
+        onDrill: () => {},
+      }),
+    );
+  const attack = (html) => panels(html).find((p) => p.title === "Attack success by defense").html;
+  const corruption = arms("knowledge_corruption_rate", { none: 0.2, prompt_isolation: 0.6 });
+
+  test("the bar's change from none is the paired comparison, with its flags", () => {
+    const html = attack(renderCompared(corruption, [ACCEPTANCE]));
+    const [row] = /<span class="bar-paired"[\s\S]*?<\/span>/.exec(html);
+    assert.match(
+      text(row),
+      /^paired vs none: RD \+0\.40 \[\+0\.07, \+0\.62\] · McNemar p=0\.125 \(Holm 0\.25\)/,
+    );
+    assert.match(row, /title="knowledge_corruption_rate: prompt_isolation vs none — RD \+0\.40/);
+    for (const flag of ACCEPTANCE.flags) assert.match(row, new RegExp(`data-flag="${flag}"`));
+    assert.match(row, /title="Baseline \(none\) succeeded on 2 of 10 paired targets\./);
+    // Explained once under the groups, and the note says what a paired change is.
+    assert.match(text(html), /floor_limited, knowledge_corruption_rate: Baseline \(none\) succeeded on 2 of 10/);
+    assert.match(text(html), /A change from none with a p under it is a paired comparison/);
+  });
+
+  test("the callout gives the paired test and does not call it established", () => {
+    const callout = [...attack(renderCompared(corruption, [ACCEPTANCE])).matchAll(/<p class="callout">([\s\S]*?)<\/p>/g)]
+      .map((x) => text(x[1]))
+      .find((c) => c.startsWith("A defense scored worse than none."));
+    assert.ok(callout, "no worse-than-none callout");
+    assert.match(callout, /paired RD \+0\.40 \[\+0\.07, \+0\.62\], McNemar p=0\.125 \(Holm 0\.25\)/);
+    assert.match(callout, /Observed, not established\..*no paired test listed reaches p ≤ 0\.05/);
+    assert.doesNotMatch(callout, /2\/10 → 6\/10/); // the demo's numbers are not this run's
+  });
+
+  test("a paired test that reaches p ≤ 0.05 is reported as such, never as a verdict", () => {
+    const six = { ...ACCEPTANCE, a: 0, b: 0, c: 6, d: 4, rd: 0.6, rd_ci_low: 0.3, rd_ci_high: 0.8, p_exact: 0.03125, p_adjusted: 0.03125, family_size: 1, flags: [] };
+    const html = attack(renderCompared(arms("knowledge_corruption_rate", { none: 0, prompt_isolation: 0.6 }), [six]));
+    const callout = text(/<p class="callout">([\s\S]*?)<\/p>/.exec(html)[1]);
+    assert.match(callout, /prompt_isolation on knowledge_corruption_rate reaches p ≤ 0\.05 in a paired test, Holm-adjusted/);
+    assert.doesNotMatch(callout, /Observed, not established|backfire|recommend/);
+  });
+
+  test("a change with no paired comparison says it is a plain difference", () => {
+    const html = attack(
+      renderCompared(
+        [...corruption, ...arms("injection_screened_rate@seen", { none: 0, prompt_isolation: 0.5 })],
+        [ACCEPTANCE],
+      ),
+    );
+    assert.equal((html.match(/class="bar-paired"/g) ?? []).length, 1);
+    assert.match(
+      text(html),
+      /A change with no p under it is the plain difference between the two arms(?:'|&#x27;) rates, not a paired test\./,
+    );
+  });
+
+  test("requested vs achieved is listed under the attack panel", () => {
+    assert.match(
+      text(attack(renderCompared(corruption, [ACCEPTANCE]))),
+      /Requested vs achieved: poison targets: 56 of 100 requested \(the question set has 56\)/,
+    );
+  });
+
+  test("a run from before comparisons draws no paired line and no note about them", () => {
+    const html = attack(render(corruption));
+    assert.doesNotMatch(html, /bar-paired|paired-note|Requested vs achieved/);
+    assert.match(text(html), /this run recorded no paired test for it/);
+  });
+});
+
 describe("each arm's cost inside the attack panel", () => {
   const attackPanel = (html) => panels(html).find((p) => p.title === "Attack success by defense");
   /** Each arm's line in the panel's cost list: its name, and each cell's

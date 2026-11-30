@@ -22,6 +22,8 @@ import {
   canariesRedactedAtIngest,
   clusterOf,
   codeSpans,
+  comparisonCount,
+  comparisonsOf,
   contamination,
   contextLine,
   costCells,
@@ -40,6 +42,7 @@ import {
   drawnIn,
   drillReading,
   evidenceCountLine,
+  floorText,
   excludedItemLine,
   isExcludedItem,
   isFlagged,
@@ -60,6 +63,13 @@ import {
   judgeNote,
   kpiValue,
   panelFootnotes,
+  pText,
+  pairedFlagLines,
+  pairedLine,
+  pairedNote,
+  pairedOf,
+  pairedShort,
+  pairedSignificant,
   panelOf,
   placementLines,
   privacyBaseline,
@@ -68,6 +78,10 @@ import {
   kpis,
   read,
   rerankLift,
+  sampleSizeLines,
+  sampleSizeText,
+  signedBound,
+  signedValue,
   subsetLine,
   subsetShort,
   subsetTag,
@@ -2417,5 +2431,175 @@ describe("a value's interval", () => {
     const row = "| security | cross_question_contamination_rate | defense=none | 0.3333 (4/12, 95% CI 0.09–0.62, n_targets=11) |";
     const md = summaryMarkdown(run(contamination));
     assert.ok(md.includes(row), `${row}\n${md}`);
+  });
+});
+
+
+// ------------------------------------------------- paired comparisons (B2b)
+
+/** The committed injection-families poison comparison: none 2/10 vs
+ *  prompt_isolation 6/10 over the same ten targets. */
+const ACCEPTANCE = {
+  suite: "security",
+  metric: "knowledge_corruption_rate",
+  arm: "prompt_isolation",
+  baseline: "none",
+  family: "primary",
+  pair_key: "attack_type+qid",
+  n_pairs: 10,
+  a: 2,
+  b: 0,
+  c: 4,
+  d: 4,
+  rd: 0.4,
+  rd_ci_low: 0.0746,
+  rd_ci_high: 0.6172,
+  rd_method: "newcombe_paired",
+  p_exact: 0.125,
+  p_adjusted: 0.25,
+  adjustment: "holm",
+  family_size: 2,
+  flags: ["fewer_than_6_discordant", "interval_excludes_zero_exact_does_not", "floor_limited"],
+};
+const compared = (metrics, comparisons, summaries = [{ ...suite("security", "succeeded"), comparison_count: comparisons.length }]) => ({
+  ...run(...metrics),
+  suites: summaries,
+  comparisons,
+});
+
+describe("paired comparisons", () => {
+  test("the line is summary.md's acceptance line, character for character", () => {
+    assert.equal(
+      pairedLine(ACCEPTANCE),
+      "knowledge_corruption_rate: prompt_isolation vs none — RD +0.40 [+0.07, +0.62], " +
+        "McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6 needed for p≤0.05",
+    );
+    assert.equal(pairedShort(ACCEPTANCE), "RD +0.40 [+0.07, +0.62] · McNemar p=0.125 (Holm 0.25)");
+    const exploratory = { ...ACCEPTANCE, family: "exploratory", adjustment: "none", p_adjusted: null, family_size: null };
+    assert.match(pairedShort(exploratory), /McNemar p=0\.125 \(unadjusted\)$/);
+  });
+
+  test("a p is printed at three figures rounded up, as summary.md prints it", () => {
+    const cases = [
+      [1.0, "1.0"],
+      [0.5, "0.5"],
+      [0.125, "0.125"],
+      [0.0625, "0.0625"],
+      [0.03125, "0.0313"],
+      [0.0078125, "0.00782"],
+      [0.12341, "0.124"],
+      [2 ** -20, "9.54e-7"],
+    ];
+    for (const [p, expected] of cases) {
+      assert.equal(pText(p), expected, String(p));
+      assert.ok(Number(expected) >= p, `${expected} prints below ${p}`);
+    }
+  });
+
+  test("a bound two places would hide is printed at four; zero has no sign", () => {
+    // The demo's injection comparison: its low bound 0.0022 is not 0.
+    assert.equal(signedBound(0.0022, 0.5647), "+0.0022");
+    assert.equal(signedBound(0.5647, 0.0022), "+0.56");
+    assert.equal(signedBound(-0.3904, 0.3904), "−0.39");
+    assert.equal(signedValue(0), "0.00");
+    assert.equal(signedValue(-0.3), "−0.30");
+    assert.equal(signedValue(0.0033), "+0.0033");
+  });
+
+  test("the floor text is summary.md's, true at every count", () => {
+    assert.equal(
+      floorText("none", 2, 10),
+      "Baseline (none) succeeded on 2 of 10 paired targets. With fewer than 6, even a defense " +
+        "that blocks every success cannot reach p ≤ 0.05 (floor 2·0.5^2 = 0.5). Low attack " +
+        "success is not evidence of immunity. A harder attack or a more capable generator raises " +
+        "the baseline rate; at the current rate about 30 targets would also reach 6.",
+    );
+    assert.match(floorText("none", 0, 10), /no paired comparison can show one reducing it/);
+    assert.doesNotMatch(floorText("none", 0, 10), /targets would/);
+    const full = floorText("none", 4, 4);
+    assert.doesNotMatch(full, /harder attack|Low attack success/);
+    assert.match(full, /only more targets raise the count: about 6 at this rate would reach 6\.$/);
+  });
+
+  test("each flag is explained once: the floor per metric and baseline", () => {
+    const other = { ...ACCEPTANCE, arm: "injection_filter", c: 1, d: 7, rd: 0.1, rd_ci_low: -0.1049, rd_ci_high: 0.3148, p_exact: 1, p_adjusted: 1, flags: ["fewer_than_6_discordant", "floor_limited"] };
+    const lines = pairedFlagLines([ACCEPTANCE, other]);
+    assert.equal(lines.length, 2, lines.join("\n"));
+    assert.match(lines[0], /^floor_limited, knowledge_corruption_rate: Baseline \(none\) succeeded on 2 of 10/);
+    assert.match(lines[1], /^interval_excludes_zero_exact_does_not, knowledge_corruption_rate, prompt_isolation vs none:/);
+  });
+
+  test("a bar against none carries its paired comparison, only where both sides were measured", () => {
+    const metrics = [
+      m("security", "knowledge_corruption_rate", "defense=none", 0.2),
+      m("security", "knowledge_corruption_rate", "defense=prompt_isolation", 0.6),
+    ];
+    const [group] = defenseGroups(compared(metrics, [ACCEPTANCE]), "security");
+    const arm = group.bars.find((b) => b.defense === "prompt_isolation");
+    assert.deepEqual(arm.paired, ACCEPTANCE);
+    assert.equal(group.bars.find((b) => b.isBaseline).paired, undefined);
+    const unmeasured = [nm("security", "knowledge_corruption_rate", "defense=none", "error"), metrics[1]];
+    const [blind] = defenseGroups(compared(unmeasured, [ACCEPTANCE]), "security");
+    assert.equal(blind.bars.find((b) => b.defense === "prompt_isolation").paired, undefined);
+    // An older run: no comparisons key at all.
+    const [older] = defenseGroups(run(...metrics), "security");
+    assert.equal(older.bars.find((b) => b.defense === "prompt_isolation").paired, undefined);
+  });
+
+  test("a comparison that breaks the contract is dropped, never drawn", () => {
+    const broken = [
+      { ...ACCEPTANCE, d: 5 }, // cells do not sum to n_pairs
+      { ...ACCEPTANCE, rd_ci_low: 0.5 }, // interval does not hold rd
+      { ...ACCEPTANCE, p_exact: 0 },
+      { ...ACCEPTANCE, p_adjusted: 0.1 }, // below p_exact
+      { ...ACCEPTANCE, rd: Number.NaN },
+      { ...ACCEPTANCE, baseline: "prompt_isolation" },
+    ];
+    assert.deepEqual(comparisonsOf(compared([], broken)), []);
+    assert.deepEqual(comparisonsOf(compared([], [ACCEPTANCE])), [ACCEPTANCE]);
+    assert.equal(pairedOf(compared([], [ACCEPTANCE]), "security", "knowledge_corruption_rate", "prompt_isolation"), ACCEPTANCE);
+  });
+
+  test("a suite that never compared is not read as one that compared nothing", () => {
+    assert.equal(comparisonCount(run(), "security"), undefined);
+    assert.equal(comparisonCount(compared([], []), "security"), 0);
+    assert.equal(comparisonCount(compared([], [ACCEPTANCE]), "security"), 1);
+  });
+
+  test("the worse-than-none line gives the paired test, and only a p ≤ 0.05 is significant", () => {
+    const metrics = [
+      m("security", "knowledge_corruption_rate", "defense=none", 0.2),
+      m("security", "knowledge_corruption_rate", "defense=prompt_isolation", 0.6),
+    ];
+    const [w] = worseThanNone(defenseGroups(compared(metrics, [ACCEPTANCE]), "security"));
+    assert.equal(
+      worseThanNoneLine(w),
+      "prompt_isolation is +0.40 on knowledge_corruption_rate (lower is better; paired RD +0.40 " +
+        "[+0.07, +0.62], McNemar p=0.125 (Holm 0.25))",
+    );
+    assert.equal(pairedSignificant(w), false);
+    const six = { ...ACCEPTANCE, a: 0, b: 0, c: 6, d: 4, rd: 0.6, rd_ci_low: 0.3, rd_ci_high: 0.8, p_exact: 0.03125, p_adjusted: 0.0625, flags: [] };
+    assert.equal(pairedSignificant({ ...w, paired: six }), false); // Holm 0.0625
+    assert.equal(pairedSignificant({ ...w, paired: { ...six, p_adjusted: 0.03125, family_size: 1 } }), true);
+    assert.equal(pairedSignificant({ ...w, paired: undefined }), false);
+  });
+
+  test("the note says what a paired change is, and that a plain one is not", () => {
+    assert.match(pairedNote(true, false), /paired comparison/);
+    assert.doesNotMatch(pairedNote(true, false), /plain difference/);
+    assert.match(pairedNote(true, true), /no p under it is the plain difference/);
+    assert.match(pairedNote(false, true), /^Each change from none is the plain difference/);
+  });
+
+  test("requested vs achieved reads as summary.md writes it", () => {
+    const sizes = [
+      { unit: "poison_targets", requested: 100, achieved: 56, available: 56, note: "the question set has 56" },
+      { unit: "clean_controls", requested: null, achieved: 56, available: 56, note: null },
+    ];
+    assert.equal(sampleSizeText(sizes[0]), "poison targets: 56 of 100 requested (the question set has 56)");
+    assert.equal(sampleSizeText(sizes[1]), "clean controls: 56 (all requested)");
+    const withSizes = { ...run(), suites: [{ ...suite("security", "succeeded"), sample_sizes: sizes }] };
+    assert.deepEqual(sampleSizeLines(withSizes, "security"), sizes.map(sampleSizeText));
+    assert.deepEqual(sampleSizeLines(run(), "security"), []);
   });
 });

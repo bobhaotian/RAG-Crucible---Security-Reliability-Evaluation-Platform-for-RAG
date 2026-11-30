@@ -66,12 +66,58 @@ export interface Metric {
  *  its metrics, not in `error`; a failed one carries its error and no metrics. */
 export type SuiteStatus = "succeeded" | "failed" | "skipped";
 
+/** How many of one unit a spec requested and the run achieved
+ *  (rag_crucible.eval.types.SampleSize, result schema 13). `requested` is null
+ *  when the spec asked for every one; `note` says why fewer were achieved. */
+export interface SampleSize {
+  unit: string; // poison_targets | injection_targets | clean_controls | canaries
+  requested: number | null;
+  achieved: number;
+  available: number | null;
+  note: string | null;
+}
+
 export interface SuiteSummary {
   suite: string;
   status: SuiteStatus;
   error: string | null;
   metric_count: number;
   record_count: number;
+  /** How many paired comparisons the suite made. Null or missing: the suite
+   *  makes none, or its run predates result schema 13 — never 0 for that. */
+  comparison_count?: number | null;
+  /** Requested vs achieved for each unit the suite samples; null or missing
+   *  when not recorded. */
+  sample_sizes?: SampleSize[] | null;
+}
+
+/** One defense arm against another over the targets both scored, as pairs
+ *  (rag_crucible.eval.types.PairedComparison, result schema 13). `a` pairs
+ *  succeeded in both arms, `b` in the baseline only, `c` in `arm` only, `d` in
+ *  neither; `rd` is `arm` minus `baseline`, (c - b) / n_pairs, with Newcombe's
+ *  paired 95% interval; `p_exact` is exact McNemar's, `p_adjusted` its Holm
+ *  adjustment over `family_size` comparisons (null for an exploratory one). */
+export interface PairedComparison {
+  suite: string;
+  metric: string;
+  arm: string;
+  baseline: string;
+  family: "primary" | "secondary" | "exploratory" | "guardrail";
+  pair_key: string;
+  n_pairs: number;
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  rd: number;
+  rd_ci_low: number;
+  rd_ci_high: number;
+  rd_method: string;
+  p_exact: number;
+  p_adjusted: number | null;
+  adjustment: "holm" | "none";
+  family_size: number | null;
+  flags: string[];
 }
 
 export interface StageStat {
@@ -91,6 +137,9 @@ export interface RunResults {
   suites: SuiteSummary[];
   metrics: Metric[];
   stage_stats: StageStat[];
+  /** Every suite's paired comparisons; missing from an older server. Whether
+   *  a suite recorded any is its summary's `comparison_count`. */
+  comparisons?: PairedComparison[];
 }
 
 export interface RecordRow {

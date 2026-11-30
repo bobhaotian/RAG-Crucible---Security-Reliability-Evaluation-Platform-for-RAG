@@ -1182,6 +1182,30 @@ table.diff td.ndiff {
   font-size: 10px;
 }
 
+/* A bar's paired comparison with none, on its own line under the bar. */
+.bars li .bar-paired {
+  grid-column: 2 / -1;
+  margin-top: -4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.flag-mark {
+  font-style: normal;
+  font-size: 10px;
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--neutral);
+  border-radius: 4px;
+  color: var(--warn);
+}
+
+.paired-flags {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
 /* Units left out of every rate (a question with no retrieval label, a canary
    an ingest filter dropped), listed under the trials, never among them. */
 .excluded-items {

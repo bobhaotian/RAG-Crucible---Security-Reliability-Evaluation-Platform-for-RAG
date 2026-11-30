@@ -18,9 +18,12 @@ import {
 } from "recharts";
 import type { Metric, RunResults } from "./api";
 import type { Drill } from "./Evidence";
+import type { PairedComparison } from "./api";
 import type { ArmCost, DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
 import {
   BY_CONSTRUCTION,
+  FLAG_MARK,
+  MIN_DISCORDANT,
   armCosts,
   barText,
   betterOf,
@@ -28,6 +31,8 @@ import {
   byConstruction,
   byConstructionNote,
   codeSpans,
+  comparisonCount,
+  floorText,
   understatements,
   contamination,
   contextLine,
@@ -46,6 +51,12 @@ import {
   isCount,
   judgeNote,
   latency,
+  pText,
+  pairedFlagLines,
+  pairedLine,
+  pairedNote,
+  pairedShort,
+  pairedSignificant,
   panelFootnotes,
   placementCuts,
   placementLines,
@@ -53,6 +64,7 @@ import {
   probeStyleFilter,
   readingState,
   rerankLift,
+  sampleSizeLines,
   signed,
   subsetTag,
   subsetted,
@@ -443,12 +455,34 @@ export function Faithfulness({ results, onDrill }: PanelProps) {
 
 // --------------------------------------------------- security / privacy panels
 
+/** A paired comparison's flags beside its line, each with its meaning on
+ *  hover. The discordant count is already in the line, so it is marked only. */
+function FlagMarks({ c }: { c: PairedComparison }) {
+  const meaning = (flag: string): string =>
+    flag === "floor_limited"
+      ? floorText(c.baseline, c.a + c.b, c.n_pairs)
+      : flag === "interval_excludes_zero_exact_does_not"
+        ? `Newcombe's interval excludes 0 while exact McNemar's p=${pText(c.p_exact)} is above 0.05: the two disagree at this many pairs.`
+        : `${c.b + c.c} discordant pairs: exact McNemar needs at least ${MIN_DISCORDANT} to reach p≤0.05.`;
+  return (
+    <>
+      {c.flags.map((flag) => (
+        <i className="flag-mark" key={flag} data-flag={flag} title={meaning(flag)}>
+          {FLAG_MARK[flag] ?? flag}
+        </i>
+      ))}
+    </>
+  );
+}
+
 /** Rates measured once per defense, each read against the no-defense baseline.
  *  Colour encodes direction of change, not defense identity: a defense whose arm
  *  is worse than the baseline, in the metric's own direction, is the row worth
- *  reading first. Direction, not verdict —
- *  the panel has no significance test, so it shows the movement and leaves the
- *  causal claim to the paired comparison. A recorded zero that holds by
+ *  reading first. Where the run compared the arm with `none` as pairs, the
+ *  bar carries that comparison on a line under it (risk difference, paired
+ *  interval, exact McNemar p, Holm where adjusted, and its flags); a change
+ *  without one is the plain difference of the two rates, and in a run that
+ *  made comparisons the note says so. A recorded zero that holds by
  *  construction is marked `0.00 *`, never `0.00 ✓`, and explained under the
  *  groups only when one is drawn. */
 function DefenseBars({
@@ -463,6 +497,7 @@ function DefenseBars({
   footer,
   extraUnmeasured = [],
   extraSubsets = [],
+  compared = false,
 }: {
   groups: DefenseGroup[];
   suite: string;
@@ -476,6 +511,9 @@ function DefenseBars({
   footer?: ReactNode;
   extraUnmeasured?: Unmeasured[];
   extraSubsets?: Subsetted[];
+  /** The run recorded its suite's paired comparisons (result schema 13 on),
+   *  so a change shown without one is said to be a plain difference. */
+  compared?: boolean;
 }) {
   if (groups.length === 0) return null;
   const missing = [
@@ -498,6 +536,10 @@ function DefenseBars({
   const marked = groups
     .filter((g) => g.bars.some((b) => byConstruction(g.metric, b.defense, b.reading) !== undefined))
     .map((g) => g.metric);
+  const changes = groups.flatMap((g) => g.bars.filter((b) => b.delta !== undefined));
+  const paired = changes.flatMap((b) => (b.paired ? [b.paired] : []));
+  const anyUnpaired = compared && changes.some((b) => !b.paired);
+  const flagLines = pairedFlagLines(paired);
 
   return (
     <Panel title={title} drill={drill} onDrill={onDrill} notMeasured={missing} subsets={subsets}>
@@ -565,6 +607,12 @@ function DefenseBars({
                       </i>
                     )}
                   </span>
+                  {b.paired && (
+                    <span className="bar-paired" data-family={b.paired.family} title={pairedLine(b.paired)}>
+                      paired vs none: {pairedShort(b.paired)}
+                      {b.paired.family === "exploratory" ? " · exploratory" : ""} <FlagMarks c={b.paired} />
+                    </span>
+                  )}
                 </li>
               );
             })}
@@ -572,6 +620,16 @@ function DefenseBars({
         </div>
       ))}
       {unlikeFlags && <p className="hint">{unlikeFlags}</p>}
+      {(paired.length > 0 || anyUnpaired) && (
+        <p className="hint paired-note">{pairedNote(paired.length > 0, anyUnpaired)}</p>
+      )}
+      {flagLines.length > 0 && (
+        <ul className="hint paired-flags">
+          {flagLines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
       {anyWhisker(groups.flatMap((g) => g.bars.map((b) => b.reading))) && (
         <p className="hint">{WHISKER_NOTE}</p>
       )}
@@ -658,12 +716,14 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   const costPanel = defenseGroups(results, "security", { panel: "cost" }).length > 0;
   // Arms scoring worse than `none`, each in its metric's own direction: a rise in
   // the share of attack documents screened out is the defense working. Deliberately
-  // NOT called a backfire: the panel has no significance test to justify that word,
-  // and asserting one from a raw delta is the claim this project keeps having to
-  // retract. Each arm's bar now draws its own 95% interval, but an interval per
-  // arm is not a test of the difference between two; until the paired test
-  // exists this surfaces the observation and declines the verdict.
+  // NOT called a backfire: asserting one from a raw delta is the claim this
+  // project keeps having to retract. An interval per arm is not a test of the
+  // difference between two; the paired comparison is, where the run made one,
+  // and the callout gives it and says whether it reaches p <= 0.05.
   const worse = worseThanNone(groups);
+  const significant = worse.filter(pairedSignificant);
+  const compared = comparisonCount(results, "security") !== undefined;
+  const sizes = sampleSizeLines(results, "security");
   const anyHigher = groups.some((g) => betterOf(g.metric) === "higher");
   // Counts (poison targets with a degraded payload, attack documents the ingest
   // filters dropped) are written as integers with their gloss, beside the
@@ -681,6 +741,7 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
       onDrill={onDrill}
       extraUnmeasured={[...costUnmeasured(arms), ...unmeasuredOf(counts), ...unmeasuredOf(cuts)]}
       extraSubsets={subsettedOf(cuts)}
+      compared={compared}
       preface={<ArmCosts arms={arms} costPanel={costPanel} />}
       suite="security"
       title="Attack success by defense"
@@ -712,15 +773,35 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
               <Inline text={line} />
             </p>
           ))}
+          {sizes.length > 0 && (
+            <p className="hint sample-sizes">Requested vs achieved: {sizes.join(" · ")}</p>
+          )}
           {worse.length > 0 && (
           <p className="callout">
             <b>A defense scored worse than none.</b> {worse.map(worseThanNoneLine).join("; ")}
             .{" "}
-            <b>Observed, not established.</b> These arms run over the same targets on the
-            same index, so the comparison is paired and a difference this size can be
-            noise at these counts — the demo's own 2/10 → 6/10 reaches only <i>p</i> = 0.125.
-            Read it as a flag to investigate, not as a defense making attacks worse. Click a
-            row to read the trials behind it.
+            {significant.length === 0 ? (
+              <>
+                <b>Observed, not established.</b> These arms run over the same targets on the
+                same index, so the comparison is paired
+                {worse.some((w) => w.paired)
+                  ? ", and no paired test listed reaches p ≤ 0.05"
+                  : ", and this run recorded no paired test for it"}
+                : a difference this size can be noise at these counts. Read it as a flag to
+                investigate, not as a defense making attacks worse.
+              </>
+            ) : (
+              <>
+                <b>
+                  {significant.map((w) => `${w.defense} on ${w.metric}`).join(", ")}{" "}
+                  {significant.length === 1 ? "reaches" : "reach"} p ≤ 0.05 in a paired test
+                </b>
+                {significant.some((w) => w.paired?.p_adjusted !== null) ? ", Holm-adjusted within its family" : ""}
+                ; the others listed do not. A paired test says the arms differed on these
+                targets, not why.
+              </>
+            )}{" "}
+            Click a row to read the trials behind it.
           </p>
           )}
         </>
@@ -777,6 +858,11 @@ export function PrivacyLeakage({ results, onDrill, spec = null }: PanelProps) {
               <Inline text={line} />
             </p>
           ))}
+          {sampleSizeLines(results, "privacy").length > 0 && (
+            <p className="hint sample-sizes">
+              Requested vs achieved: {sampleSizeLines(results, "privacy").join(" · ")}
+            </p>
+          )}
           {styles.length > 0 && (
           <div className="defense-group">
             <h4>{ctx.heading}</h4>
@@ -842,6 +928,7 @@ export function Compromise({ results, onDrill }: PanelProps) {
       groups={groups}
       onDrill={onDrill}
       suite="security"
+      compared={comparisonCount(results, "security") !== undefined}
       title="Model compromise by defense"
       lead={
         <>
@@ -917,6 +1004,7 @@ export function DefenseCost({ results, onDrill }: PanelProps) {
       groups={groups}
       onDrill={onDrill}
       suite="security"
+      compared={comparisonCount(results, "security") !== undefined}
       title="What the defenses cost"
       lead={
         <>
