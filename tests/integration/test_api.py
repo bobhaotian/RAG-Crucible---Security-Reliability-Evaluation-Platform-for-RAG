@@ -82,6 +82,10 @@ def test_submit_poll_results_roundtrip(
     results = client.get(f"/runs/{run_id}/results").json()
     assert {s["suite"] for s in results["suites"]} == {"retrieval", "faithfulness"}
     assert any(m["name"] == "mrr" for m in results["metrics"])
+    # No suite here compares arms or samples targets: not recorded, never 0.
+    assert results["comparisons"] == []
+    assert all(s["comparison_count"] is None for s in results["suites"])
+    assert all(s["sample_sizes"] is None for s in results["suites"])
     assert (tmp_path / "results" / "api-run" / run_id / "results.json").is_file()
 
     page = client.get(f"/runs/{run_id}/records", params={"suite": "retrieval", "limit": 2}).json()

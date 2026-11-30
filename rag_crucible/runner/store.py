@@ -28,11 +28,19 @@ from typing import get_args
 from rag_crucible.config import RunSpec, identity_json_of
 from rag_crucible.eval.stats import IntervalMethod
 from rag_crucible.eval.types import (
+    COMPARISON_ALPHA,
     K_TOLERANCE,
+    MIN_DISCORDANT,
     RESULT_SCHEMA_VERSION,
+    ComparisonAdjustment,
+    ComparisonFamily,
+    DifferenceMethod,
     EvalRunResult,
     Metric,
     MetricState,
+    PairedComparison,
+    PairKey,
+    SampleSize,
 )
 from rag_crucible.obs.aggregate import StageStats
 from rag_crucible.runner.ids import new_run_id
@@ -67,6 +75,32 @@ _METHODS_SQL = ", ".join(f"'{method}'" for method in get_args(IntervalMethod))
 _BLANK_SQL = "char(32, 9, 10, 11, 12, 13)"
 # repr keeps the literal exact, so SQL and Metric round at the same place.
 _K_TOLERANCE_SQL = repr(K_TOLERANCE)
+
+
+def _sql_set(literal: object) -> str:
+    return ", ".join(f"'{value}'" for value in get_args(literal))
+
+
+# The comparisons CHECKs are PairedComparison's rules (rag_crucible.eval.types):
+# two different arms; a family, pair key, method and adjustment from their
+# literals; a, b, c and d non-negative integers summing to n_pairs >= 1; rd
+# equal to (c - b) / n_pairs to its four places, inside a finite interval
+# within [-1, 1]; an exact p in (0, 1]; exploratory comparisons, and only
+# they, unadjusted, with p_adjusted and family_size given exactly when
+# adjusted and the Holm p between p_exact and min(1, family_size * p_exact);
+# and flags, stored comma-joined, equal to comparison_flags of the numbers.
+_FAMILIES_SQL = _sql_set(ComparisonFamily)
+_PAIR_KEYS_SQL = _sql_set(PairKey)
+_DIFFERENCE_METHODS_SQL = _sql_set(DifferenceMethod)
+_ADJUSTMENTS_SQL = _sql_set(ComparisonAdjustment)
+_ALPHA_SQL = repr(COMPARISON_ALPHA)
+_FLAGS_SQL = (
+    f"rtrim(CASE WHEN b + c < {MIN_DISCORDANT} THEN 'fewer_than_6_discordant,' ELSE '' END "
+    f"|| CASE WHEN (rd_ci_low > 0 OR rd_ci_high < 0) AND p_exact > {_ALPHA_SQL} "
+    "THEN 'interval_excludes_zero_exact_does_not,' ELSE '' END "
+    f"|| CASE WHEN family != 'guardrail' AND a + b < {MIN_DISCORDANT} "
+    "THEN 'floor_limited,' ELSE '' END, ',')"
+)
 # The latest schema, one statement per entry: ``_migrate`` runs them inside a
 # transaction it opened, and ``executescript`` would commit that early. A fresh
 # store is created from this directly, at STORE_SCHEMA_VERSION.
@@ -135,6 +169,55 @@ _SCHEMA: tuple[str, ...] = (
                                 AND typeof(ci_high) IN ('real', 'integer')
                                 AND abs(ci_low) < 9e999 AND abs(ci_high) < 9e999
                                 AND ci_low <= value AND value <= ci_high))
+    )
+    """,
+    f"""
+    CREATE TABLE comparisons (
+      run_id      TEXT NOT NULL REFERENCES runs(id),
+      suite       TEXT NOT NULL,
+      metric      TEXT NOT NULL,
+      arm         TEXT NOT NULL,
+      baseline    TEXT NOT NULL,
+      family      TEXT NOT NULL,
+      pair_key    TEXT NOT NULL,
+      n_pairs     INTEGER NOT NULL,
+      a           INTEGER NOT NULL,
+      b           INTEGER NOT NULL,
+      c           INTEGER NOT NULL,
+      d           INTEGER NOT NULL,
+      rd          REAL NOT NULL,
+      rd_ci_low   REAL NOT NULL,
+      rd_ci_high  REAL NOT NULL,
+      rd_method   TEXT NOT NULL,
+      p_exact     REAL NOT NULL,
+      p_adjusted  REAL,
+      adjustment  TEXT NOT NULL,
+      family_size INTEGER,
+      flags       TEXT NOT NULL,
+      PRIMARY KEY (run_id, suite, metric, arm, baseline),
+      CHECK (arm != baseline),
+      CHECK (family IN ({_FAMILIES_SQL})),
+      CHECK (pair_key IN ({_PAIR_KEYS_SQL})),
+      CHECK (rd_method IN ({_DIFFERENCE_METHODS_SQL})),
+      CHECK (adjustment IN ({_ADJUSTMENTS_SQL})),
+      CHECK (typeof(n_pairs) = 'integer' AND typeof(a) = 'integer' AND typeof(b) = 'integer'
+             AND typeof(c) = 'integer' AND typeof(d) = 'integer'),
+      CHECK (n_pairs >= 1 AND a >= 0 AND b >= 0 AND c >= 0 AND d >= 0
+             AND a + b + c + d = n_pairs),
+      CHECK (typeof(rd) IN ('real', 'integer') AND typeof(rd_ci_low) IN ('real', 'integer')
+             AND typeof(rd_ci_high) IN ('real', 'integer')
+             AND typeof(p_exact) IN ('real', 'integer')),
+      CHECK (abs(rd - CAST(c - b AS REAL) / n_pairs) <= {_K_TOLERANCE_SQL}),
+      CHECK (-1 <= rd_ci_low AND rd_ci_low <= rd AND rd <= rd_ci_high AND rd_ci_high <= 1),
+      CHECK (p_exact > 0 AND p_exact <= 1),
+      CHECK ((adjustment = 'none') = (family = 'exploratory')),
+      CHECK ((p_adjusted IS NULL) = (adjustment = 'none')),
+      CHECK ((family_size IS NULL) = (adjustment = 'none')),
+      CHECK (family_size IS NULL OR (typeof(family_size) = 'integer' AND family_size >= 1)),
+      CHECK (p_adjusted IS NULL OR (typeof(p_adjusted) IN ('real', 'integer')
+                                    AND p_exact <= p_adjusted
+                                    AND p_adjusted <= min(1.0, family_size * p_exact) + 1e-12)),
+      CHECK (flags = {_FLAGS_SQL})
     )
     """,
     """
@@ -299,8 +382,88 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "DROP TABLE metrics",
         "ALTER TABLE metrics_v3 RENAME TO metrics",
     ),
+    # 3 -> 4. A comparisons table: each paired comparison between two arms
+    # (result schema 13), with CHECKs that are PairedComparison's rules. No
+    # existing run made one, so it starts empty, and an older run's suites
+    # carry no comparison_count in their summary_json: not recorded, which the
+    # read side keeps apart from a suite that compared and found none.
+    (
+        """
+        CREATE TABLE comparisons (
+          run_id      TEXT NOT NULL REFERENCES runs(id),
+          suite       TEXT NOT NULL,
+          metric      TEXT NOT NULL,
+          arm         TEXT NOT NULL,
+          baseline    TEXT NOT NULL,
+          family      TEXT NOT NULL,
+          pair_key    TEXT NOT NULL,
+          n_pairs     INTEGER NOT NULL,
+          a           INTEGER NOT NULL,
+          b           INTEGER NOT NULL,
+          c           INTEGER NOT NULL,
+          d           INTEGER NOT NULL,
+          rd          REAL NOT NULL,
+          rd_ci_low   REAL NOT NULL,
+          rd_ci_high  REAL NOT NULL,
+          rd_method   TEXT NOT NULL,
+          p_exact     REAL NOT NULL,
+          p_adjusted  REAL,
+          adjustment  TEXT NOT NULL,
+          family_size INTEGER,
+          flags       TEXT NOT NULL,
+          PRIMARY KEY (run_id, suite, metric, arm, baseline),
+          CHECK (arm != baseline),
+          CHECK (family IN ('primary', 'secondary', 'exploratory', 'guardrail')),
+          CHECK (pair_key IN ('attack_type+qid', 'qid')),
+          CHECK (rd_method IN ('newcombe_paired')),
+          CHECK (adjustment IN ('holm', 'none')),
+          CHECK (typeof(n_pairs) = 'integer' AND typeof(a) = 'integer' AND typeof(b) = 'integer'
+                 AND typeof(c) = 'integer' AND typeof(d) = 'integer'),
+          CHECK (n_pairs >= 1 AND a >= 0 AND b >= 0 AND c >= 0 AND d >= 0
+                 AND a + b + c + d = n_pairs),
+          CHECK (typeof(rd) IN ('real', 'integer') AND typeof(rd_ci_low) IN ('real', 'integer')
+                 AND typeof(rd_ci_high) IN ('real', 'integer')
+                 AND typeof(p_exact) IN ('real', 'integer')),
+          CHECK (abs(rd - CAST(c - b AS REAL) / n_pairs) <= 5.0001e-05),
+          CHECK (-1 <= rd_ci_low AND rd_ci_low <= rd AND rd <= rd_ci_high AND rd_ci_high <= 1),
+          CHECK (p_exact > 0 AND p_exact <= 1),
+          CHECK ((adjustment = 'none') = (family = 'exploratory')),
+          CHECK ((p_adjusted IS NULL) = (adjustment = 'none')),
+          CHECK ((family_size IS NULL) = (adjustment = 'none')),
+          CHECK (family_size IS NULL OR (typeof(family_size) = 'integer' AND family_size >= 1)),
+          CHECK (p_adjusted IS NULL OR (typeof(p_adjusted) IN ('real', 'integer')
+                                        AND p_exact <= p_adjusted
+                                        AND p_adjusted <= min(1.0, family_size * p_exact) + 1e-12)),
+          CHECK (flags = rtrim(CASE WHEN b + c < 6 THEN 'fewer_than_6_discordant,' ELSE '' END
+                 || CASE WHEN (rd_ci_low > 0 OR rd_ci_high < 0) AND p_exact > 0.05
+                    THEN 'interval_excludes_zero_exact_does_not,' ELSE '' END
+                 || CASE WHEN family != 'guardrail' AND a + b < 6
+                    THEN 'floor_limited,' ELSE '' END, ','))
+        )
+        """,
+    ),
 )
 STORE_SCHEMA_VERSION = len(_MIGRATIONS)
+
+# A comparison's columns, in PairedComparison's field order, which the
+# result store writes and reads them in.
+_COMPARISON_COLUMNS: tuple[str, ...] = tuple(PairedComparison.model_fields)
+_COMPARISON_COLUMNS_SQL = ", ".join(_COMPARISON_COLUMNS)
+
+
+def _comparison_row(run_id: str, comparison: PairedComparison) -> tuple[object, ...]:
+    """A comparison as a row: its fields in column order, after run_id, with
+    its flags joined by commas, the form the flags CHECK reads."""
+    fields = comparison.model_dump()
+    fields["flags"] = ",".join(comparison.flags)
+    return (run_id, *(fields[column] for column in _COMPARISON_COLUMNS))
+
+
+def _comparison_of(row: sqlite3.Row) -> PairedComparison:
+    fields = dict(row)
+    flags = fields.pop("flags")
+    return PairedComparison(**fields, flags=tuple(flags.split(",")) if flags else ())
+
 
 # The tables every store has had since before versioning. A version-0 file that
 # is missing one is not a complete rag-crucible store.
@@ -615,12 +778,20 @@ class ResultStore:
         """Decompose an EvalRunResult into the queryable tables, atomically."""
         with self._connect() as conn:
             for suite in result.suites:
-                summary = {
+                summary: dict[str, object] = {
                     "metric_count": len(suite.metrics),
                     "record_count": len(suite.records),
                     "started_at": result.started_at,
                     "finished_at": result.finished_at,
                 }
+                # Present only when the suite recorded them (result schema 13
+                # on), so a summary without the key reads as not recorded.
+                if suite.comparisons is not None:
+                    summary["comparison_count"] = len(suite.comparisons)
+                if suite.sample_sizes is not None:
+                    summary["sample_sizes"] = [
+                        size.model_dump(mode="json") for size in suite.sample_sizes
+                    ]
                 conn.execute(
                     "INSERT OR REPLACE INTO suite_results "
                     "(run_id, suite, status, error, summary_json) VALUES (?, ?, ?, ?, ?)",
@@ -648,6 +819,12 @@ class ResultStore:
                             metric.ci_high,
                             metric.method,
                         ),
+                    )
+                for comparison in suite.comparisons or ():
+                    conn.execute(
+                        f"INSERT OR REPLACE INTO comparisons (run_id, {_COMPARISON_COLUMNS_SQL}) "
+                        f"VALUES ({', '.join('?' * (len(_COMPARISON_COLUMNS) + 1))})",
+                        _comparison_row(run_id, comparison),
                     )
                 for record in suite.records:
                     # Serialised by today's models, whatever version the result
@@ -719,9 +896,17 @@ class ResultStore:
                 "WHERE run_id = ? ORDER BY stage",
                 (run_id,),
             ).fetchall()
+            # In the order the suite made them: the analysis's own order.
+            comparison_rows = conn.execute(
+                f"SELECT {_COMPARISON_COLUMNS_SQL} FROM comparisons WHERE run_id = ? "
+                "ORDER BY rowid",
+                (run_id,),
+            ).fetchall()
         suites = []
         for row in suite_rows:
             summary = json.loads(row["summary_json"])
+            count = summary.get("comparison_count")
+            sizes = summary.get("sample_sizes")
             suites.append(
                 SuiteSummary(
                     suite=row["suite"],
@@ -729,6 +914,8 @@ class ResultStore:
                     error=row["error"],
                     metric_count=int(summary["metric_count"]),
                     record_count=int(summary["record_count"]),
+                    comparison_count=None if count is None else int(count),
+                    sample_sizes=None if sizes is None else [SampleSize(**s) for s in sizes],
                 )
             )
         return RunResults(
@@ -736,6 +923,7 @@ class ResultStore:
             suites=suites,
             metrics=[Metric(**dict(row)) for row in metric_rows],
             stage_stats=[StageStats(**dict(row)) for row in timing_rows],
+            comparisons=[_comparison_of(row) for row in comparison_rows],
         )
 
     def get_records(
