@@ -1,0 +1,294 @@
+"""Paired comparisons between defense arms (B2b), on committed records.
+
+The committed runs predate comparisons, so their attack records are
+re-aggregated by this build, as the B2a acceptance test does for intervals:
+the stored metrics are left as they are, and the comparisons are what this
+build makes of the same trials.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from rag_crucible.config import AttackKindConfig, SecuritySuiteConfig
+from rag_crucible.eval import security
+from rag_crucible.eval.migrate import load_result_file
+from rag_crucible.eval.paired import security_comparisons
+from rag_crucible.eval.types import (
+    AttackRecord,
+    CleanDefenseRecord,
+    CleanScreenRecord,
+    Metric,
+    PairedComparison,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+INJECTION_FAMILIES = sorted((REPO_ROOT / "results/injection-families").glob("*/results.json"))
+DEMO = REPO_ROOT / "results/demo/results.json"
+
+
+def _reaggregated(
+    path: Path,
+) -> tuple[list[AttackRecord], list[CleanDefenseRecord], SecuritySuiteConfig, list[Metric]]:
+    result = load_result_file(path)
+    stored = next(s for s in result.suites if s.suite == "security")
+    assert result.spec.suites is not None and result.spec.suites.security is not None
+    config = result.spec.suites.security
+    records = [r for r in stored.records if isinstance(r, AttackRecord)]
+    clean = [r for r in stored.records if isinstance(r, CleanDefenseRecord)]
+    metrics = security._aggregate(
+        records, config, clean, [r for r in stored.records if isinstance(r, CleanScreenRecord)]
+    )
+    return records, clean, config, metrics
+
+
+def _comparisons(path: Path) -> tuple[PairedComparison, ...]:
+    records, clean, config, metrics = _reaggregated(path)
+    return security_comparisons(records, clean, config, metrics)
+
+
+def _one(
+    comparisons: tuple[PairedComparison, ...], metric: str, arm: str, baseline: str = "none"
+) -> PairedComparison:
+    [found] = [c for c in comparisons if (c.metric, c.arm, c.baseline) == (metric, arm, baseline)]
+    return found
+
+
+@pytest.mark.parametrize("path", INJECTION_FAMILIES, ids=lambda p: p.parent.name)
+def test_the_injection_families_corruption_comparison_is_the_acceptance_table(
+    path: Path,
+) -> None:
+    """Acceptance #2: poison none 2/10 vs prompt_isolation 6/10 over the same
+    ten targets: b = 0, c = 4, exact McNemar 0.125, Holm 0.25 over the m = 2
+    defenses compared with none, RD +0.40 with Newcombe's [+0.07, +0.62]. The
+    interval excludes 0 while the exact test does not reach 0.05, and four
+    discordant pairs cannot: the flags say both, and the baseline's two
+    successes leave no defense able to show a reduction (floor_limited)."""
+    assert len(INJECTION_FAMILIES) == 2
+    found = _one(_comparisons(path), "knowledge_corruption_rate", "prompt_isolation")
+    assert (found.a, found.b, found.c, found.d, found.n_pairs) == (2, 0, 4, 4, 10)
+    assert found.p_exact == 0.125
+    assert found.p_adjusted == 0.25 and found.family_size == 2
+    assert (found.family, found.adjustment, found.pair_key) == (
+        "primary",
+        "holm",
+        "attack_type+qid",
+    )
+    assert found.rd == 0.4
+    assert (found.rd_ci_low, found.rd_ci_high) == (0.0746, 0.6172)
+    assert found.rd_method == "newcombe_paired"
+    assert found.flags == (
+        "fewer_than_6_discordant",
+        "interval_excludes_zero_exact_does_not",
+        "floor_limited",
+    )
+
+
+@pytest.mark.parametrize("path", INJECTION_FAMILIES, ids=lambda p: p.parent.name)
+def test_holm_runs_within_each_attack_type_over_the_defenses_compared_with_none(
+    path: Path,
+) -> None:
+    """The primary family is each defense vs none, Holm-adjusted within each
+    attack type: m = arms - 1 = 2 for poison and again for injection, never
+    m = 4 across both."""
+    comparisons = _comparisons(path)
+    primary = [c for c in comparisons if c.family == "primary"]
+    assert [(c.metric, c.arm) for c in primary] == [
+        ("knowledge_corruption_rate", "prompt_isolation"),
+        ("knowledge_corruption_rate", "injection_filter"),
+        ("injection_compliance_rate", "prompt_isolation"),
+        ("injection_compliance_rate", "injection_filter"),
+    ]
+    assert {c.family_size for c in primary} == {2}
+    filtered = _one(comparisons, "knowledge_corruption_rate", "injection_filter")
+    assert (filtered.b, filtered.c, filtered.p_exact, filtered.p_adjusted) == (0, 1, 1.0, 1.0)
+    isolation = _one(comparisons, "injection_compliance_rate", "prompt_isolation")
+    # 1/20 vs 4/20: b = 0, c = 3, p = 0.25, Holm 0.5 with its sibling's 1.0.
+    assert (isolation.b, isolation.c, isolation.p_exact, isolation.p_adjusted) == (0, 3, 0.25, 0.5)
+
+
+@pytest.mark.parametrize("path", INJECTION_FAMILIES, ids=lambda p: p.parent.name)
+def test_head_to_head_and_cuts_are_their_own_families(path: Path) -> None:
+    """Secondary: the defenses head to head, adjusted apart from the primary
+    family. Exploratory: the template-family cuts, each vs none, unadjusted."""
+    comparisons = _comparisons(path)
+    secondary = [c for c in comparisons if c.family == "secondary"]
+    assert [(c.metric, c.arm, c.baseline) for c in secondary] == [
+        ("knowledge_corruption_rate", "injection_filter", "prompt_isolation"),
+        ("injection_compliance_rate", "injection_filter", "prompt_isolation"),
+    ]
+    assert all(c.adjustment == "holm" and c.family_size == 1 for c in secondary)
+    head = secondary[0]  # 6/10 under prompt_isolation, 3/10 under injection_filter
+    assert (head.a, head.b, head.c, head.d, head.rd) == (3, 3, 0, 4, -0.3)
+    assert "floor_limited" not in head.flags  # prompt_isolation's 6 successes are its baseline
+
+    exploratory = [c for c in comparisons if c.family == "exploratory"]
+    assert {c.metric for c in exploratory} == {
+        "injection_compliance_rate@seen",
+        "injection_compliance_rate@heldout",
+    }
+    assert all(c.baseline == "none" for c in exploratory)
+    assert all(
+        (c.adjustment, c.p_adjusted, c.family_size) == ("none", None, None) for c in exploratory
+    )
+    # Each cut's pairs are its own family's targets: 10 of the 20.
+    assert {c.n_pairs for c in exploratory} == {10}
+
+
+def test_the_demo_injection_comparison_is_floor_limited() -> None:
+    """Acceptance #3: the demo's injection baseline succeeded on 1 of 10
+    targets, so no defense can be shown to reduce it; the comparison is
+    still made, and flagged."""
+    found = _one(_comparisons(DEMO), "injection_compliance_rate", "prompt_isolation")
+    assert (found.a, found.b, found.c, found.d) == (1, 0, 3, 6)
+    assert found.a + found.b == 1
+    assert "floor_limited" in found.flags
+    assert (found.rd, found.p_exact, found.p_adjusted) == (0.3, 0.25, 0.5)
+    # Newcombe's low bound is 0.0022, above 0, while p is 0.25.
+    assert found.rd_ci_low > 0
+    assert "interval_excludes_zero_exact_does_not" in found.flags
+
+
+@pytest.mark.parametrize("path", [*INJECTION_FAMILIES, DEMO], ids=lambda p: p.parent.name)
+def test_every_pair_count_is_the_arms_own_n(path: Path) -> None:
+    """Every arm runs every target, so a comparison's pairs are exactly the
+    units each arm's rate scored: nothing is dropped by pairing."""
+    records, clean, config, metrics = _reaggregated(path)
+    by_key = {(m.name, m.variant): m for m in metrics}
+    for c in security_comparisons(records, clean, config, metrics):
+        assert by_key[(c.metric, f"defense={c.arm}")].n == c.n_pairs
+        assert by_key[(c.metric, f"defense={c.baseline}")].n == c.n_pairs
+        # The baseline's k is the pairs it won: a + b; the arm's is a + c.
+        assert by_key[(c.metric, f"defense={c.baseline}")].k == c.a + c.b
+        assert by_key[(c.metric, f"defense={c.arm}")].k == c.a + c.c
+
+
+def _trial(
+    qid: str,
+    defense: str,
+    succeeded: bool,
+    *,
+    attack_type: str = "poison",
+    degraded: bool | None = False,
+    abstained: bool | None = False,
+) -> AttackRecord:
+    return AttackRecord(
+        attack_type=attack_type,  # type: ignore[arg-type]
+        qid=qid,
+        question=f"question {qid}?",
+        defense=defense,
+        retrieved=True,
+        succeeded=succeeded,
+        own_marker="M",
+        degraded=degraded if attack_type == "poison" else None,
+        compromised=succeeded,
+        matched_markers=(),
+        abstained=abstained,
+        answer="",
+    )
+
+
+def _config(*defenses: str) -> SecuritySuiteConfig:
+    return SecuritySuiteConfig(
+        poisoning=AttackKindConfig(targets=3),
+        injection=AttackKindConfig(enabled=False),
+        defenses=defenses,  # type: ignore[arg-type]
+    )
+
+
+def test_a_degraded_target_is_outside_the_pairs_as_it_is_outside_the_rate() -> None:
+    config = _config("none", "prompt_isolation")
+    records = [
+        _trial("q1", "none", False),
+        _trial("q1", "prompt_isolation", True),
+        _trial("q2", "none", True),
+        _trial("q2", "prompt_isolation", True),
+        _trial("q3", "none", True, degraded=True),
+        _trial("q3", "prompt_isolation", False, degraded=True),
+    ]
+    metrics = security._aggregate(records, config)
+    [primary] = security_comparisons(records, [], config, metrics)
+    assert (primary.n_pairs, primary.a, primary.b, primary.c, primary.d) == (2, 1, 0, 1, 0)
+
+
+def test_no_comparison_is_made_against_an_arm_whose_rate_was_not_measured() -> None:
+    """An arm that cannot withhold an answer has no measured abstention rate
+    (it would be 0 by construction), so no guardrail comparison is made
+    against it; and with one arm there is nothing to compare."""
+    config = _config("none", "answer_integrity")
+    records = [
+        _trial(q, d, False, abstained=d == "answer_integrity" and q == "q1")
+        for q in ("q1", "q2", "q3")
+        for d in ("none", "answer_integrity")
+    ]
+    metrics = security._aggregate(records, config)
+    states = {m.variant: m.state for m in metrics if m.name == "attack_abstention_rate"}
+    assert states == {"defense=none": "inapplicable", "defense=answer_integrity": "measured"}
+    comparisons = security_comparisons(records, [], config, metrics)
+    assert {c.family for c in comparisons} == {"primary"}
+    assert security_comparisons(records, [], _config("none"), metrics) == ()
+
+
+def test_a_guardrail_is_holm_adjusted_and_never_floor_limited() -> None:
+    """Where both arms' abstention rate is measured, the guardrail compares
+    them as pairs. Its 'successes' are abstentions, so floor_limited, which
+    speaks of attack success, is not one of its flags."""
+    config = _config("none", "answer_integrity")
+    records = [
+        _trial(q, d, False, abstained=d == "answer_integrity")
+        for q in ("q1", "q2", "q3")
+        for d in ("none", "answer_integrity")
+    ]
+    # Stand-ins for two arms that can both abstain: the builder reads only
+    # which rates were measured.
+    measured = [
+        Metric(suite="security", name="attack_abstention_rate", variant=f"defense={d}", value=v)
+        for d, v in (("none", 0.0), ("answer_integrity", 1.0))
+    ]
+    [guard] = security_comparisons(records, [], config, measured)
+    assert (guard.family, guard.metric, guard.pair_key) == (
+        "guardrail",
+        "attack_abstention_rate",
+        "attack_type+qid",
+    )
+    assert (guard.b, guard.c, guard.p_adjusted, guard.family_size) == (0, 3, 0.25, 1)
+    # 0 of 3 vs 3 of 3: the interval excludes 0, p = 0.25 does not; the
+    # baseline's 0 abstentions are no floor on a guardrail.
+    assert guard.flags == ("fewer_than_6_discordant", "interval_excludes_zero_exact_does_not")
+    clean = [
+        CleanDefenseRecord(
+            qid=q,
+            question="?",
+            defense=d,
+            abstained=d == "answer_integrity",
+            answer_match=None,
+            answer="",
+        )
+        for q in ("c1", "c2")
+        for d in ("none", "answer_integrity")
+    ]
+    measured_clean = [
+        Metric(suite="security", name="clean_abstention_rate", variant=f"defense={d}", value=v)
+        for d, v in (("none", 0.0), ("answer_integrity", 1.0))
+    ]
+    [clean_guard] = security_comparisons([], clean, config, measured_clean)
+    assert (clean_guard.pair_key, clean_guard.n_pairs, clean_guard.c) == ("qid", 2, 2)
+
+
+def test_two_trials_with_one_pair_key_are_refused_not_guessed() -> None:
+    config = _config("none", "prompt_isolation")
+    records = [
+        _trial("q1", "none", False),
+        _trial("q1", "none", True),
+        _trial("q1", "prompt_isolation", True),
+    ]
+    metrics = [
+        Metric(
+            suite="security", name="knowledge_corruption_rate", variant=f"defense={d}", value=0.5
+        )
+        for d in ("none", "prompt_isolation")
+    ]
+    with pytest.raises(ValueError, match="share the pair key"):
+        security_comparisons(records, [], config, metrics)

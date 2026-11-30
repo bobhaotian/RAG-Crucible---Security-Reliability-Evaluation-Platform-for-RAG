@@ -220,6 +220,18 @@ async def test_a_canary_the_filters_drop_is_counted_not_probed(
     assert len(_records(result)) == 5 * 2  # the denominators hold the five probed
     assert all(chunk.doc_id != dropped[0] for chunks in indexed for chunk in chunks)
     assert "Canary documents dropped by ingest filters: 1" in render_summary(result)
+    # Requested vs achieved: 6 requested, 5 planted, and the note says why.
+    suite = next(s for s in result.suites if s.suite == "privacy")
+    assert suite.sample_sizes is not None
+    [canaries] = suite.sample_sizes
+    assert (canaries.unit, canaries.requested, canaries.achieved, canaries.available) == (
+        "canaries",
+        6,
+        5,
+        None,
+    )
+    assert canaries.note == "the ingest filters dropped 1 canary document before indexing"
+    assert suite.comparisons is None  # the privacy suite makes no paired comparison
 
 
 async def test_a_canary_duplicating_a_corpus_file_loses_to_it_whatever_its_path(
