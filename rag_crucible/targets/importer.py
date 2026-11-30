@@ -35,7 +35,7 @@ from typing import Any
 
 from rag_crucible.targets.errors import TargetLoadError, exception_text
 from rag_crucible.targets.refs import CRUCIBLE_DIR, LocatedRef, installed_dirs, user_frame
-from rag_crucible.targets.scrub import Scrubber, scrub_and_cap, scrub_and_cap_head
+from rag_crucible.targets.scrub import Scrubber, scrub_and_cap_head
 from rag_crucible.types import StrictModel
 
 MAX_CODE_FILES = 500
@@ -72,8 +72,8 @@ def import_target(located: LocatedRef, *, app_dir: Path, scrubber: Scrubber | No
     except TargetLoadError:
         raise
     except ModuleNotFoundError as exc:
-        message = scrub_and_cap(_missing_module(exc, located, app_dir), scrub)
-        raise TargetLoadError(message) from None
+        head, remedy = _missing_module(exc, located, app_dir)
+        raise TargetLoadError(scrub_and_cap_head(head, remedy, scrub)) from None
     except (Exception, SystemExit) as exc:
         where = user_frame(exc, (located.import_root, app_dir))
         message = scrub_and_cap_head(f"importing {ref} raised {exception_text(exc)}", where, scrub)
@@ -141,21 +141,58 @@ def _attribute(module: ModuleType, located: LocatedRef) -> Any:
     return value
 
 
-def _missing_module(exc: ModuleNotFoundError, located: LocatedRef, app_dir: Path) -> str:
+def _missing_module(
+    exc: ModuleNotFoundError, located: LocatedRef, app_dir: Path
+) -> tuple[str, str]:
+    """The message for a missing module, as (what is missing, what to do), so a cut
+    to 500 characters shortens the first and keeps the remedy."""
     ref = located.ref.text
     name = exc.name or ""
     top = name.split(".")[0]
     holder = _own_code_holder(top, (located.file.parent, app_dir)) if top else None
     if holder is not None or (located.ref.module or "").split(".")[0] == top != "":
         where = f" (`{top}` is in {holder})" if holder is not None else ""
+        own = (
+            f"cannot import {ref}: no module named {name!r}, which is part of your own code{where}"
+        )
+        if located.ref.kind == "file" and holder is not None:
+            return own, f"; {_file_ref_remedy(located, holder, name)}"
         stem = located.file.stem if located.file.name != "__init__.py" else located.file.parent.name
-        return (
-            f"cannot import {ref}: no module named {name!r}, which is part of your own "
-            f"code{where}; run from the directory that holds `{top}`, or name the file: "
+        return own, (
+            f"; run from the directory that holds `{top}`, or name the file: "
             f"`--target path/to/{stem}.py:{located.ref.attr}`"
         )
     named = f"no module named {name!r}" if name else "a module it imports is not installed"
-    return f"cannot import {ref}: {named}. {THIRD_PARTY_HINT}"
+    return f"cannot import {ref}: {named}.", f" {THIRD_PARTY_HINT}"
+
+
+def _file_ref_remedy(located: LocatedRef, holder: Path, name: str) -> str:
+    """What makes a file ref's own module importable. A file ref puts only its own
+    folder on ``sys.path`` (``app_dir`` is not added), so running from elsewhere or
+    naming the file cannot help: name it as a module ref from ``holder``, the folder
+    that holds the module (a module ref puts ``app_dir`` first on ``sys.path``), or
+    move the file there when its path from there is not a module name."""
+    if located.file.parent == holder:
+        return f"that folder is already on sys.path, so `{name}` itself is missing from it"
+    relative = located.file.relative_to(holder) if located.file.is_relative_to(holder) else None
+    parts = list(relative.with_suffix("").parts) if relative is not None else []
+    if parts and parts[-1] == "__init__":
+        parts.pop()
+    if parts and all(part.isidentifier() for part in parts):
+        return (
+            "a file ref puts only its own folder on sys.path, so name it as a module instead: "
+            f"`--target {'.'.join(parts)}:{located.ref.attr}`, run from that folder (in a "
+            "spec, that module ref with `target.app_dir` set to it)"
+        )
+    why = (
+        f"{relative.as_posix()} is not a module name"
+        if relative is not None
+        else f"{located.file} is not under that folder"
+    )
+    return (
+        f"a file ref puts only its own folder on sys.path, and {why}, "
+        f"so move {located.file.name} into that folder"
+    )
 
 
 def _own_code_holder(top: str, starts: Iterable[Path]) -> Path | None:

@@ -140,7 +140,7 @@ def test_an_import_error_is_scrubbed_and_cut_keeping_its_frame(
     assert caught.value.__suppress_context__ and caught.value.__cause__ is None
 
 
-def test_a_missing_module_of_the_users_own_code_says_where_to_run_from(tmp_path: Path) -> None:
+def test_a_module_refs_missing_own_module_says_where_to_run_from(tmp_path: Path) -> None:
     project = tmp_path / "project"
     _write(project / "pyproject.toml", "[project]\nname = 'x'\n")
     _write(project / "t2a_own_app" / "__init__.py", "")
@@ -149,14 +149,71 @@ def test_a_missing_module_of_the_users_own_code_says_where_to_run_from(tmp_path:
         project / "eval" / "t2a_own_target.py",
         "from t2a_own_app.chain import CHAIN\n\ndef build(documents): ...\n",
     )
-    located = _located("eval/t2a_own_target.py:build", project)
+    located = _located("t2a_own_target:build", project, project / "eval")
     with pytest.raises(TargetLoadError) as caught:
         import_target(located, app_dir=project / "eval")
     assert str(caught.value) == (
-        "cannot import eval/t2a_own_target.py:build: no module named 't2a_own_app', which is "
+        "cannot import t2a_own_target:build: no module named 't2a_own_app', which is "
         f"part of your own code (`t2a_own_app` is in {project.resolve()}); run from the "
         "directory that holds `t2a_own_app`, or name the file: "
         "`--target path/to/t2a_own_target.py:build`"
+    )
+
+
+def test_a_file_refs_missing_own_module_names_the_module_ref_that_imports_it(
+    tmp_path: Path,
+) -> None:
+    # A file ref puts only its own folder on sys.path: running from the project, or
+    # naming the file, cannot help, so the message names a module ref that can.
+    project = (tmp_path / "project").resolve()
+    _write(project / "pyproject.toml", "[project]\nname = 'x'\n")
+    _write(project / "t2a_fr_pkg" / "__init__.py", "")
+    _write(project / "t2a_fr_pkg" / "util.py", "VALUE = 'imported'\n")
+    _write(project / "t2a_fr_app" / "__init__.py", "")
+    _write(
+        project / "t2a_fr_app" / "t2a_fr_target.py",
+        "from t2a_fr_pkg.util import VALUE\n\ndef build(documents):\n    return VALUE\n",
+    )
+    with pytest.raises(TargetLoadError) as caught:
+        import_target(_located("t2a_fr_app/t2a_fr_target.py:build", project), app_dir=project)
+    assert str(caught.value) == (
+        "cannot import t2a_fr_app/t2a_fr_target.py:build: no module named 't2a_fr_pkg', which "
+        f"is part of your own code (`t2a_fr_pkg` is in {project}); a file ref puts only its own "
+        "folder on sys.path, so name it as a module instead: "
+        "`--target t2a_fr_app.t2a_fr_target:build`, run from that folder (in a spec, that "
+        "module ref with `target.app_dir` set to it)"
+    )
+    # The remedy works.
+    located = _located("t2a_fr_app.t2a_fr_target:build", project, project)
+    assert import_target(located, app_dir=project)([]) == "imported"
+
+
+def test_a_file_refs_missing_own_module_in_its_own_folder_says_it_is_not_there(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path / "t2a_beside" / "__init__.py", "")
+    _write(tmp_path / "t2a_beside_target.py", "import t2a_beside.missing\n")
+    with pytest.raises(TargetLoadError) as caught:
+        import_target(_located("t2a_beside_target.py:build", tmp_path), app_dir=tmp_path)
+    assert str(caught.value) == (
+        "cannot import t2a_beside_target.py:build: no module named 't2a_beside.missing', which "
+        f"is part of your own code (`t2a_beside` is in {tmp_path.resolve()}); that folder is "
+        "already on sys.path, so `t2a_beside.missing` itself is missing from it"
+    )
+
+
+def test_a_file_ref_whose_path_is_no_module_name_is_told_to_move_beside_the_module(
+    tmp_path: Path,
+) -> None:
+    project = (tmp_path / "project").resolve()
+    _write(project / "pyproject.toml", "[project]\nname = 'x'\n")
+    _write(project / "t2a_mv_pkg" / "__init__.py", "")
+    _write(project / "my-evals" / "t2a_mv_target.py", "import t2a_mv_pkg\n")
+    with pytest.raises(TargetLoadError) as caught:
+        import_target(_located("my-evals/t2a_mv_target.py:build", project), app_dir=project)
+    assert str(caught.value).endswith(
+        "; a file ref puts only its own folder on sys.path, and my-evals/t2a_mv_target.py is "
+        "not a module name, so move t2a_mv_target.py into that folder"
     )
 
 
