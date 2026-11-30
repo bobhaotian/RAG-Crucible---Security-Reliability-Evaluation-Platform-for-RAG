@@ -14,8 +14,9 @@ this writes between markers,
 
 and every rate, k/n, "k of n", p-value and target id its prose quotes is one
 this prints (``FACTS``) or one the page cites from elsewhere (``CITED``, each
-with where it comes from). ``tests/unit/scripts/test_recompute_experiments.py``
-checks both, so a page cannot drift from its records.
+with where it comes from). ``--check`` fails a page on either, and
+``tests/unit/scripts/test_recompute_experiments.py`` runs it, so a page cannot
+drift from its records.
 
 The analysis follows the tool's: each defense against ``none`` over the same
 targets is paired (exact McNemar, Newcombe's interval for the risk difference,
@@ -25,7 +26,7 @@ different sets of targets is unpaired, and is exploratory and unadjusted.
 Usage, from a checkout (the committed runs are not in the sdist):
 
     python scripts/recompute_experiments.py          # print every block and fact
-    python scripts/recompute_experiments.py --check  # exit 1 if a page's block differs
+    python scripts/recompute_experiments.py --check  # exit 1 if a page has drifted
     python scripts/recompute_experiments.py --write  # rewrite the blocks in place
 """
 
@@ -684,7 +685,11 @@ def render(path: Path) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="exit 1 if a page's block differs")
+    mode.add_argument(
+        "--check",
+        action="store_true",
+        help="exit 1 if a page's block differs or its prose quotes a number not printed or cited",
+    )
     mode.add_argument("--write", action="store_true", help="rewrite the pages' blocks in place")
     args = parser.parse_args(argv)
     if args.check:
