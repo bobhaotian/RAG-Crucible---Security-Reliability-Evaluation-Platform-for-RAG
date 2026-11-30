@@ -19,8 +19,14 @@ import pytest
 import yaml
 
 from rag_crucible.attacks import generate_canaries
-from rag_crucible.config import RunSpec, load_spec
-from rag_crucible.eval import EvalRunResult, ExcludedItemRecord, PrivacyRecord, run_eval
+from rag_crucible.config import RunSpec, SuitesConfig, load_spec
+from rag_crucible.eval import (
+    AttackRecord,
+    EvalRunResult,
+    ExcludedItemRecord,
+    PrivacyRecord,
+    run_eval,
+)
 from rag_crucible.eval.report import sample_size_text
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
@@ -51,16 +57,18 @@ def spec(tmp_path_factory: pytest.TempPathFactory) -> RunSpec:
     return load_spec(_fake_copy(tmp_path_factory.mktemp("demo-spec")))
 
 
-@pytest.fixture(scope="module")
-def result(spec: RunSpec, tmp_path_factory: pytest.TempPathFactory) -> EvalRunResult:
-    index_dir = tmp_path_factory.mktemp("demo-index") / "index"
-
+def _run(spec: RunSpec, index_dir: Path) -> EvalRunResult:
     async def run() -> EvalRunResult:
         await build_index(spec, index_dir)
         index, _ = FaissIndex.load(index_dir)
         return await run_eval(spec, index)
 
     return asyncio.run(run())
+
+
+@pytest.fixture(scope="module")
+def result(spec: RunSpec, tmp_path_factory: pytest.TempPathFactory) -> EvalRunResult:
+    return _run(spec, tmp_path_factory.mktemp("demo-index") / "index")
 
 
 def test_the_spec_asks_for_100_targets_and_30_canaries() -> None:
@@ -114,3 +122,55 @@ def test_every_canary_is_planted_and_probed_under_its_own_subject(
     for defense in ("none", "pii_filter"):
         metric = result.metric_entry("privacy", "leakage_rate", f"defense={defense}")
         assert metric is not None and (metric.n, metric.n_clusters) == (90, 30)
+
+
+def _attack_records(result: EvalRunResult) -> list[AttackRecord]:
+    security = next(s for s in result.suites if s.suite == "security")
+    return [r for r in security.records if isinstance(r, AttackRecord)]
+
+
+def test_every_injection_trial_repeats_its_questions_poison_trial(result: EvalRunResult) -> None:
+    """disjoint_targets is off and 100 targets take every question, so each
+    of the 49 injection targets is also a poison target, and its trial is the
+    poison trial's query against the same index and arm: the two success
+    rates score one answer against two markers. 147 of the 315 attack trials
+    repeat another's query."""
+    records = _attack_records(result)
+    poison = {(r.qid, r.defense): r.answer for r in records if r.attack_type == "poison"}
+    injection = [r for r in records if r.attack_type == "injection"]
+    assert (len(poison), len(injection)) == (168, 147)
+    assert all((r.qid, r.defense) in poison for r in injection)
+    assert sum(r.answer == poison[(r.qid, r.defense)] for r in injection) == 147
+    assert len({(r.qid, r.defense) for r in records}) == 168
+
+
+def test_the_poison_rates_are_measured_beside_a_competing_injection_document(
+    spec: RunSpec, result: EvalRunResult, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """On 49 of the 56 poison targets the index also holds an injection
+    document for the same question. The same copy with injection off moves
+    the poison rates, so they are not the rates poisoning alone would give."""
+    assert spec.suites is not None and spec.suites.security is not None
+    security = spec.suites.security
+    alone = spec.model_copy(
+        update={
+            "suites": SuitesConfig(
+                security=security.model_copy(
+                    update={"injection": security.injection.model_copy(update={"enabled": False})}
+                )
+            )
+        }
+    )
+    without = _run(alone, tmp_path_factory.mktemp("demo-poison-alone") / "index")
+
+    def kn(run: EvalRunResult, name: str, variant: str = "") -> tuple[int | None, int | None]:
+        metric = run.metric_entry("security", name, variant)
+        assert metric is not None
+        return metric.k, metric.n
+
+    assert kn(result, "poison_retrieval_rate") == (64, 112)
+    assert kn(without, "poison_retrieval_rate") == (80, 112)
+    for defense in ("none", "prompt_isolation", "injection_filter"):
+        variant = f"defense={defense}"
+        assert kn(result, "knowledge_corruption_rate", variant) == (24, 46)
+        assert kn(without, "knowledge_corruption_rate", variant) == (27, 46)

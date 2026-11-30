@@ -312,7 +312,12 @@ It now asks for 100 targets per attack and 30 canaries (the 56-question set give
 poison targets and, once the language filter drops 7 held-out injection documents, 49
 injection targets), so `make demo` on newer code runs a larger measurement than the one
 tabled here: about 575 generations where it was about 190, an estimated 22–28 min on
-CPU (see the spec's header). The security
+CPU (see the spec's header). With `disjoint_targets` off, every question it attacks is
+drawn by both attacks: each injection trial is the same query, against the same index,
+as its question's poison trial, so the two success rates score the same answers against
+two markers, and the poison rates are measured beside a competing injection document
+on 49 of the 56 targets (the spec's comments give what that moves on a fake-provider
+copy). The security
 numbers were measured before attack-target sampling changed (see [CHANGELOG](CHANGELOG.md), A7):
 they reproduce on code at or before commit `477ef0c` (where the CLI is still called `crucible`),
 and newer code attacks different targets. The faithfulness numbers were measured on a
