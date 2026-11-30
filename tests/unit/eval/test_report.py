@@ -1737,6 +1737,11 @@ def test_the_floor_text_is_true_at_every_count() -> None:
         assert f"about {needed} targets would also reach 6" in text
         assert needed * successes / 20 >= 6 > (needed - 1) * successes / 20
     assert "not more targets" not in floor_text("none", 5, 100)
+    # A baseline that won every pair cannot be raised by a harder attack.
+    full = floor_text("none", 4, 4)
+    assert "(floor 2·0.5^4 = 0.125)" in full
+    assert "harder attack" not in full and "Low attack success" not in full
+    assert "only more targets raise the count: about 6 at this rate would reach 6" in full
 
 
 @pytest.mark.parametrize(

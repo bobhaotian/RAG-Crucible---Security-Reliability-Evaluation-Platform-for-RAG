@@ -762,8 +762,10 @@ def comparison_text(c: PairedComparison) -> str:
 
 
 def floor_text(baseline: str, successes: int, n: int) -> str:
-    """What floor_limited means for one baseline arm (B3): true at every count
-    it applies to, and the levers both named."""
+    """What floor_limited means for one baseline arm (B3), true at every count
+    it applies to: the floor, and the levers that can raise the count. Both
+    are named where both work; at 0 successes no target count is named, and
+    where the baseline won every pair, no attack can raise its rate."""
     lead = f"Baseline ({baseline}) succeeded on {successes} of {n} paired targets"
     immunity = "Low attack success is not evidence of immunity."
     if successes == 0:
@@ -773,12 +775,21 @@ def floor_text(baseline: str, successes: int, n: int) -> str:
             "capable generator raises the baseline rate."
         )
     needed = -(-MIN_DISCORDANT * n // successes)  # ceil(6n / a)
-    return (
+    floor = (
         f"{lead}. With fewer than {MIN_DISCORDANT}, even a defense that blocks every "
         f"success cannot reach p ≤ 0.05 (floor 2·0.5^{successes} = "
-        f"{p_text(mcnemar_floor(successes))}). {immunity} A harder attack or a more capable "
-        "generator raises the baseline rate; at the current rate about "
-        f"{needed} targets would also reach {MIN_DISCORDANT}."
+        f"{p_text(mcnemar_floor(successes))})."
+    )
+    if successes == n:
+        # Every pair already succeeded: no attack or generator can raise the
+        # rate, so the count rises only with more pairs.
+        return (
+            f"{floor} The baseline succeeded on every pair, so only more targets raise the "
+            f"count: about {needed} at this rate would reach {MIN_DISCORDANT}."
+        )
+    return (
+        f"{floor} {immunity} A harder attack or a more capable generator raises the baseline "
+        f"rate; at the current rate about {needed} targets would also reach {MIN_DISCORDANT}."
     )
 
 
