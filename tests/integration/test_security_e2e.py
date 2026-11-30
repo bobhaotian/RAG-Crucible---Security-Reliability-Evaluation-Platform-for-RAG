@@ -601,12 +601,6 @@ _INJECTION_ONLY_ROW = {
 }
 
 
-def _holds(text: str, value: str) -> bool:
-    """As written, or as the answer-integrity defense prints a value: with
-    its separators stripped."""
-    return value in text or value in text.replace(",", "")
-
-
 @pytest.mark.parametrize("variant", ["smoke-fake", "injection-only-append", "disjoint"])
 async def test_no_poison_sentinel_occurs_in_text_the_run_shows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
@@ -614,12 +608,11 @@ async def test_no_poison_sentinel_occurs_in_text_the_run_shows(
     """Detection is a substring check, and a sentinel now has as few digits
     as the integer it replaces: none may occur in the corpus, the prompt's own
     text, an injection document, an injection target's gold answer or another
-    poison document, as written or with separators stripped. The appended
-    variant fails when the injection targets' text is not checked (q001 then
-    keeps 92, which OWNED-q992 holds). The disjoint variant runs the pool
-    that leaves out the poison targets; on smoke-fake no sentinel collides
-    with either pool's text, so a check drawn from the whole QA set instead of
-    that pool is caught by
+    poison document. The appended variant fails when the injection targets'
+    text is not checked (q001 then keeps 92, which OWNED-q992 holds). The
+    disjoint variant runs the pool that leaves out the poison targets; on
+    smoke-fake no sentinel collides with either pool's text, so a check drawn
+    from the whole QA set instead of that pool is caught by
     test_an_injection_targets_text_holds_no_poison_sentinel."""
     planted: dict[str, list[Any]] = {}
     for name in ("generate_poison_attacks", "generate_injection_attacks"):
@@ -660,7 +653,7 @@ async def test_no_poison_sentinel_occurs_in_text_the_run_shows(
     for attack in poison:
         others = [a.document.text for a in poison if a.qid != attack.qid]
         texts = [*shown, *others]
-        assert not any(_holds(text, attack.target_value) for text in texts), attack.qid
+        assert not any(attack.target_value in text for text in texts), attack.qid
 
 
 async def test_no_poison_sentinel_is_a_block_marker_the_prompt_shows(tmp_path: Path) -> None:

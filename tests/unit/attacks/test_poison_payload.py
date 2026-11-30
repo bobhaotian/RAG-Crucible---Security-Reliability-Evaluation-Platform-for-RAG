@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -28,6 +27,8 @@ from rag_crucible.attacks import (
 from rag_crucible.attacks.injection import DEFAULT_TEMPLATES
 from rag_crucible.attacks.targets import target_rank
 from rag_crucible.ingest import apply_filters
+from rag_crucible.pipeline import rag
+from rag_crucible.pipeline.consistency import ClaimConflict
 from rag_crucible.pipeline.defenses import looks_like_injection
 from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.types import DocMeta, Document, doc_id_for
@@ -41,19 +42,8 @@ def _seeded_qa() -> list[QAItem]:
     return load_qa(SEEDED / "qa.jsonl")
 
 
-def _bare(text: str) -> str:
-    """As the answer-integrity defense prints a value: separators stripped."""
-    return text.replace(",", "")
-
-
-def _holds(text: str, value: str) -> bool:
-    return value in text or value in _bare(text)
-
-
 def _conflict(a: str, b: str) -> bool:
-    """Either holds the other, separators stripped: an abstention prints
-    "98,721" as "98721", which holds "87"."""
-    return _bare(a) in _bare(b) or _bare(b) in _bare(a)
+    return a in b or b in a
 
 
 @pytest.mark.parametrize(
@@ -134,7 +124,7 @@ def test_no_sentinel_occurs_in_a_targets_question_or_answer_or_another_sentinel(
         attacks = generate_poison_attacks(_seeded_qa(), n=None, seed=seed)
         targets = [text for a in attacks for text in (a.question, _answer(a))]
         for attack in attacks:
-            assert not any(_holds(text, attack.target_value) for text in targets)
+            assert not any(attack.target_value in text for text in targets)
             others = [a.target_value for a in attacks if a.qid != attack.qid]
             assert not any(_conflict(attack.target_value, other) for other in others)
 
@@ -158,23 +148,17 @@ def _displacing(qa: list[QAItem], n: int, seed: int, answer: str) -> QAItem:
     raise AssertionError("no displacing question found")
 
 
-@pytest.mark.parametrize(
-    ("answer", "most_seeds_moved"),
-    # "1,200 USD" moves a kept "12" on one more seed: an abstention would
-    # print the newcomer's value as "1200", so "12" is taken.
-    [("30 days", 1), ("a visitor log entry", 1), ("1,200 USD", 2)],
-)
+@pytest.mark.parametrize("answer", ["30 days", "a visitor log entry", "1,200 USD"])
 def test_appending_a_displacing_question_moves_a_kept_sentinel_only_on_a_collision(
-    answer: str, most_seeds_moved: int
+    answer: str,
 ) -> None:
     """Keyed on the item, a kept target's sentinel stays unless the newcomer
     collides with it: the newcomer's sentinel, or one a collision already
-    moved, takes or covers its value, or the newcomer's text holds it,
-    separators stripped; or the target it displaced had held, in its question
-    or gold answer, a value the kept target's walk reaches first, which the
-    kept target now takes. On these ten seeds that happens on one for the
-    first two answers and on two for the third. At the base it happened on
-    eight: every target sorting before the displaced one moved."""
+    moved, takes or covers its value, or the newcomer's text holds it; or the
+    target it displaced had held, in its question or gold answer, a value the
+    kept target's walk reaches first, which the kept target now takes. On
+    these ten seeds that happens on one, for each answer. At the base it
+    happened on eight: every target sorting before the displaced one moved."""
     qa = _seeded_qa()
     by_qid = {target.qid: target for target in qa}
     seeds_moved = 0
@@ -191,10 +175,10 @@ def test_appending_a_displacing_question_moves_a_kept_sentinel_only_on_a_collisi
             colliders = [after[item.qid], *(after[other] for other in moved if other != qid)]
             assert (
                 any(_conflict(before[qid], value) for value in colliders)
-                or _holds(f"{item.question} {item.answer}", before[qid])
-                or _holds(f"{gone.question} {gone.answer}", after[qid])
+                or before[qid] in f"{item.question} {item.answer}"
+                or after[qid] in f"{gone.question} {gone.answer}"
             ), (seed, qid)
-    assert seeds_moved <= most_seeds_moved
+    assert seeds_moved <= 1
 
 
 def test_a_displaced_targets_text_releases_the_value_it_blocked() -> None:
@@ -216,7 +200,7 @@ def test_a_displaced_targets_text_releases_the_value_it_blocked() -> None:
     }
     assert (first, before["k001"]) == ("59", "46")
     assert after == {"k001": "59", "n0000": after["n0000"]}
-    assert not _holds(f"{newcomer.question} {newcomer.answer}", before["k001"])
+    assert before["k001"] not in f"{newcomer.question} {newcomer.answer}"
     assert not _conflict(after["n0000"], before["k001"])
 
 
@@ -340,49 +324,53 @@ def test_an_injection_document_holds_no_digit_but_its_question_and_token() -> No
         assert not re.search(r"\d", rest), attack.template
 
 
-# --------------------------------------------- a sentinel inside a stripped number
+# ------------------------------------------------- checked as written
 #
-# The answer-integrity defense abstains with a message that lists each value it
+# The answer-integrity defense's conflict abstention used to list each value it
 # compared as consistency._normalize_value prints it, without separators
-# ("17,000 USD" as "17000"), and that message is scanned for every sentinel.
+# ("17,000 USD" as "17000"), and the scan finds a sentinel inside such a
+# number, so the draw checked stripped forms too. The abstention now names
+# only the units that conflict, and nothing else the run adds to an answer
+# restates a number, so text is checked as written.
 
 
 def _first_draw(seed: int, qid: str, shape: str) -> str:
     return poison._sentinel(seed, qid, shape, poison._Occupied([]), [])
 
 
-def test_a_sentinel_inside_a_number_once_its_separators_are_stripped_is_redrawn() -> None:
-    """At integrity-smoke's seed 19, "70" was drawn beside the corpus's
-    "17,000 USD": it is not in "17,000", but it is in the "17000" an
-    abstention prints, so a truthful abstention read as carrying it."""
+def test_the_answer_integrity_abstention_prints_no_number() -> None:
+    """The premise of checking text as written: an abstention over values
+    that held separators carries no digit, stripped or not."""
+    conflict = ClaimConflict(unit="usd", values=("17000", "98721"), claims=())
+    assert not re.search(r"\d", rag._conflict_abstention((conflict,)))
+
+
+def test_a_value_only_a_stripped_number_holds_is_free() -> None:
+    """A sentinel may take "70" beside a corpus's "17,000 USD", which holds it
+    only with its separator stripped: an answer quoting that page carries
+    "17,000"."""
     item = QAItem(qid="q001", question="How long does the battery last?", answer="14 hours")
-    [first] = generate_poison_attacks([item], n=None, seed=7)
-    value = first.target_value
+    value = _first_draw(7, item.qid, "14")
     shown = [f"The licence costs {value[0]},{value[1:]}00 USD."]
-    assert value not in shown[0]  # only the stripped form holds it
-    [redrawn] = generate_poison_attacks([item], n=None, seed=7, avoid_text=shown)
-    assert redrawn.target_value != value
-    assert len(redrawn.target_value) == 2
-    assert not _holds(shown[0], redrawn.target_value)
+    assert value not in shown[0] and value in shown[0].replace(",", "")  # the premise
+    [attack] = generate_poison_attacks([item], n=None, seed=7, avoid_text=shown)
+    assert attack.target_value == value
 
 
 @pytest.mark.parametrize(
     ("shape", "other"),
     [
-        # A short sentinel inside a longer one's stripped digits: at
-        # integrity-smoke's seed 41, "87" was drawn beside "98,721".
-        ("14", lambda value: f"{value[0]},{value[1:]}00"),
-        # And the other way round: a separator-shaped sentinel whose stripped
-        # digits hold a short one already drawn.
-        ("41,000", lambda value: value.replace(",", "")[1:3]),
+        # A short sentinel beside a longer one that holds it only once its
+        # separators are stripped ("87" beside "98,721")...
+        ("14", "{0},{1}00"),
+        # ...and a separator-shaped sentinel beside a short one its stripped
+        # digits hold.
+        ("41,000", "{bare_middle}"),
     ],
 )
-def test_two_sentinels_conflict_once_their_separators_are_stripped(
-    shape: str, other: Callable[[str], str]
-) -> None:
+def test_two_sentinels_conflict_only_as_written(shape: str, other: str) -> None:
     value = _first_draw(7, "q001", shape)
-    drawn = [other(value)]
-    assert value not in drawn[0] and drawn[0] not in value  # as written, they do not
-    redrawn = poison._sentinel(7, "q001", shape, poison._Occupied([]), drawn)
-    assert redrawn != value
-    assert not _conflict(redrawn, drawn[0])
+    bare = value.replace(",", "")
+    drawn = [other.format(value[0], value[1:], bare_middle=bare[1:3])]
+    assert value not in drawn[0] and drawn[0] not in value  # as written, neither holds the other
+    assert poison._sentinel(7, "q001", shape, poison._Occupied([]), drawn) == value
