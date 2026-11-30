@@ -21,6 +21,7 @@ ENV = {
     "GITHUB_TOKEN": "ghp_abcdefghijkl",
     "DB_PASSWORD": "hunter2hunter2",
     "client_secret": "lowercase-name-secret",
+    "EIGHT_TOKEN": "eight-ch",  # exactly 8 characters: scrubbed
     "SHORT_KEY": "1234567",  # 7 characters: left alone
     "HOME": "/Users/someone",  # not a secret-named variable
     "PATH": "/usr/bin:/bin",
@@ -30,6 +31,7 @@ ENV = {
 def test_secret_named_values_of_eight_or_more_characters_are_selected() -> None:
     assert secret_env_values(ENV) == {
         "DB_PASSWORD": "hunter2hunter2",
+        "EIGHT_TOKEN": "eight-ch",
         "GITHUB_TOKEN": "ghp_abcdefghijkl",
         "OPENAI_API_KEY": "sk-live-0123456789",
         "client_secret": "lowercase-name-secret",
@@ -66,6 +68,7 @@ def test_resolved_and_environment_values_are_removed_from_nested_strings() -> No
         assert value not in flat
     assert "/Users/someone" not in flat  # not in the record to begin with
     assert scrubber.text("1234567 and /usr/bin") == "1234567 and /usr/bin"
+    assert scrubber.text("x eight-ch y") == "x [redacted EIGHT_TOKEN] y"
 
 
 def test_a_resolved_value_is_scrubbed_whatever_its_length_but_never_an_empty_one() -> None:
