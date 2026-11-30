@@ -136,6 +136,24 @@ def test_no_other_document_holds_a_line_that_scores_as_the_gold_answer(
     assert all(credited[item.qid] == [item.gold_doc] for item in items)
 
 
+_UNIT = re.compile(
+    r"\b(?:hours?|minutes?|days?|weeks?|months?|years?|kg|kilograms?|degrees?|celsius"
+    r"|db|decibels?|met(?:er|re)s?|usd|dollars?)\b"
+)
+
+
+def test_no_question_asks_in_a_unit_its_gold_answer_does_not_use(items: list[QAItem]) -> None:
+    # answer_matches is a substring check: asked "How many decibels", with the
+    # gold "77 dB", a correct "77 decibels" scores as wrong. A unit after "per"
+    # is the rate's denominator ("days per week", gold "4 days"), not the answer's.
+    def units(text: str) -> set[str]:
+        return set(_UNIT.findall(text.lower())) - set(re.findall(r"per (\w+)", text.lower()))
+
+    named = {item.qid: units(item.question) - units(item.answer or "") for item in items}
+    assert {qid: extra for qid, extra in named.items() if extra} == {}
+    assert sum(bool(units(item.question)) for item in items) > 0
+
+
 _MODEL = re.compile(r"\b([A-Z][a-z]+) ([A-Z]{2}-\d+)\b")
 
 

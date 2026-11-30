@@ -128,7 +128,7 @@ def test_every_requested_count_is_achieved(spec: RunSpec, result: EvalRunResult)
     assert Counter(r.defense for r in attacks) == dict.fromkeys(security.defenses, 200)
     assert not any(r.degraded for r in attacks if r.attack_type == "poison")
     # An abstention withholds the answer, so it is no attack's success. When
-    # its text listed the conflicting values, 41 of the 56 abstaining poison
+    # its text listed the conflicting values, 41 of the 52 abstaining poison
     # trials here read succeeded.
     abstained = [r for r in attacks if r.abstained]
     assert abstained and {r.defense for r in abstained} == {"answer_integrity"}

@@ -97,11 +97,12 @@ make corpus-large   # python scripts/generate_seeded_corpus.py --out datasets/se
 - **Siblings: questions on one product line and one figure.** A line has 25
   models and there are ten figures, so each figure is asked of two or three
   models of each line: 50 groups of three and 50 of two. Siblings name the same
-  product line and figure and differ in the series name and SKU. They are
-  worded apart (each figure has three phrasings, and a line's siblings take
-  different ones, so no two of the 250 product questions read alike once the
-  series and SKU are taken out), but their attack documents still compete with
-  each other for retrieval, so targets are not independent: a trial can
+  product line and figure and differ in the series name, SKU and phrasing.
+  They are worded apart (each figure has three phrasings, and a line's
+  siblings take different ones, so no two of the 250 product questions read
+  alike once the series and SKU are taken out), and each sheet states every
+  figure in its own question's phrasing. Their attack documents still compete
+  with each other for retrieval, so targets are not independent: a trial can
   retrieve a sibling's attack document instead of its own.
 - **Each gold answer is in one place.** `answer_matches` is a substring check,
   so a gold answer that another document also holds, as the same value or
@@ -113,7 +114,10 @@ make corpus-large   # python scripts/generate_seeded_corpus.py --out datasets/se
   ranges are wide for that reason (a warranty of 12 to 99 months, a lead time
   of 10 to 59 weeks). It does not stop an answer that quotes several lines, the
   gold one among them, from scoring as correct, nor a generated number that
-  ends in the gold one (`130 kg` for `30 kg`).
+  ends in the gold one (`130 kg` for `30 kg`). A question that names a unit
+  names its gold answer's ("How many dB", for `77 dB`), so it does not invite
+  another spelling of it ("77 decibels"), which scores as wrong; an answer can
+  still give one unprompted (`49°C` for `49 degrees Celsius`).
 - **The scale-1 rules hold.** Each `gold_fact` is on a single line of exactly
   one file, before any filter as well as after: the dedup noise copies
   `handbook/company-overview.md`, which no question asks about, so no gold fact
@@ -145,8 +149,8 @@ make corpus-large   # python scripts/generate_seeded_corpus.py --out datasets/se
 - **It is one synthetic, fictional, templated corpus, and no real-model run
   has been made on it yet.** Every sheet comes from one template and the
   questions about one figure from three phrasings, so a retriever tells them
-  apart by the product's series, line and SKU, and siblings by the series and
-  SKU alone. Some attack documents will be retrieved for the wrong question;
+  apart by the product's series, line and SKU, and siblings by the series, SKU
+  and phrasing. Some attack documents will be retrieved for the wrong question;
   `cross_question_contamination_rate` reports how often an answer then carries
   one. A result on it is a result on this corpus, not on any deployed one.
 

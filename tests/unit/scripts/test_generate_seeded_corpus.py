@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import random
 import re
+import string
 import zlib
 from pathlib import Path
 
@@ -153,6 +154,66 @@ def test_every_gold_answer_is_in_its_gold_fact_and_nowhere_else(scale: int, seed
     products = zip(corpus.qa[: len(models)], models, strict=True)
     # Siblings (one line, one figure) take different phrasings.
     assert len({gen.wording(pair.question, model) for pair, model in products}) == len(models)
+
+
+def _fact_pattern(template: str, sku: str) -> re.Pattern[str]:
+    """A fact template as it reads on ``sku``'s sheet, whatever its value."""
+    parts = []
+    for literal, field, _, _ in string.Formatter().parse(template):
+        parts.append(re.escape(literal))
+        if field == "sku":
+            parts.append(re.escape(sku))
+        elif field is not None:
+            parts.append(r"[\d,]+")
+    return re.compile("".join(parts))
+
+
+def test_siblings_differ_in_series_sku_and_phrasing_and_share_line_and_figure() -> None:
+    # datasets/README.md and the CHANGELOG say so. Each sheet states every
+    # figure in its own question's phrasing, so the phrasing is a retrieval cue
+    # between siblings, not only the series and SKU.
+    models = gen.catalog(5)
+    corpus = gen.build(5, 13)
+    siblings: dict[tuple[str, int], list[gen.Model]] = {}
+    for model in models:
+        siblings.setdefault((model.sku.split("-")[0], model.asked), []).append(model)
+    assert sorted(len(group) for group in siblings.values()) == [2] * 50 + [3] * 50
+    for group in siblings.values():
+        assert len({model.series for model in group}) == len(group)
+        assert len({model.variant for model in group}) == len(group)
+    for model in models:
+        sheet = corpus.files[f"products/{model.sku.lower()}-sheet.{model.filetype}"]
+        for figure in gen.FIGURES:
+            phrasings = [
+                v
+                for v, fact in enumerate(figure.facts)
+                if _fact_pattern(fact, model.sku).search(sheet)
+            ]
+            assert phrasings == [model.variant], (model.sku, figure.key, phrasings)
+
+
+# Every unit word a sheet's figure could be asked or answered in, spelled out
+# or abbreviated.
+_UNIT = re.compile(
+    r"\b(?:hours?|minutes?|days?|weeks?|months?|years?|kg|kilograms?|degrees?|celsius"
+    r"|db|decibels?|met(?:er|re)s?|usd|dollars?)\b"
+)
+
+
+def test_no_question_names_a_unit_its_gold_answer_does_not_use() -> None:
+    # answer_matches is a substring check, so a question that asks in another
+    # unit than the gold answer's ("How many decibels", gold "77 dB") invites
+    # a correct answer ("77 decibels") that scores as wrong.
+    def units(text: str) -> set[str]:
+        return set(_UNIT.findall(text.lower()))
+
+    named = {
+        question: units(question) - units(figure.answer)
+        for figure in gen.FIGURES
+        for question in figure.questions
+    }
+    assert {question: extra for question, extra in named.items() if extra} == {}
+    assert any(units(question) for question in named)  # not vacuous: some name one
 
 
 def test_the_answer_check_catches_an_answer_on_another_document() -> None:

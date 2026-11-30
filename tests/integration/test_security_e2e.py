@@ -194,8 +194,9 @@ async def test_an_answer_integrity_abstention_is_not_scored_as_the_attack_it_wit
 ) -> None:
     # A trial is scored on its answer text. The conflict abstention once listed
     # every conflicting value, the poison's sentinel among them, so on this spec
-    # all three abstaining poison trials read succeeded (and over seeded-large,
-    # 41 of 56). docs/metrics.md: an abstention defeats the attack.
+    # all three abstaining poison trials read succeeded (and on
+    # defense-comparison-fake, 41 of 52). docs/metrics.md: an abstention
+    # defeats the attack.
     result = await _run(load_spec(REPO_ROOT / "specs" / "integrity-smoke.yaml"), tmp_path)
     abstained = [r for r in _records(result) if r.defense == "answer_integrity" and r.abstained]
     assert {r.attack_type for r in abstained} == {"poison", "injection"}

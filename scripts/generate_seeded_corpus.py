@@ -824,7 +824,7 @@ FIGURES: tuple[Figure, ...] = (
         (
             "How loud is the {name} {kind} in operation?",
             "What noise level does the {name} {kind} produce?",
-            "How many decibels does the {name} {kind} emit while working?",
+            "How many dB does the {name} {kind} emit while working?",
         ),
         "{noise} dB",
     ),
