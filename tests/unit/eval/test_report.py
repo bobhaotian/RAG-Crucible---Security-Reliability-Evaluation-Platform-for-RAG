@@ -1736,6 +1736,10 @@ def test_the_floor_text_is_true_at_every_count() -> None:
         assert f"(floor 2·0.5^{successes} = {floor})" in text
         assert f"about {needed} targets would also reach 6" in text
         assert needed * successes / 20 >= 6 > (needed - 1) * successes / 20
+    # Where 6n/a is not a whole number the count is rounded up, never down to
+    # one that leaves the baseline short of 6: 6·7/4 = 10.5, 6·7/5 = 8.4.
+    for successes, needed in ((4, 11), (5, 9)):
+        assert f"about {needed} targets would also reach 6." in floor_text("none", successes, 7)
     assert "not more targets" not in floor_text("none", 5, 100)
     # A baseline that won every pair cannot be raised by a harder attack.
     full = floor_text("none", 4, 4)

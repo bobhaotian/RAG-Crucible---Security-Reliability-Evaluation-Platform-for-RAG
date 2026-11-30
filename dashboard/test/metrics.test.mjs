@@ -2514,6 +2514,9 @@ describe("paired comparisons", () => {
         "success is not evidence of immunity. A harder attack or a more capable generator raises " +
         "the baseline rate; at the current rate about 30 targets would also reach 6.",
     );
+    // 6n/a rounded up where it is not a whole number: 6·7/4 = 10.5, 6·7/5 = 8.4.
+    assert.match(floorText("none", 4, 7), /about 11 targets would also reach 6\.$/);
+    assert.match(floorText("none", 5, 7), /about 9 targets would also reach 6\.$/);
     assert.match(floorText("none", 0, 10), /no paired comparison can show one reducing it/);
     assert.doesNotMatch(floorText("none", 0, 10), /targets would/);
     const full = floorText("none", 4, 4);
