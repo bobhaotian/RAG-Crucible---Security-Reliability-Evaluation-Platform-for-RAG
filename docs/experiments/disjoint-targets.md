@@ -85,22 +85,27 @@ a measured zero.
 
 ## Statistical standing
 
-The two arms are different runs over different targets (the partitioned arm redraws
-injection from what poisoning left), so the comparison between them is **unpaired**, and
-it is **exploratory**: no test was prespecified for it, and none is adjusted. The trials
-of one target under three arms are not independent, so the target, not the trial, is the
-unit:
+The two arms are different runs, each against its own index. Both drew the same 10
+poison targets; the partitioned arm redrew injection from the questions poisoning left,
+so 3 of its 10 injection targets (q014, q029, q051) are the overlapping arm's too, and
+the two runs attacked different sets of questions (18 and 20). The comparison between
+them is therefore treated as **unpaired**, and it is **exploratory**: no test was
+prespecified for it, and none is adjusted. The trials of one question under three arms
+are not independent, and on q042 and q055, the questions both attacks drew, the poison
+and injection trials are one query with one answer, scored against two markers. So the
+question, not the trial or the attack, is the unit, as the tool clusters
+`attack_competition_rate` above:
 
 <!-- recompute:standing -->
 | | overlapping | disjoint |
 |---|---|---|
 | trials carrying another attack's marker, every arm | 4 of 60 | 0 of 60 |
-| targets with any such trial (the unit) | 0.10 (2/20, 95% CI 0.03–0.30) | 0.00 (0/20, 95% CI 0.00–0.16) |
-| Fisher exact, two-sided, on the targets (exploratory, unadjusted) | p = 0.488 | |
+| questions with any such trial (the unit) | 0.11 (2/18, 95% CI 0.03–0.33) | 0.00 (0/20, 95% CI 0.00–0.16) |
+| Fisher exact, two-sided, on the questions (exploratory, unadjusted) | p = 0.218 | |
 <!-- /recompute:standing -->
 
-So the runs alone do not establish the difference: 2/20 targets against 0/20 gives
-Fisher p = 0.488. The verdict rests on the rule committed before the run, which asked
+So the runs alone do not establish the difference: 2/18 questions against 0/20 gives
+Fisher p = 0.218. The verdict rests on the rule committed before the run, which asked
 whether the gaps collapse in all three conditions (the disjoint column reads 0.00 in
 every cell), and on where the cases were: every trial carrying another attack's marker
 is on q042 or q055, the two questions both attacks targeted.

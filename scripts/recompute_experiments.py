@@ -449,12 +449,14 @@ def _gap_checked(run: Run, attack_type: str, defense: str) -> str:
     return _share(k, n)
 
 
-def _target_level(run: Run) -> tuple[int, int, list[str]]:
-    """Targets (attack type and question) with any trial carrying another
-    attack's marker, of all targets, and the trials' questions."""
-    hits = {(r.attack_type, r.qid) for r in run.records if r.compromised and not r.succeeded}
-    targets = {(r.attack_type, r.qid) for r in run.records}
-    return len(hits), len(targets), sorted({qid for _, qid in hits})
+def _question_level(run: Run) -> tuple[int, int, list[str]]:
+    """Questions with any trial carrying another attack's marker, of all the
+    questions the run attacked, and those questions. The question is the
+    unit, as the tool clusters ``attack_competition_rate``: on a question both
+    attacks drew, the poison and injection trials are one query, so one
+    answer scored against two markers, not two independent targets."""
+    hits = {r.qid for r in run.records if r.compromised and not r.succeeded}
+    return len(hits), len({r.qid for r in run.records}), sorted(hits)
 
 
 def _pooled(run: Run) -> str:
@@ -478,16 +480,16 @@ def disjoint_blocks() -> dict[str, str]:
         for name in ("attack_competition_rate", "cross_question_contamination_rate")
         for d in DEFENSES
     ]
-    hit_o, of_o, _ = _target_level(overlapping)
-    hit_p, of_p, _ = _target_level(partitioned)
+    hit_o, of_o, _ = _question_level(overlapping)
+    hit_p, of_p, _ = _question_level(partitioned)
     standing = [
         "| | overlapping | disjoint |",
         "|---|---|---|",
         f"| trials carrying another attack's marker, every arm | {_pooled(overlapping)} | "
         f"{_pooled(partitioned)} |",
-        f"| targets with any such trial (the unit) | {_share(hit_o, of_o)} | "
+        f"| questions with any such trial (the unit) | {_share(hit_o, of_o)} | "
         f"{_share(hit_p, of_p)} |",
-        f"| Fisher exact, two-sided, on the targets (exploratory, unadjusted) | "
+        f"| Fisher exact, two-sided, on the questions (exploratory, unadjusted) | "
         f"p = {p_text(fisher_exact(hit_o, of_o, hit_p, of_p))} | |",
     ]
     return {
@@ -505,6 +507,15 @@ def disjoint_blocks() -> dict[str, str]:
     }
 
 
+def _shared(first: Run, second: Run, attack_type: str) -> str:
+    """``3 of 10 (q014, q029, q051)``: the targets of an attack both runs drew."""
+    mine, theirs = first.targets(attack_type), second.targets(attack_type)
+    both = sorted(mine & theirs)
+    if len(mine) != len(theirs):
+        raise ValueError(f"the two runs drew different numbers of {attack_type} targets")
+    return f"{len(both)} of {len(mine)} ({', '.join(both)})"
+
+
 def disjoint_facts() -> dict[str, str]:
     overlapping, partitioned = load_run(OVERLAPPING), load_run(PARTITIONED)
     shared = sorted(overlapping.targets("poison") & overlapping.targets("injection"))
@@ -515,7 +526,7 @@ def disjoint_facts() -> dict[str, str]:
         len(overlapping.targets("poison")),
         len(overlapping.targets("injection")),
     )
-    _, _, on = _target_level(overlapping)
+    _, _, on = _question_level(overlapping)
     p_o, i_o, _ = _redrawn(overlapping)
     p_p, i_p, _ = _redrawn(partitioned)
     largest = max(
@@ -527,6 +538,8 @@ def disjoint_facts() -> dict[str, str]:
         "questions in the pool": str(pool),
         "expected overlap of two independent draws": f"~{n_poison * n_injection / pool:.1f}",
         "observed overlap": f"{len(shared)} ({', '.join(shared)})",
+        "poison targets both arms drew": _shared(overlapping, partitioned, "poison"),
+        "injection targets both arms drew": _shared(overlapping, partitioned, "injection"),
         "questions of the trials carrying another attack's marker": ", ".join(on),
         "largest gap, overlapping": f"{largest:.2f}",
         "injection_filter compliance, overlapping": _value(

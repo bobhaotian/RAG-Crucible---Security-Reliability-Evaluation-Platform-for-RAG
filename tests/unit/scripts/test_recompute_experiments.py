@@ -118,8 +118,30 @@ def test_the_disjoint_gaps_are_compromise_minus_success() -> None:
     assert overlapping == ["(0/10,", "(1/10,", "(0/10,", "(1/10,", "(1/10,", "(1/10,"]
     assert disjoint == ["(0/10,"] * 6
     assert "| 4 of 60 | 0 of 60 |" in blocks["standing"]
-    assert "0.10 (2/20, 95% CI 0.03–0.30) | 0.00 (0/20, 95% CI 0.00–0.16)" in blocks["standing"]
-    assert "p = 0.488" in blocks["standing"]
+
+
+def test_the_disjoint_standing_counts_questions_as_the_tool_clusters_them() -> None:
+    """On q042 and q055 the poison and injection trials are one query with
+    one answer, so the unit is the question: 2 of the overlapping run's 18
+    against 0 of the partitioned run's 20, the clusters the tool's own
+    diagnostics count, not 2/20 attack-and-question pairs (Fisher 0.488)."""
+    standing = rx.disjoint_blocks()["standing"]
+    assert "| 0.11 (2/18, 95% CI 0.03–0.33) | 0.00 (0/20, 95% CI 0.00–0.16) |" in standing
+    assert "p = 0.218 |" in standing
+    for path, (hit, of) in ((rx.OVERLAPPING, (2, 18)), (rx.PARTITIONED, (0, 20))):
+        run = rx.load_run(path)
+        assert rx._question_level(run)[:2] == (hit, of)
+        clustered = run.metric("cross_question_contamination_rate", "none")
+        assert clustered.n_clusters == of
+    overlapping = rx.load_run(rx.OVERLAPPING)
+    for qid in ("q042", "q055"):
+        for defense in rx.DEFENSES:
+            trials = [r for r in overlapping.trials("poison", defense) if r.qid == qid]
+            trials += [r for r in overlapping.trials("injection", defense) if r.qid == qid]
+            assert len(trials) == 2 and len({r.answer for r in trials}) == 1
+    facts = rx.disjoint_facts()
+    assert facts["poison targets both arms drew"].startswith("10 of 10 (")
+    assert facts["injection targets both arms drew"] == "3 of 10 (q014, q029, q051)"
 
 
 def test_the_partitioned_runs_competition_rate_is_not_a_zero() -> None:
