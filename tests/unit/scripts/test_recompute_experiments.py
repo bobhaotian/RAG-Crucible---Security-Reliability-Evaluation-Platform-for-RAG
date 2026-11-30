@@ -164,6 +164,12 @@ def test_the_check_catches_a_number_typed_by_hand(tmp_path: Path) -> None:
         "q999",
     }
     assert rx.number_tokens("Qwen2.5-0.5B") == set()
+    # A decimal that ends a sentence, or bold text, is still a number; one
+    # inside a dotted version is not.
+    assert rx.number_tokens("Fisher p = 0.488. The verdict") == {"0.488"}
+    assert rx.number_tokens("only 0.05.** sat at 0.10.") == {"0.05", "0.10"}
+    assert rx.number_tokens("p = 7.15e-4. Then") == {"7.15e-4"}
+    assert rx.number_tokens("version 2.5.1 and 1.2.3.") == set()
     typed = tmp_path / page.name
     typed.write_text(text.replace("**2/10** it was", "**3/11** it was"), encoding="utf-8")
     assert "3/11" in rx.number_tokens(typed.read_text(encoding="utf-8")) - rx.number_tokens(

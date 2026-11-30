@@ -604,8 +604,10 @@ def drift(path: Path) -> list[str]:
 # (7.15e-4 included), k/n, "k of n" ("7 of its 10" reads as 7 of 10), and
 # question ids. Integers alone are counts of design (10 seen + 10 held out,
 # k: 20) and are not checked. Model names carry digits that are not numbers.
+# A decimal may end a sentence ("p = 0.488."); one inside a dotted version
+# (2.5.1) is not a number, so a neighbouring digit-dot is what is refused.
 _MODEL = re.compile(r"Qwen[\w.-]*")
-_DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?:e-?\d+)?(?![\w.])")
+_DECIMAL = re.compile(r"(?<!\w)(?<!\d\.)\d+\.\d+(?:e-?\d+)?(?!\w|\.\d)")
 _FRACTION = re.compile(r"(?<![\w/])\d+/\d+(?![\w/])")
 _OF = re.compile(r"\b(\d+) of (?:the |its |their )?(\d+)\b")
 _QID = re.compile(r"\bq\d{3}\b")
