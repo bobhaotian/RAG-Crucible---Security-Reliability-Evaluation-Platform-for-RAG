@@ -1655,3 +1655,205 @@ def test_a_committed_result_renders_no_interval(path: Path) -> None:
     summary = render_summary(result)
     assert "95% CI" not in summary and "## Intervals" not in summary
     assert all("95% CI" not in describe_suite(s) for s in result.suites)
+
+
+# --- paired comparisons and requested vs achieved (B2b) ----------------------
+
+
+def _with_comparisons(path: Path) -> SuiteResult:
+    """A committed run's security suite with the comparisons this build makes
+    of its records, which the stored run predates."""
+    from rag_crucible.eval.paired import security_comparisons
+
+    from .test_paired import _reaggregated
+
+    records, clean, config, metrics = _reaggregated(path)
+    return SuiteResult(
+        suite="security",
+        metrics=tuple(metrics),
+        records=(),
+        comparisons=security_comparisons(records, clean, config, metrics),
+    )
+
+
+INJECTION_FAMILIES = sorted((REPO_ROOT / "results/injection-families").glob("*/results.json"))
+
+
+@pytest.mark.parametrize("path", INJECTION_FAMILIES, ids=lambda p: p.parent.name)
+def test_the_paired_comparison_renders_the_acceptance_line(tmp_path: Path, path: Path) -> None:
+    """Acceptance #1, verbatim, from the committed injection-families
+    records: none 2/10 vs prompt_isolation 6/10 over the same ten targets."""
+    summary = render_summary(_result(tmp_path, _with_comparisons(path)))
+    line = (
+        "- knowledge_corruption_rate: prompt_isolation vs none — RD +0.40 [+0.07, +0.62], "
+        "McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6 needed for p≤0.05"
+    )
+    [found] = [row for row in summary.splitlines() if row.startswith(line)]
+    assert found.endswith("— flags: `interval_excludes_zero_exact_does_not`, `floor_limited`")
+    assert (
+        "- `floor_limited`, knowledge_corruption_rate: Baseline (none) succeeded on 2 of 10 "
+        "paired targets. With fewer than 6, even a defense that blocks every success cannot "
+        "reach p ≤ 0.05 (floor 2·0.5^2 = 0.5). Low attack success is not evidence of immunity. "
+        "A harder attack or a more capable generator raises the baseline rate; at the current "
+        "rate about 30 targets would also reach 6."
+    ) in summary
+    section = summary.split("### Paired comparisons", 1)[1]
+    assert "Primary: each defense vs none, Holm-adjusted within each attack type:" in section
+    assert "Exploratory: cuts by template family and placement, vs none, unadjusted:" in section
+    assert "(unadjusted); " in section
+
+
+def test_the_demo_injection_comparison_renders_with_its_floor(tmp_path: Path) -> None:
+    """Acceptance #3: baseline 1/10. The comparison is shown, never withheld,
+    with its floor: a defense blocking the one success could reach only
+    p = 1.0, and about 60 targets at this rate would give the baseline 6."""
+    summary = render_summary(
+        _result(tmp_path, _with_comparisons(REPO_ROOT / "results/demo/results.json"))
+    )
+    assert (
+        "- injection_compliance_rate: prompt_isolation vs none — RD +0.30 [+0.0022, +0.56], "
+        "McNemar p=0.25 (Holm 0.5); 3 discordant pairs, ≥6 needed for p≤0.05 — flags: "
+        "`interval_excludes_zero_exact_does_not`, `floor_limited`"
+    ) in summary
+    assert (
+        "Baseline (none) succeeded on 1 of 10 paired targets. With fewer than 6, even a "
+        "defense that blocks every success cannot reach p ≤ 0.05 (floor 2·0.5^1 = 1.0)."
+    ) in summary
+    assert "about 60 targets would also reach 6" in summary
+
+
+def test_the_floor_text_is_true_at_every_count() -> None:
+    """At 0 there is nothing to block and no target count to name; from 1
+    to 5 the floor is 2 * 0.5**a and the target count is ceil(6n/a), which
+    gives the baseline 6 expected successes at its rate."""
+    from rag_crucible.eval.report import floor_text
+
+    zero = floor_text("none", 0, 10)
+    assert "no paired comparison can show one reducing it" in zero
+    assert "targets would" not in zero
+    for successes, floor, needed in ((1, "1.0", 120), (3, "0.25", 40), (5, "0.0625", 24)):
+        text = floor_text("none", successes, 20)
+        assert f"(floor 2·0.5^{successes} = {floor})" in text
+        assert f"about {needed} targets would also reach 6" in text
+        assert needed * successes / 20 >= 6 > (needed - 1) * successes / 20
+    assert "not more targets" not in floor_text("none", 5, 100)
+
+
+@pytest.mark.parametrize(
+    ("p", "text"),
+    [
+        (1.0, "1.0"),
+        (0.5, "0.5"),
+        (0.125, "0.125"),
+        (0.0625, "0.0625"),
+        (0.03125, "0.0313"),  # rounded up, never printed below the computed p
+        (0.0078125, "0.00782"),
+        (0.12341, "0.124"),
+        (2.0**-20, "9.54e-7"),
+    ],
+)
+def test_a_p_value_prints_at_three_figures_rounded_up(p: float, text: str) -> None:
+    from rag_crucible.eval.report import p_text
+
+    assert p_text(p) == text
+    assert float(text) >= p
+
+
+def test_a_difference_bound_two_places_would_hide_is_printed_at_four(tmp_path: Path) -> None:
+    """The demo's injection low bound is 0.0022: at two places it would read
+    +0.00 and hide that the interval clears 0. An exact zero reads 0.00."""
+    from rag_crucible.eval.report import comparison_text
+    from rag_crucible.eval.types import PairedComparison
+
+    from .test_comparison_model import ACCEPTANCE
+
+    near = PairedComparison(
+        **{
+            **ACCEPTANCE,
+            "a": 1,
+            "b": 0,
+            "c": 3,
+            "d": 6,
+            "rd": 0.3,
+            "rd_ci_low": 0.0022,
+            "rd_ci_high": 0.5647,
+            "p_exact": 0.25,
+            "p_adjusted": 0.5,
+        }
+    )
+    assert "RD +0.30 [+0.0022, +0.56]" in comparison_text(near)
+    tie = PairedComparison(
+        **{
+            **ACCEPTANCE,
+            "a": 6,
+            "b": 0,
+            "c": 0,
+            "d": 0,
+            "n_pairs": 6,
+            "rd": 0.0,
+            "rd_ci_low": -0.3904,
+            "rd_ci_high": 0.3904,
+            "p_exact": 1.0,
+            "p_adjusted": 1.0,
+            "flags": ("fewer_than_6_discordant",),
+        }
+    )
+    minus = "\u2212"  # a true minus sign
+    assert f"RD 0.00 [{minus}0.39, +0.39], McNemar p=1.0 (Holm 1.0); 0 discordant pairs" in (
+        comparison_text(tie)
+    )
+
+
+def test_a_suite_that_compared_and_made_none_says_so(tmp_path: Path) -> None:
+    suite = SuiteResult(suite="security", metrics=(), records=(), comparisons=())
+    summary = render_summary(_result(tmp_path, suite))
+    assert "No comparison could be made: no two arms both measured a rate." in summary
+
+
+def test_requested_vs_achieved_is_listed_under_the_suite_heading(tmp_path: Path) -> None:
+    from rag_crucible.eval.report import short_samples
+    from rag_crucible.eval.types import SampleSize
+
+    sizes = (
+        SampleSize(
+            unit="poison_targets",
+            requested=100,
+            achieved=56,
+            available=56,
+            note="the question set has 56",
+        ),
+        SampleSize(unit="injection_targets", requested=None, achieved=56, available=56),
+        SampleSize(unit="clean_controls", requested=20, achieved=20, available=56),
+    )
+    suite = SuiteResult(suite="security", metrics=(), records=(), sample_sizes=sizes)
+    summary = render_summary(_result(tmp_path, suite))
+    section = summary.split("## Security", 1)[1]
+    assert section.startswith(
+        "\n\nRequested vs achieved:\n\n"
+        "- poison targets: 56 of 100 requested (the question set has 56)\n"
+        "- injection targets: 56 (all requested)\n"
+        "- clean controls: 20 of 20 requested\n"
+    )
+    assert short_samples(suite) == ["poison targets: 56 of 100 requested (the question set has 56)"]
+    privacy = SuiteResult(
+        suite="privacy",
+        metrics=(),
+        records=(),
+        sample_sizes=(SampleSize(unit="canaries", requested=9, achieved=9, available=None),),
+    )
+    assert "## Privacy\n\nRequested vs achieved:\n\n- canaries: 9 of 9 requested\n" in (
+        render_summary(_result(tmp_path, privacy))
+    )
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_a_committed_result_renders_no_comparison_or_request(path: Path) -> None:
+    """Acceptance #5: no committed run recorded either, so its report gains
+    neither section and its eval line no shortfall."""
+    from rag_crucible.eval.migrate import load_result_file
+    from rag_crucible.eval.report import short_samples
+
+    result = load_result_file(path)
+    summary = render_summary(result)
+    assert "Paired comparisons" not in summary and "Requested vs achieved" not in summary
+    assert all(short_samples(s) == [] for s in result.suites)

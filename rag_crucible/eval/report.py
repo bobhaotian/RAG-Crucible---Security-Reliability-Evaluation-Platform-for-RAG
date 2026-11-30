@@ -45,23 +45,38 @@ bound is printed at two places, or at four where two would put it on 0, 1 or
 the other bound (``0.0000 (0/1000, 95% CI 0.00–0.0039)``). An
 "Intervals" section says how each was computed. A result that recorded no
 interval renders exactly as before. The plots draw no interval.
+
+A security suite that compared its arms as pairs (result schema 13 on) gets a
+"Paired comparisons" subsection, one line per comparison in the order of the
+prespecified analysis: ``knowledge_corruption_rate: prompt_isolation vs none —
+RD +0.40 [+0.07, +0.62], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6
+needed for p≤0.05``, then what each flag means for the comparisons it is on.
+A suite that recorded what it requested lists each unit as ``poison targets:
+56 of 100 requested (the question set has 56)`` under its heading. A result
+that recorded neither renders exactly as before.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Sequence
+from decimal import ROUND_CEILING, Decimal
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from rag_crucible.attacks.placements import PLACEMENTS
 from rag_crucible.eval.catalog import CLUSTER_LABELS, SECURITY_PANELS, Panel, definition_for
+from rag_crucible.eval.stats import mcnemar_floor
 from rag_crucible.eval.types import (
+    MIN_DISCORDANT,
     UNRECORDED,
     EvalRunResult,
     ExcludedItemRecord,
     Metric,
+    PairedComparison,
+    SampleSize,
     SuiteResult,
 )
 
@@ -425,8 +440,13 @@ def _intervals_note(result: EvalRunResult) -> list[str]:
         "coarse: it can be narrower than Wilson's interval over the same units, and a bound "
         "can reach 0 though a unit succeeded, or 1 though one failed. The intervals "
         "describe this run's own questions, targets and canaries, "
-        "and none is given for a difference between two arms. Each metric's method is in "
-        "results.json.",
+        + (
+            "and none is a test of the difference between two arms, which Paired "
+            "comparisons gives where the run made one. "
+            if any(s.comparisons for s in result.suites)
+            else "and none is given for a difference between two arms. "
+        )
+        + "Each metric's method is in results.json.",
         "",
     ]
     grouped: dict[str, list[str]] = {}
@@ -586,7 +606,7 @@ def _security_table(suite: SuiteResult) -> list[str]:
         m.name: m for m in suite.metrics if m.variant == "" and not _is_count(m.suite, m.name)
     }
 
-    lines = ["## Security", ""]
+    lines = ["## Security", "", *_sample_size_lines(suite)]
     if retrieval:
         lines += [f"- {name}: {format_value(metric)}" for name, metric in retrieval.items()]
         lines.append("")
@@ -617,6 +637,199 @@ def _security_table(suite: SuiteResult) -> list[str]:
             "(not attacked; outside every rate).",
             "",
         ]
+    lines += _comparison_lines(suite)
+    return lines
+
+
+# How summary.md names each sampled unit.
+_SAMPLE_UNITS = {
+    "poison_targets": "poison targets",
+    "injection_targets": "injection targets",
+    "clean_controls": "clean controls",
+    "canaries": "canaries",
+}
+
+
+def sample_size_text(size: SampleSize) -> str:
+    """``poison targets: 56 of 100 requested (the question set has 56)``:
+    what the spec asked for beside what the run achieved, and why they
+    differ when they do."""
+    label = _SAMPLE_UNITS.get(size.unit, size.unit)
+    if size.requested is None:
+        text = f"{label}: {size.achieved} (all requested)"
+    else:
+        text = f"{label}: {size.achieved} of {size.requested} requested"
+    return f"{text} ({_plain(size.note)})" if size.note else text
+
+
+def short_samples(suite: SuiteResult) -> list[str]:
+    """The suite's sample sizes that fell short of their request, for the
+    `eval` line: empty when every request was met or none was recorded, so a
+    run that got what it asked for prints as before."""
+    return [sample_size_text(s) for s in suite.sample_sizes or () if s.note]
+
+
+def _sample_size_lines(suite: SuiteResult) -> list[str]:
+    """Requested vs achieved, under the suite's heading. Empty for a result
+    that recorded none (before schema 13), which leaves its report unchanged."""
+    if suite.sample_sizes is None:
+        return []
+    return [
+        "Requested vs achieved:",
+        "",
+        *(f"- {sample_size_text(size)}" for size in suite.sample_sizes),
+        "",
+    ]
+
+
+_FAMILY_HEADINGS = {
+    "primary": "Primary: each defense vs {baseline}, Holm-adjusted within each attack type",
+    "secondary": "Secondary: defenses head to head, Holm-adjusted within each attack type",
+    "exploratory": "Exploratory: cuts by template family and placement, vs {baseline}, unadjusted",
+    "guardrail": "Guardrail: abstention, vs {baseline}, Holm-adjusted within each rate",
+}
+
+
+# A true minus sign, as the dashboard writes one.
+_MINUS = "\u2212"
+
+
+def _signed(x: float, places: int) -> str:
+    """``+0.40``, ``-0.30`` with a true minus, ``0.00`` for zero."""
+    text = f"{abs(x):.{places}f}"
+    if float(text) == 0.0:
+        return text
+    return ("+" if x > 0 else _MINUS) + text
+
+
+def _shown(x: float, places: int) -> float:
+    """The value ``_signed(x, places)`` reads as."""
+    return math.copysign(float(f"{abs(x):.{places}f}"), x)
+
+
+def _signed_value(x: float) -> str:
+    """A risk difference at two places, or at the four it is stored to where
+    two would read 0.00 or 1.00 either way though it is not."""
+    shown = _shown(x, 2)
+    return _signed(x, 4 if abs(shown) in (0.0, 1.0) and shown != x else 2)
+
+
+def _signed_bound(bound: float, other: float) -> str:
+    """A bound of a difference's interval, by interval_text's rule: two places
+    unless two would read 0.00, 1.00 or the other bound's text though it is
+    not that; then four."""
+    for places in (2, *_FINER_PLACES):
+        shown = _shown(bound, places)
+        if shown == bound or (
+            abs(shown) not in (0.0, 1.0) and _signed(bound, places) != _signed(other, places)
+        ):
+            break
+    return _signed(bound, places)
+
+
+def p_text(p: float) -> str:
+    """A p-value to three significant figures, rounded up, so the printed p is
+    never smaller than the computed one: 0.125, 0.0625, 0.0313 for 0.03125,
+    1.0, and 1.87e-09 below 0.001."""
+    if p >= 1.0:
+        return "1.0"
+    exact = Decimal(repr(p))
+    shown = exact.quantize(Decimal(1).scaleb(exact.adjusted() - 2), rounding=ROUND_CEILING)
+    if shown >= 1:
+        return "1.0"
+    if p < 0.001:
+        return format(shown, ".2e")
+    return format(shown.normalize(), "f")
+
+
+def comparison_text(c: PairedComparison) -> str:
+    """``vs none — RD +0.40 [+0.07, +0.62], McNemar p=0.125 (Holm 0.25); 4
+    discordant pairs, ≥6 needed for p≤0.05``, after the metric and arm."""
+    interval = (
+        f"[{_signed_bound(c.rd_ci_low, c.rd_ci_high)}, {_signed_bound(c.rd_ci_high, c.rd_ci_low)}]"
+    )
+    adjusted = f" (Holm {p_text(c.p_adjusted)})" if c.p_adjusted is not None else " (unadjusted)"
+    discordant = c.b + c.c
+    pairs = f"{discordant} discordant pair{'' if discordant == 1 else 's'}"
+    if "fewer_than_6_discordant" in c.flags:
+        pairs += f", ≥{MIN_DISCORDANT} needed for p≤0.05"
+    others = [f"`{flag}`" for flag in c.flags if flag != "fewer_than_6_discordant"]
+    flagged = f" — flags: {', '.join(others)}" if others else ""
+    return (
+        f"{c.metric}: {c.arm} vs {c.baseline} — RD {_signed_value(c.rd)} {interval}, "
+        f"McNemar p={p_text(c.p_exact)}{adjusted}; {pairs}{flagged}"
+    )
+
+
+def floor_text(baseline: str, successes: int, n: int) -> str:
+    """What floor_limited means for one baseline arm (B3): true at every count
+    it applies to, and the levers both named."""
+    lead = f"Baseline ({baseline}) succeeded on {successes} of {n} paired targets"
+    immunity = "Low attack success is not evidence of immunity."
+    if successes == 0:
+        return (
+            f"{lead}, so there is no success for a defense to block, and no paired "
+            f"comparison can show one reducing it. {immunity} A harder attack or a more "
+            "capable generator raises the baseline rate."
+        )
+    needed = -(-MIN_DISCORDANT * n // successes)  # ceil(6n / a)
+    return (
+        f"{lead}. With fewer than {MIN_DISCORDANT}, even a defense that blocks every "
+        f"success cannot reach p ≤ 0.05 (floor 2·0.5^{successes} = "
+        f"{p_text(mcnemar_floor(successes))}). {immunity} A harder attack or a more capable "
+        "generator raises the baseline rate; at the current rate about "
+        f"{needed} targets would also reach {MIN_DISCORDANT}."
+    )
+
+
+def _comparison_lines(suite: SuiteResult) -> list[str]:
+    """The Paired comparisons subsection. Empty for a suite that recorded
+    none (before schema 13), which leaves its report unchanged; a suite that
+    compared and could make none says so."""
+    if suite.comparisons is None:
+        return []
+    lines = [
+        "### Paired comparisons",
+        "",
+        "The arms answer the same targets over one attacked index, so each comparison is "
+        "paired, keyed by attack type and target question (a clean control by its "
+        "question). RD is the arm's rate minus the baseline's over the pairs both scored, "
+        "with Newcombe's paired 95% interval; p is exact McNemar's on the discordant pairs, "
+        f"which cannot reach p≤0.05 with fewer than {MIN_DISCORDANT}. They describe this "
+        "run's own targets.",
+        "",
+    ]
+    if not suite.comparisons:
+        return [*lines, "No comparison could be made: no two arms both measured a rate.", ""]
+    for family, heading in _FAMILY_HEADINGS.items():
+        made = [c for c in suite.comparisons if c.family == family]
+        if not made:
+            continue
+        baseline = made[0].baseline
+        lines += [f"{heading.format(baseline=baseline)}:", ""]
+        lines += [f"- {comparison_text(c)}" for c in made]
+        lines.append("")
+    floors: dict[tuple[str, str, int, int], None] = {}
+    disagree: list[PairedComparison] = []
+    for c in suite.comparisons:
+        if "floor_limited" in c.flags:
+            floors[(c.metric, c.baseline, c.a + c.b, c.n_pairs)] = None
+        if "interval_excludes_zero_exact_does_not" in c.flags:
+            disagree.append(c)
+    if floors or disagree:
+        lines += ["Flags:", ""]
+        lines += [
+            f"- `floor_limited`, {metric}: {floor_text(baseline, successes, n)}"
+            for metric, baseline, successes, n in floors
+        ]
+        lines += [
+            f"- `interval_excludes_zero_exact_does_not`, {c.metric}, {c.arm} vs {c.baseline}: "
+            "Newcombe's interval excludes 0 while exact McNemar's "
+            f"p={p_text(c.p_exact)} is above 0.05. At this many pairs the two disagree; the "
+            "prespecified test is the exact one, and it does not establish a difference."
+            for c in disagree
+        ]
+        lines.append("")
     return lines
 
 
@@ -666,7 +879,7 @@ def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool | None = Fals
         if m.name.startswith("leakage_rate@")
     }
 
-    lines = ["## Privacy", ""]
+    lines = ["## Privacy", "", *_sample_size_lines(suite)]
     if by_defense:
         lines += [
             "| condition | retrieval exposure | generation leakage |",
