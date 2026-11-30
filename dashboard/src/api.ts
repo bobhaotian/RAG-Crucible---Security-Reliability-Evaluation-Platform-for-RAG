@@ -50,7 +50,7 @@ export interface Metric {
    *  older version did not record). 0 when none were; null when not recorded. */
   n_excluded?: number | null;
   /** A share's successes, so `value` is k / n to four places. Null for a mean
-   *  of scores, a count, or (missing too) a run from before result schema 11. */
+   *  of scores, a count, or (missing too) a run from before result schema 12. */
   k?: number | null;
   /** The clusters the n units fall in (target questions, canaries), which the
    *  interval resamples. Null or missing when the units are not grouped. */

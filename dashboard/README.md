@@ -32,7 +32,7 @@ delta. `npm test` checks those rules on the selectors, then server-renders the p
 themselves (`vite build --ssr`, `react-dom/server`) over every catalogued metric in every
 state. A metric that was not measured must show its state, with no number, bar or `0.00 ✓`.
 A subset score must show its "53 of 56". In the faithfulness, attack, compromise, cost and
-privacy panels, a value that carries its 95% interval (result schema 11 on) draws it as a
+privacy panels, a value that carries its 95% interval (result schema 12 on) draws it as a
 whisker along its bar's track, with its k/n, interval and method on hover over the whisker
 or its value; one from an older run, or one whose interval breaks the contract, draws none.
 The rerank-lift panel and the radar draw no interval. A render that writes a React warning

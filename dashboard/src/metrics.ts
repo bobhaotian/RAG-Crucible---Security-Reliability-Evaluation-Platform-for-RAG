@@ -21,7 +21,7 @@
 // subset on the reading, so every surface that shows the number can say "53 of
 // 56" beside it: a subset score must never pass for a full-set one.
 //
-// A measured value whose run recorded its 95% interval (result schema 11 on)
+// A measured value whose run recorded its 95% interval (result schema 12 on)
 // carries it on the reading too, with k/n and the cluster count, and the bars
 // draw it as a whisker. A run that recorded none reads exactly as before; an
 // interval that breaks the API's contract (not finite, not holding the value)
