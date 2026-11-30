@@ -126,9 +126,40 @@ rag-crucible collects no telemetry. What leaves the machine depends on the provi
   sentence-transformers 5.5.1, transformers 5.11.0 and huggingface_hub 1.16.1,
   loading the cached embedder still tried 6 of its 14. rag-crucible sets neither
   variable and never passes `local_files_only`.
-- **A hosted provider** (`cohere`, or `openai` and whatever server `OPENAI_BASE_URL`
-  points at) receives what its stage needs: corpus chunks with their source paths,
-  questions, and, for a judge, the claims from generated answers with the chunks they
+  With an empty cache, `HF_HUB_OFFLINE=1` or `TRANSFORMERS_OFFLINE=1` does not
+  download anything: loading fails. With the same versions and every connection
+  blocked, loading the embedder from an empty `HF_HOME` under either raised `OSError`
+  and tried no connection.
+- **A hosted provider** (`cohere` and whatever server `CO_API_URL` points at, or
+  `openai` and whatever server `OPENAI_BASE_URL` points at) receives what its stage
+  needs: corpus chunk text, questions, the section headings of the chunks a generator
+  is given, and, for a judge, the claims from generated answers with the chunks they
   are checked against. That includes the planted attack documents and the synthetic
-  canaries. Use a hosted provider on your own corpus only if you may send that corpus
-  to it.
+  canaries. No provider is sent a chunk's source path. Use a hosted provider on your
+  own corpus only if you may send that corpus to it.
+- **A Qdrant server** (`index.store: qdrant`, at `QDRANT_URL`) holds every corpus chunk
+  with its source path, section, offsets, tags and provenance, and its vector, and is
+  sent each question's vector.
+
+Every command that builds a provider prints these flows for its spec before it sends
+anything, with each destination's locality ([README](README.md#what-leaves-the-machine)).
+`ingest`, `query`, `eval`, `submit` and `scan` then ask before run content goes to a
+remote or unknown destination, and `--yes` or `RAG_CRUCIBLE_ASSUME_YES=1` answer for a
+script.
+The worker does not ask: started without either, it fails such a run unsent. `serve`
+does not ask either: it prints its `/query` spec's flows when it starts, and `/query`
+then sends that spec's run content wherever they go. **That is a disclosure, not
+enforcement.** It describes the destinations the spec and the environment configure,
+classified by their shape without a DNS lookup. It does not watch the network, a
+library can open a connection it does not list, and nothing classifies content as
+sensitive.
+
+A proxy receives what it forwards. When `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`
+(in either case) names one and `NO_PROXY` does not exempt the host, httpx, which the
+`openai` provider, the Qdrant client (1.18.0) and huggingface_hub (1.16.1) use,
+sends the request through it, so the disclosure lists the proxy beside the
+destination, by httpx's rules, and classifies the flow as the less local of the
+two: a loopback `OPENAI_BASE_URL` behind a remote proxy asks. A proxy set only in
+the macOS or Windows proxy settings, which httpx reads when no variable is set, is
+not read, and what a proxy forwards to is not seen, so a local proxy that forwards to
+a remote one reads as local.

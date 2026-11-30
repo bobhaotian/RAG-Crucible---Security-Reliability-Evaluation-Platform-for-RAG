@@ -1,6 +1,8 @@
-# The spec `make demo` runs: fully local, zero keys.
+# The spec `make demo` runs: local models, zero keys.
 # First run downloads ~1.2 GB of open models (MiniLM embedder, MiniLM
-# cross-encoder, Qwen2.5-0.5B generator); everything after is offline.
+# cross-encoder, Qwen2.5-0.5B generator). Later runs reuse the cache but are not
+# offline: each still sends the Hugging Face Hub the requests SECURITY.md lists.
+# No corpus content leaves the process.
 name: demo-local-baseline
 seed: 42
 

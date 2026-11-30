@@ -5,6 +5,7 @@ evaluate, all against one in-memory Qdrant client. Proves a spec with
 from __future__ import annotations
 
 import logging
+import os
 import socket
 from pathlib import Path
 
@@ -21,6 +22,8 @@ from qdrant_client.http.exceptions import ResponseHandlingException
 import rag_crucible.index.factory as factory
 import rag_crucible.ingest.build as build_module
 from rag_crucible.cli import app
+from rag_crucible.config import load_spec
+from rag_crucible.dataflow import NONE_LINE, Command, describe_flows, render_disclosure
 from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.index import IndexPointerError, QdrantUnreachableError, open_saved_index
 from rag_crucible.index.factory import read_meta
@@ -403,6 +406,15 @@ def _qdrant_cli_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return spec_path
 
 
+def _default_qdrant_url_and_no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """QDRANT_URL at its default (loopback) and no proxy variable, so the
+    outbound disclosure lists the server and does not ask."""
+    monkeypatch.delenv("QDRANT_URL", raising=False)
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+
+
 @pytest.mark.parametrize("request_name", ["collection_exists", "count"])
 def test_ingest_eval_and_query_say_once_that_the_server_does_not_answer(
     request_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -410,8 +422,11 @@ def test_ingest_eval_and_query_say_once_that_the_server_does_not_answer(
     """`ingest` without --force read only meta.json and called the index up
     to date; checking the server, it ended in the client's traceback, exit 1,
     when the server did not answer, as `eval` and `query` already did. Each
-    now prints one line and exits 2, and the index is neither called up to
-    date nor rebuilt, since nothing says whether the server holds it."""
+    now prints one error line and exits 2, and the index is neither called up
+    to date nor rebuilt, since nothing says whether the server holds it. The
+    error follows the command's outbound disclosure, which comes before any
+    request to the server, ingest's check of the collection included."""
+    _default_qdrant_url_and_no_proxy(monkeypatch)
     server = QdrantClient(location=":memory:")
     monkeypatch.setattr(factory, "connect_qdrant", lambda _location: server)
     monkeypatch.chdir(tmp_path)
@@ -424,17 +439,63 @@ def test_ingest_eval_and_query_say_once_that_the_server_does_not_answer(
         f"error: cannot reach the Qdrant server at {factory.qdrant_url()} "
         "([Errno 61] Connection refused); is it running?"
     )
-    for args in (
-        ["ingest", str(spec_path)],
-        ["eval", str(spec_path), "--out", str(tmp_path / "out")],
-        ["query", str(spec_path), "What is the battery life of the Widget X1?"],
-    ):
+    spec = load_spec(spec_path)
+    commands: tuple[tuple[Command, list[str]], ...] = (
+        ("ingest", ["ingest", str(spec_path)]),
+        ("eval", ["eval", str(spec_path), "--out", str(tmp_path / "out")]),
+        ("query", ["query", str(spec_path), "What is the battery life of the Widget X1?"]),
+    )
+    for command, args in commands:
         result = runner.invoke(app, args)
-        assert result.exit_code == 2, (args[0], result.output)
-        assert isinstance(result.exception, SystemExit), (args[0], result.exception)
-        assert result.output.strip().splitlines() == [error], args[0]
+        assert result.exit_code == 2, (command, result.output)
+        assert isinstance(result.exception, SystemExit), (command, result.exception)
+        disclosure = render_disclosure(describe_flows(spec, command))
+        assert f"  vector store: qdrant -> {factory.qdrant_url()} (loopback)" in disclosure
+        assert result.stdout == "", command
+        assert result.stderr.strip().splitlines() == [*disclosure, error], command
     assert not (tmp_path / "out").exists()
     assert (index_dir_for("qdrant-down") / "meta.json").read_text(encoding="utf-8") == meta_before
+
+
+def test_ingest_asks_before_it_checks_a_saved_index_on_a_remote_qdrant_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ingest's freshness check asks the server for the saved collection, which
+    is a request to it. A Qdrant spec's disclosure therefore comes before the
+    check, and at a remote server without --yes, ingest exits 2 with no client
+    built, as it does before a build; with --yes the check runs and the index
+    is up to date."""
+    _default_qdrant_url_and_no_proxy(monkeypatch)
+    memory = QdrantClient(location=":memory:")
+    remote: list[str] = []
+
+    def connect(location: str) -> QdrantClient:
+        if location != ":memory:":
+            remote.append(location)
+        return memory  # the server holds what the in-process build wrote
+
+    monkeypatch.setattr(factory, "connect_qdrant", connect)
+    monkeypatch.chdir(tmp_path)
+    spec_path = _qdrant_cli_spec(tmp_path, monkeypatch)
+    monkeypatch.setenv("QDRANT_URL", ":memory:")
+    built = runner.invoke(app, ["ingest", str(spec_path)])
+    assert built.exit_code == 0, built.output
+    assert built.stderr.splitlines()[0] == NONE_LINE
+
+    server = "https://qdrant.example.com:6333"
+    monkeypatch.setenv("QDRANT_URL", server)
+    refused = runner.invoke(app, ["ingest", str(spec_path)])
+    assert refused.exit_code == 2, refused.output
+    assert f"vector store: qdrant -> {server} (remote)" in refused.stderr
+    assert "Nothing was sent." in refused.stderr
+    assert refused.stdout == ""
+    assert remote == []
+
+    accepted = runner.invoke(app, ["ingest", str(spec_path), "--yes"])
+    assert accepted.exit_code == 0, accepted.output
+    assert f"vector store: qdrant -> {server} (remote)" in accepted.stderr
+    assert "is up to date" in accepted.stdout
+    assert remote == [server]  # the check, once acknowledged
 
 
 def test_ingest_against_a_port_nothing_listens_on_says_so(
@@ -443,7 +504,8 @@ def test_ingest_against_a_port_nothing_listens_on_says_so(
     """The real client and transport, with QDRANT_URL at a closed local port:
     the error the test above stands in for. Built as ``connect_qdrant``
     builds it, but without the client's version check, a thread that warns
-    whenever it gets to it."""
+    whenever it gets to it. The error follows ingest's outbound disclosure."""
+    _default_qdrant_url_and_no_proxy(monkeypatch)
     with monkeypatch.context() as seam:
         server = QdrantClient(location=":memory:")
         seam.setattr(factory, "connect_qdrant", lambda _location: server)
@@ -461,7 +523,9 @@ def test_ingest_against_a_port_nothing_listens_on_says_so(
 
     assert result.exit_code == 2, result.output
     assert isinstance(result.exception, SystemExit), result.exception
-    [line] = result.output.strip().splitlines()
+    assert result.stdout == ""
+    *disclosure, line = result.stderr.strip().splitlines()
+    assert disclosure == render_disclosure(describe_flows(load_spec(spec_path), "ingest"))
     assert line.startswith(f"error: cannot reach the Qdrant server at http://127.0.0.1:{port} (")
     assert line.endswith("); is it running?")
 

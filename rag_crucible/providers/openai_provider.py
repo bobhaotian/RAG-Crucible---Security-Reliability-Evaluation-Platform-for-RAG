@@ -14,7 +14,7 @@ without network; the registry builds a real client from ``OPENAI_API_KEY`` /
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from rag_crucible.extras import install_hint
@@ -38,6 +38,15 @@ from rag_crucible.providers.retry import with_retries
 
 DEFAULT_API_KEY_ENV = "OPENAI_API_KEY"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
+
+
+def openai_base_url(environ: Mapping[str, str] | None = None) -> str:
+    """Where the openai provider sends its requests: ``OPENAI_BASE_URL``, or
+    OpenAI's own API when that is unset or empty. The provider and the data-flow
+    disclosure (rag_crucible/dataflow.py) both read it here, so the destination
+    disclosed is the one called."""
+    env = os.environ if environ is None else environ
+    return env.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL
 
 
 def _build_client(api_key_env: str, base_url: str, timeout_s: float) -> Any:
@@ -82,7 +91,7 @@ class _OpenAIBase:
         self.model = model
         self._client = client
         self._api_key_env = api_key_env
-        self._base_url = base_url or os.environ.get("OPENAI_BASE_URL", DEFAULT_BASE_URL)
+        self._base_url = base_url or openai_base_url()
         self._timeout_s = timeout_s
 
     def _ensure(self) -> Any:

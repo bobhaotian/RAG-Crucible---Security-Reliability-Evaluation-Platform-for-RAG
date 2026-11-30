@@ -57,6 +57,14 @@ from rag_crucible.runner import (
 DEFAULT_SERVE_SPEC = "specs/smoke-fake.yaml"
 
 
+def serve_spec_path_for(explicit: Path | None) -> Path:
+    """The spec /query serves: ``explicit``, else ``RAG_CRUCIBLE_SERVE_SPEC``, else
+    the fake-provider smoke spec. ``rag-crucible serve`` discloses its flows."""
+    if explicit is not None:
+        return explicit
+    return Path(os.environ.get("RAG_CRUCIBLE_SERVE_SPEC", DEFAULT_SERVE_SPEC))
+
+
 class ServingPipeline:
     """Lazily built, lock-guarded singleton around the configured pipeline."""
 
@@ -95,11 +103,7 @@ def _relative_paths(spec: RunSpec) -> list[str]:
 
 def create_app(*, db_path: Path | None = None, serve_spec_path: Path | None = None) -> FastAPI:
     store = ResultStore(db_path if db_path is not None else default_db_path())
-    serving = ServingPipeline(
-        serve_spec_path
-        if serve_spec_path is not None
-        else Path(os.environ.get("RAG_CRUCIBLE_SERVE_SPEC", DEFAULT_SERVE_SPEC))
-    )
+    serving = ServingPipeline(serve_spec_path_for(serve_spec_path))
 
     app = FastAPI(
         title="rag-crucible",

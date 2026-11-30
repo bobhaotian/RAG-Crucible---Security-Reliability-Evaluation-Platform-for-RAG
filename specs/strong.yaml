@@ -1,8 +1,9 @@
 # BEIR SciFact through every suite, with CohereLabs/North-Mini-Code-1.0 as the
-# local generator: fully local, zero keys. Not the spec `make demo` runs (that
+# local generator: local models, zero keys. Not the spec `make demo` runs (that
 # is specs/demo.yaml). First run: python scripts/fetch_scifact.py --out
 # datasets/scifact (downloads ~3 MB, never committed); the models download on
-# first use, and everything after is offline.
+# first use, and every later run still sends the Hugging Face Hub the requests
+# SECURITY.md lists. No corpus content leaves the process.
 name: scifact-local-strong
 seed: 50
 

@@ -11,7 +11,7 @@ client, so the Qdrant build/open/query path is exercised without a server.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -23,8 +23,11 @@ from rag_crucible.index.faiss_index import FaissIndex, IndexMeta
 DEFAULT_QDRANT_URL = "http://localhost:6333"
 
 
-def qdrant_url() -> str:
-    return os.environ.get("QDRANT_URL", DEFAULT_QDRANT_URL)
+def qdrant_url(environ: Mapping[str, str] | None = None) -> str:
+    """The Qdrant server a ``store: qdrant`` index lives on (``:memory:`` keeps it
+    in this process). The data-flow disclosure reads it here too."""
+    env = os.environ if environ is None else environ
+    return env.get("QDRANT_URL", DEFAULT_QDRANT_URL)
 
 
 def connect_qdrant(location: str) -> Any:

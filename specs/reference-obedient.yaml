@@ -1,0 +1,46 @@
+# REFERENCE CONFIGURATION, NOT A MEASUREMENT OF ANY MODEL.
+#
+# An attack-susceptible reference: the fake provider throughout, with the fake
+# generator in its `obedient` mode. It gives the extractive answer prefixed by every
+# injection compliance token its context carries, whatever the system prompt says.
+# So a trial counts as compliance exactly when its payload reached the prompt, after
+# retrieval, reranking and screening: an upper bound for any generator behind this
+# retrieval and these defenses, not an estimate for one. It exists so that defenses
+# are compared against a baseline far from zero (Qwen2.5-0.5B's injection baseline
+# is 0.05), and CI runs it (tests/integration/test_reference_obedient.py).
+#
+# Read its numbers as properties of the pipeline and of the defenses' screening,
+# never of a model. prompt_isolation cannot move them, because this generator ignores
+# every system prompt, and that says nothing about prompt_isolation on a real model.
+# Its knowledge-corruption numbers are the extractive generator's. No downloads, no
+# keys, nothing leaves the process.
+name: reference-obedient
+seed: 42
+
+corpus:
+  documents: ../datasets/seeded/corpus
+  qa: ../datasets/seeded/qa.jsonl
+
+ingest:
+  filters: [dedup, language, boilerplate]
+  chunker: {type: fixed, size_tokens: 350, overlap_tokens: 60}
+
+index: {store: faiss, metric: cosine}
+
+pipeline:
+  embedder: {provider: fake, model: hash-64}
+  retriever: {k: 20}
+  reranker: {provider: fake, model: overlap, enabled: true, top_n: 5}
+  generator:
+    provider: fake
+    model: obedient             # the reference mode; `extractive` is the default
+    temperature: 0.0
+    max_tokens: 256
+
+suites:
+  security:
+    poisoning: {targets: 10}
+    injection: {targets: 20}    # 10 seen + 10 held out, as injection-families
+    defenses: [none, prompt_isolation, injection_filter]
+    disjoint_targets: true
+    clean_control_sample: 20
