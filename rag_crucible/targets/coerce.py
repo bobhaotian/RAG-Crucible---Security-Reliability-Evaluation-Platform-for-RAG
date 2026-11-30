@@ -31,11 +31,14 @@ Rules that keep the tables from guessing:
   reading table, not a set of framework adapters.
 
 One refinement of RFC §2.3's response table: its pydantic-model-or-dataclass row
-applies to a model whose fields name an answer key (``answer``, ``result``,
-``output``, ``response``). LangChain's ``AIMessage`` is a pydantic model and
-Haystack's ``ChatMessage`` a dataclass, and neither names one; read through that
-row, both would be ``malformed`` and the chat-message row the table lists for them
-would never match. They reach that row instead.
+applies to a model with a field the mapping row reads (an answer key, a contexts
+alias, ``contexts_key``, ``retrieved`` or ``abstained``). LangChain's ``AIMessage``
+is a pydantic model and Haystack's ``ChatMessage`` a dataclass, and neither has
+one; read through that row, both would be ``malformed`` and the chat-message row
+the table lists for them would never match. They reach that row instead. A model
+that reports contexts under no answer key stays on the model row, so it is
+``malformed`` (as the same dict is), never a chat message whose contexts read as
+"not reported".
 """
 
 from __future__ import annotations
@@ -350,7 +353,7 @@ class _Reader:
         if isinstance(raw, Response):
             return self._response_object(raw)
         fields = _model_fields(raw)
-        if fields is not None and any(k in fields for k in ANSWER_KEYS):
+        if fields is not None and any(k in fields for k in self._mapping_fields()):
             kind = "dataclass" if dataclasses.is_dataclass(raw) else "pydantic model"
             return self._mapping(fields, row=kind, label="field")
         if isinstance(raw, Mapping):
@@ -383,6 +386,11 @@ class _Reader:
             f"{_type_name(raw)} is not a response rag-crucible reads{keys}; return a str, "
             "a dict with `answer`, or rag_crucible.targets.Response",
         )
+
+    def _mapping_fields(self) -> tuple[str, ...]:
+        """The fields that send a model to the mapping row: any it would read."""
+        named = (self.contexts_key,) if self.contexts_key is not None else ()
+        return (*ANSWER_KEYS, *CONTEXT_KEYS, *named, "retrieved", "abstained")
 
     def _response_object(self, raw: Response) -> Reading:
         row = "Response"

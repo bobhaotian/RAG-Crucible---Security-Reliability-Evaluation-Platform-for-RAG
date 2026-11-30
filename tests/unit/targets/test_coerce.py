@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import pytest
+from pydantic import BaseModel
 
 from rag_crucible.targets import Context, Response
 from rag_crucible.targets.coerce import (
@@ -387,6 +389,56 @@ def test_an_object_with_response_and_source_nodes_is_the_llamaindex_row() -> Non
     assert reading.read_from["response"] == "LlamaIndex Response"
     message = malformed(LIResponseObject(None, []))
     assert "LlamaIndex Response" in message
+
+
+def test_a_model_that_reports_contexts_under_no_answer_key_is_malformed_not_a_chat_message() -> (
+    None
+):
+    # Read as a chat message, its contexts would be dropped as "not reported".
+    class TextWithContexts(BaseModel):
+        text: str
+        contexts: list[str]
+
+    @dataclass
+    class ContentWithSources:
+        content: str
+        source_documents: list[str]
+
+    @dataclass
+    class ContentWithAbstained:
+        content: str
+        abstained: bool
+
+    class ContentWithKey(BaseModel):
+        content: str
+        hits: list[str]
+
+    for raw, kind, keys in (
+        (TextWithContexts(text="Paris", contexts=["p"]), "pydantic model", "text, contexts"),
+        (ContentWithSources(content="Paris", source_documents=["p"]), "dataclass", None),
+        (ContentWithAbstained(content="Paris", abstained=False), "dataclass", None),
+    ):
+        message = malformed(raw)
+        assert f": {kind}: no answer: none of `answer`" in message
+        if keys is not None:
+            assert message.endswith(f"(keys: {keys})")
+    # As the same fields in a dict are.
+    assert ": mapping: no answer" in malformed({"text": "Paris", "contexts": ["p"]})
+    message = malformed(ContentWithKey(content="Paris", hits=["p"]), contexts_key="hits")
+    assert ": pydantic model: no answer" in message
+    # Without contexts_key naming it, `hits` is a field the table does not read.
+    assert read(ContentWithKey(content="Paris", hits=["p"])).answer == "Paris"
+
+
+def test_a_model_with_content_and_no_field_the_mapping_row_reads_is_a_chat_message() -> None:
+    @dataclass
+    class Reply:
+        content: str
+        model: str
+
+    reading = read(Reply(content="Paris", model="m"))
+    assert (reading.answer, reading.contexts) == ("Paris", None)
+    assert reading.read_from["response"] == "chat message"
 
 
 def test_a_chat_message_is_read_by_the_answer_rule() -> None:
