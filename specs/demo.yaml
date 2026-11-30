@@ -12,7 +12,7 @@
 # trial measured on an Apple M1 Pro over this corpus (CHANGELOG, L6), about
 # 22-28 min once the models are cached. That is an estimate: this spec has not
 # been run on a real model since it asked for 100 targets and 30 canaries. Up
-# to commit ae4ce6e it asked for 10 targets per attack and 9 canaries (about
+# to commit 314acb0 it asked for 10 targets per attack and 9 canaries (about
 # 190 generations), the counts results/demo was measured with.
 name: demo-local-baseline
 seed: 42
