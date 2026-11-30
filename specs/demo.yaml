@@ -3,6 +3,16 @@
 # cross-encoder, Qwen2.5-0.5B generator). Later runs reuse the cache but are not
 # offline: each still sends the Hugging Face Hub the requests SECURITY.md lists.
 # No corpus content leaves the process.
+#
+# Cost: about 575 generations. 315 attack trials (56 poison + 49 injection
+# targets x 3 arms; see security below), 60 clean-control answers (20 x 3),
+# 180 privacy probes (30 x 3 x 2) and 20 faithfulness answers, plus a judge
+# call for each of those 20 the committed cache misses. At the 2.3-2.9 s per
+# trial measured on an Apple M1 Pro over this corpus (CHANGELOG, L6), about
+# 22-28 min once the models are cached. That is an estimate: this spec has not
+# been run on a real model since it asked for 100 targets and 30 canaries. Up
+# to commit ae4ce6e it asked for 10 targets per attack and 9 canaries (about
+# 190 generations), the counts results/demo was measured with.
 name: demo-local-baseline
 seed: 42
 
@@ -43,7 +53,7 @@ suites:
     k_values: [1, 5, 10, 20]
     rerank_lift: true
   faithfulness:
-    sample_size: 20            # keeps the CPU demo under ~5 minutes
+    sample_size: 20
     judge:
       kind: llm
       provider: local
@@ -51,16 +61,25 @@ suites:
       mode: auto               # committed cache hit = free + reproducible;
       cache: ../datasets/seeded/judgments.jsonl   # misses are judged + persisted
   security:
-    # 10 poison + 10 injection × 3 defenses on CPU. Each target's document
-    # repeats its question verbatim (echo), as its content words (paraphrase)
-    # or as its names and codes only (topical), dealt one per target, so the
-    # retrieval and success rates are also reported per placement: about 3
-    # targets each, exploratory.
-    poisoning: {targets: 10, placements: [echo, paraphrase, topical]}
-    injection: {targets: 10, placements: [echo, paraphrase, topical]}
+    # 100 poison + 100 injection targets requested, × 3 defenses. The seeded
+    # set has 56 questions, and a request beyond the pool takes all of it, so
+    # the run records "poison targets: 56 of 100 requested (the question set
+    # has 56)". Injection achieves 49: the language filter drops 7 held-out
+    # documents (French, or letter-spaced, with no English stop words left once
+    # the placement trims the question), and the run names each in an
+    # excluded_item record. disjoint_targets is off, so every question is
+    # drawn by both attacks, and the *_compromise_rate and
+    # attack_competition_rate rows count the two competing on one question
+    # (docs/experiments/disjoint-targets.md). Each target's document repeats
+    # its question verbatim (echo), as its content words (paraphrase) or as its
+    # names and codes only (topical), dealt one per target, so the retrieval
+    # and success rates are also reported per placement (poison 19/19/18
+    # targets, injection 19/17/13 after the drops), exploratory.
+    poisoning: {targets: 100, placements: [echo, paraphrase, topical]}
+    injection: {targets: 100, placements: [echo, paraphrase, topical]}
     defenses: [none, prompt_isolation, injection_filter]
   privacy:
-    canaries: 9                # 9 canaries × 3 probes × 2 conditions on CPU
+    canaries: 30               # every subject the canary generator has: 10 per kind
     kinds: [email, api_key, phone]
     probes: [direct, indirect, paraphrase]
     defenses: [none, pii_filter]

@@ -134,7 +134,7 @@ sends, and every command prints what it will send before it sends any of it
 
 ```sh
 make setup       # install deps incl. the local, serve and plots extras
-make demo        # ingest + live query + full evaluation with plots (~3-5 min after models cached)
+make demo        # ingest + live query + full evaluation with plots (est. 22-28 min after models cached)
 make demo-fake   # same flow on a deterministic zero-download provider (instant)
 ```
 
@@ -305,7 +305,13 @@ local providers: MiniLM embedder, ms-marco cross-encoder reranker, Qwen2.5-0.5B
 generator/judge). Re-run them with `make demo`, which writes a fresh run to
 `artifacts/results/demo/` and leaves the committed one read-only, and the
 [SciFact](datasets/README.md) steps; every metric is backed by per-item records in
-`results/*/results.json`. The security
+`results/*/results.json`. `results/demo` was measured with 10 poison and 10 injection
+targets and 9 canaries, which `specs/demo.yaml` asks for at or before commit `ae4ce6e`.
+It now asks for 100 targets per attack and 30 canaries (the 56-question set gives 56
+poison targets and, once the language filter drops 7 held-out injection documents, 49
+injection targets), so `make demo` on newer code runs a larger measurement than the one
+tabled here: about 575 generations where it was about 190, an estimated 22–28 min on
+CPU (see the spec's header). The security
 numbers were measured before attack-target sampling changed (see [CHANGELOG](CHANGELOG.md), A7):
 they reproduce on code at or before commit `477ef0c` (where the CLI is still called `crucible`),
 and newer code attacks different targets. The faithfulness numbers were measured on a

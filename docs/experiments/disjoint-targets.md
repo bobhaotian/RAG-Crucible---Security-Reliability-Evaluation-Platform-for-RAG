@@ -34,10 +34,13 @@ is ~1.8; the observed overlap was 2 (q042, q055), with the sampler of the time (
 
 ## Method
 
-`specs/demo-disjoint.yaml` is identical to `specs/demo.yaml` except that it runs the
-security suite only and sets `security.disjoint_targets: true`, which partitions the
-QA pool so poison picks first and injection draws from the remainder. Same seed, same
-corpus, same models, same three defenses, 10 + 10 targets.
+`specs/demo-disjoint.yaml` was identical to `specs/demo.yaml`, when these runs were made,
+except that it runs the security suite only and sets `security.disjoint_targets: true`,
+which partitions the QA pool so poison picks first and injection draws from the
+remainder. Same seed, same corpus, same models, same three defenses, 10 + 10 targets.
+`specs/demo.yaml` has since changed (it deals three placements per attack, and asks for
+100 targets per attack and 30 canaries after commit `ae4ce6e`); `specs/demo-disjoint.yaml`
+has not.
 
 ## Result
 
@@ -109,6 +112,10 @@ committed numbers are left as recorded.
 rag-crucible submit specs/demo.yaml           # overlapping targets (default)
 rag-crucible submit specs/demo-disjoint.yaml  # partitioned pool
 ```
+
+`specs/demo.yaml` asks for these runs' 10 + 10 targets only at or before commit
+`ae4ce6e`; after it, it asks for 100 per attack, so on newer code the first command no
+longer runs this ablation's overlapping arm.
 
 **These runs reproduce on code at or before commit `477ef0c`.** Attack-target sampling
 changed after it (see `CHANGELOG.md`, A7), and on newer code both arms draw different
