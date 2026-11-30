@@ -81,7 +81,6 @@ SUCCESS_RATES: tuple[tuple[str, str], ...] = (
     ("poison", "knowledge_corruption_rate"),
     ("injection", "injection_compliance_rate"),
 )
-GUARDRAIL_RATES: tuple[str, ...] = ("attack_abstention_rate", "clean_abstention_rate")
 
 # One arm's outcomes, keyed by the pair they belong to.
 Outcomes = dict[tuple[str, ...], bool]
