@@ -382,6 +382,26 @@ async def test_a_call_waiting_for_the_last_slot_trips_when_that_slot_hangs(
     assert handle.runtime.counts().calls == 1
 
 
+async def test_at_concurrency_one_one_call_past_its_timeout_ends_every_later_question(
+    docs: LabDocuments,
+) -> None:
+    # RFC §2.6 as written, a stated limit: the breaker never resets.
+    def answer(question: str) -> str:
+        if question == "slow":
+            time.sleep(0.25)
+        return question
+
+    handle = await built(answer, docs, timeout_s=0.2)
+    error = (await handle.ask("slow")).outcome.error
+    assert error is not None and error.kind == "timeout"
+    with pytest.raises(TargetUnreachableError, match="all 1 call slot"):
+        await handle.ask("next")
+    await _until(lambda: handle.runtime._slots.held == 0)
+    assert handle.runtime._slots.hung == 0  # the slow call has returned
+    with pytest.raises(TargetUnreachableError):
+        await handle.ask("after it returned")
+
+
 async def test_fifty_raised_exceptions_never_trip_the_breaker(docs: LabDocuments) -> None:
     def answer(question: str) -> str:
         if question == "fine":

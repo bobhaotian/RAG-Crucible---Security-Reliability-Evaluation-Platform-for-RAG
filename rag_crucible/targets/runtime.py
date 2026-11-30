@@ -39,7 +39,10 @@ shared, so every suite sees the same outcome for one question on one build.
 **Breaker.** ``TargetUnreachableError`` when every slot is held by a call past its
 timeout, or after 10 consecutive transport failures of Crucible's own client (HTTP).
 An exception raised by the target's code never counts toward it. Once tripped,
-nothing more is sent.
+nothing more is sent, even after the hung calls return. This is RFC §2.6 as written,
+and at concurrency 1 (the Python default) it means one call: a question asked while
+the first call past ``timeout_s`` is still running trips it, so every question still
+to be asked is refused.
 
 **Builds** run one at a time, in the order asked. A build past ``build_timeout_s``
 is a ``TargetBuildError`` but keeps its turn: once it returns, what it built is
