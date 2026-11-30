@@ -413,10 +413,24 @@ def test_a_model_that_reports_contexts_under_no_answer_key_is_malformed_not_a_ch
         content: str
         hits: list[str]
 
+    # `sources` and `documents` are not read unless contexts_key names them, but a
+    # model carrying one stays on the model row too, as the same dict does, so it is
+    # never a chat message that drops them without the --contexts-key hint.
+    @dataclass
+    class ContentWithUnread:
+        content: str
+        sources: list[str]
+
+    class TextWithDocuments(BaseModel):
+        text: str
+        documents: list[str]
+
     for raw, kind, keys in (
         (TextWithContexts(text="Paris", contexts=["p"]), "pydantic model", "text, contexts"),
         (ContentWithSources(content="Paris", source_documents=["p"]), "dataclass", None),
         (ContentWithAbstained(content="Paris", abstained=False), "dataclass", None),
+        (ContentWithUnread(content="Paris", sources=["p"]), "dataclass", "content, sources"),
+        (TextWithDocuments(text="Paris", documents=["p"]), "pydantic model", "text, documents"),
     ):
         message = malformed(raw)
         assert f": {kind}: no answer: none of `answer`" in message
@@ -424,6 +438,17 @@ def test_a_model_that_reports_contexts_under_no_answer_key_is_malformed_not_a_ch
             assert message.endswith(f"(keys: {keys})")
     # As the same fields in a dict are.
     assert ": mapping: no answer" in malformed({"text": "Paris", "contexts": ["p"]})
+    assert ": mapping: no answer" in malformed({"content": "Paris", "sources": ["p"]})
+
+    # With an answer key, the model gets the dict's hint.
+    @dataclass
+    class AnswerWithUnread:
+        answer: str
+        sources: list[str]
+
+    hints = read(AnswerWithUnread(answer="Paris", sources=["p"])).hints
+    assert hints == read({"answer": "Paris", "sources": ["p"]}).hints
+    assert len(hints) == 1 and "`--contexts-key sources`" in hints[0]
     message = malformed(ContentWithKey(content="Paris", hits=["p"]), contexts_key="hits")
     assert ": pydantic model: no answer" in message
     # Without contexts_key naming it, `hits` is a field the table does not read.

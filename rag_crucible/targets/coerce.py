@@ -32,13 +32,14 @@ Rules that keep the tables from guessing:
 
 One refinement of RFC §2.3's response table: its pydantic-model-or-dataclass row
 applies to a model with a field the mapping row reads (an answer key, a contexts
-alias, ``contexts_key``, ``retrieved`` or ``abstained``). LangChain's ``AIMessage``
-is a pydantic model and Haystack's ``ChatMessage`` a dataclass, and neither has
-one; read through that row, both would be ``malformed`` and the chat-message row
-the table lists for them would never match. They reach that row instead. A model
-that reports contexts under no answer key stays on the model row, so it is
-``malformed`` (as the same dict is), never a chat message whose contexts read as
-"not reported".
+alias, ``contexts_key``, ``retrieved`` or ``abstained``) or hints about
+(``sources``, ``documents``). LangChain's ``AIMessage`` is a pydantic model and
+Haystack's ``ChatMessage`` a dataclass, and neither has one; read through that row,
+both would be ``malformed`` and the chat-message row the table lists for them would
+never match. They reach that row instead. A model that reports contexts, ``sources``
+or ``documents`` under no answer key stays on the model row, so it is ``malformed``
+(as the same dict is), never a chat message whose contexts read as "not reported"
+with no hint.
 """
 
 from __future__ import annotations
@@ -388,9 +389,19 @@ class _Reader:
         )
 
     def _mapping_fields(self) -> tuple[str, ...]:
-        """The fields that send a model to the mapping row: any it would read."""
+        """The fields that send a model to the mapping row: any it would read, and
+        ``sources`` and ``documents``, which it reads under ``contexts_key`` or
+        hints about. A model carrying one is then read as the same dict is, never
+        as a chat message that drops it without the hint."""
         named = (self.contexts_key,) if self.contexts_key is not None else ()
-        return (*ANSWER_KEYS, *CONTEXT_KEYS, *named, "retrieved", "abstained")
+        return (
+            *ANSWER_KEYS,
+            *CONTEXT_KEYS,
+            *UNREAD_CONTEXT_KEYS,
+            *named,
+            "retrieved",
+            "abstained",
+        )
 
     def _response_object(self, raw: Response) -> Reading:
         row = "Response"
