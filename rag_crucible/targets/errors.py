@@ -1,0 +1,48 @@
+"""Errors a target raises across the run (RFC §2.6).
+
+Each subclasses ``ProviderError``, so the CLI's handler and the worker's per-suite
+guard catch them as they catch a provider's. A per-item failure of one call (an
+exception from the target's code, a timeout, a malformed response) is not raised
+to a suite: the runtime records it as a ``CallError`` on that call's outcome
+(``rag_crucible.targets.runtime``), and ``MalformedResponse`` only carries the
+reading table's verdict to it.
+"""
+
+from __future__ import annotations
+
+from rag_crucible.providers.errors import ProviderError
+
+
+class TargetError(ProviderError):
+    """Base class for every error about a target."""
+
+
+class TargetLoadError(TargetError):
+    """The ref could not be read, located or imported. The run stops before anything
+    is built or sent (exit 2)."""
+
+
+class TargetBuildError(TargetError):
+    """``build()`` raised, exceeded ``build_timeout_s``, or returned an object
+    Crucible cannot call."""
+
+
+class TargetUnreachableError(TargetError):
+    """The breaker tripped: 10 consecutive transport failures, or every call slot
+    held by a call past its timeout. Nothing more is sent to the target."""
+
+
+class TargetIsolationError(TargetError):
+    """A build showed something it was not handed (RFC §6.2). Every number from the
+    target is suspect, so every target suite fails."""
+
+
+class TargetTransportError(TargetError):
+    """A transport failure of Crucible's own client for a target (connection
+    refused or reset, DNS, TLS). Only Crucible's transport raises it; an exception
+    from the target's own code is never one, whatever its type."""
+
+
+class MalformedResponse(TargetError):
+    """A response the reading table cannot read. The message names the method that
+    was called, the row that matched and what was wrong."""
