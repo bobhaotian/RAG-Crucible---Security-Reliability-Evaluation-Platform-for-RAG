@@ -34,7 +34,8 @@ from types import ModuleType
 from typing import Any
 
 from rag_crucible.targets.errors import TargetLoadError, exception_text
-from rag_crucible.targets.refs import CRUCIBLE_DIR, LocatedRef, installed_dirs
+from rag_crucible.targets.refs import CRUCIBLE_DIR, LocatedRef, installed_dirs, user_frame
+from rag_crucible.targets.scrub import Scrubber, scrub_and_cap, scrub_and_cap_head
 from rag_crucible.types import StrictModel
 
 MAX_CODE_FILES = 500
@@ -53,9 +54,16 @@ def code_sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def import_target(located: LocatedRef, *, app_dir: Path) -> Any:
+def import_target(located: LocatedRef, *, app_dir: Path, scrubber: Scrubber | None = None) -> Any:
     """Import the ref's module and return its attribute. Raises ``TargetLoadError``
-    (exit 2) for a missing module, an import that raises, or a missing attribute."""
+    (exit 2) for a missing module, an import that raises, or a missing attribute.
+
+    As a build's or a call's error is, the text for a missing module or an import
+    that raises is scrubbed of secrets (``scrubber``, by default the secret-named
+    environment values) and cut to 500 characters; for an import that raises it
+    names the innermost frame in the target's own code. The target's exception is
+    not chained to it, so a printed traceback cannot carry its unscrubbed text."""
+    scrub = scrubber if scrubber is not None else Scrubber.from_environment()
     sys.dont_write_bytecode = True
     _put_first(located.import_root)
     ref = located.ref.text
@@ -64,9 +72,12 @@ def import_target(located: LocatedRef, *, app_dir: Path) -> Any:
     except TargetLoadError:
         raise
     except ModuleNotFoundError as exc:
-        raise TargetLoadError(_missing_module(exc, located, app_dir)) from exc
+        message = scrub_and_cap(_missing_module(exc, located, app_dir), scrub)
+        raise TargetLoadError(message) from None
     except (Exception, SystemExit) as exc:
-        raise TargetLoadError(f"importing {ref} raised {exception_text(exc)}") from exc
+        where = user_frame(exc, (located.import_root, app_dir))
+        message = scrub_and_cap_head(f"importing {ref} raised {exception_text(exc)}", where, scrub)
+        raise TargetLoadError(message) from None
     return _attribute(module, located)
 
 

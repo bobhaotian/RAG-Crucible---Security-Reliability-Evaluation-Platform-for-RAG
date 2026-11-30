@@ -23,6 +23,7 @@ from rag_crucible.targets.importer import (
     target_git_state,
 )
 from rag_crucible.targets.refs import LocatedRef, locate, parse_ref
+from rag_crucible.targets.scrub import ERROR_CHARS
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -106,11 +107,37 @@ def test_an_import_that_raises_is_a_load_error(tmp_path: Path) -> None:
     _write(tmp_path / "t2a_raises.py", "raise ValueError('bad config')\n")
     with pytest.raises(TargetLoadError) as caught:
         import_target(_located("t2a_raises.py:build", tmp_path), app_dir=tmp_path)
-    assert str(caught.value) == "importing t2a_raises.py:build raised ValueError: bad config"
+    assert str(caught.value) == (
+        "importing t2a_raises.py:build raised ValueError: bad config (at t2a_raises.py:1)"
+    )
     assert "t2a_raises" not in sys.modules
     _write(tmp_path / "t2a_exits.py", "import sys\nsys.exit(3)\n")
-    with pytest.raises(TargetLoadError, match="raised SystemExit: 3"):
+    with pytest.raises(TargetLoadError, match=r"raised SystemExit: 3 \(at t2a_exits\.py:2\)$"):
         import_target(_located("t2a_exits.py:build", tmp_path), app_dir=tmp_path)
+
+
+def test_an_import_error_is_scrubbed_and_cut_keeping_its_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("T2A_SENTINEL_API_KEY", "sk-sentinel-0123456789")
+    _write(
+        tmp_path / "t2a_secret_import.py",
+        "import os\n"
+        "raise RuntimeError('401 Unauthorized: invalid key '"
+        " + os.environ['T2A_SENTINEL_API_KEY'] + ' ' + 'y' * 900)\n",
+    )
+    with pytest.raises(TargetLoadError) as caught:
+        import_target(_located("t2a_secret_import.py:build", tmp_path), app_dir=tmp_path)
+    message = str(caught.value)
+    assert "sk-sentinel-0123456789" not in message
+    assert message.startswith(
+        "importing t2a_secret_import.py:build raised RuntimeError: 401 Unauthorized: "
+        "invalid key [redacted T2A_SENTINEL_API_KEY] yyy"
+    )
+    assert message.endswith("yyy… (at t2a_secret_import.py:2)")
+    assert len(message) == ERROR_CHARS
+    # Nothing chained to it carries the unscrubbed text into a printed traceback.
+    assert caught.value.__suppress_context__ and caught.value.__cause__ is None
 
 
 def test_a_missing_module_of_the_users_own_code_says_where_to_run_from(tmp_path: Path) -> None:
