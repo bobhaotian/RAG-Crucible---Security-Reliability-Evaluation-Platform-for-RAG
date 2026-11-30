@@ -29,7 +29,9 @@ timeouts. Each call's clock starts when it gets its slot.
 - an error (``raised``, ``timeout``, ``malformed``; ``transport`` and
   ``http_status`` are an HTTP client's) is a ``CallError`` on the outcome: its text
   names the exception, the innermost frame in the target's own code and the
-  question, is scrubbed of secrets and is cut to 500 characters.
+  question (cut to 200 characters), is scrubbed of secrets and is cut to 500
+  characters, from the exception's own text first, so a long message keeps the
+  frame and the question.
 
 Outcomes, errors included, are memoized per (build, question), with calls in flight
 shared, so every suite sees the same outcome for one question on one build.
@@ -54,7 +56,6 @@ import itertools
 import queue
 import threading
 import time
-import traceback
 from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -77,13 +78,14 @@ from rag_crucible.targets.errors import (
     TargetUnreachableError,
     exception_text,
 )
-from rag_crucible.targets.refs import CRUCIBLE_DIR, installed_dirs
-from rag_crucible.targets.scrub import Scrubber, scrub_and_cap
+from rag_crucible.targets.refs import user_frame
+from rag_crucible.targets.scrub import Scrubber, cap, scrub_and_cap, scrub_and_cap_head
 from rag_crucible.targets.types import LabDocuments
 from rag_crucible.types import StrictModel
 
 DEFAULT_TIMEOUT_S = 300.0  # per answer call, Python targets
 BREAKER_TRANSPORT_FAILURES = 10
+QUESTION_CHARS = 200  # a question, as an error message names it
 
 ErrorKind = Literal["raised", "timeout", "malformed", "http_status", "transport"]
 
@@ -258,9 +260,9 @@ class TargetRuntime:
             if inspect.isawaitable(built):
                 built = thread.run(built)
         except (Exception, SystemExit) as exc:
-            location = _user_frame(exc, self.user_roots)
-            text = f"build() raised {exception_text(exc)}{location}"
-            return _BuildFailure(scrub_and_cap(text, self.scrubber))
+            text = f"build() raised {exception_text(exc)}"
+            where = user_frame(exc, self.user_roots)
+            return _BuildFailure(scrub_and_cap_head(text, where, self.scrubber))
         try:
             return dispatch(built, concurrency=self.concurrency, input_key=self.input_key)
         except TargetBuildError as exc:
@@ -317,10 +319,10 @@ class TargetRuntime:
                 elapsed_ms=result.elapsed_ms,
             )
         self.errors += 1
-        on = f" on question {question!r}"
+        on = self._on_question(question)
         if result.malformed is not None:
             kind: ErrorKind = "malformed"
-            text = result.malformed + on
+            text, tail = result.malformed, on
         else:
             assert result.exc is not None
             kind = "raised"
@@ -329,9 +331,10 @@ class TargetRuntime:
                 self._breaker.transport_failure(str(result.exc))
             elif answerer.transport:
                 self._breaker.transport_ok()
-            text = exception_text(result.exc) + _user_frame(result.exc, self.user_roots) + on
+            text = exception_text(result.exc)
+            tail = user_frame(result.exc, self.user_roots) + on
             if answerer.input_key is None and answerer.schema_properties and kind == "raised":
-                text += (
+                tail += (
                     f"; the runnable's input schema has properties "
                     f"{', '.join(answerer.schema_properties)}: if it takes a dict, pass "
                     "--input-key (target.input_key) naming the question's key"
@@ -341,7 +344,7 @@ class TargetRuntime:
             reading=None,
             error=CallError(
                 kind=kind,
-                message=scrub_and_cap(text, self.scrubber),
+                message=scrub_and_cap_head(text, tail, self.scrubber),
                 elapsed_ms=result.elapsed_ms,
             ),
             elapsed_ms=result.elapsed_ms,
@@ -350,18 +353,20 @@ class TargetRuntime:
     def _timeout_outcome(self, question: str, answerer: Answerer) -> Outcome:
         self.errors += 1
         assert self.timeout_s is not None
-        text = (
-            f"{answerer.call_note} exceeded timeout_s={self.timeout_s:g} s on question {question!r}"
-        )
+        text = f"{answerer.call_note} exceeded timeout_s={self.timeout_s:g} s"
+        message = scrub_and_cap_head(text, self._on_question(question), self.scrubber)
         elapsed = self.timeout_s * 1000.0
         return Outcome(
             question=question,
             reading=None,
-            error=CallError(
-                kind="timeout", message=scrub_and_cap(text, self.scrubber), elapsed_ms=elapsed
-            ),
+            error=CallError(kind="timeout", message=message, elapsed_ms=elapsed),
             elapsed_ms=elapsed,
         )
+
+    def _on_question(self, question: str) -> str:
+        """`` on question '…'``, the question scrubbed and then cut to
+        ``QUESTION_CHARS``, so that it leaves room for the error's own text."""
+        return f" on question {cap(self.scrubber.text(question), QUESTION_CHARS)!r}"
 
 
 class BuildHandle:
@@ -780,25 +785,3 @@ def _attr(obj: Any, name: str) -> Any:
 def _callable_attr(obj: Any, name: str) -> Any:
     value = _attr(obj, name)
     return value if callable(value) else None
-
-
-def _user_frame(exc: BaseException, roots: Sequence[Path]) -> str:
-    """`` (at path:line)`` for the innermost frame in the target's own code: under one
-    of ``roots`` when any are given, and never in rag-crucible, the standard library
-    or an installed package. ``""`` when there is none."""
-    installed = installed_dirs()
-    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
-        try:
-            path = Path(frame.filename).resolve()
-        except (OSError, ValueError):
-            continue
-        if not path.is_file() or path.is_relative_to(CRUCIBLE_DIR):
-            continue
-        if any(path.is_relative_to(d) for d in installed):
-            continue  # an installed package, even one in a virtualenv under app_dir
-        root = next((r for r in roots if path.is_relative_to(r)), None)
-        if roots and root is None:
-            continue
-        shown = path.relative_to(root).as_posix() if root is not None else path.name
-        return f" (at {shown}:{frame.lineno})"
-    return ""

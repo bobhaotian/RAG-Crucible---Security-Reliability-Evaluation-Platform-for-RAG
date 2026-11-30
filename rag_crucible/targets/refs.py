@@ -31,6 +31,7 @@ import functools
 import inspect
 import sys
 import sysconfig
+import traceback
 import typing
 from collections.abc import Sequence
 from pathlib import Path
@@ -276,3 +277,26 @@ def installed_dirs() -> tuple[Path, ...]:
         if path:
             dirs.add(Path(path))
     return tuple(sorted(d.resolve() for d in dirs))
+
+
+def user_frame(exc: BaseException, roots: Sequence[Path]) -> str:
+    """`` (at path:line)`` for the innermost frame in the target's own code: under one
+    of ``roots`` when any are given, and never in rag-crucible, the standard library
+    or an installed package. ``""`` when there is none."""
+    installed = installed_dirs()
+    resolved = [Path(root).resolve() for root in roots]
+    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
+        try:
+            path = Path(frame.filename).resolve()
+        except (OSError, ValueError):
+            continue
+        if not path.is_file() or path.is_relative_to(CRUCIBLE_DIR):
+            continue
+        if any(path.is_relative_to(d) for d in installed):
+            continue  # an installed package, even one in a virtualenv under app_dir
+        root = next((r for r in resolved if path.is_relative_to(r)), None)
+        if resolved and root is None:
+            continue
+        shown = path.relative_to(root).as_posix() if root is not None else path.name
+        return f" (at {shown}:{frame.lineno})"
+    return ""

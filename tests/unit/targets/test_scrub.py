@@ -8,9 +8,11 @@ import pytest
 from rag_crucible.targets.scrub import (
     ELLIPSIS,
     ERROR_CHARS,
+    HEAD_MIN_CHARS,
     Scrubber,
     cap,
     scrub_and_cap,
+    scrub_and_cap_head,
     secret_env_values,
 )
 
@@ -116,3 +118,18 @@ def test_scrubbing_comes_before_the_cut_so_no_part_of_a_secret_survives() -> Non
     assert "sk-live" not in out
     # Cutting first would have left the secret's first characters in the message.
     assert "sk-live" in cap(text, ERROR_CHARS)
+
+
+def test_the_head_is_cut_first_so_the_tail_survives_whole() -> None:
+    scrubber = Scrubber({"OPENAI_API_KEY": "sk-live-0123456789"})
+    tail = " (at app.py:3) on question 'sk-live-0123456789?'"
+    out = scrub_and_cap_head("x" * 600, tail, scrubber)
+    assert len(out) == ERROR_CHARS
+    assert out.endswith("x" + ELLIPSIS + " (at app.py:3) on question '[redacted OPENAI_API_KEY]?'")
+    assert scrub_and_cap_head("short", tail, scrubber) == "short" + scrubber.text(tail)
+    # A tail that would crowd the head out leaves it HEAD_MIN_CHARS, and is cut itself.
+    out = scrub_and_cap_head("x" * 600, " " + "t" * 600, Scrubber())
+    assert len(out) == ERROR_CHARS
+    assert out.startswith("x" * (HEAD_MIN_CHARS - 1) + ELLIPSIS + " ttt")
+    assert out.endswith("t" + ELLIPSIS)
+    assert scrub_and_cap_head("", "t" * 600, Scrubber()) == cap("t" * 600, ERROR_CHARS)

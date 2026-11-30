@@ -613,12 +613,39 @@ async def test_the_innermost_frame_reported_is_in_the_users_code_not_a_library(
     assert f"(at test_runtime.py:{line})" in error.message
 
 
-async def test_an_error_message_is_cut_to_500_characters(docs: LabDocuments) -> None:
-    def answer(question: str) -> str:
-        raise RuntimeError("x" * 2000)
+def _raise_long(question: str) -> str:
+    raise RuntimeError("upstream said: " + "x" * 2000)  # a client error echoing a request
 
-    error = (await (await built(answer, docs)).ask("q")).outcome.error
+
+async def test_an_error_message_is_cut_to_500_characters_keeping_the_frame_and_question(
+    docs: LabDocuments,
+) -> None:
+    question = "What is the capital of France?"
+    error = (await (await built(_raise_long, docs)).ask(question)).outcome.error
+    line = _raise_long.__code__.co_firstlineno + 1
     assert error is not None and len(error.message) == ERROR_CHARS
+    assert error.message.startswith("RuntimeError: upstream said: xxx")
+    assert error.message.endswith(
+        f"xxx… (at test_runtime.py:{line}) on question 'What is the capital of France?'"
+    )
+    # A question too long to keep whole is cut to 200 characters, the exception's
+    # own text to what is left.
+    long_question = "q" * 1000
+    error = (await (await built(_raise_long, docs)).ask(long_question)).outcome.error
+    assert error is not None and len(error.message) == ERROR_CHARS
+    assert f"… (at test_runtime.py:{line}) on question '{'q' * 199}…'" in error.message
+    assert error.message.endswith("'")
+
+
+async def test_a_build_error_is_cut_keeping_its_frame(docs: LabDocuments) -> None:
+    def build(documents: LabDocuments) -> Any:
+        raise RuntimeError("y" * 2000)
+
+    with pytest.raises(TargetBuildError) as caught:
+        await runtime().build(build, docs)
+    line = build.__code__.co_firstlineno + 1
+    assert len(str(caught.value)) == ERROR_CHARS
+    assert str(caught.value).endswith(f"yyy… (at test_runtime.py:{line})")
 
 
 async def test_a_malformed_response_is_a_per_item_error_naming_the_call(

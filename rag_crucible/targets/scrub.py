@@ -26,6 +26,7 @@ from collections.abc import Mapping
 SECRET_NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 MIN_ENV_SECRET_CHARS = 8
 ERROR_CHARS = 500  # an error message, as stored
+HEAD_MIN_CHARS = 100  # what a cut leaves of an error's own text, however long its tail
 EXCERPT_CHARS = 300  # a response excerpt, as stored
 ELLIPSIS = "…"
 
@@ -116,3 +117,16 @@ def cap(text: str, limit: int) -> str:
 def scrub_and_cap(text: str, scrubber: Scrubber, limit: int = ERROR_CHARS) -> str:
     """Scrub first, then cut, so a cut never leaves part of a secret behind."""
     return cap(scrubber.text(text), limit)
+
+
+def scrub_and_cap_head(head: str, tail: str, scrubber: Scrubber, limit: int = ERROR_CHARS) -> str:
+    """``head + tail``, each scrubbed, then cut to ``limit`` by cutting ``head``
+    first, so that a long exception message (``head``) cannot push out where it
+    happened and on which question (``tail``). When ``tail`` alone would leave
+    ``head`` fewer than ``HEAD_MIN_CHARS``, ``head`` keeps that many and the end of
+    ``tail`` is cut instead."""
+    head, tail = scrubber.text(head), scrubber.text(tail)
+    if len(head) + len(tail) <= limit:
+        return head + tail
+    room = max(limit - len(tail), min(len(head), HEAD_MIN_CHARS), 1)
+    return cap(cap(head, room) + tail, limit)
