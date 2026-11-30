@@ -147,12 +147,12 @@ pairs (a = 2, b = 0, c = 4, d = 4) — every discordant pair in the same directi
 difference excludes 0 while exact McNemar does not reach 0.05; the two methods
 disagree, which is what the `interval_excludes_zero_exact_does_not` flag says, and
 the prespecified analysis tests with the exact *p* (Holm adjusts it), so the
-comparison is not significant. When all *b* discordant pairs point
-one way, exact McNemar returns `2 × 0.5^b`, so *b* = 4 gives p = 0.125 and **no
-arrangement of ten targets with four disagreements can produce p ≤ 0.05.** It
-takes *b* ≥ 6 one-directional discordant pairs to clear 0.05 at all. Power here is
-not merely low, it is bounded away from significance by the discordant count, which
-is the quantity to raise. Two levers raise it, and both work. More targets add
+comparison is not significant. When all *b* + *c* discordant pairs
+point one way, exact McNemar returns `2 × 0.5^(b+c)`, so *b* + *c* = 4 gives
+p = 0.125 and **no arrangement of ten targets with four disagreements can produce
+p ≤ 0.05.** It takes *b* + *c* ≥ 6 one-directional discordant pairs to clear 0.05 at
+all. Power here is not merely low, it is bounded away from significance by the
+discordant count, which is the quantity to raise. Two levers raise it, and both work. More targets add
 discordant pairs in proportion: at this run's 4 in 10, about 15 targets would be
 expected to give the 6 needed. Attacks, or a generator, that make the arms disagree
 more often raise the count without more targets. Targets are the expensive lever,

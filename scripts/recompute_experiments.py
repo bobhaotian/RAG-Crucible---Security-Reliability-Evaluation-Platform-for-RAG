@@ -395,7 +395,7 @@ def split_facts() -> dict[str, str]:
             f"{primary.a}, {primary.b}, {primary.c}, {primary.d}"
         ),
         "discordant pairs": str(discordant),
-        "exact McNemar at b discordant pairs all one way": p_text(exact_mcnemar(0, discordant)),
+        "exact McNemar at b + c discordant pairs all one way": p_text(exact_mcnemar(0, discordant)),
         "discordant pairs needed for p ≤ 0.05": str(needed),
         "targets expected to give that many at this run's discordant rate": (
             f"{needed * primary.n_pairs / discordant:.0f}"
