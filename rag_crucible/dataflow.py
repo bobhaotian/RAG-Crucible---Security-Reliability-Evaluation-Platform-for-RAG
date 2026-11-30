@@ -56,7 +56,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from rag_crucible.config import ProviderRef, RunSpec
 from rag_crucible.index.factory import qdrant_url
@@ -310,6 +310,17 @@ def _normal_port(scheme: str, port: int | None) -> int | None:
     return None if port == _DEFAULT_PORTS.get(scheme) else port
 
 
+def _httpx_port(parts: SplitResult) -> int | None:
+    """The port httpx 0.28.1 reads from ``parts``: its normalize_port reads the
+    text after the host's ``:`` with ``int()``, so it takes a port urlsplit
+    refuses (+8080, 8_080 and non-ASCII digits as 8080, 99999, -1). ValueError
+    where ``int()`` refuses it too (abc), as httpx does."""
+    try:
+        return parts.port
+    except ValueError:
+        return int(_port_as_written(parts.netloc))
+
+
 def _proxy_rule(pattern: str, proxy: str | None) -> _ProxyRule | None:
     """The rule for ``pattern``; None for one that does not parse, which httpx
     refuses, building no client. Leaving out a NO_PROXY entry can only add a
@@ -370,9 +381,10 @@ def _proxy_rules(env: Mapping[str, str]) -> list[_ProxyRule]:
 def proxy_for(destination: str, environ: Mapping[str, str] | None = None) -> str | None:
     """The proxy a request to ``destination`` goes through under the proxy
     variables in ``environ`` (default: this process's environment), or None when
-    it goes straight there. A port httpx would accept and the socket refuse
-    (out of range) still reaches the proxy, so it matches every rule without a
-    port."""
+    it goes straight there. The port is read as httpx reads it (``_httpx_port``).
+    One ``int()`` cannot read makes httpx refuse the URL and send nothing; it is
+    read as -1, which matches every rule without a port, so a proxy is still
+    disclosed."""
     if destination in (IN_PROCESS, ":memory:"):
         return None
     env = os.environ if environ is None else environ
@@ -384,7 +396,7 @@ def proxy_for(destination: str, environ: Mapping[str, str] | None = None) -> str
         return None
     scheme = parts.scheme.lower()
     try:
-        port = _normal_port(scheme, parts.port)
+        port = _normal_port(scheme, _httpx_port(parts))
     except ValueError:
         port = -1
     for rule in _proxy_rules(env):

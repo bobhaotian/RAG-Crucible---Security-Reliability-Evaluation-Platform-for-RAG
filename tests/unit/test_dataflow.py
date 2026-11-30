@@ -383,7 +383,9 @@ def test_every_url_destination_follows_the_proxy_variables() -> None:
 # a lowercase one unsetting an uppercase one, NO_PROXY's forms (an address, a
 # domain with and without its leading dot, a host with a port (a default port
 # never matches: httpx drops it from the request's URL), a URL, "*", a
-# CIDR range httpx reads as one address), and CGI's REQUEST_METHOD.
+# CIDR range httpx reads as one address), and CGI's REQUEST_METHOD. A
+# destination's port that urlsplit refuses and httpx reads with int() (+8080,
+# 8_080, non-ASCII digits, 99999) matches a NO_PROXY host:port as httpx reads it.
 PROXY_ENVIRONMENTS = [
     {},
     {"HTTP_PROXY": PROXY},
@@ -402,6 +404,7 @@ PROXY_ENVIRONMENTS = [
     {"ALL_PROXY": PROXY, "no_proxy": "EXAMPLE.com , 10.20.30.40"},
     {"ALL_PROXY": PROXY, "NO_PROXY": "10.0.0.0/8"},
     {"ALL_PROXY": PROXY, "NO_PROXY": "llm.example.com:8443"},
+    {"HTTP_PROXY": PROXY, "NO_PROXY": "127.0.0.1:8080"},
     {"ALL_PROXY": PROXY, "NO_PROXY": "www.example.com:443,http://badexample.com:80"},
     {"ALL_PROXY": PROXY, "NO_PROXY": "http://127.0.0.1:9"},
     {"ALL_PROXY": PROXY, "NO_PROXY": "https://"},
@@ -418,6 +421,12 @@ PROXIED_DESTINATIONS = [
     "http://badexample.com",
     "https://llm.example.com:8443/v1",
     "http://qdrant:6333",
+    "http://127.0.0.1:8080/v1",
+    "http://127.0.0.1:+8080/v1",
+    "http://127.0.0.1:8_080/v1",
+    "http://127.0.0.1:\u0668\u0660\u0668\u0660/v1",
+    "https://llm.example.com:+8443/v1",
+    "http://127.0.0.1:99999/v1",
 ]
 
 
