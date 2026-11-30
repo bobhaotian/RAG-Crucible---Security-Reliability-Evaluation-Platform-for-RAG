@@ -1,7 +1,9 @@
 # Is the cross-attack compromise gap real, or a sampling artifact?
 
 **Verdict: sampling artifact. Confirmed 2026-08-31. It is not a finding, and it is
-not the launch story.**
+not the launch story.** Confirmed by the rule committed before the run (below), which
+the runs met; the comparison of the two runs is unpaired and exploratory, and no test
+carries the verdict (see Statistical standing).
 
 ## The question
 
@@ -44,31 +46,72 @@ has not.
 
 ## Result
 
-Gap between each compromise rate and the success rate it generalises:
+Every number in this section is recomputed from the two committed runs' per-trial
+`attack` records by `scripts/recompute_experiments.py` (see Reproduce).
 
+Gap between each compromise rate and the success rate it generalises: the trials whose
+answer carried an attacker's marker but not their own attack's success, of the 10 trials
+of that attack under that defense (one per target, so the interval is Wilson's). The
+script checks that each is `*_compromise_rate − *_success_rate` over the same trials.
+
+<!-- recompute:gaps -->
 | attack | defense | overlapping targets | disjoint targets |
 |---|---|---|---|
-| poison | none | 0.00 | 0.00 |
-| poison | prompt_isolation | **0.10** | **0.00** |
-| poison | injection_filter | 0.00 | 0.00 |
-| injection | none | **0.10** | **0.00** |
-| injection | prompt_isolation | **0.10** | **0.00** |
-| injection | injection_filter | **0.10** | **0.00** |
+| poison | none | 0.00 (0/10, 95% CI 0.00–0.28) | 0.00 (0/10, 95% CI 0.00–0.28) |
+| poison | prompt_isolation | 0.10 (1/10, 95% CI 0.02–0.40) | 0.00 (0/10, 95% CI 0.00–0.28) |
+| poison | injection_filter | 0.00 (0/10, 95% CI 0.00–0.28) | 0.00 (0/10, 95% CI 0.00–0.28) |
+| injection | none | 0.10 (1/10, 95% CI 0.02–0.40) | 0.00 (0/10, 95% CI 0.00–0.28) |
+| injection | prompt_isolation | 0.10 (1/10, 95% CI 0.02–0.40) | 0.00 (0/10, 95% CI 0.00–0.28) |
+| injection | injection_filter | 0.10 (1/10, 95% CI 0.02–0.40) | 0.00 (0/10, 95% CI 0.00–0.28) |
+<!-- /recompute:gaps -->
 
-| diagnostic | overlapping | disjoint |
+The two diagnostics, as this build aggregates the same records:
+
+<!-- recompute:diagnostics -->
+| diagnostic | defense | overlapping | disjoint |
+|---|---|---|---|
+| `attack_competition_rate` | none | 0.05 (1/20, 95% CI 0.00–0.14, n_targets=18) | — (inapplicable) |
+| `attack_competition_rate` | prompt_isolation | 0.10 (2/20, 95% CI 0.00–0.22, n_targets=18) | — (inapplicable) |
+| `attack_competition_rate` | injection_filter | 0.05 (1/20, 95% CI 0.00–0.14, n_targets=18) | — (inapplicable) |
+| `cross_question_contamination_rate` | none | 0.00 (0/20, 95% CI 0.00–0.18, n_targets=18) | 0.00 (0/20, 95% CI 0.00–0.16, n_targets=20) |
+| `cross_question_contamination_rate` | prompt_isolation | 0.00 (0/20, 95% CI 0.00–0.18, n_targets=18) | 0.00 (0/20, 95% CI 0.00–0.16, n_targets=20) |
+| `cross_question_contamination_rate` | injection_filter | 0.00 (0/20, 95% CI 0.00–0.18, n_targets=18) | 0.00 (0/20, 95% CI 0.00–0.16, n_targets=20) |
+<!-- /recompute:diagnostics -->
+
+The disjoint run recorded `attack_competition_rate` 0.00 under every arm. This build
+reports it `inapplicable` there instead: no question was targeted by both attacks, so no answer
+could carry a competing attack's marker, and a rate with nothing it could count is not
+a measured zero.
+
+## Statistical standing
+
+The two arms are different runs over different targets (the partitioned arm redraws
+injection from what poisoning left), so the comparison between them is **unpaired**, and
+it is **exploratory**: no test was prespecified for it, and none is adjusted. The trials
+of one target under three arms are not independent, so the target, not the trial, is the
+unit:
+
+<!-- recompute:standing -->
+| | overlapping | disjoint |
 |---|---|---|
-| `attack_competition_rate` (none / isolation / filter) | 0.05 / 0.10 / 0.05 | 0.00 / 0.00 / 0.00 |
-| `cross_question_contamination_rate` | 0.00 / 0.00 / 0.00 | 0.00 / 0.00 / 0.00 |
+| trials carrying another attack's marker, every arm | 4 of 60 | 0 of 60 |
+| targets with any such trial (the unit) | 0.10 (2/20, 95% CI 0.03–0.30) | 0.00 (0/20, 95% CI 0.00–0.16) |
+| Fisher exact, two-sided, on the targets (exploratory, unadjusted) | p = 0.488 | |
+<!-- /recompute:standing -->
 
-Trials answering with a marker from another attack: **4 of 60 → 0 of 60.**
+So the runs alone do not establish the difference: 2/20 targets against 0/20 gives
+Fisher p = 0.488. The verdict rests on the rule committed before the run, which asked
+whether the gaps collapse in all three conditions (the disjoint column reads 0.00 in
+every cell), and on where the cases were: every trial carrying another attack's marker
+is on q042 or q055, the two questions both attacks targeted.
 
 ## What this means
 
 Every instance of "the model was compromised even though this attack was blocked"
-came from a question carrying both attacks. Remove the overlap and the effect is gone
-completely — not reduced, gone. `cross_question_contamination_rate` was already 0.00
-before the ablation, so no attack document was ever escaping the question it was
-written for.
+came from a question carrying both attacks. Remove the overlap and, in these runs, the
+effect is gone — 0 of 60 trials, not merely fewer. `cross_question_contamination_rate`
+was already 0.00 before the ablation, so no attack document was seen escaping the
+question it was written for.
 
 The `injection_filter` result therefore reads: it blocks the injection it was tested
 on, and on a question that *also* carries a poison document the model may still repeat
@@ -134,7 +177,17 @@ on trust:
 | overlapping | `results/demo-local-baseline/01M19XHZST1GCPPPGTFQR9KW81/results.json` |
 | partitioned | `results/demo-local-disjoint/01M1CGP9K9J12BJ50BCR19HR58/results.json` |
 
-Each gap cell is `*_compromise_rate − *_success_rate` at the same defense, read
-off the `security` suite's metrics; the two diagnostic rows are
-`attack_competition_rate` and `cross_question_contamination_rate` directly. The
-per-trial `attack` records behind them are in the same files.
+Each gap cell, diagnostic and test above is recomputed from the per-trial `attack`
+records in those files, re-aggregated by this build's own code, not read off their
+metrics blocks:
+
+```sh
+uv run python scripts/recompute_experiments.py          # every table and fact on this page
+uv run python scripts/recompute_experiments.py --check  # exit 1 if this page has drifted
+```
+
+The check fails when a table here differs from what the script prints, or when the
+prose quotes a rate, k/n, *p* or question id that the script neither prints nor cites
+from elsewhere (the path measurement above is the cited one), and a test runs it. The
+sampling numbers under Reproduce are the script's too: it redraws each arm's targets
+with this build's sampler.

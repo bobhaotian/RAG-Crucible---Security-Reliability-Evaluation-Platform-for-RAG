@@ -421,7 +421,8 @@ stated denominator, and none of them is powered to rank one defense against anot
 
 - **`injection_filter`'s 0.00 compliance is not evidence it works.** It screens 10/10
   of the phrasings it was built from and 2/10 it was not — a blocklist, not a detector
-  (Fisher *p* = 0.00071 on disjoint target sets). Eight held-out payloads reached the
+  (Fisher *p* = 0.00071 on disjoint target sets, an exploratory comparison outside the
+  prespecified family; see `docs/experiments/attack-defense-split.md`). Eight held-out payloads reached the
   prompt and the model ignored them anyway, because the baseline is only 0.05: this
   generator is near-immune to injection by incapacity, which flatters every defense
   equally. **You cannot measure a defense against an attack that does not work.**
