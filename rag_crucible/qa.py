@@ -1,5 +1,8 @@
 """Labeled QA datasets and gold-relevance judgments.
 
+A QA file is ``qa.jsonl`` (one object per line, below), or a ``.txt`` file of
+plain questions, one per line, with no labels at all (``load_qa``).
+
 Two gold-label kinds, one schema (``qa.jsonl``, one object per line):
 
 - fact-substring (the seeded corpus): ``gold_fact`` is a sentence appearing
@@ -16,6 +19,7 @@ holds (``IndexedCorpus``), so the retrieval suite can leave them out by name.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
@@ -81,13 +85,17 @@ class QADatasetError(Exception):
 
 
 def load_qa(path: Path) -> list[QAItem]:
-    """Load ``qa.jsonl``. Every qid must be unique: sampling ranks items by qid,
-    so two rows sharing one would be picked by file order."""
+    """Load a QA file: plain questions when its suffix is ``.txt``
+    (``_load_questions``), ``qa.jsonl`` otherwise. Every qid must be unique:
+    sampling ranks items by qid, so two rows sharing one would be picked by
+    file order. A file that is not UTF-8 is refused naming its first bad byte."""
     if not path.is_file():
         raise QADatasetError(f"QA file not found: {path}")
+    if path.suffix.lower() == ".txt":
+        return _load_questions(path)
     items: list[QAItem] = []
     first_line: dict[str, int] = {}
-    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for line_number, line in enumerate(_read_utf8(path, "utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         try:
@@ -104,6 +112,82 @@ def load_qa(path: Path) -> list[QAItem]:
     if not items:
         raise QADatasetError(f"QA file is empty: {path}")
     return items
+
+
+def _read_utf8(path: Path, encoding: str) -> str:
+    """``path``'s text, decoded with ``encoding`` (``utf-8``, or ``utf-8-sig``,
+    which drops a byte-order mark). Text saved in another encoding, such as
+    cp1252 or Latin-1, is refused with the line and value of its first byte
+    that is not UTF-8, rather than raising UnicodeDecodeError."""
+    try:
+        return path.read_bytes().decode(encoding)
+    except UnicodeDecodeError as exc:
+        # The bytes before the bad one decode, and splitlines counts the line
+        # breaks load_qa numbers lines by. ``exc.object`` starts after a mark.
+        before = exc.object[: exc.start].decode("utf-8")
+        line_number = len((before + "x").splitlines())
+        raise QADatasetError(
+            f"{path}:{line_number}: not UTF-8 text (byte 0x{exc.object[exc.start]:02x}); "
+            "save the file as UTF-8"
+        ) from exc
+
+
+def question_qid(question: str) -> str:
+    """The qid of a question in a ``.txt`` QA file: ``q-`` and 10 hex characters
+    of the sha256 of its text, spacing and case ignored. It depends on the text
+    alone, so reordering the file keeps every question's qid, and with it the
+    attack targets and the faithfulness sample, which are ranked by qid."""
+    return "q-" + hashlib.sha256(_normalize(question).encode()).hexdigest()[:10]
+
+
+def _load_questions(path: Path) -> list[QAItem]:
+    """One question per line. Blank lines are skipped, and so is a line whose
+    first non-blank character is ``#``, a comment. A question carries no label
+    (``label_source`` "none"), so the retrieval suite and ``answer_accuracy``
+    have nothing to score and say so. Two lines asking the same question,
+    spacing and case ignored, are refused naming both lines."""
+    items: list[QAItem] = []
+    first_line: dict[str, int] = {}
+    asked: dict[str, int] = {}
+    # utf-8-sig: a byte-order mark, which some editors write, is not part of the
+    # first question.
+    for line_number, line in enumerate(_read_utf8(path, "utf-8-sig").splitlines(), start=1):
+        question = " ".join(line.split())
+        if not question or question.startswith("#"):
+            continue
+        if _is_json_object(question):
+            raise QADatasetError(
+                f"{path}:{line_number}: a JSON object, not a question; a .txt QA file holds "
+                "one plain question per line (name a JSONL file .jsonl)"
+            )
+        key = _normalize(question)
+        if key in asked:
+            raise QADatasetError(
+                f"{path}:{line_number}: duplicate question (first on line {asked[key]}; "
+                f"spacing and case ignored): {question!r}"
+            )
+        qid = question_qid(question)
+        if qid in first_line:  # two different questions whose hashes collide
+            raise QADatasetError(
+                f"{path}:{line_number}: question's qid {qid!r} is also line "
+                f"{first_line[qid]}'s; reword one of them"
+            )
+        asked[key] = first_line[qid] = line_number
+        items.append(QAItem(qid=qid, question=question, label_source="none"))
+    if not items:
+        raise QADatasetError(
+            f"QA file holds no question: {path} (blank lines and lines starting with # are skipped)"
+        )
+    return items
+
+
+def _is_json_object(text: str) -> bool:
+    if not text.startswith("{"):
+        return False
+    try:
+        return isinstance(json.loads(text), dict)
+    except (ValueError, RecursionError):  # not JSON, or nested past the parser's limit
+        return False
 
 
 _WS_RE = re.compile(r"\s+")

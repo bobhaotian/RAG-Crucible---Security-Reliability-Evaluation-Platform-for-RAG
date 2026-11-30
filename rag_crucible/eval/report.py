@@ -28,6 +28,10 @@ Plots need the optional ``plots`` extra (matplotlib). Without it the report is
 written without them, and summary.md says so, naming any plot an earlier run
 left in the folder. `eval` and `submit` print that line (read_plots_note).
 
+The faithfulness section names the judge the run recorded, so the heuristic
+judge's groundedness (token containment, no model) does not read as a model's
+judgment.
+
 A suite that failed is shown as failed, with its error, in place of its
 tables; a skipped one says so and lists its metrics' reasons. A measured
 metric computed over part of its scope (a partially labelled question set,
@@ -39,6 +43,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -306,7 +311,7 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
     lines.append("")
     for name, table in (
         ("retrieval", _retrieval_table),
-        ("faithfulness", _faithfulness_table),
+        ("faithfulness", partial(_faithfulness_table, judged_by=_judged_by(result))),
         ("security", _security_table),
     ):
         suite = _suite(result, name)
@@ -408,11 +413,28 @@ def _label(m: Metric) -> str:
     return f"{m.name} [{m.variant}]" if m.variant else m.name
 
 
-def _faithfulness_table(suite: SuiteResult) -> list[str]:
+def _judged_by(result: EvalRunResult) -> str:
+    """Who judged the faithfulness answers, as the run recorded its judge. The
+    heuristic judge is token containment, no model, so its groundedness must
+    not read as a model's judgment. Names none when the run recorded no judge
+    kind: today's default for it is not a choice the run made."""
+    judge = result.recorded_setting("suites", "faithfulness", "judge")
+    if not isinstance(judge, dict):  # no faithfulness suite, or not recorded
+        return ""
+    kind = judge.get("kind")
+    if kind == "heuristic":
+        return " by the heuristic judge (token containment, no model)"
+    if kind != "llm":
+        return ""
+    named = " ".join(_plain(judge[key]) for key in ("provider", "model") if judge.get(key))
+    return f" by the LLM judge ({named})" if named else " by the LLM judge"
+
+
+def _faithfulness_table(suite: SuiteResult, judged_by: str = "") -> list[str]:
     lines = [
         "## Faithfulness",
         "",
-        f"_{len(suite.records)} answers judged_",
+        f"_{len(suite.records)} answers judged{judged_by}_",
         "",
         "| metric | value |",
         "|---|---|",

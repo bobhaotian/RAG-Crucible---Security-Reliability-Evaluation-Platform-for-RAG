@@ -42,6 +42,13 @@ def supported_suffixes() -> tuple[str, ...]:
     return tuple(sorted(_LOADERS))
 
 
+def corpus_files(root: Path) -> list[Path]:
+    """Every file ``load_corpus`` reads or skips under ``root``, sorted: a
+    link to a file is read where it sits, under its own name; a directory
+    reached only through a link is not walked."""
+    return sorted(p for p in root.rglob("*") if p.is_file())
+
+
 def load_corpus(root: Path) -> tuple[list[Document], list[SkippedFile]]:
     """Load every supported file under ``root`` (sorted for determinism).
 
@@ -51,7 +58,7 @@ def load_corpus(root: Path) -> tuple[list[Document], list[SkippedFile]]:
         raise LoaderError(f"corpus directory not found: {root}")
     documents: list[Document] = []
     skipped: list[SkippedFile] = []
-    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+    for path in corpus_files(root):
         source = path.relative_to(root).as_posix()
         loader = _LOADERS.get(path.suffix.lower())
         if loader is None:
