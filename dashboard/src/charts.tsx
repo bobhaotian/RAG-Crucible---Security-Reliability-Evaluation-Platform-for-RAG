@@ -7,6 +7,7 @@
 // value axis that hides the difference the panel exists to show. Recharts still
 // draws the radar, where it earns its keep.
 
+import { Fragment } from "react";
 import type { ReactNode } from "react";
 import {
   PolarAngleAxis,
@@ -56,7 +57,6 @@ import {
   pairedLine,
   pairedNote,
   pairedShort,
-  pairedSignificant,
   panelFootnotes,
   placementCuts,
   placementLines,
@@ -80,6 +80,7 @@ import {
   WHISKER_NOTE,
   worseThanNone,
   worseThanNoneLine,
+  worseVerdict,
 } from "./metrics";
 
 const ACCENT = "#6c5ce7";
@@ -719,9 +720,10 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   // NOT called a backfire: asserting one from a raw delta is the claim this
   // project keeps having to retract. An interval per arm is not a test of the
   // difference between two; the paired comparison is, where the run made one,
-  // and the callout gives it and says whether it reaches p <= 0.05.
+  // and the callout gives it and says, entry by entry, whether it reaches
+  // p <= 0.05: Holm-adjusted, or as an exploratory cut, unadjusted, or not at
+  // all; an entry with no paired test is said to be untested (worseVerdict).
   const worse = worseThanNone(groups);
-  const significant = worse.filter(pairedSignificant);
   const compared = comparisonCount(results, "security") !== undefined;
   const sizes = sampleSizeLines(results, "security");
   const anyHigher = groups.some((g) => betterOf(g.metric) === "higher");
@@ -780,27 +782,11 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
           <p className="callout">
             <b>A defense scored worse than none.</b> {worse.map(worseThanNoneLine).join("; ")}
             .{" "}
-            {significant.length === 0 ? (
-              <>
-                <b>Observed, not established.</b> These arms run over the same targets on the
-                same index, so the comparison is paired
-                {worse.some((w) => w.paired)
-                  ? ", and no paired test listed reaches p ≤ 0.05"
-                  : ", and this run recorded no paired test for it"}
-                : a difference this size can be noise at these counts. Read it as a flag to
-                investigate, not as a defense making attacks worse.
-              </>
-            ) : (
-              <>
-                <b>
-                  {significant.map((w) => `${w.defense} on ${w.metric}`).join(", ")}{" "}
-                  {significant.length === 1 ? "reaches" : "reach"} p ≤ 0.05 in a paired test
-                </b>
-                {significant.some((w) => w.paired?.p_adjusted !== null) ? ", Holm-adjusted within its family" : ""}
-                ; the others listed do not. A paired test says the arms differed on these
-                targets, not why.
-              </>
-            )}{" "}
+            {worseVerdict(worse).map((part) => (
+              <Fragment key={part.lead}>
+                <b>{part.lead}</b> {part.rest}{" "}
+              </Fragment>
+            ))}
             Click a row to read the trials behind it.
           </p>
           )}

@@ -97,6 +97,7 @@ import {
   unscoredLine,
   worseThanNone,
   worseThanNoneLine,
+  worseVerdict,
   worstFloor,
   worstOf,
 } from "../.test-build/metrics.js";
@@ -2609,6 +2610,39 @@ describe("paired comparisons", () => {
     assert.equal(pairedSignificant({ ...w, paired: six }), false); // Holm 0.0625
     assert.equal(pairedSignificant({ ...w, paired: { ...six, p_adjusted: 0.03125, family_size: 1 } }), true);
     assert.equal(pairedSignificant({ ...w, paired: undefined }), false);
+  });
+
+  test("the verdict names each entry by what its own test can show", () => {
+    const six = { ...ACCEPTANCE, a: 0, b: 0, c: 6, d: 4, rd: 0.6, rd_ci_low: 0.3, rd_ci_high: 0.8, p_exact: 0.03125, p_adjusted: 0.03125, family_size: 1, flags: [] };
+    const cut = { ...six, family: "exploratory", p_adjusted: null, adjustment: "none", family_size: null };
+    const entry = (defense, metric, paired) => ({ defense, metric, delta: 0.4, better: "lower", unlike: undefined, n: [10, 10], ...(paired ? { paired } : {}) });
+    assert.deepEqual(worseVerdict([]), []);
+    // Two adjusted, two cuts, two untested: each group named once, in the plural.
+    const parts = worseVerdict([
+      entry("prompt_isolation", "knowledge_corruption_rate", six),
+      entry("injection_filter", "knowledge_corruption_rate", six),
+      entry("prompt_isolation", "knowledge_corruption_rate@echo", cut),
+      entry("injection_filter", "knowledge_corruption_rate@echo", cut),
+      entry("prompt_isolation", "injection_screened_rate@seen"),
+      entry("injection_filter", "injection_screened_rate@seen"),
+    ]);
+    assert.equal(parts.length, 2);
+    assert.equal(
+      parts[0].lead,
+      "prompt_isolation on knowledge_corruption_rate, injection_filter on knowledge_corruption_rate reach " +
+        "p ≤ 0.05 in a paired test, each Holm-adjusted within its family.",
+    );
+    assert.equal(parts[1].lead, "The rest are observed, not established.");
+    assert.match(parts[1].rest, /knowledge_corruption_rate@echo reach p ≤ 0\.05 only in an exploratory cut, unadjusted/);
+    assert.match(parts[1].rest, /injection_screened_rate@seen have no paired test, so their changes are plain differences/);
+    // Every entry untested: the run recorded no test for them.
+    const [untested] = worseVerdict([entry("a", "x"), entry("b", "y")]);
+    assert.equal(untested.lead, "Observed, not established.");
+    assert.match(untested.rest, /this run recorded no paired test for them:/);
+    // A cut alone reaching it never takes the adjusted sentence.
+    const [only] = worseVerdict([entry("prompt_isolation", "knowledge_corruption_rate@echo", cut)]);
+    assert.equal(only.lead, "Observed, not established.");
+    assert.doesNotMatch(only.rest, /Holm/);
   });
 
   test("the note says what a paired change is, and that a plain one is not", () => {

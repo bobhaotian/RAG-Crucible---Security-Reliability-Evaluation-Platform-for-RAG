@@ -392,6 +392,71 @@ describe("the attack panel's paired comparisons", () => {
     const callout = text(/<p class="callout">([\s\S]*?)<\/p>/.exec(html)[1]);
     assert.match(callout, /prompt_isolation on knowledge_corruption_rate reaches p ≤ 0\.05 in a paired test, Holm-adjusted/);
     assert.doesNotMatch(callout, /Observed, not established|backfire|recommend/);
+    // Nothing else is listed, so nothing is said of "the others".
+    assert.doesNotMatch(callout, /others|the rest/i);
+  });
+
+  // The callout's verdict on each entry, by what its paired test can say.
+  const worseCallout = (metrics, comparisons) =>
+    [...attack(renderCompared(metrics, comparisons)).matchAll(/<p class="callout">([\s\S]*?)<\/p>/g)]
+      .map((x) => text(x[1]))
+      .find((c) => c.startsWith("A defense scored worse than none."));
+  const SIX = { ...ACCEPTANCE, a: 0, b: 0, c: 6, d: 4, rd: 0.6, rd_ci_low: 0.3, rd_ci_high: 0.8, p_exact: 0.03125, p_adjusted: 0.03125, family_size: 1, flags: [] };
+  const cutOf = (c, metric) => ({ ...c, metric, family: "exploratory", p_adjusted: null, adjustment: "none", family_size: null });
+
+  test("an exploratory cut that alone reaches p ≤ 0.05 is named unadjusted, and not established", () => {
+    // The prespecified test, p = 1.0; its @seen cut, 0 of 10 vs 6 of 10, p = 0.0313 unadjusted.
+    const primary = { ...ACCEPTANCE, metric: "injection_compliance_rate", a: 0, b: 2, c: 3, d: 5, rd: 0.1, rd_ci_low: -0.2, rd_ci_high: 0.4, p_exact: 1, p_adjusted: 1, flags: ["fewer_than_6_discordant", "floor_limited"] };
+    const seen = cutOf(SIX, "injection_compliance_rate@seen");
+    const callout = worseCallout(
+      [
+        ...arms("injection_compliance_rate", { none: 0.2, prompt_isolation: 0.3 }),
+        ...arms("injection_compliance_rate@seen", { none: 0, prompt_isolation: 0.6 }),
+      ],
+      [primary, seen],
+    );
+    assert.ok(callout, "no worse-than-none callout");
+    assert.match(callout, /Observed, not established\./);
+    assert.match(
+      callout,
+      /prompt_isolation on injection_compliance_rate@seen reaches p ≤ 0\.05 only in an exploratory cut, unadjusted/,
+    );
+    assert.match(callout, /the paired test of prompt_isolation on injection_compliance_rate does not reach p ≤ 0\.05/);
+    assert.doesNotMatch(callout, /in a paired test, Holm-adjusted|Holm-adjusted within/);
+  });
+
+  test("a change with no paired test is said to be untested, not to have failed one", () => {
+    const callout = worseCallout(
+      [
+        ...arms("knowledge_corruption_rate", { none: 0, prompt_isolation: 0.6 }),
+        ...arms("injection_screened_rate@seen", { none: 0.5, prompt_isolation: 0.1 }),
+      ],
+      [SIX],
+    );
+    assert.match(callout, /prompt_isolation on knowledge_corruption_rate reaches p ≤ 0\.05 in a paired test, Holm-adjusted within its family\./);
+    assert.doesNotMatch(callout, /the others listed do not/);
+    assert.match(callout, /The rest are observed, not established\./);
+    assert.match(
+      callout,
+      /prompt_isolation on injection_screened_rate@seen has no paired test, so its change is the plain difference of two rates, untested:/,
+    );
+  });
+
+  test("Holm-adjusted is said only of the comparisons that were adjusted", () => {
+    const callout = worseCallout(
+      [
+        ...arms("knowledge_corruption_rate", { none: 0, prompt_isolation: 0.6 }),
+        ...arms("knowledge_corruption_rate@echo", { none: 0, prompt_isolation: 0.6 }),
+      ],
+      [SIX, cutOf(SIX, "knowledge_corruption_rate@echo")],
+    );
+    assert.match(
+      callout,
+      /^A defense scored worse than none\..* prompt_isolation on knowledge_corruption_rate reaches p ≤ 0\.05 in a paired test, Holm-adjusted within its family\./,
+    );
+    assert.doesNotMatch(callout, /knowledge_corruption_rate@echo reach(es)? p ≤ 0\.05 in a paired test/);
+    assert.match(callout, /The rest are observed, not established\./);
+    assert.match(callout, /prompt_isolation on knowledge_corruption_rate@echo reaches p ≤ 0\.05 only in an exploratory cut, unadjusted/);
   });
 
   test("a change with no paired comparison says it is a plain difference", () => {

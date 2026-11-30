@@ -41,7 +41,9 @@ line under it: the risk difference with Newcombe's paired interval and exact McN
 Holm-adjusted where its family is, and a mark for each flag (`floor`, `CI≠test`,
 `<6 discordant`) whose meaning is on hover and listed under the groups. A change the run made
 no paired comparison for is the plain difference of the two rates, and the panel says so; a
-comparison that breaks the contract is dropped, never drawn. The attack and privacy panels
+comparison that breaks the contract is dropped, never drawn. The worse-than-none callout
+names each entry by its own test: Holm-adjusted where its family is, an exploratory cut as
+unadjusted and not established, and a change with no paired test as untested. The attack and privacy panels
 list what the run requested and achieved (`poison targets: 56 of 100 requested`). A render
 that writes a React warning fails. Each
 clickable bar carries the filter it opens in `data-drill`, and the evidence drawer is

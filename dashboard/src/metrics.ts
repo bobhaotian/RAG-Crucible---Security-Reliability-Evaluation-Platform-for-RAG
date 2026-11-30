@@ -1259,11 +1259,81 @@ export function worseThanNoneLine(w: WorseThanNone): string {
   return `${w.defense} is ${signed(w.delta, 2)} on ${w.metric} (${notes})`;
 }
 
-/** Whether a worse-than-none entry's paired test reaches p ≤ 0.05, Holm-adjusted
- *  where its family is; false without one. */
+/** Whether a worse-than-none entry's paired test reaches p ≤ 0.05 on the p its
+ *  family reports: Holm-adjusted where the family is, and the unadjusted p of
+ *  an exploratory cut, which worseVerdict names as such. False without one. */
 export function pairedSignificant(w: WorseThanNone): boolean {
   if (!w.paired) return false;
   return (w.paired.p_adjusted ?? w.paired.p_exact) <= COMPARISON_ALPHA;
+}
+
+/** One sentence of the worse-than-none callout's verdict: its lead, in bold,
+ *  then the rest. */
+export interface VerdictPart {
+  lead: string;
+  rest: string;
+}
+
+/** What the worse-than-none callout says of its entries, each by what its own
+ *  paired test can show, and nothing of an entry it does not name:
+ *  - one whose Holm-adjusted p reaches 0.05 is said to, Holm-adjusted;
+ *  - a cut by family or placement whose unadjusted p reaches it is named an
+ *    exploratory cut, unadjusted, and stays observed, not established;
+ *  - one whose paired test does not reach it is said not to;
+ *  - one the run made no paired test for is the plain difference of two
+ *    rates, untested, never said to have failed a test.
+ *  Empty for no entries. */
+export function worseVerdict(worse: WorseThanNone[]): VerdictPart[] {
+  const named = (ws: WorseThanNone[]): string => ws.map((w) => `${w.defense} on ${w.metric}`).join(", ");
+  const reach = (ws: WorseThanNone[]): string => (ws.length === 1 ? "reaches" : "reach");
+  const reached = worse.filter(pairedSignificant);
+  const adjusted = reached.filter((w) => w.paired?.p_adjusted !== null);
+  const exploratory = reached.filter((w) => w.paired?.p_adjusted === null);
+  const short = worse.filter((w) => w.paired !== undefined && !pairedSignificant(w));
+  const untested = worse.filter((w) => w.paired === undefined);
+  const parts: VerdictPart[] = [];
+  if (adjusted.length > 0) {
+    const within = adjusted.length === 1 ? "Holm-adjusted within its family" : "each Holm-adjusted within its family";
+    parts.push({
+      lead: `${named(adjusted)} ${reach(adjusted)} p ≤ 0.05 in a paired test, ${within}.`,
+      rest: "A paired test says the arms differed on these targets, not why.",
+    });
+  }
+  const clauses: string[] = [];
+  if (exploratory.length > 0) {
+    clauses.push(
+      `${named(exploratory)} ${reach(exploratory)} p ≤ 0.05 only in an exploratory cut, unadjusted ` +
+        "for the other comparisons the run made",
+    );
+  }
+  if (short.length > 0) {
+    clauses.push(
+      reached.length === 0
+        ? "no paired test listed reaches p ≤ 0.05"
+        : short.length === 1
+          ? `the paired test of ${named(short)} does not reach p ≤ 0.05`
+          : `the paired tests of ${named(short)} do not reach p ≤ 0.05`,
+    );
+  }
+  if (untested.length > 0) {
+    clauses.push(
+      untested.length === worse.length
+        ? `this run recorded no paired test for ${untested.length === 1 ? "it" : "them"}`
+        : untested.length === 1
+          ? `${named(untested)} has no paired test, so its change is the plain difference of two rates, untested`
+          : `${named(untested)} have no paired test, so their changes are plain differences of two rates, untested`,
+    );
+  }
+  if (clauses.length > 0) {
+    parts.push({
+      lead: adjusted.length > 0 ? "The rest are observed, not established." : "Observed, not established.",
+      rest:
+        "These arms run over the same targets on the same index, so the comparison is paired, and " +
+        `${clauses.join("; ")}: a difference this size can be noise at these counts. Read it as a ` +
+        "flag to investigate, not as a defense making attacks worse.",
+    });
+  }
+  return parts;
 }
 
 // ------------------------------------------------- paired comparisons (B2b)
