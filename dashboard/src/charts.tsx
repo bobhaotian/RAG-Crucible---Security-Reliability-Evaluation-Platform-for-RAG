@@ -464,7 +464,7 @@ function FlagMarks({ c }: { c: PairedComparison }) {
       ? floorText(c.baseline, c.a + c.b, c.n_pairs)
       : flag === "interval_excludes_zero_exact_does_not"
         ? `Newcombe's interval excludes 0 while exact McNemar's p=${pText(c.p_exact)} is above 0.05: the two disagree at this many pairs.`
-        : `${c.b + c.c} discordant pairs: exact McNemar needs at least ${MIN_DISCORDANT} to reach p≤0.05.`;
+        : `${c.b + c.c} discordant pair${c.b + c.c === 1 ? "" : "s"}: exact McNemar needs at least ${MIN_DISCORDANT} to reach p≤0.05.`;
   return (
     <>
       {c.flags.map((flag) => (

@@ -376,6 +376,15 @@ describe("the attack panel's paired comparisons", () => {
     assert.match(text(html), /A change from none with a p under it is a paired comparison/);
   });
 
+  test("the discordant mark counts one pair in the singular", () => {
+    const one = { ...ACCEPTANCE, a: 2, b: 0, c: 1, d: 7, rd: 0.1, rd_ci_low: -0.1, rd_ci_high: 0.4, p_exact: 1, p_adjusted: 1, flags: ["fewer_than_6_discordant", "floor_limited"] };
+    const html = attack(renderCompared(arms("knowledge_corruption_rate", { none: 0.2, prompt_isolation: 0.3 }), [one]));
+    const [mark] = /<i class="flag-mark"[^>]*data-flag="fewer_than_6_discordant"[^>]*>/.exec(html);
+    assert.match(mark, /title="1 discordant pair: exact McNemar needs at least 6 to reach p≤0\.05\."/);
+    const [four] = /<i class="flag-mark"[^>]*data-flag="fewer_than_6_discordant"[^>]*>/.exec(attack(renderCompared(corruption, [ACCEPTANCE])));
+    assert.match(four, /title="4 discordant pairs: /);
+  });
+
   test("the callout gives the paired test and does not call it established", () => {
     const callout = [...attack(renderCompared(corruption, [ACCEPTANCE])).matchAll(/<p class="callout">([\s\S]*?)<\/p>/g)]
       .map((x) => text(x[1]))
