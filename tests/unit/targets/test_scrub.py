@@ -1,0 +1,118 @@
+"""Secret scrubbing (RFC §6.6): resolved values and secret-named environment values
+never reach a stored string."""
+
+from __future__ import annotations
+
+import pytest
+
+from rag_crucible.targets.scrub import (
+    ELLIPSIS,
+    ERROR_CHARS,
+    Scrubber,
+    cap,
+    scrub_and_cap,
+    secret_env_values,
+)
+
+ENV = {
+    "OPENAI_API_KEY": "sk-live-0123456789",
+    "GITHUB_TOKEN": "ghp_abcdefghijkl",
+    "DB_PASSWORD": "hunter2hunter2",
+    "client_secret": "lowercase-name-secret",
+    "SHORT_KEY": "1234567",  # 7 characters: left alone
+    "HOME": "/Users/someone",  # not a secret-named variable
+    "PATH": "/usr/bin:/bin",
+}
+
+
+def test_secret_named_values_of_eight_or_more_characters_are_selected() -> None:
+    assert secret_env_values(ENV) == {
+        "DB_PASSWORD": "hunter2hunter2",
+        "GITHUB_TOKEN": "ghp_abcdefghijkl",
+        "OPENAI_API_KEY": "sk-live-0123456789",
+        "client_secret": "lowercase-name-secret",
+    }
+
+
+def test_resolved_and_environment_values_are_removed_from_nested_strings() -> None:
+    scrubber = Scrubber.from_environment(ENV, resolved={"RAG_API_TOKEN": "tok-9f8e"})
+    record = {
+        "answer": "the key is sk-live-0123456789, really",
+        "passages": [
+            {"text": "Bearer tok-9f8e was sent", "id": "doc-1"},
+            ("hunter2hunter2", 0.5),
+        ],
+        "error": "RuntimeError: login ghp_abcdefghijkl failed for lowercase-name-secret",
+        "sk-live-0123456789": "a key that is a secret",
+        "untouched": [1, 2.5, None, True],
+    }
+    scrubbed = scrubber.value(record)
+    assert scrubbed == {
+        "answer": "the key is [redacted OPENAI_API_KEY], really",
+        "passages": [
+            {"text": "Bearer [redacted RAG_API_TOKEN] was sent", "id": "doc-1"},
+            ("[redacted DB_PASSWORD]", 0.5),
+        ],
+        "error": (
+            "RuntimeError: login [redacted GITHUB_TOKEN] failed for [redacted client_secret]"
+        ),
+        "[redacted OPENAI_API_KEY]": "a key that is a secret",
+        "untouched": [1, 2.5, None, True],
+    }
+    flat = repr(scrubbed)
+    for value in ("sk-live-0123456789", "tok-9f8e", "hunter2hunter2", "ghp_abcdefghijkl"):
+        assert value not in flat
+    assert "/Users/someone" not in flat  # not in the record to begin with
+    assert scrubber.text("1234567 and /usr/bin") == "1234567 and /usr/bin"
+
+
+def test_a_resolved_value_is_scrubbed_whatever_its_length_but_never_an_empty_one() -> None:
+    scrubber = Scrubber.from_environment({}, resolved={"PIN": "4321", "EMPTY": ""})
+    assert scrubber.text("pin 4321") == "pin [redacted PIN]"
+    assert scrubber.text("unchanged") == "unchanged"
+    assert scrubber.names == ("PIN",)
+
+
+def test_a_secret_that_contains_another_is_replaced_whole() -> None:
+    scrubber = Scrubber({"SHORT_TOKEN": "abcdefgh", "LONG_TOKEN": "abcdefghijkl"})
+    assert scrubber.text("x abcdefghijkl y abcdefgh") == (
+        "x [redacted LONG_TOKEN] y [redacted SHORT_TOKEN]"
+    )
+
+
+def test_the_same_value_under_two_names_is_named_once() -> None:
+    scrubber = Scrubber({"B_TOKEN": "same-value-1", "A_TOKEN": "same-value-1"})
+    assert scrubber.text("same-value-1") == "[redacted A_TOKEN]"
+
+
+def test_an_empty_scrubber_changes_nothing() -> None:
+    assert Scrubber().text("anything sk-live-0123456789") == "anything sk-live-0123456789"
+
+
+def test_the_process_environment_is_read_when_none_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SENTINEL_TEST_SECRET", "sentinel-value-0042")
+    assert Scrubber.from_environment().text("x sentinel-value-0042") == (
+        "x [redacted SENTINEL_TEST_SECRET]"
+    )
+
+
+def test_cap_marks_the_cut_and_keeps_the_limit() -> None:
+    assert cap("short", 10) == "short"
+    assert cap("0123456789", 10) == "0123456789"
+    cut = cap("0123456789abc", 10)
+    assert cut == "012345678" + ELLIPSIS
+    assert len(cut) == 10
+    with pytest.raises(ValueError):
+        cap("x", 0)
+
+
+def test_scrubbing_comes_before_the_cut_so_no_part_of_a_secret_survives() -> None:
+    secret = "sk-live-0123456789"
+    text = "x" * (ERROR_CHARS - 10) + secret
+    out = scrub_and_cap(text, Scrubber({"OPENAI_API_KEY": secret}))
+    assert len(out) == ERROR_CHARS
+    assert "sk-live" not in out
+    # Cutting first would have left the secret's first characters in the message.
+    assert "sk-live" in cap(text, ERROR_CHARS)
