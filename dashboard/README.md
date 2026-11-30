@@ -43,7 +43,11 @@ Holm-adjusted where its family is, and a mark for each flag (`floor`, `CI≠test
 no paired comparison for is the plain difference of the two rates, and the panel says so; a
 comparison that breaks the contract is dropped, never drawn. The worse-than-none callout
 names each entry by its own test: Holm-adjusted where its family is, an exploratory cut as
-unadjusted and not established, and a change with no paired test as untested. The attack and privacy panels
+unadjusted and not established, and a change with no paired test as untested. Beside a
+primary comparison, an arm whose `attack_abstention_rate` was measured shows that reading on
+its own line (`abstained on 95 of 200 attacked trials (attack_abstention_rate; a reading, not
+a comparison)`), never folded into the RD; the cost list's clean-accuracy change is its
+guardrail comparison with `none` where the run made one. The attack and privacy panels
 list what the run requested and achieved (`poison targets: 56 of 100 requested`). A render
 that writes a React warning fails. Each
 clickable bar carries the filter it opens in `data-drill`, and the evidence drawer is

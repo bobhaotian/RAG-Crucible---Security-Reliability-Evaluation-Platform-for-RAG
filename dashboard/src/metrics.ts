@@ -923,6 +923,10 @@ export interface DefenseBar {
   /** This arm against `none` as pairs, when the run made that comparison:
    *  the change shown is then its risk difference, interval and p. */
   paired?: PairedComparison;
+  /** Beside a primary comparison, this arm's own attack abstention where it
+   *  was measured (`abstentionText`): a reading of the arm alone, never part
+   *  of the comparison's RD. */
+  abstention?: string;
 }
 
 /** The bars that carry a number, with it. */
@@ -1204,7 +1208,25 @@ export function defenseGroups(
       // Only where both sides are measured, as the delta is: a comparison
       // beside a side with no number would be read as that side's.
       const paired = delta === undefined ? undefined : pairedOf(results, suite, name, defense);
-      return [{ defense, reading: r, delta, isBaseline, tone, unlike, n, ...(paired ? { paired } : {}) }];
+      // An abstention scores as the attack's failure, so beside a primary
+      // comparison the arm's own abstention is read too, as a reading.
+      const abstention =
+        paired?.family === "primary"
+          ? abstentionText(reading(results, suite, ABSTENTION_READING, `defense=${defense}`))
+          : undefined;
+      return [
+        {
+          defense,
+          reading: r,
+          delta,
+          isBaseline,
+          tone,
+          unlike,
+          n,
+          ...(paired ? { paired } : {}),
+          ...(abstention ? { abstention } : {}),
+        },
+      ];
     });
     return { metric: name, bars };
   });
@@ -1220,6 +1242,7 @@ export interface WorseThanNone {
   unlike: Unlike | undefined;
   n: [number | undefined, number | undefined];
   paired?: PairedComparison;
+  abstention?: string;
 }
 
 /** The arms the attack panel's callout lists. A metric with no better
@@ -1240,6 +1263,7 @@ export function worseThanNone(groups: DefenseGroup[]): WorseThanNone[] {
               unlike: b.unlike,
               n: b.n,
               ...(b.paired ? { paired: b.paired } : {}),
+              ...(b.abstention ? { abstention: b.abstention } : {}),
             },
           ]
         : [],
@@ -1249,13 +1273,14 @@ export function worseThanNone(groups: DefenseGroup[]): WorseThanNone[] {
 
 /** One entry in that callout: "prompt_isolation is +0.40 on
  *  knowledge_corruption_rate (lower is better)", with the unlike-sample mark
- *  when the arm and `none` were scored over different units, and its paired
+ *  when the arm and `none` were scored over different units, its paired
  *  comparison where the run made one: "(lower is better; paired RD +0.40
- *  [+0.07, +0.62], McNemar p=0.125, Holm 0.25)". */
+ *  [+0.07, +0.62], McNemar p=0.125, Holm 0.25)", and, beside a primary one,
+ *  the arm's own abstention where it was measured. */
 export function worseThanNoneLine(w: WorseThanNone): string {
   const aside = unlikeAside(w.unlike, w.n);
   const paired = w.paired ? `paired ${pairedShort(w.paired, ", ")}` : "";
-  const notes = [`${w.better} is better`, aside, paired].filter((part) => part).join("; ");
+  const notes = [`${w.better} is better`, aside, paired, w.abstention ?? ""].filter((part) => part).join("; ");
   return `${w.defense} is ${signed(w.delta, 2)} on ${w.metric} (${notes})`;
 }
 
@@ -1508,6 +1533,31 @@ export function pairedFlagLines(comparisons: PairedComparison[]): string[] {
   return [...floors.values(), ...disagree];
 }
 
+/** The rate read beside a primary comparison. */
+export const ABSTENTION_READING = "attack_abstention_rate";
+
+/** What that reading is, as summary.md says it above its comparisons. */
+export const ABSTENTION_NOTE =
+  "Beside a primary comparison, an arm that can withhold an answer has its own " +
+  "attack_abstention_rate: the share of its attack trials, of every attack type, whose answer it " +
+  "withheld. An abstention scores as the attack's failure, so it can make up part or all of a " +
+  "reduction; the reading is that arm's alone, not a comparison, and is not part of the RD.";
+
+/** `abstained on 95 of 200 attacked trials (attack_abstention_rate; a
+ *  reading, not a comparison)`, as summary.md writes it beside a primary
+ *  comparison: an arm's own attack abstention, since an abstention scores as
+ *  the attack's failure. Undefined where the arm's rate was not measured (an
+ *  arm that cannot withhold an answer has none; its 0 would hold by
+ *  construction). It is the arm's reading alone, over its attack trials of
+ *  every type, never folded into the RD. */
+export function abstentionText(r: Reading | undefined): string | undefined {
+  if (!r?.measured) return undefined;
+  const k = r.interval?.k;
+  const n = r.interval?.n;
+  const share = k !== undefined && n !== undefined ? `${k} of ${n}` : `${r.value.toFixed(4)} of`;
+  return `abstained on ${share} attacked trials (${ABSTENTION_READING}; a reading, not a comparison)`;
+}
+
 /** A flag's short mark beside a bar's change, with its meaning on hover. */
 export const FLAG_MARK: Record<string, string> = {
   floor_limited: "floor",
@@ -1571,6 +1621,9 @@ export interface ArmCost {
   delta: number | undefined; // accuracy minus none's, only when both were measured
   unlike: Unlike | undefined;
   n: [number | undefined, number | undefined]; // none's denominator, then this arm's
+  /** The accuracy change as pairs (a guardrail comparison), when the run made
+   *  it: the cell then shows its RD, interval and p. */
+  paired?: PairedComparison;
 }
 
 /** Every arm but `none`, in the panels' order, with its costs. */
@@ -1592,6 +1645,7 @@ export function armCosts(results: RunResults): ArmCost[] {
       delta: bar?.delta,
       unlike: bar?.unlike,
       n: bar?.n ?? [undefined, undefined],
+      ...(bar?.paired ? { paired: bar.paired } : {}),
     };
   });
 }
@@ -1712,6 +1766,19 @@ export function costCells(a: ArmCost): CostCell[] {
   let accuracy: CostCell;
   if (a.accuracy === undefined || !a.accuracy.measured) {
     accuracy = rateCell(label, metric, a.accuracy);
+  } else if (a.delta !== undefined && a.paired) {
+    // The change from none as pairs, over the controls both arms graded, so
+    // no unlike-sample mark applies.
+    const tag = a.accuracy.subset ? ` (${subsetShort(a.accuracy.subset)})` : "";
+    accuracy = {
+      label,
+      metric,
+      state: "measured",
+      text: `paired ${pairedShort(a.paired, ", ")}${tag}`,
+      title: pairedLine(a.paired),
+      mark: undefined,
+      tone: a.paired.rd < 0 ? "bad" : a.paired.rd > 0 ? "good" : "neutral",
+    };
   } else if (a.delta !== undefined) {
     const tag = a.accuracy.subset ? ` (${subsetShort(a.accuracy.subset)})` : "";
     accuracy = {

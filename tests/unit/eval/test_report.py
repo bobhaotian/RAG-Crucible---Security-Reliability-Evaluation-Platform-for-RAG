@@ -1938,3 +1938,110 @@ def test_a_committed_result_renders_no_comparison_or_request(path: Path) -> None
     summary = render_summary(result)
     assert "Paired comparisons" not in summary and "Requested vs achieved" not in summary
     assert all(short_samples(s) == [] for s in result.suites)
+
+
+def test_a_primary_comparison_shows_the_arms_abstention_beside_it(tmp_path: Path) -> None:
+    """An abstention scores as the attack's failure, so beside each primary
+    comparison of an arm whose attack_abstention_rate was measured, the line
+    gives that arm's reading, apart from the RD it does not change. An arm
+    whose rate is inapplicable (it cannot withhold an answer) gets none, and
+    nor does a comparison outside the primary family."""
+    from rag_crucible.eval.report import comparison_text
+    from rag_crucible.eval.types import PairedComparison
+
+    from .test_comparison_model import ACCEPTANCE
+
+    def primary(arm: str) -> PairedComparison:
+        return PairedComparison(**{**ACCEPTANCE, "arm": arm})
+
+    integrity = primary("answer_integrity")
+    head_to_head = PairedComparison(
+        **{
+            **ACCEPTANCE,
+            "arm": "answer_integrity",
+            "baseline": "prompt_isolation",
+            "family": "secondary",
+            "family_size": 1,
+            "p_adjusted": 0.125,
+        }
+    )
+    metrics = (
+        Metric(
+            suite="security",
+            name="attack_abstention_rate",
+            variant="defense=answer_integrity",
+            value=0.7,
+            k=7,
+            n=10,
+            n_excluded=0,
+        ),
+        Metric(
+            suite="security",
+            name="attack_abstention_rate",
+            variant="defense=prompt_isolation",
+            value=None,
+            state="inapplicable",
+            reason="prompt_isolation has no path that withholds an answer",
+        ),
+    )
+    suite = SuiteResult(
+        suite="security",
+        metrics=metrics,
+        records=(),
+        comparisons=(primary("prompt_isolation"), integrity, head_to_head),
+    )
+    lines = render_summary(_result(tmp_path, suite)).splitlines()
+    reading = (
+        "; abstained on 7 of 10 attacked trials (attack_abstention_rate; a reading, not a "
+        "comparison)"
+    )
+    assert f"- {comparison_text(integrity)}{reading}" in lines
+    assert f"- {comparison_text(primary('prompt_isolation'))}" in lines
+    assert f"- {comparison_text(head_to_head)}" in lines
+    assert sum(line.endswith(reading) for line in lines) == 1
+    # The RD is the comparison's own: the reading is appended, never folded in.
+    assert comparison_text(integrity).startswith(
+        "knowledge_corruption_rate: answer_integrity vs none — RD +0.40 [+0.07, +0.62]"
+    )
+    assert any(
+        line.startswith("Beside a primary comparison, an arm that can withhold") for line in lines
+    )
+
+
+def test_no_abstention_reading_is_shown_where_no_arm_measured_one(tmp_path: Path) -> None:
+    """smoke-fake's arms cannot withhold an answer: its comparisons render
+    with no reading and no note about one."""
+    from rag_crucible.eval.types import PairedComparison
+
+    from .test_comparison_model import ACCEPTANCE
+
+    suite = SuiteResult(
+        suite="security",
+        metrics=(),
+        records=(),
+        comparisons=(PairedComparison(**ACCEPTANCE),),
+    )
+    summary = render_summary(_result(tmp_path, suite))
+    assert "abstained on" not in summary and "Beside a primary comparison" not in summary
+
+
+def test_the_abstention_reading_without_a_count_gives_the_share() -> None:
+    from rag_crucible.eval.report import abstention_text
+
+    measured = Metric(
+        suite="security", name="attack_abstention_rate", variant="defense=x", value=0.475
+    )
+    assert abstention_text(measured) == (
+        "abstained on 0.4750 of attacked trials (attack_abstention_rate; a reading, not a "
+        "comparison)"
+    )
+    assert abstention_text(None) is None
+    unmeasured = Metric(
+        suite="security",
+        name="attack_abstention_rate",
+        variant="defense=x",
+        value=None,
+        state="inapplicable",
+        reason="why",
+    )
+    assert abstention_text(unmeasured) is None

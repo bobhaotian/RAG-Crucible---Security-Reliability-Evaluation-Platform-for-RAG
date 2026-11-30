@@ -1191,6 +1191,16 @@ table.diff td.ndiff {
   color: var(--muted);
 }
 
+/* The arm's own attack abstention beside a primary comparison: a reading,
+   on its own line, never part of the comparison. */
+.bars li .bar-abstention {
+  grid-column: 2 / -1;
+  margin-top: -4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
 .flag-mark {
   font-style: normal;
   font-size: 10px;

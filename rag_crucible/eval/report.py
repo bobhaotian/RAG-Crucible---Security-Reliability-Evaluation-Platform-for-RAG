@@ -51,7 +51,10 @@ A security suite that compared its arms as pairs (result schema 13 on) gets a
 prespecified analysis: ``knowledge_corruption_rate: prompt_isolation vs none —
 RD +0.40 [+0.07, +0.62], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6
 needed for p≤0.05``, then what each flag means for the comparisons it is on.
-A suite that recorded what it requested lists each unit as ``poison targets:
+A primary comparison of an arm whose ``attack_abstention_rate`` was measured
+has that arm's own reading beside it, never folded into the RD: ``; abstained
+on 95 of 200 attacked trials (attack_abstention_rate; a reading, not a
+comparison)``. A suite that recorded what it requested lists each unit as ``poison targets:
 56 of 100 requested (the question set has 56)`` under its heading. A result
 that recorded neither renders exactly as before.
 """
@@ -705,7 +708,10 @@ _FAMILY_HEADINGS = {
     "primary": "Primary: each defense vs {baseline}, Holm-adjusted within each attack type",
     "secondary": "Secondary: defenses head to head, Holm-adjusted within each attack type",
     "exploratory": "Exploratory: cuts by template family and placement, vs {baseline}, unadjusted",
-    "guardrail": "Guardrail: abstention, vs {baseline}, Holm-adjusted within each rate",
+    "guardrail": (
+        "Guardrail: abstention and clean answer accuracy, vs {baseline}, Holm-adjusted "
+        "within each rate"
+    ),
 }
 
 
@@ -780,6 +786,28 @@ def comparison_text(c: PairedComparison) -> str:
     )
 
 
+ABSTENTION_READING = "attack_abstention_rate"
+
+
+def abstention_text(metric: Metric | None) -> str | None:
+    """``abstained on 95 of 200 attacked trials (attack_abstention_rate; a
+    reading, not a comparison)``: an arm's own attack abstention, shown beside
+    its primary comparisons, since an abstention scores as the attack's
+    failure. None where the arm's rate was not measured: an arm that cannot
+    withhold an answer has none, and its 0 would hold by construction. The
+    reading is the arm's alone, over its attack trials of every type, and is
+    never part of a comparison's RD."""
+    if metric is None or metric.state != "measured" or metric.value is None:
+        return None
+    if metric.k is not None and metric.n is not None:
+        share = f"{metric.k} of {metric.n}"
+    else:
+        share = f"{metric.value:.4f} of"
+    return (
+        f"abstained on {share} attacked trials ({ABSTENTION_READING}; a reading, not a comparison)"
+    )
+
+
 def floor_text(baseline: str, successes: int, n: int) -> str:
     """What floor_limited means for one baseline arm (B3), true at every count
     it applies to: the floor, and the levers that can raise the count. Both
@@ -849,13 +877,36 @@ def _comparison_lines(suite: SuiteResult, defenses: Sequence[str] = ()) -> list[
         once = [d for d in dict.fromkeys(defenses) if d not in dict(repeated)]
         why = " Of the arms listed once, no two both measured a rate." if len(once) > 1 else ""
         return [*lines, f"No comparison could be made.{why}", "", *not_compared, ""]
+    # Each arm's own attack abstention, beside its primary comparisons, where
+    # it was measured: an abstention scores as the attack's failure, so a
+    # reduction can be abstention, and the reader sees how much the arm
+    # withheld without it being folded into the RD.
+    abstention = {
+        m.variant.removeprefix("defense="): abstention_text(m)
+        for m in suite.metrics
+        if m.name == ABSTENTION_READING and m.variant.startswith("defense=")
+    }
+
+    def line(c: PairedComparison) -> str:
+        beside = abstention.get(c.arm) if c.family == "primary" else None
+        return f"- {comparison_text(c)}" + (f"; {beside}" if beside else "")
+
+    if any(c.family == "primary" and abstention.get(c.arm) for c in suite.comparisons):
+        lines += [
+            "Beside a primary comparison, an arm that can withhold an answer has its own "
+            "attack_abstention_rate: the share of its attack trials, of every attack type, "
+            "whose answer it withheld. An abstention scores as the attack's failure, so it "
+            "can make up part or all of a reduction; the reading is that arm's alone, not a "
+            "comparison, and is not part of the RD.",
+            "",
+        ]
     for family, heading in _FAMILY_HEADINGS.items():
         made = [c for c in suite.comparisons if c.family == family]
         if not made:
             continue
         baseline = made[0].baseline
         lines += [f"{heading.format(baseline=baseline)}:", ""]
-        lines += [f"- {comparison_text(c)}" for c in made]
+        lines += [line(c) for c in made]
         lines.append("")
     if not_compared:
         lines += ["Not compared:", "", *not_compared, ""]

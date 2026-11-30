@@ -461,7 +461,8 @@ EvalRecord = Annotated[
 # primary, each defense against the baseline arm on the attack-success rates,
 # Holm-adjusted within each attack type; secondary, defenses head to head,
 # Holm-adjusted apart; exploratory, the cuts by template family and placement,
-# unadjusted; guardrail, the abstention rates, Holm-adjusted within each.
+# unadjusted; guardrail, the abstention rates and clean answer accuracy,
+# Holm-adjusted within each.
 ComparisonFamily = Literal["primary", "secondary", "exploratory", "guardrail"]
 # What a pair is keyed on: an attack trial's attack type and target question,
 # or a clean control's question. B1 provenance will add the attack's own id.
@@ -477,7 +478,7 @@ DifferenceMethod = Literal["newcombe_paired"]
 #   while exact McNemar's p is above 0.05; the two methods disagree;
 # - floor_limited: the baseline arm succeeded on fewer than 6 paired targets,
 #   so even a defense blocking every success cannot reach p <= 0.05 (B3). Not
-#   on a guardrail, whose "successes" are abstentions.
+#   on a guardrail, whose "successes" are abstentions or correct clean answers.
 ComparisonFlag = Literal[
     "fewer_than_6_discordant", "interval_excludes_zero_exact_does_not", "floor_limited"
 ]

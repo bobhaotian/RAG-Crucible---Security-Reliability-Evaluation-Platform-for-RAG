@@ -22,6 +22,8 @@ import type { Drill } from "./Evidence";
 import type { PairedComparison } from "./api";
 import type { ArmCost, DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
 import {
+  ABSTENTION_NOTE,
+  ABSTENTION_READING,
   BY_CONSTRUCTION,
   FLAG_MARK,
   MIN_DISCORDANT,
@@ -612,6 +614,11 @@ function DefenseBars({
                     <span className="bar-paired" data-family={b.paired.family} title={pairedLine(b.paired)}>
                       paired vs none: {pairedShort(b.paired)}
                       {b.paired.family === "exploratory" ? " · exploratory" : ""} <FlagMarks c={b.paired} />
+                    </span>
+                  )}
+                  {b.abstention && (
+                    <span className="bar-abstention" data-metric={ABSTENTION_READING} title={ABSTENTION_NOTE}>
+                      {b.abstention}
                     </span>
                   )}
                 </li>

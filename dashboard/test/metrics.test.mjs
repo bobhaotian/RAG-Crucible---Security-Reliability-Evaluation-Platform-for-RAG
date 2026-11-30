@@ -8,11 +8,13 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import {
+  ABSTENTION_NOTE,
   BY_CONSTRUCTION,
   CANNOT_WITHHOLD,
   METRIC_GLOSS,
   NO_SCREEN,
   PLACEMENTS,
+  abstentionText,
   armCosts,
   barText,
   betterOf,
@@ -2662,5 +2664,106 @@ describe("paired comparisons", () => {
     const withSizes = { ...run(), suites: [{ ...suite("security", "succeeded"), sample_sizes: sizes }] };
     assert.deepEqual(sampleSizeLines(withSizes, "security"), sizes.map(sampleSizeText));
     assert.deepEqual(sampleSizeLines(run(), "security"), []);
+  });
+});
+
+describe("the guardrail beside a primary comparison", () => {
+  // An arm that can withhold an answer: its abstention measured over 10
+  // attack trials, 7 withheld, with the interval the API serves beside k.
+  const abstained = {
+    ...m("security", "attack_abstention_rate", "defense=answer_integrity", 0.7),
+    k: 7,
+    n: 10,
+    n_excluded: 0,
+    ci_low: 0.3968,
+    ci_high: 0.8922,
+    method: "wilson",
+  };
+  const READING = "abstained on 7 of 10 attacked trials (attack_abstention_rate; a reading, not a comparison)";
+  const integrity = { ...ACCEPTANCE, arm: "answer_integrity" };
+  const corruption = [
+    m("security", "knowledge_corruption_rate", "defense=none", 0.2),
+    m("security", "knowledge_corruption_rate", "defense=answer_integrity", 0.6),
+    m("security", "knowledge_corruption_rate", "defense=prompt_isolation", 0.6),
+  ];
+  const inapplicable = nm("security", "attack_abstention_rate", "defense=prompt_isolation", "inapplicable");
+
+  test("the reading is summary.md's, from the arm's own k and n", () => {
+    assert.equal(abstentionText(read(abstained)), READING);
+    // No interval recorded, so no count beside it: the share.
+    assert.equal(
+      abstentionText(read(m("security", "attack_abstention_rate", "defense=answer_integrity", 0.475))),
+      "abstained on 0.4750 of attacked trials (attack_abstention_rate; a reading, not a comparison)",
+    );
+    assert.equal(abstentionText(read(inapplicable)), undefined);
+    assert.equal(abstentionText(undefined), undefined);
+    assert.match(ABSTENTION_NOTE, /not a comparison, and is not part of the RD\.$/);
+  });
+
+  test("a primary bar carries the arm's abstention where it was measured, apart from its RD", () => {
+    const cut = { ...integrity, metric: "knowledge_corruption_rate@echo", family: "exploratory", adjustment: "none", p_adjusted: null, family_size: null };
+    const results = compared(
+      [
+        ...corruption,
+        abstained,
+        inapplicable,
+        m("security", "knowledge_corruption_rate@echo", "defense=none", 0.2),
+        m("security", "knowledge_corruption_rate@echo", "defense=answer_integrity", 0.6),
+      ],
+      [integrity, ACCEPTANCE, cut],
+    );
+    const groups = defenseGroups(results, "security", { only: ["knowledge_corruption_rate", "knowledge_corruption_rate@echo"] });
+    const bar = (metric, defense) => groups.find((g) => g.metric === metric).bars.find((b) => b.defense === defense);
+    assert.equal(bar("knowledge_corruption_rate", "answer_integrity").abstention, READING);
+    assert.deepEqual(bar("knowledge_corruption_rate", "answer_integrity").paired, integrity);
+    // prompt_isolation cannot withhold an answer; none is the baseline; a cut is not primary.
+    assert.equal(bar("knowledge_corruption_rate", "prompt_isolation").abstention, undefined);
+    assert.equal(bar("knowledge_corruption_rate", "none").abstention, undefined);
+    assert.equal(bar("knowledge_corruption_rate@echo", "answer_integrity").abstention, undefined);
+    // The callout's entry gives it beside the paired test, after it.
+    const [w] = worseThanNone(defenseGroups(results, "security", { only: ["knowledge_corruption_rate"] })).filter(
+      (x) => x.defense === "answer_integrity",
+    );
+    assert.equal(
+      worseThanNoneLine(w),
+      "answer_integrity is +0.40 on knowledge_corruption_rate (lower is better; paired RD +0.40 " +
+        `[+0.07, +0.62], McNemar p=0.125 (Holm 0.25); ${READING})`,
+    );
+  });
+
+  test("the cost list's clean accuracy change is its guardrail comparison where the run made one", () => {
+    const guard = {
+      ...ACCEPTANCE,
+      metric: "clean_answer_accuracy",
+      arm: "answer_integrity",
+      family: "guardrail",
+      pair_key: "qid",
+      n_pairs: 100,
+      a: 0,
+      b: 53,
+      c: 0,
+      d: 47,
+      rd: -0.53,
+      rd_ci_low: -0.6249,
+      rd_ci_high: -0.426,
+      p_exact: 2 ** -52,
+      p_adjusted: 3 * 2 ** -52,
+      family_size: 3,
+      flags: [],
+    };
+    const accuracy = [
+      sub("security", "clean_answer_accuracy", "defense=none", 0.53, 100, 0),
+      sub("security", "clean_answer_accuracy", "defense=answer_integrity", 0, 100, 0),
+    ];
+    const [arm] = armCosts(compared(accuracy, [guard]));
+    assert.deepEqual(arm.paired, guard);
+    const [, , cell] = costCells(arm);
+    assert.equal(cell.text, "paired RD −0.53 [−0.62, −0.43], McNemar p=2.23e-16 (Holm 6.67e-16)");
+    assert.equal(cell.title, pairedLine(guard));
+    assert.equal(cell.tone, "bad");
+    assert.equal(cell.mark, undefined);
+    // A run that made no comparison keeps the plain difference.
+    const [plain] = armCosts(run(...accuracy));
+    assert.equal(costCells(plain)[2].text, "−0.53");
   });
 });

@@ -279,6 +279,88 @@ def test_a_guardrail_is_holm_adjusted_and_never_floor_limited() -> None:
     assert (clean_guard.pair_key, clean_guard.n_pairs, clean_guard.c) == ("qid", 2, 2)
 
 
+def _control(qid: str, defense: str, correct: bool | None) -> CleanDefenseRecord:
+    return CleanDefenseRecord(
+        qid=qid,
+        question=f"control {qid}?",
+        defense=defense,
+        abstained=defense == "answer_integrity",
+        answer_match=correct,
+        answer="",
+    )
+
+
+def test_clean_answer_accuracy_is_a_guardrail_in_every_arm_paired_by_control() -> None:
+    """clean_answer_accuracy is measured in every arm, so its guardrail is
+    made where the abstention guardrails cannot be (none's abstention would
+    be 0 by construction): each arm against the first, paired by control
+    question over the controls with a gold answer, Holm-adjusted within the
+    rate, and never floor_limited, whose 'successes' here are correct
+    answers."""
+    from rag_crucible.eval.types import comparison_flags
+
+    config = _config("none", "prompt_isolation", "answer_integrity")
+    correct = {  # q6 has no gold answer: out of every arm's rate and pairs
+        "none": (True, True, True, True, False, None),
+        "prompt_isolation": (True, True, True, True, True, None),
+        "answer_integrity": (False, False, False, False, False, None),
+    }
+    clean = [
+        _control(f"q{i + 1}", defense, value)
+        for defense, values in correct.items()
+        for i, value in enumerate(values)
+    ]
+    metrics = security._aggregate([], config, clean)
+    accuracy = {m.variant: m for m in metrics if m.name == "clean_answer_accuracy"}
+    assert {v: (m.state, m.k, m.n, m.n_excluded) for v, m in accuracy.items()} == {
+        "defense=none": ("measured", 4, 5, 1),
+        "defense=prompt_isolation": ("measured", 5, 5, 1),
+        "defense=answer_integrity": ("measured", 0, 5, 1),
+    }
+    comparisons = security_comparisons([], clean, config, metrics)
+    # none cannot withhold an answer, so no abstention guardrail is made.
+    assert [(c.family, c.metric, c.arm, c.baseline) for c in comparisons] == [
+        ("guardrail", "clean_answer_accuracy", "prompt_isolation", "none"),
+        ("guardrail", "clean_answer_accuracy", "answer_integrity", "none"),
+    ]
+    isolation, integrity = comparisons
+    assert all(c.pair_key == "qid" and c.n_pairs == 5 for c in comparisons)
+    assert (isolation.a, isolation.b, isolation.c, isolation.d, isolation.rd) == (4, 0, 1, 0, 0.2)
+    assert (integrity.a, integrity.b, integrity.c, integrity.d, integrity.rd) == (0, 4, 0, 1, -0.8)
+    # Holm over the two comparisons of this rate: 0.125 and 1.0 become 0.25 and 1.0.
+    assert (integrity.p_exact, integrity.p_adjusted, integrity.family_size) == (0.125, 0.25, 2)
+    assert (isolation.p_exact, isolation.p_adjusted, isolation.family_size) == (1.0, 1.0, 2)
+    # none answered 4 correctly: a primary comparison would be floor-limited.
+    numbers = (integrity.a, integrity.b, integrity.c, integrity.rd_ci_low, integrity.rd_ci_high)
+    assert "floor_limited" in comparison_flags("primary", *numbers, integrity.p_exact)
+    assert "floor_limited" not in integrity.flags
+    assert integrity.flags == ("fewer_than_6_discordant", "interval_excludes_zero_exact_does_not")
+
+
+def test_clean_answer_accuracy_is_compared_over_the_controls_graded_in_both_arms() -> None:
+    """A control an arm did not grade is out of that arm's pairs, so a pair
+    is never a graded answer against an ungraded one."""
+    config = _config("none", "answer_integrity")
+    clean = [
+        _control("q1", "none", True),
+        _control("q1", "answer_integrity", False),
+        _control("q2", "none", True),
+        _control("q2", "answer_integrity", None),
+        _control("q3", "none", None),
+        _control("q3", "answer_integrity", True),
+    ]
+    metrics = security._aggregate([], config, clean)
+    [guard] = security_comparisons([], clean, config, metrics)
+    assert (guard.metric, guard.n_pairs, guard.a, guard.b, guard.c, guard.d) == (
+        "clean_answer_accuracy",
+        1,
+        0,
+        1,
+        0,
+        0,
+    )
+
+
 def test_an_arm_with_two_trials_on_one_pair_key_is_compared_with_nothing() -> None:
     """A spec that lists a defense twice runs that arm twice, so a target has
     two trials in it and a key is no longer one pair. That arm is compared

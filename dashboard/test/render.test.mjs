@@ -489,6 +489,75 @@ describe("the attack panel's paired comparisons", () => {
     );
   });
 
+  test("beside a primary comparison, the arm's own abstention is drawn as a reading", () => {
+    const abstained = metric(["security", "attack_abstention_rate", "defense=answer_integrity"], {
+      ...measured(0.7, 10),
+      k: 7,
+      ci_low: 0.3968,
+      ci_high: 0.8922,
+      method: "wilson",
+    });
+    const cannot = ["none", "prompt_isolation"].map((d) =>
+      metric(["security", "attack_abstention_rate", `defense=${d}`], { value: null, state: "inapplicable", reason: "cannot withhold" }),
+    );
+    const integrity = { ...ACCEPTANCE, arm: "answer_integrity" };
+    const html = attack(
+      renderCompared(
+        [...arms("knowledge_corruption_rate", { none: 0.2, prompt_isolation: 0.6, answer_integrity: 0.6 }), abstained, ...cannot],
+        [ACCEPTANCE, integrity],
+      ),
+    );
+    const readings = [...html.matchAll(/<span class="bar-abstention"[^>]*>([\s\S]*?)<\/span>/g)];
+    assert.equal(readings.length, 1, "one arm measured its abstention");
+    assert.equal(
+      text(readings[0][1]),
+      "abstained on 7 of 10 attacked trials (attack_abstention_rate; a reading, not a comparison)",
+    );
+    assert.match(readings[0][0], /title="Beside a primary comparison, an arm that can withhold an answer/);
+    // In answer_integrity's own row, after its paired comparison, which keeps its RD.
+    const [row] = defenseGroups(html)
+      .find((g) => g.metric === "knowledge_corruption_rate")
+      .rows.filter((r) => r.html.includes('<span class="bar-label">answer_integrity'));
+    assert.match(text(row.html), /paired vs none: RD \+0\.40 \[\+0\.07, \+0\.62\][\s\S]*abstained on 7 of 10 attacked trials/);
+    // The callout's entry for it gives the reading too.
+    assert.match(
+      text(html),
+      /answer_integrity is \+0\.40 on knowledge_corruption_rate \(lower is better; paired RD [^;]*; abstained on 7 of 10 attacked trials/,
+    );
+  });
+
+  test("the clean accuracy change in the cost list and the cost panel is its guardrail comparison", () => {
+    const guard = {
+      ...ACCEPTANCE,
+      metric: "clean_answer_accuracy",
+      arm: "answer_integrity",
+      family: "guardrail",
+      pair_key: "qid",
+      n_pairs: 100,
+      a: 0,
+      b: 53,
+      c: 0,
+      d: 47,
+      rd: -0.53,
+      rd_ci_low: -0.6249,
+      rd_ci_high: -0.426,
+      p_exact: 2 ** -52,
+      p_adjusted: 3 * 2 ** -52,
+      family_size: 3,
+      flags: [],
+    };
+    const accuracy = [
+      metric(["security", "clean_answer_accuracy", "defense=none"], measured(0.53, 100)),
+      metric(["security", "clean_answer_accuracy", "defense=answer_integrity"], measured(0, 100)),
+    ];
+    const html = renderCompared([...corruption, ...accuracy], [ACCEPTANCE, guard]);
+    const [cell] = /<span class="cost-cell"[^>]*data-metric="clean_answer_accuracy"[^>]*>[\s\S]*?<\/span>/.exec(attack(html));
+    assert.match(text(cell), /clean accuracy vs none paired RD −0\.53 \[−0\.62, −0\.43\], McNemar p=2\.23e-16 \(Holm 6\.67e-16\)/);
+    const cost = panels(html).find((p) => p.title === "What the defenses cost").html;
+    const [paired] = /<span class="bar-paired" data-family="guardrail"[\s\S]*?<\/span>/.exec(cost);
+    assert.match(text(paired), /^paired vs none: RD −0\.53 \[−0\.62, −0\.43\] · McNemar p=2\.23e-16 \(Holm 6\.67e-16\)/);
+  });
+
   test("a run from before comparisons draws no paired line and no note about them", () => {
     const html = attack(render(corruption));
     assert.doesNotMatch(html, /bar-paired|paired-note|Requested vs achieved/);
