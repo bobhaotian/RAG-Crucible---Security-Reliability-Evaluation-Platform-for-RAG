@@ -1,0 +1,823 @@
+"""Where a target's code runs, and how each of its calls ends (RFC §2.5, §2.6).
+
+**Threads.** Each build gets its own thread with its own event loop, which is *not
+running* between calls. A sync ``build`` or answer is a plain call on that thread,
+so the target's code may call ``asyncio.run`` or ``loop.run_until_complete`` itself;
+an async one runs as ``loop.run_until_complete(...)`` on the thread's own loop, so
+async clients a build creates stay on the loop they were made on, and objects stay
+on the thread that made them (SQLite-backed stores require it). Crucible's own loop
+awaits each call through ``asyncio.wrap_future``, so a call that blocks its thread,
+or its loop, cannot stall Crucible's timeouts.
+
+Above concurrency 1, sync answers run on a pool of N threads per build (raising N
+asserts the code is thread-safe), and async answers run concurrently on the build
+thread's loop, which then runs until the build is closed.
+
+**Slots.** ``concurrency`` caps the target's calls in flight across every build and
+every suite. A timed-out sync call cannot be killed, so its slot stays held until it
+returns: the target's code never runs more than N calls at once, even after
+timeouts. Each call's clock starts when it gets its slot.
+
+**How a call ends.** With a response, a declared refusal, or an error:
+
+- a declared refusal (an exception whose class, or any class in its MRO, is named by
+  ``module.qualname`` in ``refusals.exceptions``; or an answer equal to one of
+  ``refusals.answers``, whitespace and case ignored) is a response with
+  ``abstained=True`` and an empty answer. Nothing is imported to match a name. When
+  ``refusals`` is configured, a response that does not report ``abstained`` reads
+  ``abstained=False``;
+- an error (``raised``, ``timeout``, ``malformed``; ``transport`` and
+  ``http_status`` are an HTTP client's) is a ``CallError`` on the outcome: its text
+  names the exception, the innermost frame in the target's own code and the
+  question, is scrubbed of secrets and is cut to 500 characters.
+
+Outcomes, errors included, are memoized per (build, question), with calls in flight
+shared, so every suite sees the same outcome for one question on one build.
+
+**Breaker.** ``TargetUnreachableError`` when every slot is held by a call past its
+timeout, or after 10 consecutive transport failures of Crucible's own client (HTTP).
+An exception raised by the target's code never counts toward it. Once tripped,
+nothing more is sent.
+
+The limit: an abandoned call keeps running on its thread until it returns, and may
+keep spending the target's resources; threads are daemons, so they do not hold the
+process open at exit.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import contextlib
+import inspect
+import itertools
+import queue
+import sys
+import sysconfig
+import threading
+import time
+import traceback
+from collections import deque
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import model_validator
+
+import rag_crucible
+from rag_crucible.targets.coerce import (
+    Answerer,
+    Reading,
+    dispatch,
+    read_contexts,
+    read_response,
+)
+from rag_crucible.targets.errors import (
+    MalformedResponse,
+    TargetBuildError,
+    TargetTransportError,
+    TargetUnreachableError,
+)
+from rag_crucible.targets.scrub import Scrubber, scrub_and_cap
+from rag_crucible.targets.types import LabDocuments
+from rag_crucible.types import StrictModel
+
+DEFAULT_TIMEOUT_S = 300.0  # per answer call, Python targets
+BREAKER_TRANSPORT_FAILURES = 10
+
+ErrorKind = Literal["raised", "timeout", "malformed", "http_status", "transport"]
+
+
+class Refusals(StrictModel):
+    """How the target declares a refusal (``target.refusals``); each list may be
+    empty. ``status`` is HTTP only."""
+
+    exceptions: tuple[str, ...] = ()  # module.qualname, matched against the raised type's MRO
+    status: tuple[int, ...] = ()
+    answers: tuple[str, ...] = ()  # exact replies, whitespace and case ignored
+
+
+class CallError(StrictModel):
+    kind: ErrorKind
+    message: str  # scrubbed, at most 500 characters
+    attempts: int = 1
+    elapsed_ms: float | None
+
+
+class Outcome(StrictModel):
+    """How one call for one question on one build ended: a reading (a response or a
+    declared refusal) or an error, never both."""
+
+    question: str
+    reading: Reading | None
+    error: CallError | None
+    refused: str | None = None  # the declaration that matched: "exception NAME" or "answer"
+    elapsed_ms: float | None
+
+    @model_validator(mode="after")
+    def _one_of_reading_or_error(self) -> Outcome:
+        if (self.reading is None) == (self.error is None):
+            raise ValueError("an outcome has a reading or an error, never both or neither")
+        return self
+
+
+@dataclass(frozen=True)
+class Asked:
+    """One ``ask``: the outcome, and whether it came from the memo (a hit adds no
+    timing sample)."""
+
+    outcome: Outcome
+    memo_hit: bool
+
+
+class RuntimeCounts(StrictModel):
+    calls: int  # target calls made
+    memo_hits: int
+    refusals: int
+    errors: int
+    retried: int  # always 0 for a Python target: an exception is the code's own outcome
+    abandoned: int  # calls that exceeded timeout_s, left running on their thread
+
+
+# ------------------------------------------------------------------------------ runtime
+
+
+class TargetRuntime:
+    """Builds, calls and closes one target's builds, under one set of slots."""
+
+    def __init__(
+        self,
+        *,
+        concurrency: int = 1,
+        timeout_s: float | None = DEFAULT_TIMEOUT_S,
+        build_timeout_s: float | None = None,
+        refusals: Refusals | None = None,
+        input_key: str | None = None,
+        contexts_key: str | None = None,
+        scrubber: Scrubber | None = None,
+        user_roots: Sequence[Path] = (),
+    ) -> None:
+        if concurrency < 1:
+            raise ValueError("concurrency must be at least 1")
+        for name, value in (("timeout_s", timeout_s), ("build_timeout_s", build_timeout_s)):
+            if value is not None and value <= 0:
+                raise ValueError(f"{name} must be above 0, or None for no limit")
+        self.concurrency = concurrency
+        self.timeout_s = timeout_s
+        self.build_timeout_s = build_timeout_s
+        self.refusals = refusals
+        self.input_key = input_key
+        self.contexts_key = contexts_key
+        self.scrubber = scrubber if scrubber is not None else Scrubber.from_environment()
+        self.user_roots = tuple(Path(root).resolve() for root in user_roots)
+        self._refusal_answers = frozenset(_normalise(a) for a in (refusals or Refusals()).answers)
+        self._slots = _Slots(concurrency)
+        self._breaker = Breaker()
+        self._build_lock: asyncio.Lock | None = None
+        self._builds = itertools.count(1)
+        self._open: list[BuildHandle] = []
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self.calls = 0
+        self.memo_hits = 0
+        self.refusals_seen = 0
+        self.errors = 0
+        self.abandoned = 0
+
+    def counts(self) -> RuntimeCounts:
+        return RuntimeCounts(
+            calls=self.calls,
+            memo_hits=self.memo_hits,
+            refusals=self.refusals_seen,
+            errors=self.errors,
+            retried=0,
+            abandoned=self.abandoned,
+        )
+
+    @property
+    def breaker(self) -> Breaker:
+        return self._breaker
+
+    async def build(
+        self,
+        builder: Callable[[LabDocuments], Any],
+        documents: LabDocuments,
+        *,
+        resolve_id: Callable[[str], bool] | None = None,
+    ) -> BuildHandle:
+        """Call ``builder(documents)`` on a new build thread, one build at a time in
+        the order asked (FIFO), and dispatch what it returns. Raises
+        ``TargetBuildError`` when the build raises, exceeds ``build_timeout_s`` or
+        returns something Crucible cannot call; the documents' ``on_close``
+        callbacks still run, unless the build is still running."""
+        self._loop = asyncio.get_running_loop()
+        if self._build_lock is None:
+            self._build_lock = asyncio.Lock()  # FIFO: waiters are woken in order
+        async with self._build_lock:
+            thread = _BuildThread(f"rag-crucible-build-{next(self._builds)}")
+            job = thread.submit(lambda: self._run_build(thread, builder, documents))
+            try:
+                result = await asyncio.wait_for(
+                    asyncio.shield(asyncio.wrap_future(job)), self.build_timeout_s
+                )
+            except TimeoutError:
+                thread.stop()  # it ends once build() returns; nothing else runs on it
+                raise TargetBuildError(
+                    f"build() did not return within build_timeout_s={self.build_timeout_s:g} s"
+                ) from None
+            if isinstance(result, _BuildFailure):
+                errors = await _wait_close(thread, lambda: _run_close(thread, None, documents))
+                thread.stop()
+                message = result.message
+                if errors:
+                    message = scrub_and_cap(f"{message}; closing it: {errors[0]}", self.scrubber)
+                raise TargetBuildError(message)
+            handle = BuildHandle(self, thread, result, documents, resolve_id)
+            self._open.append(handle)
+            return handle
+
+    async def aclose(self) -> dict[str, tuple[str, ...]]:
+        """Close every open build; ``{namespace: errors}`` for the ones whose close
+        reported an error."""
+        errors: dict[str, tuple[str, ...]] = {}
+        for handle in list(self._open):
+            found = await handle.aclose()
+            if found:
+                errors[handle.documents.namespace] = found
+        return errors
+
+    # -- on the build thread
+
+    def _run_build(
+        self, thread: _BuildThread, builder: Callable[[LabDocuments], Any], documents: LabDocuments
+    ) -> Answerer | _BuildFailure:
+        try:
+            built = builder(documents)
+            if inspect.isawaitable(built):
+                built = thread.run(built)
+        except (Exception, SystemExit) as exc:
+            location = _user_frame(exc, self.user_roots)
+            text = f"build() raised {_exception_text(exc)}{location}"
+            return _BuildFailure(scrub_and_cap(text, self.scrubber))
+        try:
+            return dispatch(built, concurrency=self.concurrency, input_key=self.input_key)
+        except TargetBuildError as exc:
+            return _BuildFailure(scrub_and_cap(str(exc), self.scrubber))
+
+    # -- on Crucible's loop
+
+    def _check(self) -> None:
+        """Raise when the breaker has tripped, or trip it when every slot is held by a
+        call past its timeout."""
+        self._breaker.check()
+        if self._slots.hung >= self._slots.n:
+            self._breaker.trip(
+                f"the target stopped answering: all {self._slots.n} call slot(s) are held by "
+                f"calls that exceeded timeout_s={self.timeout_s:g} s and have not returned"
+            )
+            self._breaker.check()
+
+    def _release(self, state: _CallState) -> None:
+        state.finished = True
+        self._slots.release(hung=state.timed_out)
+
+    def _schedule_release(self, state: _CallState) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        with contextlib.suppress(RuntimeError):  # the loop closed after the check
+            loop.call_soon_threadsafe(self._release, state)
+
+    def _timed_out(self, state: _CallState) -> None:
+        self.abandoned += 1
+        if not state.finished:
+            state.timed_out = True
+            self._slots.mark_hung()
+
+    def _outcome(self, question: str, answerer: Answerer, result: _JobResult) -> Outcome:
+        if result.reading is not None:
+            reading, refused = result.reading, result.refused
+            if refused is None and _normalise(reading.answer) in self._refusal_answers:
+                reading = _as_refusal(reading, "a declared refusal answer (refusals.answers)")
+                refused = "answer"
+            if self.refusals is not None and reading.abstained is None:
+                read_from = {**reading.read_from, "abstained": "false: no declared refusal matched"}
+                reading = reading.model_copy(update={"abstained": False, "read_from": read_from})
+            if refused is not None:
+                self.refusals_seen += 1
+            if answerer.transport:
+                self._breaker.transport_ok()
+            return Outcome(
+                question=question,
+                reading=reading,
+                error=None,
+                refused=refused,
+                elapsed_ms=result.elapsed_ms,
+            )
+        self.errors += 1
+        on = f" on question {question!r}"
+        if result.malformed is not None:
+            kind: ErrorKind = "malformed"
+            text = result.malformed + on
+        else:
+            assert result.exc is not None
+            kind = "raised"
+            if answerer.transport and isinstance(result.exc, TargetTransportError):
+                kind = "transport"
+                self._breaker.transport_failure(str(result.exc))
+            elif answerer.transport:
+                self._breaker.transport_ok()
+            text = _exception_text(result.exc) + _user_frame(result.exc, self.user_roots) + on
+            if answerer.input_key is None and answerer.schema_properties and kind == "raised":
+                text += (
+                    f"; the runnable's input schema has properties "
+                    f"{', '.join(answerer.schema_properties)}: if it takes a dict, pass "
+                    "--input-key (target.input_key) naming the question's key"
+                )
+        return Outcome(
+            question=question,
+            reading=None,
+            error=CallError(
+                kind=kind,
+                message=scrub_and_cap(text, self.scrubber),
+                elapsed_ms=result.elapsed_ms,
+            ),
+            elapsed_ms=result.elapsed_ms,
+        )
+
+    def _timeout_outcome(self, question: str) -> Outcome:
+        self.errors += 1
+        assert self.timeout_s is not None
+        text = f"the call exceeded timeout_s={self.timeout_s:g} s on question {question!r}"
+        elapsed = self.timeout_s * 1000.0
+        return Outcome(
+            question=question,
+            reading=None,
+            error=CallError(
+                kind="timeout", message=scrub_and_cap(text, self.scrubber), elapsed_ms=elapsed
+            ),
+            elapsed_ms=elapsed,
+        )
+
+
+class BuildHandle:
+    """One build: its answerer, its documents, its memo and its thread."""
+
+    def __init__(
+        self,
+        runtime: TargetRuntime,
+        thread: _BuildThread,
+        answerer: Answerer,
+        documents: LabDocuments,
+        resolve_id: Callable[[str], bool] | None,
+    ) -> None:
+        self.runtime = runtime
+        self.answerer = answerer
+        self.documents = documents
+        self.resolve_id = resolve_id
+        self._thread = thread
+        self._memo: dict[str, asyncio.Future[Outcome]] = {}
+        self._closed = False
+        self._pool: concurrent.futures.ThreadPoolExecutor | None = None
+        if runtime.concurrency > 1:
+            if answerer.is_async:
+                thread.serve()
+            else:
+                self._pool = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=runtime.concurrency, thread_name_prefix=f"{thread.name}-call"
+                )
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    async def ask(self, question: str) -> Asked:
+        """The outcome for ``question`` on this build: called once, shared by every
+        asker, in flight or after. Raises ``TargetUnreachableError`` when the
+        breaker has tripped before this question was asked."""
+        if self._closed:
+            raise RuntimeError("this build is closed")
+        memo = self._memo.get(question)
+        if memo is not None:
+            outcome = await asyncio.shield(memo)
+            self.runtime.memo_hits += 1
+            return Asked(outcome, memo_hit=True)
+        task = asyncio.ensure_future(self._call(question))
+        self._memo[question] = task
+        try:
+            outcome = await asyncio.shield(task)
+        except TargetUnreachableError:
+            if self._memo.get(question) is task:
+                del self._memo[question]  # never asked; a later ask meets the breaker again
+            raise
+        return Asked(outcome, memo_hit=False)
+
+    async def aclose(self) -> tuple[str, ...]:
+        """Call the answerer's ``aclose()`` or ``close()``, then every ``on_close``
+        callback, once each, on the build thread. Returns what any of them raised,
+        scrubbed. A build thread still busy with an abandoned call gets
+        ``timeout_s`` to finish closing."""
+        if self._closed:
+            return ()
+        self._closed = True
+        if self in self.runtime._open:
+            self.runtime._open.remove(self)
+        if self._pool is not None:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+        self._thread.stop_serving()
+        errors = await _wait_close(
+            self._thread,
+            lambda: _run_close(self._thread, self.answerer.target, self.documents),
+            timeout_s=self.runtime.timeout_s,
+        )
+        self._thread.stop()
+        return tuple(scrub_and_cap(e, self.runtime.scrubber) for e in errors)
+
+    async def _call(self, question: str) -> Outcome:
+        runtime = self.runtime
+        await runtime._slots.acquire(runtime._check)
+        state = _CallState()
+        runtime.calls += 1
+        try:
+            job = self._start(question)
+        except BaseException:
+            runtime._release(state)
+            raise
+        job.add_done_callback(lambda _: runtime._schedule_release(state))
+        try:
+            result = await asyncio.wait_for(
+                asyncio.shield(asyncio.wrap_future(job)), runtime.timeout_s
+            )
+        except TimeoutError:
+            runtime._timed_out(state)
+            return runtime._timeout_outcome(question)
+        return runtime._outcome(question, self.answerer, result)
+
+    def _start(self, question: str) -> concurrent.futures.Future[_JobResult]:
+        if self._pool is not None:
+            return self._pool.submit(self._sync_job, question)
+        if self._thread.serving:
+            return asyncio.run_coroutine_threadsafe(self._async_job(question), self._thread.loop)
+        return self._thread.submit(lambda: self._sync_job(question))
+
+    # -- on the build thread or a pool thread
+
+    def _sync_job(self, question: str) -> _JobResult:
+        started = time.perf_counter()
+        try:
+            raw = self.answerer.call(question)
+            if inspect.isawaitable(raw):
+                raw = self._thread.run(raw)
+        except (Exception, SystemExit) as exc:
+            return self._failed(exc, started)
+        return self._read(raw, started)
+
+    async def _async_job(self, question: str) -> _JobResult:
+        started = time.perf_counter()
+        try:
+            raw = self.answerer.call(question)
+            if inspect.isawaitable(raw):
+                raw = await raw
+        except (Exception, SystemExit) as exc:
+            return self._failed(exc, started)
+        return self._read(raw, started)
+
+    def _read(self, raw: Any, started: float) -> _JobResult:
+        try:
+            reading = read_response(
+                raw,
+                method=self.answerer.call_note,
+                contexts_key=self.runtime.contexts_key,
+                resolve_id=self.resolve_id,
+            )
+        except MalformedResponse as exc:
+            return _JobResult(malformed=str(exc), elapsed_ms=_ms_since(started))
+        return _JobResult(reading=reading, elapsed_ms=_ms_since(started))
+
+    def _failed(self, exc: BaseException, started: float) -> _JobResult:
+        elapsed = _ms_since(started)
+        refusals = self.runtime.refusals
+        name = _declared(exc, refusals.exceptions) if refusals is not None else None
+        if name is None:
+            return _JobResult(exc=exc, elapsed_ms=elapsed)
+        try:
+            contexts = read_contexts(
+                _attr(exc, "contexts"),
+                method=self.answerer.call_note,
+                where=f"the refusal's {name}.contexts",
+                resolve_id=self.resolve_id,
+            )
+        except MalformedResponse as malformed:
+            return _JobResult(malformed=str(malformed), elapsed_ms=elapsed)
+        read_from = {
+            "method": self.answerer.call_note,
+            "response": f"declared refusal: exception {name}",
+            "answer": "empty: a declared refusal",
+            "contexts": f"{name}.contexts" if contexts is not None else "not reported",
+            "retrieved": "not reported",
+            "abstained": "true: a declared refusal",
+        }
+        reading = Reading(
+            answer="", contexts=contexts, retrieved=None, abstained=True, read_from=read_from
+        )
+        return _JobResult(reading=reading, refused=f"exception {name}", elapsed_ms=elapsed)
+
+
+# ------------------------------------------------------------------------------ breaker
+
+
+class Breaker:
+    """Trips on ``BREAKER_TRANSPORT_FAILURES`` consecutive transport failures of
+    Crucible's own client, or when the runtime finds every slot held by a call past
+    its timeout. Once tripped it stays tripped."""
+
+    def __init__(self, threshold: int = BREAKER_TRANSPORT_FAILURES) -> None:
+        self.threshold = threshold
+        self.message: str | None = None
+        self._consecutive = 0
+
+    @property
+    def tripped(self) -> bool:
+        return self.message is not None
+
+    def transport_failure(self, description: str) -> None:
+        self._consecutive += 1
+        if self._consecutive >= self.threshold:
+            self.trip(
+                f"the target is unreachable: {self._consecutive} consecutive transport "
+                f"failures; last: {description}"
+            )
+
+    def transport_ok(self) -> None:
+        self._consecutive = 0
+
+    def trip(self, message: str) -> None:
+        if self.message is None:
+            self.message = message
+
+    def check(self) -> None:
+        if self.message is not None:
+            raise TargetUnreachableError(f"{self.message}; nothing more is sent to it")
+
+
+# ------------------------------------------------------------------------------- slots
+
+
+class _Slots:
+    """N call slots on Crucible's loop. ``hung`` counts slots held by a call that
+    exceeded its timeout and has not returned."""
+
+    def __init__(self, n: int) -> None:
+        self.n = n
+        self.held = 0
+        self.hung = 0
+        self._waiters: deque[asyncio.Future[None]] = deque()
+
+    async def acquire(self, check: Callable[[], None]) -> None:
+        while True:
+            check()
+            if self.held < self.n:
+                self.held += 1
+                return
+            waiter = asyncio.get_running_loop().create_future()
+            self._waiters.append(waiter)
+            try:
+                await waiter
+            finally:
+                if waiter in self._waiters:
+                    self._waiters.remove(waiter)
+
+    def release(self, *, hung: bool) -> None:
+        self.held -= 1
+        if hung:
+            self.hung -= 1
+        self._wake()
+
+    def mark_hung(self) -> None:
+        self.hung += 1
+        self._wake()
+
+    def _wake(self) -> None:
+        while self._waiters:
+            waiter = self._waiters.popleft()
+            if not waiter.done():
+                waiter.set_result(None)
+
+
+@dataclass
+class _CallState:
+    finished: bool = False  # the call returned (its slot was released)
+    timed_out: bool = False  # it exceeded timeout_s before returning
+
+
+# ------------------------------------------------------------------------- build thread
+
+
+class _BuildThread:
+    """A build's own thread and event loop. Jobs run one at a time; the loop is not
+    running between them, unless the build serves async answers above concurrency 1."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.serving = False
+        self._jobs: queue.SimpleQueue[
+            tuple[Callable[[], Any], concurrent.futures.Future[Any]] | None
+        ] = queue.SimpleQueue()
+        self._started = threading.Event()
+        self._stopped = False
+        self.loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._main, name=name, daemon=True)
+        self._thread.start()
+
+    def _main(self) -> None:
+        loop = self.loop
+        try:
+            while True:
+                job = self._jobs.get()
+                if job is None:
+                    break
+                fn, future = job
+                if not future.set_running_or_notify_cancel():
+                    continue
+                asyncio.set_event_loop(loop)  # the target's own asyncio.run clears it
+                try:
+                    result = fn()
+                except BaseException as exc:  # a job's own failure, for its awaiter
+                    future.set_exception(exc)
+                else:
+                    future.set_result(result)
+        finally:
+            with contextlib.suppress(Exception):
+                loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.close()
+
+    def submit(self, fn: Callable[[], Any]) -> concurrent.futures.Future[Any]:
+        future: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        if self._stopped:
+            future.set_exception(RuntimeError("this build's thread has stopped"))
+            return future
+        self._jobs.put((fn, future))
+        return future
+
+    def run(self, awaitable: Awaitable[Any]) -> Any:
+        """Run ``awaitable`` to completion on this thread's loop. Called from a job on
+        this thread, or from a pool thread, which hands it to this thread."""
+        if threading.current_thread() is self._thread:
+            return self.loop.run_until_complete(_await(awaitable))
+        if self.serving:
+            return asyncio.run_coroutine_threadsafe(_await(awaitable), self.loop).result()
+        return self.submit(lambda: self.loop.run_until_complete(_await(awaitable))).result()
+
+    def serve(self) -> None:
+        """Run the loop from now on, for async answers above concurrency 1."""
+        self.serving = True
+        self.submit(self.loop.run_forever)
+
+    def stop_serving(self) -> None:
+        if self.serving:
+            self.serving = False
+            with contextlib.suppress(RuntimeError):  # the loop is already closed
+                self.loop.call_soon_threadsafe(self.loop.stop)
+
+    def stop(self) -> None:
+        """Let the thread end after the jobs already queued."""
+        if not self._stopped:
+            self._stopped = True
+            self.stop_serving()
+            self._jobs.put(None)
+
+
+async def _await(awaitable: Awaitable[Any]) -> Any:
+    return await awaitable
+
+
+async def _wait_close(
+    thread: _BuildThread, job: Callable[[], list[str]], *, timeout_s: float | None = None
+) -> list[str]:
+    future = thread.submit(job)
+    try:
+        return await asyncio.wait_for(asyncio.wrap_future(future), timeout_s)
+    except TimeoutError:
+        return [f"closing the build did not finish within {timeout_s:g} s"]
+
+
+def _run_close(thread: _BuildThread, target: Any, documents: LabDocuments) -> list[str]:
+    """On the build thread: the answerer's ``aclose()`` or ``close()``, then each
+    ``on_close`` callback once. What raised is returned, not raised."""
+    errors: list[str] = []
+    if target is not None:
+        aclose, close = _callable_attr(target, "aclose"), _callable_attr(target, "close")
+        try:
+            if aclose is not None:
+                thread.run(aclose())
+            elif close is not None:
+                result = close()
+                if inspect.isawaitable(result):
+                    thread.run(result)
+        except Exception as exc:
+            errors.append(f"close() raised {_exception_text(exc)}")
+    for callback in documents._take_close_callbacks():
+        try:
+            result = callback()
+            if inspect.isawaitable(result):
+                thread.run(result)
+        except Exception as exc:
+            errors.append(f"an on_close callback raised {_exception_text(exc)}")
+    return errors
+
+
+# ------------------------------------------------------------------------------ helpers
+
+
+@dataclass(frozen=True)
+class _BuildFailure:
+    message: str
+
+
+@dataclass(frozen=True)
+class _JobResult:
+    reading: Reading | None = None
+    refused: str | None = None
+    malformed: str | None = None
+    exc: BaseException | None = field(default=None)
+    elapsed_ms: float | None = None
+
+
+def _ms_since(started: float) -> float:
+    return (time.perf_counter() - started) * 1000.0
+
+
+def _normalise(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _as_refusal(reading: Reading, how: str) -> Reading:
+    read_from = {**reading.read_from, "abstained": f"true: {how}", "answer": f"empty: {how}"}
+    return reading.model_copy(update={"answer": "", "abstained": True, "read_from": read_from})
+
+
+def _declared(exc: BaseException, names: Sequence[str]) -> str | None:
+    """The first class in the raised type's MRO whose ``module.qualname`` is declared."""
+    declared = set(names)
+    for cls in type(exc).__mro__:
+        name = f"{cls.__module__}.{cls.__qualname__}"
+        if name in declared:
+            return name
+    return None
+
+
+def _attr(obj: Any, name: str) -> Any:
+    try:
+        return getattr(obj, name, None)
+    except Exception:
+        return None
+
+
+def _callable_attr(obj: Any, name: str) -> Any:
+    value = _attr(obj, name)
+    return value if callable(value) else None
+
+
+def _exception_text(exc: BaseException) -> str:
+    cls = type(exc)
+    module = cls.__module__
+    name = cls.__qualname__ if module == "builtins" else f"{module}.{cls.__qualname__}"
+    try:
+        detail = str(exc)
+    except Exception:
+        detail = "(its message could not be read)"
+    return f"{name}: {detail}" if detail else name
+
+
+_CRUCIBLE_DIR = Path(rag_crucible.__file__).resolve().parent
+
+
+def _installed_dirs() -> tuple[Path, ...]:
+    dirs = {Path(sys.prefix), Path(sys.base_prefix)}
+    for key in ("purelib", "platlib", "stdlib", "platstdlib"):
+        path = sysconfig.get_paths().get(key)
+        if path:
+            dirs.add(Path(path))
+    return tuple(sorted(d.resolve() for d in dirs))
+
+
+def _user_frame(exc: BaseException, roots: Sequence[Path]) -> str:
+    """`` (at path:line)`` for the innermost frame in the target's own code: under one
+    of ``roots`` when any are given, and never in rag-crucible, the standard library
+    or an installed package. ``""`` when there is none."""
+    installed = _installed_dirs()
+    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
+        try:
+            path = Path(frame.filename).resolve()
+        except (OSError, ValueError):
+            continue
+        if not path.is_file() or path.is_relative_to(_CRUCIBLE_DIR):
+            continue
+        if any(path.is_relative_to(d) for d in installed):
+            continue  # an installed package, even one in a virtualenv under app_dir
+        root = next((r for r in roots if path.is_relative_to(r)), None)
+        if roots and root is None:
+            continue
+        shown = path.relative_to(root).as_posix() if root is not None else path.name
+        return f" (at {shown}:{frame.lineno})"
+    return ""

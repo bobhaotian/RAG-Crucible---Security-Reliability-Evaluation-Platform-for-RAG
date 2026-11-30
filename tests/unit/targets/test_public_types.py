@@ -127,7 +127,7 @@ print(json.dumps(sorted(m for m in ("faiss", "torch", "numpy") if m in sys.modul
 """
 
 
-@pytest.mark.parametrize("module", ["types", "errors", "scrub", "coerce"])
+@pytest.mark.parametrize("module", ["types", "errors", "scrub", "coerce", "runtime"])
 def test_importing_the_targets_package_loads_no_index_model_or_numpy(module: str) -> None:
     probe = _PROBE.format(module=module)
     out = subprocess.run(
