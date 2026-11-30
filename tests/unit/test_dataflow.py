@@ -245,8 +245,9 @@ CREDENTIALS_AND_QUERY = ("user", "s3cret", "k3y")
             "https://llm.example.com:8443/v1",
             CREDENTIALS_AND_QUERY,
         ),
-        # A port out of range: httpx still addresses the host urlsplit reads, so
-        # that host is shown, quoted, whatever "@" the password, path or query holds.
+        # A port of ASCII digits above 65535: httpx still addresses the host
+        # urlsplit reads, so that host is shown, quoted, whatever "@" the password,
+        # path or query holds.
         (
             "https://user:s3cret@gw.example.com:99999/v1?api_key=k3y",
             "'https://gw.example.com:99999/v1'",

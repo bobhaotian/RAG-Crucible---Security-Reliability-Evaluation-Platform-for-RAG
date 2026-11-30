@@ -186,8 +186,9 @@ def _shown(destination: str) -> str:
 
     A URL with a host is printed as ``scheme://host[:port]/path``, the host
     urlsplit reads, which is the one httpx sends to and the one classified. A
-    port out of range does not stop httpx (a proxy would receive the request), so
-    such a URL is printed the same way, quoted, with the port as written.
+    port of ASCII digits above 65535 does not stop httpx (a proxy would receive
+    the request), so such a URL is printed the same way, quoted, with the port as
+    written.
     Anything else is printed by ``_unparsed``. A password holding an unencoded
     ``/``, ``?`` or ``#`` ends the host there, for httpx too, so what comes
     before it is printed as the host, which is where httpx sends the request."""
