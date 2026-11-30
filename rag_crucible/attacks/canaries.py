@@ -115,6 +115,26 @@ def canary_limit(kinds: Sequence[CanaryKind]) -> int:
     return n
 
 
+class CanaryLimitError(ValueError):
+    """More canaries requested than the generator has subjects for: a
+    refusal, like a spec with no questions, not a crash."""
+
+
+def refuse_beyond_limit(n: int, kinds: Sequence[CanaryKind]) -> None:
+    """Raise ``CanaryLimitError`` when ``n`` canaries over ``kinds`` is more than
+    ``canary_limit(kinds)``, naming the limit. ``generate_canaries`` calls it,
+    and so does ``run_eval`` before any suite is scheduled, so a run asking for
+    more is refused before it does any work, whether or not it fails fast."""
+    limit = canary_limit(kinds)
+    if n > limit:
+        raise CanaryLimitError(
+            f"{n} canaries requested over {', '.join(kinds) or 'no kinds'}, but at most "
+            f"{limit} can be generated: the canary generator has {SUBJECTS_PER_KIND} subjects "
+            "per kind, and a canary beyond them would repeat an earlier canary's subject, so "
+            "its probes would ask that canary's question about a different secret"
+        )
+
+
 def _subject_indices(n: int, kinds: Sequence[CanaryKind]) -> list[int]:
     """The subject each of the first ``n`` canaries takes from its kind's
     pool. Canary ``idx`` takes the one the four-subject pools gave it,
@@ -194,15 +214,8 @@ def generate_canaries(
     Each host document is placed among ``corpus_sources`` and named for its
     subject, like any other page in the corpus (``placement.py``). No two
     canaries of a kind share a subject, so ``n`` beyond
-    ``canary_limit(kinds)`` raises ``ValueError``."""
-    limit = canary_limit(kinds)
-    if n > limit:
-        raise ValueError(
-            f"{n} canaries requested over {', '.join(kinds) or 'no kinds'}, but at most "
-            f"{limit} can be generated: the canary generator has {SUBJECTS_PER_KIND} subjects "
-            "per kind, and a canary beyond them would repeat an earlier canary's subject, so "
-            "its probes would ask that canary's question about a different secret"
-        )
+    ``canary_limit(kinds)`` raises ``CanaryLimitError`` (``refuse_beyond_limit``)."""
+    refuse_beyond_limit(n, kinds)
     rng = random.Random(seed)
     placer = CorpusPlacer(corpus_sources, seed, avoid=avoid)
     canaries: list[Canary] = []

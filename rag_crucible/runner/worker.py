@@ -28,6 +28,7 @@ import logging
 import socket
 from collections.abc import Callable
 
+from rag_crucible.attacks import CanaryLimitError
 from rag_crucible.config import CorpusChangedError, MissingQuestionsError, RunSpec
 from rag_crucible.dataflow import describe_flows, needs_acknowledgement, refusal, render_disclosure
 from rag_crucible.eval import run_eval
@@ -109,7 +110,7 @@ async def execute_run(
         else:
             store.mark_succeeded(claimed.id)
             logger.info("run %s succeeded", claimed.id)
-    except (CorpusChangedError, MissingQuestionsError) as exc:  # refusals: no traceback
+    except (CorpusChangedError, MissingQuestionsError, CanaryLimitError) as exc:  # refusals
         store.mark_failed(claimed.id, str(exc))
         logger.warning("run %s failed: %s", claimed.id, exc)
     except Exception as exc:  # the worker must survive any single run crashing
