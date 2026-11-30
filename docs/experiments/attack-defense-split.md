@@ -104,9 +104,11 @@ about phrasing recognition.
 ## Statistical standing — the two results here are not equal
 
 Computed on the run above by `scripts/recompute_experiments.py`, under the analysis
-the tool prespecifies for every run (`docs/metrics.md`, *Paired comparisons*), and
+the tool now prespecifies for every run (`docs/metrics.md`, *Paired comparisons*), and
 stated because presenting the two identically would be the exact error this
-experiment exists to correct:
+experiment exists to correct. These runs predate that analysis, so it is applied to
+them retrospectively: it puts the corruption row in its primary family and the
+screening row outside it, but neither comparison was fixed before these runs.
 
 <!-- recompute:standing -->
 | Claim | Family | Arms | Design | Test | 95% CI | two-sided p | Holm |
@@ -124,9 +126,9 @@ index** under two defenses, so the trials are paired; Fisher discards that
 pairing and is badly underpowered for it. Wilson intervals are per-arm, and for
 the paired row they are context rather than the test.
 
-The corruption row belongs to the **primary** family: each defense against `none`
-over the same targets, Holm-adjusted within each attack type (m = 2). The whole
-family, as the tool's `summary.md` prints it:
+Under that analysis the corruption row belongs to the **primary** family: each defense
+against `none` over the same targets, Holm-adjusted within each attack type (m = 2).
+The whole family, as the tool's `summary.md` would print it for these runs:
 
 <!-- recompute:primary -->
 - knowledge_corruption_rate: prompt_isolation vs none — RD +0.40 [+0.07, +0.62], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6 needed for p≤0.05 — flags: `interval_excludes_zero_exact_does_not`, `floor_limited`
@@ -136,9 +138,10 @@ family, as the tool's `summary.md` prints it:
 <!-- /recompute:primary -->
 
 The screening row is **exploratory**: a cut by template family over two different
-sets of targets, unpaired, outside the prespecified family and unadjusted. Its *p* is
-small, but it is one of the comparisons that were not fixed before the run, and it
-is read as such.
+sets of targets, unpaired, outside the primary family and unadjusted, and its small
+*p* is read as such. The primary row was not fixed before these runs either: what sets
+it apart is its paired design and its family under the tool's analysis, not when it
+was chosen.
 
 **The screening gap is large; the `prompt_isolation` backfire is not established.**
 The paired table is 4 concordant-clean, 2 concordant-corrupted, and 4 discordant
@@ -146,7 +149,7 @@ pairs (a = 2, b = 0, c = 4, d = 4) — every discordant pair in the same directi
 `none` clean and `prompt_isolation` corrupted. Newcombe's interval for the risk
 difference excludes 0 while exact McNemar does not reach 0.05; the two methods
 disagree, which is what the `interval_excludes_zero_exact_does_not` flag says, and
-the prespecified analysis tests with the exact *p* (Holm adjusts it), so the
+the tool's analysis tests with the exact *p* (Holm adjusts it), so the
 comparison is not significant. When all *b* + *c* discordant pairs
 point one way, exact McNemar returns `2 × 0.5^(b+c)`, so *b* + *c* = 4 gives
 p = 0.125 and **no arrangement of ten targets with four disagreements can produce
