@@ -1819,6 +1819,67 @@ def test_a_suite_that_compared_and_made_none_says_so(tmp_path: Path) -> None:
     assert "No comparison could be made: no two arms both measured a rate." in summary
 
 
+def _repeated_defense_run(tmp_path: Path, *defenses: str) -> EvalRunResult:
+    """A security suite whose spec lists a defense twice, as the run makes it:
+    every arm measured its rate, and the comparisons this build makes."""
+    from rag_crucible.config import AttackKindConfig, SecuritySuiteConfig, SuitesConfig
+    from rag_crucible.eval import security
+    from rag_crucible.eval.paired import security_comparisons
+
+    from .test_paired import _trial
+
+    config = SecuritySuiteConfig(
+        poisoning=AttackKindConfig(targets=3),
+        injection=AttackKindConfig(enabled=False),
+        defenses=defenses,  # type: ignore[arg-type]
+    )
+    records = [_trial(q, d, d == "none" or q == "q1") for q in ("q1", "q2", "q3") for d in defenses]
+    metrics = security._aggregate(records, config)
+    suite = SuiteResult(
+        suite="security",
+        metrics=tuple(metrics),
+        records=(),
+        comparisons=security_comparisons(records, [], config, metrics),
+    )
+    result = _result(tmp_path, suite)
+    spec = result.spec.model_copy(update={"suites": SuitesConfig(security=config)})
+    return result.model_copy(update={"spec": spec})
+
+
+def test_a_defense_listed_twice_is_named_as_why_it_was_not_compared(tmp_path: Path) -> None:
+    """Both arms measured the rate, so "no two arms both measured a rate"
+    would be false: the repeated arm ran twice, its pairs are ambiguous, and
+    the report says that is why it was compared with nothing."""
+    result = _repeated_defense_run(tmp_path, "none", "prompt_isolation", "prompt_isolation")
+    [security_suite] = result.suites
+    assert security_suite.comparisons == ()
+    measured = {m.variant for m in security_suite.metrics if m.name == "knowledge_corruption_rate"}
+    assert {"defense=none", "defense=prompt_isolation"} <= measured
+    section = render_summary(result).split("### Paired comparisons", 1)[1].split("\n## ", 1)[0]
+    assert "no two arms both measured a rate" not in section
+    assert "No comparison could be made." in section
+    assert (
+        "- `prompt_isolation` is listed twice in the spec's defenses, so its arm ran twice and "
+        "each target holds two of its trials; its pairs are ambiguous, so it is compared with "
+        "nothing."
+    ) in section
+
+
+def test_a_defense_listed_twice_beside_compared_ones_is_named_as_not_compared(
+    tmp_path: Path,
+) -> None:
+    result = _repeated_defense_run(
+        tmp_path, "none", "prompt_isolation", "prompt_isolation", "injection_filter"
+    )
+    [security_suite] = result.suites
+    assert security_suite.comparisons is not None
+    assert [(c.arm, c.family_size) for c in security_suite.comparisons] == [("injection_filter", 1)]
+    section = render_summary(result).split("### Paired comparisons", 1)[1].split("\n## ", 1)[0]
+    assert "- knowledge_corruption_rate: injection_filter vs none" in section
+    assert "Not compared:\n\n- `prompt_isolation` is listed twice in the spec's defenses" in section
+    assert "No comparison could be made" not in section
+
+
 def test_requested_vs_achieved_is_listed_under_the_suite_heading(tmp_path: Path) -> None:
     from rag_crucible.eval.report import short_samples
     from rag_crucible.eval.types import SampleSize

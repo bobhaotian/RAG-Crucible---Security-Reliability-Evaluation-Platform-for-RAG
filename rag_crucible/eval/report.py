@@ -68,6 +68,7 @@ from typing import Any
 
 from rag_crucible.attacks.placements import PLACEMENTS
 from rag_crucible.eval.catalog import CLUSTER_LABELS, SECURITY_PANELS, Panel, definition_for
+from rag_crucible.eval.paired import repeated_defenses
 from rag_crucible.eval.stats import mcnemar_floor
 from rag_crucible.eval.types import (
     MIN_DISCORDANT,
@@ -394,7 +395,7 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
     for name, table in (
         ("retrieval", _retrieval_table),
         ("faithfulness", partial(_faithfulness_table, judged_by=_judged_by(result))),
-        ("security", _security_table),
+        ("security", partial(_security_table, listed=_security_defenses(result))),
     ):
         suite = _suite(result, name)
         if suite is not None:
@@ -585,9 +586,19 @@ def _faithfulness_table(suite: SuiteResult, judged_by: str = "") -> list[str]:
 _DEGRADED_POISON = "degraded_poison_targets"
 
 
-def _security_table(suite: SuiteResult) -> list[str]:
+def _security_defenses(result: EvalRunResult) -> tuple[str, ...]:
+    """The defenses the run's spec lists, repeats included; empty when it has
+    no security suite."""
+    suites = result.spec.suites
+    security = suites.security if suites is not None else None
+    return tuple(security.defenses) if security is not None else ()
+
+
+def _security_table(suite: SuiteResult, *, listed: Sequence[str] = ()) -> list[str]:
     """Attack success with vs. without each defense — the headline numbers.
-    Rows are attack-success metrics; columns are defense conditions."""
+    Rows are attack-success metrics; columns are defense conditions.
+    ``listed`` is the spec's defenses, repeats included, which say why an
+    arm listed twice was not compared."""
     success = {  # (metric_name, defense) -> metric
         (m.name, m.variant.removeprefix("defense=")): m
         for m in suite.metrics
@@ -637,7 +648,7 @@ def _security_table(suite: SuiteResult) -> list[str]:
             "(not attacked; outside every rate).",
             "",
         ]
-    lines += _comparison_lines(suite)
+    lines += _comparison_lines(suite, listed)
     return lines
 
 
@@ -802,10 +813,22 @@ def floor_text(baseline: str, successes: int, n: int) -> str:
     )
 
 
-def _comparison_lines(suite: SuiteResult) -> list[str]:
+def _repeat_text(defense: str, times: int) -> str:
+    """Why a defense the spec lists more than once was compared with nothing."""
+    listed = "twice" if times == 2 else f"{times} times"
+    trials = "two" if times == 2 else str(times)
+    return (
+        f"`{defense}` is listed {listed} in the spec's defenses, so its arm ran {listed} and "
+        f"each target holds {trials} of its trials; its pairs are ambiguous, so it is compared "
+        "with nothing."
+    )
+
+
+def _comparison_lines(suite: SuiteResult, defenses: Sequence[str] = ()) -> list[str]:
     """The Paired comparisons subsection. Empty for a suite that recorded
     none (before schema 13), which leaves its report unchanged; a suite that
-    compared and could make none says so."""
+    compared and could make none says so, and why: a defense the spec lists
+    twice is named as the reason, never an unmeasured rate."""
     if suite.comparisons is None:
         return []
     lines = [
@@ -819,8 +842,14 @@ def _comparison_lines(suite: SuiteResult) -> list[str]:
         "run's own targets.",
         "",
     ]
+    repeated = repeated_defenses(defenses)
+    not_compared = [f"- {_repeat_text(defense, times)}" for defense, times in repeated]
     if not suite.comparisons:
-        return [*lines, "No comparison could be made: no two arms both measured a rate.", ""]
+        if not repeated:
+            return [*lines, "No comparison could be made: no two arms both measured a rate.", ""]
+        once = [d for d in dict.fromkeys(defenses) if d not in dict(repeated)]
+        why = " Of the arms listed once, no two both measured a rate." if len(once) > 1 else ""
+        return [*lines, f"No comparison could be made.{why}", "", *not_compared, ""]
     for family, heading in _FAMILY_HEADINGS.items():
         made = [c for c in suite.comparisons if c.family == family]
         if not made:
@@ -829,6 +858,8 @@ def _comparison_lines(suite: SuiteResult) -> list[str]:
         lines += [f"{heading.format(baseline=baseline)}:", ""]
         lines += [f"- {comparison_text(c)}" for c in made]
         lines.append("")
+    if not_compared:
+        lines += ["Not compared:", "", *not_compared, ""]
     floors: dict[tuple[str, str, int, int], None] = {}
     disagree: list[PairedComparison] = []
     for c in suite.comparisons:

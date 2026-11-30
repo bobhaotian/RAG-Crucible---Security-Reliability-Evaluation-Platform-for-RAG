@@ -55,6 +55,7 @@ which defense to use.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from decimal import ROUND_CEILING, ROUND_FLOOR
 from typing import get_args
@@ -97,6 +98,15 @@ def _outcomes(units: Iterable[tuple[tuple[str, ...], bool]]) -> Outcomes | None:
             return None
         out[key] = value
     return out
+
+
+def repeated_defenses(defenses: Sequence[str]) -> tuple[tuple[str, int], ...]:
+    """Each defense the spec lists more than once, with how many times, in
+    the order first listed. Each listing runs the arm again, so each of its
+    targets holds that many trials and its pairs are ambiguous: ``_outcomes``
+    refuses them, and the arm is compared with nothing. The report names
+    these as the reason, so it never blames an unmeasured rate."""
+    return tuple((d, times) for d, times in Counter(defenses).items() if times > 1)
 
 
 def _attack_outcomes(
@@ -228,7 +238,9 @@ def security_comparisons(
     defenses = list(config.defenses)
     if len(defenses) < 2:
         return ()
-    # A defense listed twice is one arm, compared once; never with itself.
+    # A defense listed twice is listed once here, so it is never compared with
+    # itself; its arm ran once per listing, so its pairs are ambiguous and
+    # _outcomes leaves it compared with nothing (repeated_defenses).
     baseline, others = defenses[0], [d for d in dict.fromkeys(defenses[1:]) if d != defenses[0]]
     measured = {(m.name, m.variant) for m in metrics if m.state == "measured"}
 
