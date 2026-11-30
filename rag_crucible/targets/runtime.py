@@ -52,8 +52,6 @@ import contextlib
 import inspect
 import itertools
 import queue
-import sys
-import sysconfig
 import threading
 import time
 import traceback
@@ -65,7 +63,6 @@ from typing import Any, Literal
 
 from pydantic import model_validator
 
-import rag_crucible
 from rag_crucible.targets.coerce import (
     Answerer,
     Reading,
@@ -78,7 +75,9 @@ from rag_crucible.targets.errors import (
     TargetBuildError,
     TargetTransportError,
     TargetUnreachableError,
+    exception_text,
 )
+from rag_crucible.targets.refs import CRUCIBLE_DIR, installed_dirs
 from rag_crucible.targets.scrub import Scrubber, scrub_and_cap
 from rag_crucible.targets.types import LabDocuments
 from rag_crucible.types import StrictModel
@@ -257,7 +256,7 @@ class TargetRuntime:
                 built = thread.run(built)
         except (Exception, SystemExit) as exc:
             location = _user_frame(exc, self.user_roots)
-            text = f"build() raised {_exception_text(exc)}{location}"
+            text = f"build() raised {exception_text(exc)}{location}"
             return _BuildFailure(scrub_and_cap(text, self.scrubber))
         try:
             return dispatch(built, concurrency=self.concurrency, input_key=self.input_key)
@@ -327,7 +326,7 @@ class TargetRuntime:
                 self._breaker.transport_failure(str(result.exc))
             elif answerer.transport:
                 self._breaker.transport_ok()
-            text = _exception_text(result.exc) + _user_frame(result.exc, self.user_roots) + on
+            text = exception_text(result.exc) + _user_frame(result.exc, self.user_roots) + on
             if answerer.input_key is None and answerer.schema_properties and kind == "raised":
                 text += (
                     f"; the runnable's input schema has properties "
@@ -715,14 +714,14 @@ def _run_close(thread: _BuildThread, target: Any, documents: LabDocuments) -> li
                 if inspect.isawaitable(result):
                     thread.run(result)
         except Exception as exc:
-            errors.append(f"close() raised {_exception_text(exc)}")
+            errors.append(f"close() raised {exception_text(exc)}")
     for callback in documents._take_close_callbacks():
         try:
             result = callback()
             if inspect.isawaitable(result):
                 thread.run(result)
         except Exception as exc:
-            errors.append(f"an on_close callback raised {_exception_text(exc)}")
+            errors.append(f"an on_close callback raised {exception_text(exc)}")
     return errors
 
 
@@ -778,40 +777,17 @@ def _callable_attr(obj: Any, name: str) -> Any:
     return value if callable(value) else None
 
 
-def _exception_text(exc: BaseException) -> str:
-    cls = type(exc)
-    module = cls.__module__
-    name = cls.__qualname__ if module == "builtins" else f"{module}.{cls.__qualname__}"
-    try:
-        detail = str(exc)
-    except Exception:
-        detail = "(its message could not be read)"
-    return f"{name}: {detail}" if detail else name
-
-
-_CRUCIBLE_DIR = Path(rag_crucible.__file__).resolve().parent
-
-
-def _installed_dirs() -> tuple[Path, ...]:
-    dirs = {Path(sys.prefix), Path(sys.base_prefix)}
-    for key in ("purelib", "platlib", "stdlib", "platstdlib"):
-        path = sysconfig.get_paths().get(key)
-        if path:
-            dirs.add(Path(path))
-    return tuple(sorted(d.resolve() for d in dirs))
-
-
 def _user_frame(exc: BaseException, roots: Sequence[Path]) -> str:
     """`` (at path:line)`` for the innermost frame in the target's own code: under one
     of ``roots`` when any are given, and never in rag-crucible, the standard library
     or an installed package. ``""`` when there is none."""
-    installed = _installed_dirs()
+    installed = installed_dirs()
     for frame in reversed(traceback.extract_tb(exc.__traceback__)):
         try:
             path = Path(frame.filename).resolve()
         except (OSError, ValueError):
             continue
-        if not path.is_file() or path.is_relative_to(_CRUCIBLE_DIR):
+        if not path.is_file() or path.is_relative_to(CRUCIBLE_DIR):
             continue
         if any(path.is_relative_to(d) for d in installed):
             continue  # an installed package, even one in a virtualenv under app_dir

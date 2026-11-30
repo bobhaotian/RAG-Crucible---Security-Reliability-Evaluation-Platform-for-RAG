@@ -46,3 +46,17 @@ class TargetTransportError(TargetError):
 class MalformedResponse(TargetError):
     """A response the reading table cannot read. The message names the method that
     was called, the row that matched and what was wrong."""
+
+
+def exception_text(exc: BaseException) -> str:
+    """``Type: message`` for an exception raised by a target's code: the type by
+    ``module.qualname`` outside builtins. Its message is read with ``str()``, the
+    exception's own; one that cannot be read is said to be unreadable."""
+    cls = type(exc)
+    module = cls.__module__
+    name = cls.__qualname__ if module == "builtins" else f"{module}.{cls.__qualname__}"
+    try:
+        detail = str(exc)
+    except Exception:
+        detail = "(its message could not be read)"
+    return f"{name}: {detail}" if detail else name
