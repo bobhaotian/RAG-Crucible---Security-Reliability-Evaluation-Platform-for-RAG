@@ -33,7 +33,9 @@ the same value, and the target it displaces (of either attack) takes its own
 text out of the text checked, so a kept target whose earlier draw that text
 had blocked now takes it. And with ``disjoint_targets`` a poison target it
 displaces goes back into the injection pool and can become an injection
-target, whose token then joins the text checked and can hold a kept sentinel.
+target, displacing one in turn: its token then joins the text checked and can
+hold a kept sentinel, and the injection target it displaces takes its own text
+out, so a kept target whose earlier draw that text had blocked now takes it.
 
 The limits are plain. A short integer in a corpus full of numbers may have no
 free value of its width, and its sentinel is then wider than the gold integer;
