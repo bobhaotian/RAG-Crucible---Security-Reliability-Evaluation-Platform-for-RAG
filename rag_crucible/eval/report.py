@@ -666,7 +666,12 @@ def short_samples(suite: SuiteResult) -> list[str]:
     """The suite's sample sizes that fell short of their request, for the
     `eval` line: empty when every request was met or none was recorded, so a
     run that got what it asked for prints as before."""
-    return [sample_size_text(s) for s in suite.sample_sizes or () if s.note]
+    return [sample_size_text(s) for s in suite.sample_sizes or () if _short(s)]
+
+
+def _short(size: SampleSize) -> bool:
+    wanted = size.requested if size.requested is not None else size.available
+    return wanted is not None and size.achieved < wanted
 
 
 def _sample_size_lines(suite: SuiteResult) -> list[str]:

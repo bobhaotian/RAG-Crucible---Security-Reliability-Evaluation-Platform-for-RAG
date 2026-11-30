@@ -1840,6 +1840,9 @@ def test_requested_vs_achieved_is_listed_under_the_suite_heading(tmp_path: Path)
         "- clean controls: 20 of 20 requested\n"
     )
     assert short_samples(suite) == ["poison targets: 56 of 100 requested (the question set has 56)"]
+    # A note on a request that was met is not a shortfall.
+    met = SampleSize(unit="canaries", requested=9, achieved=9, available=None, note="aside")
+    assert short_samples(suite.model_copy(update={"sample_sizes": (met,)})) == []
     privacy = SuiteResult(
         suite="privacy",
         metrics=(),
