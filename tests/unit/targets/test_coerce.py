@@ -575,16 +575,16 @@ def test_a_passage_and_score_tuple_takes_the_number_as_its_score() -> None:
     assert as_int.score == 3.0
 
 
-def test_a_numpy_like_score_is_a_number() -> None:
-    import numbers
+def test_a_numpy_score_is_a_number_and_a_numpy_bool_is_not() -> None:
+    import numpy as np  # LangChain's FAISS store returns numpy floats as scores
 
-    class Float32:  # numpy registers its floating types as numbers.Real
-        def __float__(self) -> float:
-            return 0.25
-
-    numbers.Real.register(Float32)
-    (passage,) = read({"answer": "a", "contexts": [("text", Float32())]}).contexts or ()
-    assert passage.score == 0.25
+    reading = read(
+        {"answer": "a", "contexts": [("t", np.float32(0.25)), {"text": "u", "score": np.int64(2)}]}
+    )
+    assert [p.score for p in reading.contexts or ()] == [0.25, 2.0]
+    assert "is a numpy.bool" in malformed(
+        {"answer": "a", "contexts": [{"text": "u", "score": np.bool_(True)}]}
+    )
 
 
 @pytest.mark.parametrize("key", ["text", "page_content", "content"])
