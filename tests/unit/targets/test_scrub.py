@@ -130,9 +130,12 @@ def test_the_head_is_cut_first_so_the_tail_survives_whole() -> None:
     assert len(out) == ERROR_CHARS
     assert out.endswith("x" + ELLIPSIS + " (at app.py:3) on question '[redacted OPENAI_API_KEY]?'")
     assert scrub_and_cap_head("short", tail, scrubber) == "short" + scrubber.text(tail)
-    # A tail that would crowd the head out leaves it HEAD_MIN_CHARS, and is cut itself.
+    # A tail that would crowd the head out leaves it HEAD_MIN_CHARS (100), and is cut
+    # itself. The literal pins the floor: an expectation derived from the constant
+    # would follow a change to it.
+    assert HEAD_MIN_CHARS == 100
     out = scrub_and_cap_head("x" * 600, " " + "t" * 600, Scrubber())
     assert len(out) == ERROR_CHARS
-    assert out.startswith("x" * (HEAD_MIN_CHARS - 1) + ELLIPSIS + " ttt")
+    assert out.startswith("x" * 99 + ELLIPSIS + " ttt")
     assert out.endswith("t" + ELLIPSIS)
     assert scrub_and_cap_head("", "t" * 600, Scrubber()) == cap("t" * 600, ERROR_CHARS)

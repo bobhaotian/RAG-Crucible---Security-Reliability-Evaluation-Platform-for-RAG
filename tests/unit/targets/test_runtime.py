@@ -657,6 +657,24 @@ async def test_an_error_message_is_cut_to_500_characters_keeping_the_frame_and_q
     assert error.message.endswith("'")
 
 
+def _raise_short(question: str) -> str:
+    raise RuntimeError("boom")
+
+
+async def test_a_question_is_scrubbed_before_it_is_cut_so_no_part_of_a_secret_is_left(
+    docs: LabDocuments,
+) -> None:
+    # The secret straddles character 200, where the question is cut: cut first, its
+    # first 9 characters would be left, and scrubbing after would no longer find it.
+    secret = "sk-live-0123456789"
+    scrubber = Scrubber({"OPENAI_API_KEY": secret})
+    handle = await built(_raise_short, docs, scrubber=scrubber)
+    error = (await handle.ask("q" * 190 + secret)).outcome.error
+    assert error is not None
+    assert error.message.endswith(f"on question '{'q' * 190}[redacted…'")
+    assert not any(secret[:n] in error.message for n in range(2, len(secret) + 1))
+
+
 async def test_a_build_error_is_cut_keeping_its_frame(docs: LabDocuments) -> None:
     def build(documents: LabDocuments) -> Any:
         raise RuntimeError("y" * 2000)
