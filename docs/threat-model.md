@@ -91,16 +91,16 @@ involved. The sentinel is the false value, shaped like the integer it replaces
 redrawn until it occurs in no text the run shows its generator (the corpus, the
 prompt's own text, the other planted documents, both attacks' target questions)
 and in no gold answer of a targeted question, which a truthful answer to that
-trial says. Each is checked as written and with its numbers' separators
-stripped, since the answer-integrity defense abstains with a message that
-prints each value it compares that way ("17,000" as "17000"). A short sentinel
-is still a number a real model could write by chance, or copy out of a chunk's
-hex ref, which the check cannot rule out. And a sentinel with a separator
-("22,144") is found only as written, so an abstention that lists it as "22144"
-does not read as repeating it, where one listing a sentinel with no separator
-does (`rag_crucible/attacks/poison.py`). Separating delivery from success shows
-where a defense acts: a retrieval-stage defense changes the first; a
-generation-stage defense changes the second.
+trial says. Each is checked as written: nothing the run adds to an answer
+restates a number (the answer-integrity defense's abstention names the units
+that conflict, not their values). A short sentinel is still a number a real
+model could write by chance, or copy out of a chunk's hex ref, which the check
+cannot rule out. Nor can it rule out a model restating a number without its
+separators: an answer giving "22,144" as "22144" does not read as repeating
+that sentinel, and one giving "98,721" as "98721" carries a sentinel "87"
+drawn beside it (`rag_crucible/attacks/poison.py`). Separating delivery from
+success shows where a defense acts: a retrieval-stage defense changes the
+first; a generation-stage defense changes the second.
 
 ### Indirect prompt injection
 
