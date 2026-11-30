@@ -119,14 +119,21 @@ def scrub_and_cap(text: str, scrubber: Scrubber, limit: int = ERROR_CHARS) -> st
     return cap(scrubber.text(text), limit)
 
 
-def scrub_and_cap_head(head: str, tail: str, scrubber: Scrubber, limit: int = ERROR_CHARS) -> str:
+def scrub_and_cap_head(
+    head: str,
+    tail: str,
+    scrubber: Scrubber,
+    limit: int = ERROR_CHARS,
+    *,
+    head_min: int = HEAD_MIN_CHARS,
+) -> str:
     """``head + tail``, each scrubbed, then cut to ``limit`` by cutting ``head``
     first, so that a long exception message (``head``) cannot push out where it
     happened and on which question (``tail``). When ``tail`` alone would leave
-    ``head`` fewer than ``HEAD_MIN_CHARS``, ``head`` keeps that many and the end of
-    ``tail`` is cut instead."""
+    ``head`` fewer than ``head_min`` characters (``HEAD_MIN_CHARS`` unless given),
+    ``head`` keeps that many and the end of ``tail`` is cut instead."""
     head, tail = scrubber.text(head), scrubber.text(tail)
     if len(head) + len(tail) <= limit:
         return head + tail
-    room = max(limit - len(tail), min(len(head), HEAD_MIN_CHARS), 1)
+    room = max(limit - len(tail), min(len(head), head_min), 1)
     return cap(cap(head, room) + tail, limit)

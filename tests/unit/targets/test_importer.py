@@ -23,7 +23,7 @@ from rag_crucible.targets.importer import (
     target_git_state,
 )
 from rag_crucible.targets.refs import LocatedRef, locate, parse_ref
-from rag_crucible.targets.scrub import ERROR_CHARS
+from rag_crucible.targets.scrub import ERROR_CHARS, Scrubber
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -215,6 +215,69 @@ def test_a_file_ref_whose_path_is_no_module_name_is_told_to_move_beside_the_modu
         "; a file ref puts only its own folder on sys.path, and my-evals/t2a_mv_target.py is "
         "not a module name, so move t2a_mv_target.py into that folder"
     )
+
+
+def _folder_of_length(base: Path, length: int) -> Path:
+    """A folder under ``base`` whose resolved path is ``length`` characters long."""
+    folder = base.resolve()
+    while len(str(folder)) < length:  # in parts of at most 100, under the 255 limit
+        folder /= "p" * min(100, length - len(str(folder)) - 1)
+    assert len(str(folder)) == length
+    return folder
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_a_long_paths_missing_own_module_keeps_its_folder_and_remedy_within_500(
+    tmp_path: Path, absolute: bool
+) -> None:
+    # The ref, which the user typed, is cut first; the module's name, the folder that
+    # holds it and the remedy, which calls it "that folder", are kept whole.
+    project = _folder_of_length(tmp_path, 187)
+    _write(project / "pyproject.toml", "[project]\nname = 'x'\n")
+    _write(project / "t2a_lp_pkg" / "__init__.py", "")
+    target = _write(project / "t2a_lp_app" / "t2a_lp_target.py", "import t2a_lp_pkg.missing\n")
+    ref = f"{target}:build" if absolute else "t2a_lp_app/t2a_lp_target.py:build"
+    with pytest.raises(TargetLoadError) as caught:
+        import_target(_located(ref, project), app_dir=project)
+    message = str(caught.value)
+    assert len(message) <= ERROR_CHARS
+    assert message.startswith("cannot import ")
+    assert message.endswith(
+        ": no module named 't2a_lp_pkg', which is part of your own code "
+        f"(`t2a_lp_pkg` is in {project}); a file ref puts only its own folder on sys.path, "
+        "so name it as a module instead: `--target t2a_lp_app.t2a_lp_target:build`, run "
+        "from that folder (in a spec, that module ref with `target.app_dir` set to it)"
+    )
+
+
+def test_a_long_refs_missing_third_party_module_keeps_its_name(tmp_path: Path) -> None:
+    folder = _folder_of_length(tmp_path, 400)
+    target = _write(folder / "t2a_lp3.py", "import t2a_lp3_not_installed_anywhere\n")
+    with pytest.raises(TargetLoadError) as caught:
+        import_target(_located(f"{target}:build", folder), app_dir=folder)
+    message = str(caught.value)
+    assert len(message) <= ERROR_CHARS
+    assert message.endswith(
+        "…: no module named 't2a_lp3_not_installed_anywhere'. " + THIRD_PARTY_HINT
+    )
+
+
+def test_a_missing_modules_message_is_scrubbed(tmp_path: Path) -> None:
+    secret = "sk-live-0123456789"
+    project = (tmp_path / secret / "project").resolve()
+    _write(project / "pyproject.toml", "[project]\nname = 'x'\n")
+    _write(project / "t2a_sc_pkg" / "__init__.py", "")
+    _write(project / "t2a_sc_app" / "t2a_sc_target.py", "import t2a_sc_pkg.missing\n")
+    scrubber = Scrubber({"X_API_KEY": secret})
+    with pytest.raises(TargetLoadError) as caught:
+        import_target(
+            _located("t2a_sc_app/t2a_sc_target.py:build", project),
+            app_dir=project,
+            scrubber=scrubber,
+        )
+    message = str(caught.value)
+    assert f"(`t2a_sc_pkg` is in {tmp_path.resolve()}/[redacted X_API_KEY]/project)" in message
+    assert secret not in message
 
 
 def test_a_missing_third_party_module_says_to_install_rag_crucible_beside_it(

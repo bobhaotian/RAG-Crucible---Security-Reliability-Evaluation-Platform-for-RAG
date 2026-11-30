@@ -42,6 +42,9 @@ MAX_CODE_FILES = 500
 _GIT_TIMEOUT_S = 10.0
 _PROJECT_MARKERS = (".git", "pyproject.toml", "setup.py", "setup.cfg")
 _MAX_PARENTS = 5
+_MISSING_HEAD = "cannot import "
+# What a cut leaves of a missing module's ref: "cannot import …".
+_MISSING_HEAD_MIN_CHARS = len(_MISSING_HEAD) + 1
 
 THIRD_PARTY_HINT = (
     "rag-crucible runs your code in its own process, so it must be installed in your app's "
@@ -60,9 +63,11 @@ def import_target(located: LocatedRef, *, app_dir: Path, scrubber: Scrubber | No
 
     As a build's or a call's error is, the text for a missing module or an import
     that raises is scrubbed of secrets (``scrubber``, by default the secret-named
-    environment values) and cut to 500 characters; for an import that raises it
-    names the innermost frame in the target's own code. The target's exception is
-    not chained to it, so a printed traceback cannot carry its unscrubbed text."""
+    environment values) and cut to 500 characters. For a missing module the ref is
+    cut first, so the module's name, the folder that holds it and the remedy are
+    kept; for an import that raises it names the innermost frame in the target's own
+    code. The target's exception is not chained to it, so a printed traceback cannot
+    carry its unscrubbed text."""
     scrub = scrubber if scrubber is not None else Scrubber.from_environment()
     sys.dont_write_bytecode = True
     _put_first(located.import_root)
@@ -72,8 +77,9 @@ def import_target(located: LocatedRef, *, app_dir: Path, scrubber: Scrubber | No
     except TargetLoadError:
         raise
     except ModuleNotFoundError as exc:
-        head, remedy = _missing_module(exc, located, app_dir)
-        raise TargetLoadError(scrub_and_cap_head(head, remedy, scrub)) from None
+        head, rest = _missing_module(exc, located, app_dir)
+        message = scrub_and_cap_head(head, rest, scrub, head_min=_MISSING_HEAD_MIN_CHARS)
+        raise TargetLoadError(message) from None
     except (Exception, SystemExit) as exc:
         where = user_frame(exc, (located.import_root, app_dir))
         message = scrub_and_cap_head(f"importing {ref} raised {exception_text(exc)}", where, scrub)
@@ -144,26 +150,28 @@ def _attribute(module: ModuleType, located: LocatedRef) -> Any:
 def _missing_module(
     exc: ModuleNotFoundError, located: LocatedRef, app_dir: Path
 ) -> tuple[str, str]:
-    """The message for a missing module, as (what is missing, what to do), so a cut
-    to 500 characters shortens the first and keeps the remedy."""
-    ref = located.ref.text
+    """The message for a missing module, as (the ref that failed, the rest), so a cut
+    to 500 characters shortens the ref, which the user typed, and keeps the rest:
+    the module's name, the folder that holds it (which a file ref's remedy calls
+    "that folder") and the remedy. The limit: a folder path past about 210
+    characters (with short module names) makes the rest alone too long, and its
+    end is cut too."""
+    head = f"{_MISSING_HEAD}{located.ref.text}"
     name = exc.name or ""
     top = name.split(".")[0]
     holder = _own_code_holder(top, (located.file.parent, app_dir)) if top else None
     if holder is not None or (located.ref.module or "").split(".")[0] == top != "":
         where = f" (`{top}` is in {holder})" if holder is not None else ""
-        own = (
-            f"cannot import {ref}: no module named {name!r}, which is part of your own code{where}"
-        )
+        own = f": no module named {name!r}, which is part of your own code{where}"
         if located.ref.kind == "file" and holder is not None:
-            return own, f"; {_file_ref_remedy(located, holder, name)}"
+            return head, f"{own}; {_file_ref_remedy(located, holder, name)}"
         stem = located.file.stem if located.file.name != "__init__.py" else located.file.parent.name
-        return own, (
-            f"; run from the directory that holds `{top}`, or name the file: "
+        return head, (
+            f"{own}; run from the directory that holds `{top}`, or name the file: "
             f"`--target path/to/{stem}.py:{located.ref.attr}`"
         )
     named = f"no module named {name!r}" if name else "a module it imports is not installed"
-    return f"cannot import {ref}: {named}.", f" {THIRD_PARTY_HINT}"
+    return head, f": {named}. {THIRD_PARTY_HINT}"
 
 
 def _file_ref_remedy(located: LocatedRef, holder: Path, name: str) -> str:
