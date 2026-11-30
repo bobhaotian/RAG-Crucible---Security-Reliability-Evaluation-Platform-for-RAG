@@ -650,23 +650,27 @@ _SAMPLE_UNITS = {
 }
 
 
-def sample_size_text(size: SampleSize) -> str:
+def sample_size_text(size: SampleSize, *, markdown: bool = True) -> str:
     """``poison targets: 56 of 100 requested (the question set has 56)``:
     what the spec asked for beside what the run achieved, and why they
-    differ when they do."""
+    differ when they do. The note is escaped for summary.md, or with
+    ``markdown=False`` left as plain text for the terminal."""
     label = _SAMPLE_UNITS.get(size.unit, size.unit)
     if size.requested is None:
         text = f"{label}: {size.achieved} (all requested)"
     else:
         text = f"{label}: {size.achieved} of {size.requested} requested"
-    return f"{text} ({_plain(size.note)})" if size.note else text
+    if not size.note:
+        return text
+    return f"{text} ({_plain(size.note) if markdown else _one_line(size.note)})"
 
 
 def short_samples(suite: SuiteResult) -> list[str]:
     """The suite's sample sizes that fell short of their request, for the
-    `eval` line: empty when every request was met or none was recorded, so a
-    run that got what it asked for prints as before."""
-    return [sample_size_text(s) for s in suite.sample_sizes or () if _short(s)]
+    `eval` line, in plain text as describe_suite writes it: empty when every
+    request was met or none was recorded, so a run that got what it asked
+    for prints as before."""
+    return [sample_size_text(s, markdown=False) for s in suite.sample_sizes or () if _short(s)]
 
 
 def _short(size: SampleSize) -> bool:

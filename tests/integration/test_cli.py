@@ -407,6 +407,42 @@ def test_eval_prints_a_request_the_run_could_not_meet(
     assert short_samples(SuiteResult(suite="security", metrics=(), records=())) == []
 
 
+def test_eval_prints_a_short_request_as_plain_text_not_markdown(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The eval line is terminal text: a note naming disjoint_targets prints
+    its underscore as is. Only summary.md escapes it, so Markdown renders it
+    as written rather than as emphasis."""
+    from rag_crucible.config import AttackKindConfig, SecuritySuiteConfig
+
+    monkeypatch.chdir(tmp_path)
+    spec = _eval_spec(tiny_corpus, tmp_path, name="cli-disjoint").model_copy(
+        update={
+            "suites": SuitesConfig(
+                security=SecuritySuiteConfig(
+                    poisoning=AttackKindConfig(targets=2),
+                    injection=AttackKindConfig(targets=3),
+                    disjoint_targets=True,
+                    clean_control_sample=2,
+                    defenses=("none", "prompt_isolation"),
+                )
+            )
+        }
+    )
+    spec_path = tmp_path / "disjoint.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    result = runner.invoke(app, ["eval", str(spec_path), "--out", str(tmp_path / "out")])
+
+    assert result.exit_code == 0, result.output
+    note = "the question set has 3; disjoint{}targets left 1 once poisoning took 2"
+    line = f"injection targets: 1 of 3 requested ({note.format('_')})"
+    assert f"security: {line}" in result.output.splitlines()
+    assert "\\" not in result.output
+    summary = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+    assert f"- injection targets: 1 of 3 requested ({note.format(chr(92) + '_')})" in summary
+
+
 # ------------------------------------------------------------------ label (A4)
 
 
