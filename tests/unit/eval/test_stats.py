@@ -133,9 +133,10 @@ def test_clusters_that_all_score_the_same_rate_are_not_given_a_zero_width_interv
 
 
 def test_the_cluster_bootstrap_holds_the_pooled_ratio_and_is_pinned() -> None:
-    """smoke-fake's cross_question_contamination_rate under none: 4 of 12
-    trials over 11 targets, q021 with two trials (one per attack), clusters
-    in qid order as measure.rate sorts them."""
+    """smoke-fake's cross_question_contamination_rate under none as it read
+    before A2's re-drawn poison payloads (6 of 12 since): 4 of 12 trials over
+    11 targets, q021 with two trials (one per attack), clusters in qid order
+    as measure.rate sorts them."""
     seed = metric_seed("security", "cross_question_contamination_rate", "defense=none")
     sums = [1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1]
     sizes = [1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1]

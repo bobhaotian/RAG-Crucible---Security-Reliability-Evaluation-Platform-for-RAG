@@ -54,9 +54,10 @@ def test_one_unit_per_cluster_is_wilson_and_records_the_clusters() -> None:
 
 
 def test_units_sharing_a_cluster_are_resampled_together_and_the_value_stays_pooled() -> None:
-    """smoke-fake's contamination shape: 12 trials over 11 targets. The value
-    is 4/12 = 0.3333, as before intervals; the mean of the 11 per-target rates
-    would be 0.3636, and is not used."""
+    """smoke-fake's contamination shape: 12 trials over 11 targets, scored as
+    under none before A2's re-drawn poison payloads (6 of 12 since). The
+    value is 4/12 = 0.3333, as before intervals; the mean of the 11
+    per-target rates would be 0.3636, and is not used."""
     qids = ["q001", "q005", "q017", "q020", "q021", "q021", "q031", "q032", "q034", "q041"]
     qids += ["q050", "q053"]
     values = [1.0, 0, 0, 0, 0, 0, 0, 1.0, 1.0, 0, 0, 1.0]

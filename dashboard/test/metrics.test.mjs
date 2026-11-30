@@ -2324,7 +2324,7 @@ describe("a value's interval", () => {
     });
     const r = run(
       { ...sub("security", "poison_retrieval_rate", "", 0.8333, 12, 6), k: 10, n_clusters: 6, ci_low: 0.5, ci_high: 1, method: "cluster_bootstrap" },
-      cut("echo", 1, 4, 0.3424, 1),
+      cut("echo", 1, 4, 0.3423, 1),
       cut("topical", 0.5, 2, 0, 1),
     );
     assert.deepEqual(placementLines(r, "security"), [
@@ -2346,9 +2346,10 @@ describe("a value's interval", () => {
   });
 
   test("a clustered rate's copied row says what it was resampled over; a mean gives its n", () => {
-    // smoke-fake's contamination rate: 4 of 12 trials over 11 targets, an
-    // interval wider than Wilson's 0.14-0.61 over the trials, which the row
-    // must not leave the reader to take for one.
+    // smoke-fake's contamination rate as it read before A2's re-drawn poison
+    // payloads (6 of 12 since): 4 of 12 trials over 11 targets, an interval
+    // wider than Wilson's 0.14-0.61 over the trials, which the row must not
+    // leave the reader to take for one.
     const contamination = {
       ...sub("security", "cross_question_contamination_rate", "defense=none", 0.3333, 12, 0),
       k: 4,
