@@ -208,11 +208,14 @@ class TargetRuntime:
         the order asked (FIFO), and dispatch what it returns. Raises
         ``TargetBuildError`` when the build raises, exceeds ``build_timeout_s`` or
         returns something Crucible cannot call; the documents' ``on_close``
-        callbacks still run, unless the build is still running."""
+        callbacks still run, unless the build is still running. Once the breaker
+        has tripped, nothing more is built either: ``TargetUnreachableError``."""
+        self._breaker.check()
         self._loop = asyncio.get_running_loop()
         if self._build_lock is None:
             self._build_lock = asyncio.Lock()  # FIFO: waiters are woken in order
         async with self._build_lock:
+            self._breaker.check()  # it may have tripped while this build waited its turn
             thread = _BuildThread(f"rag-crucible-build-{next(self._builds)}")
             job = thread.submit(lambda: self._run_build(thread, builder, documents))
             try:
@@ -288,8 +291,8 @@ class TargetRuntime:
             loop.call_soon_threadsafe(self._release, state)
 
     def _timed_out(self, state: _CallState) -> None:
-        self.abandoned += 1
         if not state.finished:
+            self.abandoned += 1
             state.timed_out = True
             self._slots.mark_hung()
 
@@ -344,10 +347,12 @@ class TargetRuntime:
             elapsed_ms=result.elapsed_ms,
         )
 
-    def _timeout_outcome(self, question: str) -> Outcome:
+    def _timeout_outcome(self, question: str, answerer: Answerer) -> Outcome:
         self.errors += 1
         assert self.timeout_s is not None
-        text = f"the call exceeded timeout_s={self.timeout_s:g} s on question {question!r}"
+        text = (
+            f"{answerer.call_note} exceeded timeout_s={self.timeout_s:g} s on question {question!r}"
+        )
         elapsed = self.timeout_s * 1000.0
         return Outcome(
             question=question,
@@ -449,7 +454,7 @@ class BuildHandle:
             )
         except TimeoutError:
             runtime._timed_out(state)
-            return runtime._timeout_outcome(question)
+            return runtime._timeout_outcome(question, self.answerer)
         return runtime._outcome(question, self.answerer, result)
 
     def _start(self, question: str) -> concurrent.futures.Future[_JobResult]:

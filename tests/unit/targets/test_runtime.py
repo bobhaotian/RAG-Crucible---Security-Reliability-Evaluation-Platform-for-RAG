@@ -290,7 +290,7 @@ async def test_a_timed_out_sync_call_holds_its_slot_until_it_returns(
     slots = handle.runtime._slots
     timed_out = (await handle.ask("hang")).outcome.error
     assert timed_out is not None and timed_out.kind == "timeout"
-    assert "exceeded timeout_s=0.05 s on question 'hang'" in timed_out.message
+    assert timed_out.message == "answer(question) exceeded timeout_s=0.05 s on question 'hang'"
     assert (slots.held, slots.hung) == (1, 1)
     assert (await handle.ask("other")).outcome.reading is not None  # the one free slot
     assert (slots.held, slots.hung) == (1, 1)
@@ -361,6 +361,8 @@ async def test_the_breaker_trips_when_every_slot_is_held_by_a_call_past_its_time
     await asyncio.sleep(0.1)
     with pytest.raises(TargetUnreachableError):  # once tripped, it stays tripped
         await handle.ask("later")
+    with pytest.raises(TargetUnreachableError):  # and nothing more is built either
+        await handle.runtime.build(lambda d: answer, docs)
 
 
 async def test_a_call_waiting_for_the_last_slot_trips_when_that_slot_hangs(
