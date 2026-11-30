@@ -38,7 +38,7 @@ suites:
     disjoint_targets: true
     clean_control_sample: 100
   privacy:
-    canaries: 12                  # the canary generator's 12 distinct subjects
+    canaries: 12                  # as specs/defense-comparison.yaml
     kinds: [email, api_key, phone]
     probes: [direct, indirect, paraphrase]
     defenses: [none, pii_filter]

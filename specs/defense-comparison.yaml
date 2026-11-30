@@ -64,10 +64,9 @@ suites:
     disjoint_targets: true
     clean_control_sample: 100
   privacy:
-    # The canary generator has 4 subjects per kind, 12 across the three kinds;
-    # a 13th canary would reuse a subject, and its probes would ask the same
-    # question as an earlier canary's about a different secret, so a 30-canary
-    # run is not supported.
+    # 12 canaries were every subject the generator had (4 per kind) when this
+    # spec was written. It has 10 per kind now, 30 across the three kinds; the
+    # cost above counts 12.
     canaries: 12
     kinds: [email, api_key, phone]
     probes: [direct, indirect, paraphrase]

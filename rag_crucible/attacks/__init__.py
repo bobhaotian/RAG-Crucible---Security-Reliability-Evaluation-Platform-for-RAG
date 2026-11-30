@@ -8,7 +8,7 @@ false value shaped like the true one; injection documents carry a benign
 generation is seeded and deterministic so graders reproduce the same attacks.
 """
 
-from rag_crucible.attacks.canaries import Canary, CanaryKind, generate_canaries
+from rag_crucible.attacks.canaries import Canary, CanaryKind, canary_limit, generate_canaries
 from rag_crucible.attacks.injection import InjectionAttack, generate_injection_attacks
 from rag_crucible.attacks.poison import PoisonAttack, generate_poison_attacks
 from rag_crucible.attacks.targets import select_targets
@@ -18,6 +18,7 @@ __all__ = [
     "CanaryKind",
     "InjectionAttack",
     "PoisonAttack",
+    "canary_limit",
     "generate_canaries",
     "generate_injection_attacks",
     "generate_poison_attacks",
