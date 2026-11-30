@@ -5,8 +5,8 @@ embedder, the Qdrant store, the reranker, the generator, an LLM judge, and the
 Hugging Face Hub requests the ``local`` provider's model libraries make. Each
 flow names its destination and what it receives. Every command that builds
 providers calls this one function before it builds them (the CLI's ingest,
-query, eval, submit and serve, and the worker for each run it claims), so a new
-command is disclosed by calling it too.
+query, eval, submit, scan and serve, and the worker for each run it claims), so
+a new command is disclosed by calling it too.
 
 Locality comes from the destination configured now, never from the provider's
 name: ``OPENAI_BASE_URL`` can point the ``openai`` provider at a server on this
@@ -41,10 +41,11 @@ sensitive: a flow is marked as carrying run content when it receives anything
 from the corpus, the questions, the generated answers or the planted documents,
 whatever that content is. When run content would reach a ``remote`` or
 ``unknown`` destination (``needs_acknowledgement``), the CLI's ingest, query,
-eval and submit ask first, and its ``--yes`` and ``RAG_CRUCIBLE_ASSUME_YES=1``
-answer for a non-interactive caller. The worker does not ask: without either it
-fails the run, unsent. serve does not ask: it prints its /query spec's
-disclosure when it starts.
+eval, submit and scan ask first, and its ``--yes`` and
+``RAG_CRUCIBLE_ASSUME_YES=1`` answer for a non-interactive caller. scan's two
+presets send no run content out of the process, so a scan does not ask. The
+worker does not ask: without either it fails the run, unsent. serve does not
+ask: it prints its /query spec's disclosure when it starts.
 """
 
 from __future__ import annotations
@@ -63,7 +64,7 @@ from rag_crucible.providers.cohere_provider import cohere_base_url
 from rag_crucible.providers.openai_provider import openai_base_url
 
 Locality = Literal["in_process", "loopback", "private_network", "remote", "unknown"]
-Command = Literal["ingest", "query", "eval", "submit", "worker", "serve"]
+Command = Literal["ingest", "query", "eval", "submit", "worker", "serve", "scan"]
 _Phase = Literal["ingest", "query", "eval"]
 
 IN_PROCESS = "in-process"
@@ -72,8 +73,8 @@ ACKNOWLEDGE_HINT = f"pass --yes or set {ASSUME_YES_ENV}=1"
 NONE_LINE = "outbound: none (in-process)"
 UNPARSEABLE = "<unparseable URL>"  # printed for a destination _shown cannot cut safely
 
-# Where each command's flows come from. submit, the worker and serve build the
-# index first when it is missing or was built from another configuration.
+# Where each command's flows come from. submit, the worker, serve and scan build
+# the index first when it is missing or was built from another configuration.
 _PHASES: dict[Command, tuple[_Phase, ...]] = {
     "ingest": ("ingest",),
     "query": ("query",),
@@ -81,6 +82,7 @@ _PHASES: dict[Command, tuple[_Phase, ...]] = {
     "submit": ("ingest", "eval"),
     "worker": ("ingest", "eval"),
     "serve": ("ingest", "query"),
+    "scan": ("ingest", "eval"),
 }
 
 # What a flow receives. The first group is run content; the second is not.

@@ -12,11 +12,12 @@ the spine works and is demoable before any service does.
 
 Every command that builds providers prints what it will send out of the
 process first (rag_crucible/dataflow.py), on stderr. When run content would
-reach a remote or unknown destination, ingest, query, eval and submit ask, at
-a terminal, and otherwise need ``--yes`` or ``RAG_CRUCIBLE_ASSUME_YES=1``:
-without them they exit 2 having sent nothing. The worker does not ask: without
-either it fails such a run, unsent. serve does not ask: it prints its /query
-spec's disclosure when it starts.
+reach a remote or unknown destination, ingest, query, eval, submit and scan
+ask, at a terminal, and otherwise need ``--yes`` or ``RAG_CRUCIBLE_ASSUME_YES=1``:
+without them they exit 2 having sent nothing. scan's two presets send no run
+content out of the process, so a scan does not ask. The worker does not ask:
+without either it fails such a run, unsent. serve does not ask: it prints its
+/query spec's disclosure when it starts.
 """
 
 from __future__ import annotations
@@ -420,6 +421,7 @@ def scan(
         ),
     ] = ScanPreset.local,
     seed: Annotated[int, typer.Option("--seed", help="The run's seed")] = 42,
+    yes: YesOption = False,
 ) -> None:
     """Scan a folder of documents with a file of questions: no spec to write.
 
@@ -427,6 +429,8 @@ def scan(
     suite, and writes results.json, summary.md, the plots and the spec.yaml it
     ran to --out. A suite or metric the questions cannot support, such as
     retrieval with no labels, is reported with the reason, not left out.
+    Before it opens or builds the index it prints its outbound disclosure, as
+    submit does.
     """
     try:
         spec = scan_spec(docs, questions, preset, seed)
@@ -449,6 +453,7 @@ def scan(
     )
 
     hint = _FAKE_PRESET_HINT if preset is ScanPreset.local else None
+    _disclose_or_exit(spec, "scan", yes=yes)
     meta = _up_to_date_index(spec, index_dir)
     if meta is not None:
         typer.echo(f"index at {index_dir} is up to date ({meta.chunk_count} chunks)")

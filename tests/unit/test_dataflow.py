@@ -58,6 +58,7 @@ from rag_crucible.dataflow import (
 from rag_crucible.providers.cohere_provider import _build_client as build_cohere_client
 from rag_crucible.providers.cohere_provider import cohere_base_url
 from rag_crucible.providers.openai_provider import OpenAIGenerator, openai_base_url
+from rag_crucible.scan import ScanPreset, scan_spec
 
 from ..conftest import make_fake_spec
 
@@ -143,7 +144,7 @@ def test_classifying_a_destination_resolves_no_name(monkeypatch: pytest.MonkeyPa
 
 
 def test_a_fake_spec_sends_nothing_out_of_the_process() -> None:
-    for command in ("ingest", "query", "eval", "submit", "worker", "serve"):
+    for command in ("ingest", "query", "eval", "submit", "worker", "serve", "scan"):
         flows = describe_flows(_spec(), command, environ={})
         assert flows and all(flow.locality == "in_process" for flow in flows), command
         assert render_disclosure(flows) == [NONE_LINE]
@@ -605,3 +606,34 @@ def test_only_the_hosted_committed_specs_ask(path: Path) -> None:
     if path.name == "demo.yaml":
         flows = describe_flows(spec, "eval", environ={})
         assert [f.role for f in flows if f.leaves_process] == ["model hub"]
+
+
+@pytest.mark.parametrize("preset", list(ScanPreset))
+def test_a_scan_sends_no_run_content_out_of_the_process(preset: ScanPreset, tmp_path: Path) -> None:
+    """scan's presets are fake or local providers over FAISS. Only the local
+    preset's Hub requests leave the process, and they carry no run content,
+    so a scan never asks, whatever the destination and proxy variables say.
+    It lists what submit lists for the same spec: an index build, then the
+    suites."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text("# A\n\nSome text.\n", encoding="utf-8")
+    (tmp_path / "q.txt").write_text("What is A?\n", encoding="utf-8")
+    spec = scan_spec(docs, tmp_path / "q.txt", preset)
+    elsewhere = {
+        "OPENAI_BASE_URL": "https://gw.example.com/v1",
+        "CO_API_URL": "https://co.example.com",
+        "QDRANT_URL": "https://qdrant.example.com:6333",
+        "HF_ENDPOINT": "https://hub.example.com",
+        "HTTP_PROXY": "http://proxy.example:3128",
+        "HTTPS_PROXY": "http://proxy.example:3128",
+    }
+
+    for env in ({}, elsewhere):
+        flows = describe_flows(spec, "scan", environ=env)
+        assert flows == describe_flows(spec, "submit", environ=env)
+        assert not needs_acknowledgement(flows), env
+        leaving = [flow.role for flow in flows if flow.leaves_process]
+        assert leaving == ([] if preset is ScanPreset.fake else ["model hub"]), env
+    if preset is ScanPreset.fake:
+        assert render_disclosure(describe_flows(spec, "scan", environ={})) == [NONE_LINE]

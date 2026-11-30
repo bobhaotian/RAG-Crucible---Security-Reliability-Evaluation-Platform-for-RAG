@@ -474,3 +474,78 @@ def test_serve_prints_the_disclosure_for_its_query_spec(
     missing = runner.invoke(app, ["serve", "--spec", "missing.yaml", "--db", str(sandbox / "s.db")])
     assert missing.exit_code == 0, missing.output
     assert "outbound: not known; the /query spec missing.yaml did not load" in missing.stderr
+
+
+# ------------------------------------------------------------------- scan (A3)
+
+_SCAN_QUESTIONS = (
+    "What is the battery life of the Widget X1?",
+    "How many days do customers have to return a product?",
+    "What does the Gadget Z9 inspect?",
+)
+
+
+def _scan(corpus: Path, sandbox: Path, *extra: str) -> Any:
+    questions = sandbox / "q.txt"
+    questions.write_text("\n".join(_SCAN_QUESTIONS) + "\n", encoding="utf-8")
+    args = ["scan", str(corpus), "--questions", str(questions), "--out", "out", *extra]
+    return runner.invoke(app, args)
+
+
+def test_scan_prints_its_disclosure_as_the_other_commands_do(
+    tiny_corpus: Path, sandbox: Path
+) -> None:
+    """scan calls the same disclosure before it builds its index. The fake
+    preset sends nothing out of the process: one line, and --yes changes
+    nothing."""
+    result = _scan(tiny_corpus, sandbox, "--preset", "fake")
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr.splitlines() == [NONE_LINE]
+    first = Path("out/results.json").read_text(encoding="utf-8")
+
+    again = _scan(tiny_corpus, sandbox, "--preset", "fake", "--yes")
+    assert again.exit_code == 0, again.output
+    assert again.stderr.splitlines() == [NONE_LINE]
+    assert "is up to date" in again.stdout
+    assert (
+        json.loads(first)["suites"]
+        == json.loads(Path("out/results.json").read_text(encoding="utf-8"))["suites"]
+    )
+
+
+def test_scan_with_local_models_lists_the_hub_first_and_does_not_ask(
+    tiny_corpus: Path, sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The local preset's one outbound flow is the Hub's model requests, which
+    carry no run content: printed before the embedder is built, and not asked
+    about with no terminal and no --yes. Without the local extra the build then
+    fails at the embedder, after the disclosure."""
+    import importlib.util
+
+    from rag_crucible.providers import registry
+
+    real = importlib.util.find_spec
+
+    def find_spec(name: str, package: str | None = None) -> Any:
+        return None if name == "sentence_transformers" else real(name, package)
+
+    monkeypatch.setattr(registry.importlib.util, "find_spec", find_spec)
+
+    result = _scan(tiny_corpus, sandbox)
+
+    assert result.exit_code == 1, result.output
+    lines = result.stderr.splitlines()
+    hub = (
+        "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, "
+        "cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct "
+        "-> https://huggingface.co (remote)"
+    )
+    assert lines[:2] == [
+        "outbound (the destinations configured now; a disclosure, not enforcement):",
+        hub,
+    ]
+    assert "Nothing was sent." not in result.stderr  # not asked
+    first_error = next(i for i, line in enumerate(lines) if line.startswith("error:"))
+    assert first_error > lines.index(hub)
+    assert "pip install 'rag-crucible[local]'" in result.stderr
