@@ -1,0 +1,22 @@
+Helios Ilmenite AT-8240 product sheet
+
+The Helios Ilmenite AT-8240 is an autonomous inspection drone designed for aerial inspection of industrial sites, flare stacks, and power lines.
+It belongs to the Ilmenite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+One battery charge keeps the AT-8240 working for 92 hours.
+Charging the AT-8240 from empty to full takes 340 minutes.
+The heaviest load the AT-8240 can handle is 21 kg.
+Without a load, the AT-8240 has a mass of 842 kg.
+The AT-8240 is rated for ambient heat of up to 65 degrees Celsius.
+Measured while working, the AT-8240 emits 78 dB.
+The AT-8240 stays in radio contact up to 430 meters from its base station.
+The AT-8240 reaches a top speed of 1.1 m/s.
+
+Pricing and availability
+
+A single AT-8240 sells for 79,000 USD.
+Delivery of the AT-8240 takes 39 weeks from the date of order.
+Every AT-8240 comes with 13 months of warranty coverage.

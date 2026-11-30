@@ -1,0 +1,22 @@
+Helios Beryl SR-1247 product sheet
+
+The Helios Beryl SR-1247 is a survey rover designed for ground-level mapping and surveying of construction sites and mines.
+It belongs to the Beryl series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The SR-1247 has a battery life of 73 hours.
+A full charge of the SR-1247 takes 285 minutes.
+The SR-1247 carries a maximum payload of 90 kg.
+The SR-1247 weighs 558 kg.
+The SR-1247 operates at temperatures up to 42 degrees Celsius.
+The SR-1247 produces 45 dB of noise in operation.
+The SR-1247 keeps a wireless link at up to 780 meters from its base station.
+The SR-1247 reaches a top speed of 4.2 m/s.
+
+Pricing and availability
+
+The SR-1247 is priced at 77,500 USD.
+Standard lead time for the SR-1247 is 42 weeks from purchase order.
+The SR-1247 is covered by a warranty of 13 months.

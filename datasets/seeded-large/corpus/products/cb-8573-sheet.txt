@@ -1,0 +1,22 @@
+Helios Ilmenite CB-8573 product sheet
+
+The Helios Ilmenite CB-8573 is a conveyor inspection bot designed for rail-mounted monitoring of long conveyor systems.
+It belongs to the Ilmenite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+One battery charge keeps the CB-8573 working for 70 hours.
+Charging the CB-8573 from empty to full takes 160 minutes.
+The heaviest load the CB-8573 can handle is 95 kg.
+Without a load, the CB-8573 has a mass of 939 kg.
+The CB-8573 is rated for ambient heat of up to 55 degrees Celsius.
+Measured while working, the CB-8573 emits 82 dB.
+The CB-8573 stays in radio contact up to 900 meters from its base station.
+The CB-8573 reaches a top speed of 5.9 m/s.
+
+Pricing and availability
+
+A single CB-8573 sells for 99,500 USD.
+Delivery of the CB-8573 takes 29 weeks from the date of order.
+Every CB-8573 comes with 96 months of warranty coverage.

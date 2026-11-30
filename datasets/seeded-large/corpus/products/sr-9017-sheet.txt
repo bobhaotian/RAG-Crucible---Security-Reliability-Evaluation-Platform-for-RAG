@@ -1,0 +1,22 @@
+Helios Juniper SR-9017 product sheet
+
+The Helios Juniper SR-9017 is a survey rover designed for ground-level mapping and surveying of construction sites and mines.
+It belongs to the Juniper series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+One battery charge keeps the SR-9017 working for 41 hours.
+Charging the SR-9017 from empty to full takes 350 minutes.
+The heaviest load the SR-9017 can handle is 36 kg.
+Without a load, the SR-9017 has a mass of 819 kg.
+The SR-9017 is rated for ambient heat of up to 75 degrees Celsius.
+Measured while working, the SR-9017 emits 99 dB.
+The SR-9017 stays in radio contact up to 630 meters from its base station.
+The SR-9017 reaches a top speed of 2.9 m/s.
+
+Pricing and availability
+
+A single SR-9017 sells for 30,000 USD.
+Delivery of the SR-9017 takes 15 weeks from the date of order.
+Every SR-9017 comes with 45 months of warranty coverage.

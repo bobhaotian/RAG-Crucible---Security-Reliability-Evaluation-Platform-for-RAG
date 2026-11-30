@@ -1,0 +1,22 @@
+Helios Basalt FL-1136 product sheet
+
+The Helios Basalt FL-1136 is a forklift retrofit kit designed for converting manual counterbalance forklifts to autonomous operation.
+It belongs to the Basalt series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The FL-1136 has a battery life of 91 hours.
+A full charge of the FL-1136 takes 330 minutes.
+The FL-1136 carries a maximum payload of 34 kg.
+The FL-1136 weighs 346 kg.
+The FL-1136 operates at temperatures up to 37 degrees Celsius.
+The FL-1136 produces 57 dB of noise in operation.
+The FL-1136 keeps a wireless link at up to 340 meters from its base station.
+The FL-1136 reaches a top speed of 1.6 m/s.
+
+Pricing and availability
+
+The FL-1136 is priced at 63,000 USD.
+Standard lead time for the FL-1136 is 20 weeks from purchase order.
+The FL-1136 is covered by a warranty of 68 months.

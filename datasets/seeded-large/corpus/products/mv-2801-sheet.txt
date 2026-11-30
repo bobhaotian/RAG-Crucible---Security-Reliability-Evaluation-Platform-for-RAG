@@ -1,0 +1,22 @@
+Helios Cobalt MV-2801 product sheet
+
+The Helios Cobalt MV-2801 is a warehouse mobile robot designed for autonomous pallet transport inside fulfillment centers.
+It belongs to the Cobalt series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The MV-2801 has a battery life of 59 hours.
+A full charge of the MV-2801 takes 185 minutes.
+The MV-2801 carries a maximum payload of 50 kg.
+The MV-2801 weighs 749 kg.
+The MV-2801 operates at temperatures up to 75 degrees Celsius.
+The MV-2801 produces 64 dB of noise in operation.
+The MV-2801 keeps a wireless link at up to 390 meters from its base station.
+The MV-2801 reaches a top speed of 3.4 m/s.
+
+Pricing and availability
+
+The MV-2801 is priced at 38,500 USD.
+Standard lead time for the MV-2801 is 45 weeks from purchase order.
+The MV-2801 is covered by a warranty of 53 months.

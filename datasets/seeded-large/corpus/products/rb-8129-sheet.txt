@@ -1,0 +1,22 @@
+Helios Hornbeam RB-8129 product sheet
+
+The Helios Hornbeam RB-8129 is a dock loading robot designed for automated trailer loading and unloading at warehouse docks.
+It belongs to the Hornbeam series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+One battery charge keeps the RB-8129 working for 46 hours.
+Charging the RB-8129 from empty to full takes 370 minutes.
+The heaviest load the RB-8129 can handle is 61 kg.
+Without a load, the RB-8129 has a mass of 579 kg.
+The RB-8129 is rated for ambient heat of up to 67 degrees Celsius.
+Measured while working, the RB-8129 emits 46 dB.
+The RB-8129 stays in radio contact up to 580 meters from its base station.
+The RB-8129 reaches a top speed of 4.7 m/s.
+
+Pricing and availability
+
+A single RB-8129 sells for 21,000 USD.
+Delivery of the RB-8129 takes 10 weeks from the date of order.
+Every RB-8129 comes with 38 months of warranty coverage.

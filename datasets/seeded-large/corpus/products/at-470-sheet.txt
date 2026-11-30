@@ -1,0 +1,22 @@
+Helios Alder AT-470 product sheet
+
+The Helios Alder AT-470 is an autonomous inspection drone designed for aerial inspection of industrial sites, flare stacks, and power lines.
+It belongs to the Alder series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The AT-470 has a battery life of 69 hours.
+A full charge of the AT-470 takes 125 minutes.
+The AT-470 carries a maximum payload of 55 kg.
+The AT-470 weighs 951 kg.
+The AT-470 operates at temperatures up to 43 degrees Celsius.
+The AT-470 produces 54 dB of noise in operation.
+The AT-470 keeps a wireless link at up to 950 meters from its base station.
+The AT-470 reaches a top speed of 4.9 m/s.
+
+Pricing and availability
+
+The AT-470 is priced at 48,000 USD.
+Standard lead time for the AT-470 is 47 weeks from purchase order.
+The AT-470 is covered by a warranty of 23 months.

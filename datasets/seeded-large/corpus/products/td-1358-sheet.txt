@@ -1,0 +1,22 @@
+Helios Beryl TD-1358 product sheet
+
+The Helios Beryl TD-1358 is a tunnel inspection crawler designed for visual and gas inspection of tunnels, culverts, and pipelines.
+It belongs to the Beryl series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The TD-1358 has a battery life of 12 hours.
+A full charge of the TD-1358 takes 280 minutes.
+The TD-1358 carries a maximum payload of 18 kg.
+The TD-1358 weighs 401 kg.
+The TD-1358 operates at temperatures up to 79 degrees Celsius.
+The TD-1358 produces 70 dB of noise in operation.
+The TD-1358 keeps a wireless link at up to 340 meters from its base station.
+The TD-1358 reaches a top speed of 4.1 m/s.
+
+Pricing and availability
+
+The TD-1358 is priced at 93,000 USD.
+Standard lead time for the TD-1358 is 52 weeks from purchase order.
+The TD-1358 is covered by a warranty of 75 months.

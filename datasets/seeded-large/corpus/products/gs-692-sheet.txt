@@ -1,0 +1,22 @@
+Helios Alder GS-692 product sheet
+
+The Helios Alder GS-692 is a gas detection station designed for fixed-position monitoring of combustible and toxic gases.
+It belongs to the Alder series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The GS-692 has a battery life of 36 hours.
+A full charge of the GS-692 takes 300 minutes.
+The GS-692 carries a maximum payload of 24 kg.
+The GS-692 weighs 771 kg.
+The GS-692 operates at temperatures up to 43 degrees Celsius.
+The GS-692 produces 44 dB of noise in operation.
+The GS-692 keeps a wireless link at up to 590 meters from its base station.
+The GS-692 reaches a top speed of 5.6 m/s.
+
+Pricing and availability
+
+The GS-692 is priced at 29,500 USD.
+Standard lead time for the GS-692 is 30 weeks from purchase order.
+The GS-692 is covered by a warranty of 32 months.

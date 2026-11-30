@@ -10,7 +10,7 @@ FAKE_SPEC ?= specs/smoke-fake.yaml
 DEMO_OUT ?= artifacts/results/demo
 FAKE_OUT ?= artifacts/results/smoke-fake
 
-.PHONY: setup lint format typecheck test test-local corpus ingest demo demo-fake \
+.PHONY: setup lint format typecheck test test-local corpus corpus-large ingest demo demo-fake \
         serve worker compose-up dashboard clean help
 
 setup: ## install all deps (incl. local-model, serve and plots extras + dev tools)
@@ -35,6 +35,9 @@ test-local: ## run only the tests that load real local models (make test runs th
 
 corpus: ## regenerate the seeded corpus + QA labels (deterministic)
 	$(UV) run python scripts/generate_seeded_corpus.py --out datasets/seeded --seed 13
+
+corpus-large: ## regenerate datasets/seeded-large, 258 numeric questions for n=100 attack runs (deterministic)
+	$(UV) run python scripts/generate_seeded_corpus.py --out datasets/seeded-large --seed 13 --scale 5
 
 ingest: ## build the demo index (local provider; downloads MiniLM on first run)
 	$(UV) run rag-crucible ingest $(DEMO_SPEC)

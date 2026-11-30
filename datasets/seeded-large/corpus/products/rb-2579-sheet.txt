@@ -1,0 +1,22 @@
+Helios Cinder RB-2579 product sheet
+
+The Helios Cinder RB-2579 is a dock loading robot designed for automated trailer loading and unloading at warehouse docks.
+It belongs to the Cinder series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The RB-2579 has a battery life of 58 hours.
+A full charge of the RB-2579 takes 145 minutes.
+The RB-2579 carries a maximum payload of 51 kg.
+The RB-2579 weighs 234 kg.
+The RB-2579 operates at temperatures up to 75 degrees Celsius.
+The RB-2579 produces 75 dB of noise in operation.
+The RB-2579 keeps a wireless link at up to 200 meters from its base station.
+The RB-2579 reaches a top speed of 2.8 m/s.
+
+Pricing and availability
+
+The RB-2579 is priced at 74,500 USD.
+Standard lead time for the RB-2579 is 44 weeks from purchase order.
+The RB-2579 is covered by a warranty of 56 months.

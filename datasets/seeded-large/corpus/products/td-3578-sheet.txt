@@ -1,0 +1,22 @@
+Helios Dolomite TD-3578 product sheet
+
+The Helios Dolomite TD-3578 is a tunnel inspection crawler designed for visual and gas inspection of tunnels, culverts, and pipelines.
+It belongs to the Dolomite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The TD-3578 has a battery life of 92 hours.
+A full charge of the TD-3578 takes 220 minutes.
+The TD-3578 carries a maximum payload of 53 kg.
+The TD-3578 weighs 240 kg.
+The TD-3578 operates at temperatures up to 71 degrees Celsius.
+The TD-3578 produces 94 dB of noise in operation.
+The TD-3578 keeps a wireless link at up to 530 meters from its base station.
+The TD-3578 reaches a top speed of 1.3 m/s.
+
+Pricing and availability
+
+The TD-3578 is priced at 65,000 USD.
+Standard lead time for the TD-3578 is 20 weeks from purchase order.
+The TD-3578 is covered by a warranty of 81 months.

@@ -1,0 +1,22 @@
+Helios Agate SR-137 product sheet
+
+The Helios Agate SR-137 is a survey rover designed for ground-level mapping and surveying of construction sites and mines.
+It belongs to the Agate series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The SR-137 has a battery life of 70 hours.
+A full charge of the SR-137 takes 105 minutes.
+The SR-137 carries a maximum payload of 59 kg.
+The SR-137 weighs 374 kg.
+The SR-137 operates at temperatures up to 85 degrees Celsius.
+The SR-137 produces 49 dB of noise in operation.
+The SR-137 keeps a wireless link at up to 670 meters from its base station.
+The SR-137 reaches a top speed of 1.3 m/s.
+
+Pricing and availability
+
+The SR-137 is priced at 50,500 USD.
+Standard lead time for the SR-137 is 43 weeks from purchase order.
+The SR-137 is covered by a warranty of 15 months.

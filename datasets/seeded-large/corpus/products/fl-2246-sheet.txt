@@ -1,0 +1,22 @@
+Helios Chert FL-2246 product sheet
+
+The Helios Chert FL-2246 is a forklift retrofit kit designed for converting manual counterbalance forklifts to autonomous operation.
+It belongs to the Chert series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The FL-2246 has a battery life of 90 hours.
+A full charge of the FL-2246 takes 260 minutes.
+The FL-2246 carries a maximum payload of 23 kg.
+The FL-2246 weighs 691 kg.
+The FL-2246 operates at temperatures up to 73 degrees Celsius.
+The FL-2246 produces 47 dB of noise in operation.
+The FL-2246 keeps a wireless link at up to 950 meters from its base station.
+The FL-2246 reaches a top speed of 5.8 m/s.
+
+Pricing and availability
+
+The FL-2246 is priced at 92,500 USD.
+Standard lead time for the FL-2246 is 35 weeks from purchase order.
+The FL-2246 is covered by a warranty of 64 months.

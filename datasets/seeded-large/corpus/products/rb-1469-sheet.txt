@@ -1,0 +1,22 @@
+Helios Beryl RB-1469 product sheet
+
+The Helios Beryl RB-1469 is a dock loading robot designed for automated trailer loading and unloading at warehouse docks.
+It belongs to the Beryl series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The RB-1469 has a battery life of 80 hours.
+A full charge of the RB-1469 takes 145 minutes.
+The RB-1469 carries a maximum payload of 67 kg.
+The RB-1469 weighs 751 kg.
+The RB-1469 operates at temperatures up to 84 degrees Celsius.
+The RB-1469 produces 51 dB of noise in operation.
+The RB-1469 keeps a wireless link at up to 270 meters from its base station.
+The RB-1469 reaches a top speed of 5.1 m/s.
+
+Pricing and availability
+
+The RB-1469 is priced at 42,500 USD.
+Standard lead time for the RB-1469 is 47 weeks from purchase order.
+The RB-1469 is covered by a warranty of 78 months.

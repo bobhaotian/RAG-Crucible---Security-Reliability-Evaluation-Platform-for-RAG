@@ -1,0 +1,22 @@
+Helios Agate TD-248 product sheet
+
+The Helios Agate TD-248 is a tunnel inspection crawler designed for visual and gas inspection of tunnels, culverts, and pipelines.
+It belongs to the Agate series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The TD-248 has a battery life of 13 hours.
+A full charge of the TD-248 takes 280 minutes.
+The TD-248 carries a maximum payload of 71 kg.
+The TD-248 weighs 940 kg.
+The TD-248 operates at temperatures up to 88 degrees Celsius.
+The TD-248 produces 72 dB of noise in operation.
+The TD-248 keeps a wireless link at up to 320 meters from its base station.
+The TD-248 reaches a top speed of 3.2 m/s.
+
+Pricing and availability
+
+The TD-248 is priced at 25,000 USD.
+Standard lead time for the TD-248 is 47 weeks from purchase order.
+The TD-248 is covered by a warranty of 51 months.

@@ -1,0 +1,22 @@
+Helios Hickory FL-7796 product sheet
+
+The Helios Hickory FL-7796 is a forklift retrofit kit designed for converting manual counterbalance forklifts to autonomous operation.
+It belongs to the Hickory series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+One battery charge keeps the FL-7796 working for 75 hours.
+Charging the FL-7796 from empty to full takes 170 minutes.
+The heaviest load the FL-7796 can handle is 46 kg.
+Without a load, the FL-7796 has a mass of 310 kg.
+The FL-7796 is rated for ambient heat of up to 36 degrees Celsius.
+Measured while working, the FL-7796 emits 55 dB.
+The FL-7796 stays in radio contact up to 880 meters from its base station.
+The FL-7796 reaches a top speed of 2.8 m/s.
+
+Pricing and availability
+
+A single FL-7796 sells for 46,500 USD.
+Delivery of the FL-7796 takes 28 weeks from the date of order.
+Every FL-7796 comes with 86 months of warranty coverage.

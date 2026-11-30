@@ -1,0 +1,22 @@
+Helios Ilmenite MV-8351 product sheet
+
+The Helios Ilmenite MV-8351 is a warehouse mobile robot designed for autonomous pallet transport inside fulfillment centers.
+It belongs to the Ilmenite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+One battery charge keeps the MV-8351 working for 10 hours.
+Charging the MV-8351 from empty to full takes 235 minutes.
+The heaviest load the MV-8351 can handle is 31 kg.
+Without a load, the MV-8351 has a mass of 680 kg.
+The MV-8351 is rated for ambient heat of up to 52 degrees Celsius.
+Measured while working, the MV-8351 emits 63 dB.
+The MV-8351 stays in radio contact up to 740 meters from its base station.
+The MV-8351 reaches a top speed of 2.8 m/s.
+
+Pricing and availability
+
+A single MV-8351 sells for 22,500 USD.
+Delivery of the MV-8351 takes 19 weeks from the date of order.
+Every MV-8351 comes with 46 months of warranty coverage.

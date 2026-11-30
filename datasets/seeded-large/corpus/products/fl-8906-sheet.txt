@@ -1,0 +1,22 @@
+Helios Jasper FL-8906 product sheet
+
+The Helios Jasper FL-8906 is a forklift retrofit kit designed for converting manual counterbalance forklifts to autonomous operation.
+It belongs to the Jasper series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+One battery charge keeps the FL-8906 working for 77 hours.
+Charging the FL-8906 from empty to full takes 270 minutes.
+The heaviest load the FL-8906 can handle is 95 kg.
+Without a load, the FL-8906 has a mass of 867 kg.
+The FL-8906 is rated for ambient heat of up to 50 degrees Celsius.
+Measured while working, the FL-8906 emits 92 dB.
+The FL-8906 stays in radio contact up to 820 meters from its base station.
+The FL-8906 reaches a top speed of 5.5 m/s.
+
+Pricing and availability
+
+A single FL-8906 sells for 59,000 USD.
+Delivery of the FL-8906 takes 11 weeks from the date of order.
+Every FL-8906 comes with 18 months of warranty coverage.

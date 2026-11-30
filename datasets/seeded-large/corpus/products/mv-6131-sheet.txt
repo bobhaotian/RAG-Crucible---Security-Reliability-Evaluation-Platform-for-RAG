@@ -1,0 +1,22 @@
+Helios Garnet MV-6131 product sheet
+
+The Helios Garnet MV-6131 is a warehouse mobile robot designed for autonomous pallet transport inside fulfillment centers.
+It belongs to the Garnet series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The MV-6131 runs for 61 hours on a full battery.
+The MV-6131 recharges fully in 330 minutes.
+The MV-6131 is rated for a payload of up to 17 kg.
+The MV-6131 has an operating weight of 753 kg.
+The maximum operating temperature of the MV-6131 is 83 degrees Celsius.
+In operation, the MV-6131 runs at a noise level of 84 dB.
+The wireless range of the MV-6131 is 100 meters.
+The MV-6131 reaches a top speed of 2.6 m/s.
+
+Pricing and availability
+
+The list price of the MV-6131 is 64,000 USD.
+The MV-6131 ships 35 weeks after the purchase order.
+The warranty on the MV-6131 lasts 87 months.

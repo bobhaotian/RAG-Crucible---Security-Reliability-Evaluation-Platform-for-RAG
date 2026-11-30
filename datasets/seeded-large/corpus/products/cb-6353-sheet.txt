@@ -1,0 +1,22 @@
+Helios Garnet CB-6353 product sheet
+
+The Helios Garnet CB-6353 is a conveyor inspection bot designed for rail-mounted monitoring of long conveyor systems.
+It belongs to the Garnet series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The CB-6353 runs for 14 hours on a full battery.
+The CB-6353 recharges fully in 300 minutes.
+The CB-6353 is rated for a payload of up to 54 kg.
+The CB-6353 has an operating weight of 858 kg.
+The maximum operating temperature of the CB-6353 is 77 degrees Celsius.
+In operation, the CB-6353 runs at a noise level of 81 dB.
+The wireless range of the CB-6353 is 600 meters.
+The CB-6353 reaches a top speed of 1.8 m/s.
+
+Pricing and availability
+
+The list price of the CB-6353 is 92,500 USD.
+The CB-6353 ships 44 weeks after the purchase order.
+The warranty on the CB-6353 lasts 34 months.

@@ -1,0 +1,22 @@
+Helios Chert HX-2024 product sheet
+
+The Helios Chert HX-2024 is a robotic arm designed for precision pick-and-place and light assembly on production lines.
+It belongs to the Chert series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The HX-2024 has a battery life of 50 hours.
+A full charge of the HX-2024 takes 275 minutes.
+The HX-2024 carries a maximum payload of 42 kg.
+The HX-2024 weighs 809 kg.
+The HX-2024 operates at temperatures up to 49 degrees Celsius.
+The HX-2024 produces 95 dB of noise in operation.
+The HX-2024 keeps a wireless link at up to 250 meters from its base station.
+The HX-2024 reaches a top speed of 1.5 m/s.
+
+Pricing and availability
+
+The HX-2024 is priced at 70,500 USD.
+Standard lead time for the HX-2024 is 40 weeks from purchase order.
+The HX-2024 is covered by a warranty of 25 months.

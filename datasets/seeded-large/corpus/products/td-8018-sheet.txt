@@ -1,0 +1,22 @@
+Helios Hornbeam TD-8018 product sheet
+
+The Helios Hornbeam TD-8018 is a tunnel inspection crawler designed for visual and gas inspection of tunnels, culverts, and pipelines.
+It belongs to the Hornbeam series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+One battery charge keeps the TD-8018 working for 25 hours.
+Charging the TD-8018 from empty to full takes 340 minutes.
+The heaviest load the TD-8018 can handle is 19 kg.
+Without a load, the TD-8018 has a mass of 354 kg.
+The TD-8018 is rated for ambient heat of up to 43 degrees Celsius.
+Measured while working, the TD-8018 emits 97 dB.
+The TD-8018 stays in radio contact up to 340 meters from its base station.
+The TD-8018 reaches a top speed of 3.5 m/s.
+
+Pricing and availability
+
+A single TD-8018 sells for 48,500 USD.
+Delivery of the TD-8018 takes 40 weeks from the date of order.
+Every TD-8018 comes with 63 months of warranty coverage.

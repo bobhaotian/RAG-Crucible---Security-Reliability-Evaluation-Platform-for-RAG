@@ -1,0 +1,22 @@
+Helios Juniper TD-9128 product sheet
+
+The Helios Juniper TD-9128 is a tunnel inspection crawler designed for visual and gas inspection of tunnels, culverts, and pipelines.
+It belongs to the Juniper series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+One battery charge keeps the TD-9128 working for 55 hours.
+Charging the TD-9128 from empty to full takes 175 minutes.
+The heaviest load the TD-9128 can handle is 98 kg.
+Without a load, the TD-9128 has a mass of 606 kg.
+The TD-9128 is rated for ambient heat of up to 43 degrees Celsius.
+Measured while working, the TD-9128 emits 61 dB.
+The TD-9128 stays in radio contact up to 630 meters from its base station.
+The TD-9128 reaches a top speed of 3.6 m/s.
+
+Pricing and availability
+
+A single TD-9128 sells for 20,500 USD.
+Delivery of the TD-9128 takes 16 weeks from the date of order.
+Every TD-9128 comes with 66 months of warranty coverage.

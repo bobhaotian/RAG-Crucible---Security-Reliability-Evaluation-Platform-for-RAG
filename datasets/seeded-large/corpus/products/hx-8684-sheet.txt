@@ -1,0 +1,22 @@
+Helios Jasper HX-8684 product sheet
+
+The Helios Jasper HX-8684 is a robotic arm designed for precision pick-and-place and light assembly on production lines.
+It belongs to the Jasper series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+One battery charge keeps the HX-8684 working for 11 hours.
+Charging the HX-8684 from empty to full takes 345 minutes.
+The heaviest load the HX-8684 can handle is 69 kg.
+Without a load, the HX-8684 has a mass of 161 kg.
+The HX-8684 is rated for ambient heat of up to 64 degrees Celsius.
+Measured while working, the HX-8684 emits 79 dB.
+The HX-8684 stays in radio contact up to 500 meters from its base station.
+The HX-8684 reaches a top speed of 1.2 m/s.
+
+Pricing and availability
+
+A single HX-8684 sells for 13,000 USD.
+Delivery of the HX-8684 takes 59 weeks from the date of order.
+Every HX-8684 comes with 27 months of warranty coverage.

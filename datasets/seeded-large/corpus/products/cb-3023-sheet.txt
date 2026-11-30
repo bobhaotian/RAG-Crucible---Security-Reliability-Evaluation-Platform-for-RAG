@@ -1,0 +1,22 @@
+Helios Cobalt CB-3023 product sheet
+
+The Helios Cobalt CB-3023 is a conveyor inspection bot designed for rail-mounted monitoring of long conveyor systems.
+It belongs to the Cobalt series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The CB-3023 has a battery life of 23 hours.
+A full charge of the CB-3023 takes 275 minutes.
+The CB-3023 carries a maximum payload of 85 kg.
+The CB-3023 weighs 622 kg.
+The CB-3023 operates at temperatures up to 56 degrees Celsius.
+The CB-3023 produces 72 dB of noise in operation.
+The CB-3023 keeps a wireless link at up to 990 meters from its base station.
+The CB-3023 reaches a top speed of 4.0 m/s.
+
+Pricing and availability
+
+The CB-3023 is priced at 58,500 USD.
+Standard lead time for the CB-3023 is 47 weeks from purchase order.
+The CB-3023 is covered by a warranty of 78 months.

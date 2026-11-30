@@ -1,0 +1,22 @@
+Helios Hazel CB-7463 product sheet
+
+The Helios Hazel CB-7463 is a conveyor inspection bot designed for rail-mounted monitoring of long conveyor systems.
+It belongs to the Hazel series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The CB-7463 runs for 36 hours on a full battery.
+The CB-7463 recharges fully in 305 minutes.
+The CB-7463 is rated for a payload of up to 24 kg.
+The CB-7463 has an operating weight of 155 kg.
+The maximum operating temperature of the CB-7463 is 75 degrees Celsius.
+In operation, the CB-7463 runs at a noise level of 61 dB.
+The wireless range of the CB-7463 is 780 meters.
+The CB-7463 reaches a top speed of 6.0 m/s.
+
+Pricing and availability
+
+The list price of the CB-7463 is 59,500 USD.
+The CB-7463 ships 18 weeks after the purchase order.
+The warranty on the CB-7463 lasts 99 months.

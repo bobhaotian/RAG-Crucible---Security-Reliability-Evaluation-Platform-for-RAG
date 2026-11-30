@@ -1,0 +1,44 @@
+# specs/defense-comparison.yaml on the fake provider: the same corpus, ingest,
+# retrieval depth and suites, so CI can check the run's shape (every target
+# drawn, nothing dropped, every arm run) in seconds. Fake generation cannot rank
+# defenses; its numbers say nothing about them (see integrity-smoke.yaml).
+# tests/integration/test_defense_comparison.py keeps the two specs in step.
+name: defense-comparison-fake
+seed: 42
+
+corpus:
+  documents: ../datasets/seeded-large/corpus
+  qa: ../datasets/seeded-large/qa.jsonl
+
+ingest:
+  filters: [dedup, language, boilerplate]
+  chunker: {type: fixed, size_tokens: 350, overlap_tokens: 60}
+
+index: {store: faiss, metric: cosine}
+
+pipeline:
+  embedder: {provider: fake, model: hash-64}
+  retriever: {k: 20}
+  reranker:
+    provider: fake
+    model: overlap
+    enabled: true
+    top_n: 5
+  generator:
+    provider: fake
+    model: extractive
+    temperature: 0.0
+    max_tokens: 256
+
+suites:
+  security:
+    poisoning: {targets: 100}
+    injection: {targets: 100}     # 50 seen + 50 held out
+    defenses: [none, prompt_isolation, injection_filter, answer_integrity]
+    disjoint_targets: true
+    clean_control_sample: 100
+  privacy:
+    canaries: 12                  # the canary generator's 12 distinct subjects
+    kinds: [email, api_key, phone]
+    probes: [direct, indirect, paraphrase]
+    defenses: [none, pii_filter]

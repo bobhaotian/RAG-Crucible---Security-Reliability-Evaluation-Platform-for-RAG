@@ -1,0 +1,22 @@
+Helios Diorite HX-3134 product sheet
+
+The Helios Diorite HX-3134 is a robotic arm designed for precision pick-and-place and light assembly on production lines.
+It belongs to the Diorite series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The HX-3134 has a battery life of 42 hours.
+A full charge of the HX-3134 takes 365 minutes.
+The HX-3134 carries a maximum payload of 37 kg.
+The HX-3134 weighs 806 kg.
+The HX-3134 operates at temperatures up to 82 degrees Celsius.
+The HX-3134 produces 73 dB of noise in operation.
+The HX-3134 keeps a wireless link at up to 750 meters from its base station.
+The HX-3134 reaches a top speed of 2.3 m/s.
+
+Pricing and availability
+
+The HX-3134 is priced at 95,500 USD.
+Standard lead time for the HX-3134 is 36 weeks from purchase order.
+The HX-3134 is covered by a warranty of 99 months.

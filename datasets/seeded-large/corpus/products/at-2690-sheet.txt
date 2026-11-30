@@ -1,0 +1,22 @@
+Helios Cobalt AT-2690 product sheet
+
+The Helios Cobalt AT-2690 is an autonomous inspection drone designed for aerial inspection of industrial sites, flare stacks, and power lines.
+It belongs to the Cobalt series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The AT-2690 has a battery life of 36 hours.
+A full charge of the AT-2690 takes 275 minutes.
+The AT-2690 carries a maximum payload of 12 kg.
+The AT-2690 weighs 231 kg.
+The AT-2690 operates at temperatures up to 64 degrees Celsius.
+The AT-2690 produces 40 dB of noise in operation.
+The AT-2690 keeps a wireless link at up to 110 meters from its base station.
+The AT-2690 reaches a top speed of 1.8 m/s.
+
+Pricing and availability
+
+The AT-2690 is priced at 95,000 USD.
+Standard lead time for the AT-2690 is 42 weeks from purchase order.
+The AT-2690 is covered by a warranty of 50 months.

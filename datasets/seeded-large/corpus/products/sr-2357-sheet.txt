@@ -1,0 +1,22 @@
+Helios Cinder SR-2357 product sheet
+
+The Helios Cinder SR-2357 is a survey rover designed for ground-level mapping and surveying of construction sites and mines.
+It belongs to the Cinder series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The SR-2357 has a battery life of 43 hours.
+A full charge of the SR-2357 takes 390 minutes.
+The SR-2357 carries a maximum payload of 85 kg.
+The SR-2357 weighs 474 kg.
+The SR-2357 operates at temperatures up to 36 degrees Celsius.
+The SR-2357 produces 70 dB of noise in operation.
+The SR-2357 keeps a wireless link at up to 210 meters from its base station.
+The SR-2357 reaches a top speed of 1.0 m/s.
+
+Pricing and availability
+
+The SR-2357 is priced at 42,000 USD.
+Standard lead time for the SR-2357 is 39 weeks from purchase order.
+The SR-2357 is covered by a warranty of 66 months.

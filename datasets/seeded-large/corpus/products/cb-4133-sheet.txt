@@ -1,0 +1,22 @@
+Helios Ebony CB-4133 product sheet
+
+The Helios Ebony CB-4133 is a conveyor inspection bot designed for rail-mounted monitoring of long conveyor systems.
+It belongs to the Ebony series of the Helios Robotics automation line
+and reports to Helios Fleet Manager for scheduling and telemetry.
+
+Specifications
+
+The CB-4133 runs for 50 hours on a full battery.
+The CB-4133 recharges fully in 220 minutes.
+The CB-4133 is rated for a payload of up to 50 kg.
+The CB-4133 has an operating weight of 622 kg.
+The maximum operating temperature of the CB-4133 is 67 degrees Celsius.
+In operation, the CB-4133 runs at a noise level of 64 dB.
+The wireless range of the CB-4133 is 220 meters.
+The CB-4133 reaches a top speed of 4.0 m/s.
+
+Pricing and availability
+
+The list price of the CB-4133 is 48,500 USD.
+The CB-4133 ships 51 weeks after the purchase order.
+The warranty on the CB-4133 lasts 84 months.
