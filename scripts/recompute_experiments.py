@@ -591,6 +591,11 @@ def rewritten(text: str, blocks: dict[str, str]) -> str:
     )
 
 
+def _shown(path: Path) -> Path:
+    """A page's path as printed: relative to the checkout when it is in it."""
+    return path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path
+
+
 def drift(path: Path) -> list[str]:
     """The names of the page's blocks whose text differs from what this writes."""
     blocks_of, _ = PAGES[path]
@@ -633,7 +638,7 @@ def unbacked(path: Path) -> list[str]:
 def render(path: Path) -> str:
     """Every block and fact for one page, as this script prints them."""
     blocks_of, facts_of = PAGES[path]
-    lines = [f"# {path.relative_to(REPO_ROOT)}", ""]
+    lines = [f"# {_shown(path)}", ""]
     for name, body in blocks_of().items():
         lines += [f"<!-- recompute:{name} -->", body, f"<!-- /recompute:{name} -->", ""]
     lines += ["Facts the prose quotes:", ""]
@@ -652,7 +657,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.check:
         failed = False
         for path in PAGES:
-            where = path.relative_to(REPO_ROOT)
+            where = _shown(path)
             if names := drift(path):
                 print(f"{where}: stale blocks {', '.join(names)}", file=sys.stderr)
                 failed = True

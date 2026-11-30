@@ -152,11 +152,61 @@ def test_each_page_quotes_only_numbers_the_script_prints_or_cites(page: Path) ->
     assert rx.unbacked(page) == []
 
 
-def test_the_check_catches_a_number_typed_by_hand(tmp_path: Path) -> None:
-    """A prose number the script does not print, and a block edited by hand,
-    both fail the check."""
-    page = rx.SPLIT_DOC
-    text = page.read_text(encoding="utf-8")
+def _edited_split_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *edits: tuple[str, str]
+) -> Path:
+    """A copy of attack-defense-split.md with ``edits`` made, which the script
+    then checks in the real page's place."""
+    text = rx.SPLIT_DOC.read_text(encoding="utf-8")
+    for old, new in edits:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    copy = tmp_path / rx.SPLIT_DOC.name
+    copy.write_text(text, encoding="utf-8")
+    pages = {(copy if path == rx.SPLIT_DOC else path): funcs for path, funcs in rx.PAGES.items()}
+    monkeypatch.setattr(rx, "PAGES", pages)
+    return copy
+
+
+# A block edited by hand (prompt_isolation's @seen compliance, 2/10 → 0/10,
+# every number of which the script prints elsewhere) and a prose count it
+# prints nowhere.
+_DRIFTED_BLOCK = (
+    "| prompt_isolation | 0.20 (2/10, 95% CI 0.06–0.51, n_targets=10) | 0.20 (2/10",
+    "| prompt_isolation | 0.00 (0/10, 95% CI 0.00–0.28, n_targets=10) | 0.20 (2/10",
+)
+_UNBACKED_PROSE = ("the 8 of 10 held-out payloads", "the 9 of 10 held-out payloads")
+
+
+def test_the_check_names_a_drifted_block_and_an_unbacked_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = _edited_split_page(tmp_path, monkeypatch, _DRIFTED_BLOCK, _UNBACKED_PROSE)
+    assert rx.drift(copy) == ["compliance"]
+    assert rx.unbacked(copy) == ["9 of 10"]
+    stray = _edited_split_page(tmp_path, monkeypatch, ("**2/10** it was", "**3/11** it was"))
+    assert (rx.drift(stray), rx.unbacked(stray)) == ([], ["3/11"])
+
+
+def test_check_exits_0_on_the_pages_and_1_on_a_drifted_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--check`` is what the pages tell a reader to run, so its exit status
+    is tested, not only the two checks it combines."""
+    assert rx.main(["--check"]) == 0
+    assert capsys.readouterr().err == ""
+    copy = _edited_split_page(tmp_path, monkeypatch, _DRIFTED_BLOCK, _UNBACKED_PROSE)
+    assert rx.main(["--check"]) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        f"{copy}: stale blocks compliance",
+        f"{copy}: quotes 9 of 10, not computed or cited",
+    ]
+    _edited_split_page(tmp_path, monkeypatch, ("**2/10** it was", "**3/11** it was"))
+    assert rx.main(["--check"]) == 1
+    assert "quotes 3/11" in capsys.readouterr().err
+
+
+def test_number_tokens() -> None:
     assert rx.number_tokens("held out 3/11 and 0.4321, 5 of its 9, q999") == {
         "3/11",
         "0.4321",
@@ -170,14 +220,6 @@ def test_the_check_catches_a_number_typed_by_hand(tmp_path: Path) -> None:
     assert rx.number_tokens("only 0.05.** sat at 0.10.") == {"0.05", "0.10"}
     assert rx.number_tokens("p = 7.15e-4. Then") == {"7.15e-4"}
     assert rx.number_tokens("version 2.5.1 and 1.2.3.") == set()
-    typed = tmp_path / page.name
-    typed.write_text(text.replace("**2/10** it was", "**3/11** it was"), encoding="utf-8")
-    assert "3/11" in rx.number_tokens(typed.read_text(encoding="utf-8")) - rx.number_tokens(
-        rx.render(page)
-    )
-    edited = text.replace("| 0.125 | 0.25 (m = 2) |", "| 0.05 | 0.10 (m = 2) |")
-    assert edited != text
-    assert rx.page_blocks(edited)["standing"] != rx.split_blocks()["standing"]
 
 
 def test_rewritten_replaces_block_bodies_only() -> None:
