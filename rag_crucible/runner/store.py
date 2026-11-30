@@ -276,12 +276,26 @@ class StoreSchemaError(Exception):
 
 
 class DuplicateRunError(Exception):
+    """A run of this spec over the same content is already pending, running or done.
+
+    ``str()`` names the keyword a Python caller has, ``force=True``. A surface
+    with another spelling says the conflict with its own through ``with_hint``:
+    the CLI's ``--force``, the API's ``?force=true``. A hint naming a flag the
+    reader cannot pass sends them looking for it.
+    """
+
     def __init__(self, existing_run_id: str, spec_hash: str) -> None:
         self.existing_run_id = existing_run_id
-        super().__init__(
+        self.spec_hash = spec_hash
+        self.conflict = (
             f"a run of this spec over the same content already exists ({existing_run_id}, "
-            f"spec_hash {spec_hash[:12]}); pass force=True to re-run"
+            f"spec_hash {spec_hash[:12]})"
         )
+        super().__init__(self.with_hint("pass force=True"))
+
+    def with_hint(self, how_to_force: str) -> str:
+        """The conflict, then ``how_to_force`` in the surface's own words."""
+        return f"{self.conflict}; {how_to_force} to re-run"
 
 
 class RunNotFoundError(Exception):

@@ -89,6 +89,30 @@ def test_submit_poll_results_roundtrip(
     assert page["records"][0]["kind"] == "retrieval"
 
 
+def test_a_duplicate_submission_names_the_query_parameter_that_forces_it(
+    client: TestClient, tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """The 409 names the flag this surface has, and that flag works. Over HTTP
+    `force` is a query parameter (the body is the spec), not the store's
+    Python keyword `force=True`."""
+    first = client.post("/runs", json=_spec_body(tiny_corpus, tmp_path, name="api-dup"))
+    assert first.status_code == 202, first.text
+    run_id = first.json()["run_id"]
+
+    refused = client.post("/runs", json=_spec_body(tiny_corpus, tmp_path, name="api-dup"))
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert run_id in detail
+    assert "submit again with ?force=true to re-run" in detail
+    assert "force=True" not in detail
+
+    forced = client.post(
+        "/runs", params={"force": "true"}, json=_spec_body(tiny_corpus, tmp_path, name="api-dup")
+    )
+    assert forced.status_code == 202, forced.text
+    assert forced.json()["run_id"] != run_id
+
+
 def test_a_not_measured_metric_reaches_the_api_as_null_with_its_state(
     client: TestClient, tiny_corpus: Path, tmp_path: Path
 ) -> None:

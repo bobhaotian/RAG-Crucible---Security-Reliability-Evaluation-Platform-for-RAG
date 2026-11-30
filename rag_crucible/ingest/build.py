@@ -14,9 +14,11 @@ the index holds.
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from pydantic import Field
 
@@ -32,6 +34,8 @@ from rag_crucible.qa import IndexedCorpus
 from rag_crucible.types import Chunk, Document, StrictModel
 
 _EMBED_BATCH_SIZE = 32
+
+logger = logging.getLogger(__name__)
 
 
 class IngestReport(StrictModel):
@@ -89,7 +93,12 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     """Run the full ingestion pipeline for ``spec`` and persist the index at
     ``out_dir``. FAISS stores everything on disk; Qdrant stores vectors
     server-side and ``out_dir/meta.json`` is the pointer. Deterministic given
-    the same corpus and spec.
+    the same corpus and spec. A Qdrant rebuild under a new collection name
+    deletes the collection the replaced pointer named, once the new pointer
+    and the ingest audit are written, and no other; a failed delete is logged
+    and leaves it. Another index directory over the same spec name and bytes
+    may name that collection too; opening it then raises ``IndexPointerError``
+    rather than serving an empty collection.
 
     The index is stamped with the digest of the bytes it was built from, never
     one it did not observe: a spec pinned to other bytes raises
@@ -129,6 +138,7 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
         collection=_collection_name(observed) if spec.index.store == "qdrant" else None,
     )
 
+    superseded: tuple[Any, str] | None = None  # (client, collection) once recorded
     if spec.index.store == "faiss":
         index = FaissIndex(dim)
         await index.add(items)
@@ -137,6 +147,7 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
         from rag_crucible.index.factory import connect_qdrant, qdrant_url
         from rag_crucible.index.qdrant_index import QdrantIndex
 
+        replaced = _qdrant_collection_pointed_at(out_dir)
         client = connect_qdrant(qdrant_url())
         assert meta.collection is not None
         if client.collection_exists(meta.collection):
@@ -144,6 +155,16 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
         await QdrantIndex(client, meta.collection, dim).add(items)
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "meta.json").write_text(meta.model_dump_json(indent=2), encoding="utf-8")
+        # The name embeds the ingest fingerprint, so a changed corpus or chunker
+        # builds beside the old collection, which this directory's pointer no
+        # longer names once meta.json names the new one. Delete exactly that
+        # one, never by prefix: a shared server can hold other users' crucible_*
+        # collections. Another directory over the same spec name and bytes may
+        # still name it; its open then refuses (IndexPointerError) or rebuilds.
+        # Deleted only once the audit below is written too, so a failed delete
+        # cannot leave a pointer to this build beside the last build's audit.
+        if replaced is not None and replaced != meta.collection:
+            superseded = (client, replaced)
 
     skipped_by_suffix: dict[str, int] = {}
     for item in skipped:
@@ -162,7 +183,27 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     (out_dir / "ingest-report.json").write_text(
         report.model_dump_json(indent=2) + "\n", encoding="utf-8"
     )
+    if superseded is not None:
+        _delete_superseded_collection(*superseded)
     return report
+
+
+def _delete_superseded_collection(client: Any, collection: str) -> None:
+    """Delete the collection a finished Qdrant rebuild replaced, if the server
+    still has it. Best effort: the build is complete and recorded, so a delete
+    that fails (a timeout, a key that may write but not delete) is logged and
+    leaves that collection on the server, as every rebuild did before."""
+    try:
+        if client.collection_exists(collection):
+            client.delete_collection(collection)
+    except Exception as exc:  # the server's own errors are not one type
+        logger.warning(
+            "the rebuild is complete, but deleting the Qdrant collection it replaced, "
+            "%r, failed (%s: %s); that collection is left on the server",
+            collection,
+            type(exc).__name__,
+            exc,
+        )
 
 
 def indexed_corpus(spec: RunSpec) -> IndexedCorpus:
@@ -190,6 +231,22 @@ def load_ingest_report(directory: Path) -> IngestReport:
     return IngestReport.model_validate_json(path.read_text(encoding="utf-8"))
 
 
+def _qdrant_collection_pointed_at(out_dir: Path) -> str | None:
+    """The Qdrant collection ``out_dir/meta.json`` names now, if any.
+
+    ``None`` when there is no pointer, it names a FAISS index, or it cannot be
+    read: a rebuild replaces an unreadable pointer, as it always has, and
+    deletes nothing, since what it named is unknown.
+    """
+    from rag_crucible.index.factory import read_meta
+
+    try:
+        previous = read_meta(out_dir)
+    except (OSError, ValueError):  # missing, unreadable, or not a meta.json
+        return None
+    return previous.collection if previous.store == "qdrant" else None
+
+
 def _collection_name(spec: RunSpec) -> str:
     # Server-side data identity, not packaging: the prefix predates the rename and is
     # kept so a rebuild still finds and replaces collections created before it.
@@ -201,16 +258,23 @@ async def load_or_build_index(spec: RunSpec) -> VectorIndex:
     first when missing or built from a different ingest configuration. The
     worker and API use this; the CLI keeps `rag-crucible ingest` explicit.
 
+    A Qdrant pointer whose collection the server no longer holds as built
+    (``IndexPointerError``) is rebuilt too, not served empty.
+
     Raises ``CorpusChangedError`` when the corpus or QA file no longer holds
     the bytes ``spec`` was pinned to, before reusing or building anything."""
-    from rag_crucible.index.factory import open_saved_index
+    from rag_crucible.index.factory import IndexPointerError, open_saved_index
 
     observed = spec.verify_content_digests()
     directory = index_dir_for(spec.name)
     if (directory / "meta.json").is_file() and (directory / "ingest-report.json").is_file():
-        index, meta = open_saved_index(directory)
-        if meta.fingerprint == observed.ingest_fingerprint():
-            return index
+        try:
+            index, meta = open_saved_index(directory)
+        except IndexPointerError:
+            pass  # rebuilt below
+        else:
+            if meta.fingerprint == observed.ingest_fingerprint():
+                return index
     await build_index(spec, directory)
     index, _ = open_saved_index(directory)
     return index

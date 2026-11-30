@@ -149,6 +149,32 @@ def test_submit_queue_only_returns_with_pending_run(
     assert not (tmp_path / "results" / spec.name / rows[0].id).exists()
 
 
+@pytest.mark.parametrize("queue_only", [True, False], ids=["queue-only-pending", "succeeded"])
+def test_a_duplicate_submission_names_the_cli_flag_not_the_python_keyword(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_only: bool
+) -> None:
+    """The refusal tells the reader how to re-run with what this surface has.
+    `force=True` is the store's keyword; at a shell it is `--force`."""
+    monkeypatch.chdir(tmp_path)
+    spec = _eval_spec(tiny_corpus, tmp_path, name="cli-duplicate")
+    spec_path = tmp_path / "duplicate.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    db_path = tmp_path / "duplicate.db"
+    store = ResultStore(db_path)
+    existing_id = store.submit_run(spec)
+    if not queue_only:  # a finished run is refused, not attached to
+        store.mark_succeeded(existing_id)
+
+    extra = ["--queue-only"] if queue_only else []
+    refused = runner.invoke(app, ["submit", str(spec_path), *extra, "--db", str(db_path)])
+
+    assert refused.exit_code == 1, refused.output
+    assert existing_id in refused.output
+    assert "pass --force to re-run" in refused.output
+    assert "force=True" not in refused.output
+    assert len(store.list_runs()) == 1
+
+
 def test_submit_completes_matching_run_already_pending(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

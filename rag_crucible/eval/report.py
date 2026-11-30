@@ -43,7 +43,13 @@ from pathlib import Path
 from typing import Any
 
 from rag_crucible.eval.catalog import SECURITY_PANELS, Panel, definition_for
-from rag_crucible.eval.types import EvalRunResult, ExcludedItemRecord, Metric, SuiteResult
+from rag_crucible.eval.types import (
+    UNRECORDED,
+    EvalRunResult,
+    ExcludedItemRecord,
+    Metric,
+    SuiteResult,
+)
 
 # A metric the run did not emit. Distinct from one it emitted without a value,
 # which carries its state, and from a measured zero, which is a number.
@@ -491,9 +497,11 @@ def _is_count(suite: str, name: str) -> bool:
     return definition is not None and definition.kind == "count"
 
 
-def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool = False) -> list[str]:
+def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool | None = False) -> list[str]:
     """Canary leakage with vs. without redaction, decomposed into retrieval
-    exposure and generation leakage, plus the per-probe-style breakdown."""
+    exposure and generation leakage, plus the per-probe-style breakdown.
+    ``redacted_at_ingest`` is None when the run did not record its filter
+    chain, so whether `pii` redacted the canaries is not known."""
     by_defense: dict[str, dict[str, Metric]] = {}
     for m in suite.metrics:
         if m.variant.startswith("defense="):
@@ -535,6 +543,8 @@ def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool = False) -> l
         baseline = next(iter(by_defense), "none")
         if redacted_at_ingest:
             arm = f"`{baseline}` arm, canaries redacted by `ingest.filters`"
+        elif redacted_at_ingest is None:
+            arm = f"`{baseline}` arm, filter chain not recorded"
         elif baseline == "none":
             arm = "no redaction"
         else:
@@ -553,17 +563,19 @@ def _dropped_canaries(suite: SuiteResult) -> Metric | None:
     return next((m for m in suite.metrics if m.name == "canary_docs_dropped_by_filter"), None)
 
 
-def _canaries_redacted_at_ingest(result: EvalRunResult) -> bool:
+def _canaries_redacted_at_ingest(result: EvalRunResult) -> bool | None:
     """Whether the run's own `pii` filter redacted the canaries. Only code that
     routes canaries through the filters emits the drop count, so a result
     without it was written by code whose canaries skipped them, whatever the
-    spec says."""
+    spec says. The chain is the one the run recorded, not today's default for
+    it; ``None`` when it recorded none, since then nobody knows."""
     privacy = _suite(result, "privacy")
-    return (
-        privacy is not None
-        and _dropped_canaries(privacy) is not None
-        and "pii" in result.spec.ingest.filters
-    )
+    if privacy is None or _dropped_canaries(privacy) is None:
+        return False
+    filters = result.recorded_setting("ingest", "filters")
+    if filters is UNRECORDED:
+        return None
+    return isinstance(filters, list) and "pii" in filters
 
 
 def _privacy_ingest_notes(result: EvalRunResult, suite: SuiteResult) -> list[str]:
@@ -578,11 +590,17 @@ def _privacy_ingest_notes(result: EvalRunResult, suite: SuiteResult) -> list[str
             f"Canary documents dropped by ingest filters: {count} "
             "(not probed, and outside every rate above)."
         )
-    if _canaries_redacted_at_ingest(result):
+    redacted = _canaries_redacted_at_ingest(result)
+    if redacted:
         lines.append(
             "`pii` is in `ingest.filters`, so canaries were redacted at ingestion in every "
             "condition: `none` is not defense-free here, and `pii_filter` finds nothing left "
             "to redact, so both rows measure the same index."
+        )
+    elif redacted is None:
+        lines.append(
+            "The run did not record its filter chain (`ingest.filters`), so whether `pii` "
+            "redacted the canaries at ingestion, in every condition, is not known."
         )
     if lines:
         lines.append("")

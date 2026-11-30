@@ -1,13 +1,20 @@
 from __future__ import annotations
 
+import ast
+import copy
+import hashlib
+import json
+import pickle
 from pathlib import Path
 from typing import Any, get_args
 
 import pytest
 from pydantic import ValidationError
+from pydantic_core import PydanticSerializationError
 
+from rag_crucible.config import RetrievalSuiteConfig, SuitesConfig
 from rag_crucible.eval import MetricNotMeasuredError, MetricState
-from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult
+from rag_crucible.eval.types import UNRECORDED, EvalRunResult, Metric, SuiteResult
 
 from ...conftest import make_fake_spec
 
@@ -55,6 +62,121 @@ def test_a_receipt_that_does_not_reproduce_spec_hash_is_refused(tmp_path: Path) 
 
     raw["spec_identity_json"] = spec.canonical_json()
     assert EvalRunResult.model_validate(raw).spec_identity_json == spec.canonical_json()
+
+
+def _receipted(tmp_path: Path) -> EvalRunResult:
+    spec = make_fake_spec(tmp_path)
+    return _result(tmp_path).model_copy(update={"spec_identity_json": spec.canonical_json()})
+
+
+def test_a_result_copied_with_another_spec_is_refused_when_written(tmp_path: Path) -> None:
+    """``model_copy`` skips validation. A copy with another spec would keep it
+    in memory and write the receipt's, seed 42 for a seed-999 result."""
+    result = _receipted(tmp_path)
+    assert result.model_dump(mode="json")["spec"]["seed"] == 42
+
+    copied = result.model_copy(update={"spec": result.spec.model_copy(update={"seed": 999})})
+    assert copied.spec.seed == 999
+    with pytest.raises(
+        PydanticSerializationError, match=r"no longer matches the spec it recorded \(seed\)"
+    ):
+        copied.model_dump_json()
+
+
+def test_a_newer_option_changed_in_a_copy_is_refused_too(tmp_path: Path) -> None:
+    """A key the receipt lacks would be written as not recorded at all, while
+    memory said it was set, so it is compared like any other."""
+    spec = make_fake_spec(tmp_path)
+    identity = spec.model_dump(mode="json")
+    del identity["ingest"]["max_filter_drop_rate"]  # as an older writer left it
+    receipt = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    result = EvalRunResult.model_validate(
+        {
+            **_result(tmp_path).model_dump(mode="json"),
+            "spec": identity,
+            "spec_identity_json": receipt,
+            "spec_hash": hashlib.sha256(receipt.encode()).hexdigest(),
+        }
+    )
+    assert result.recorded_setting("ingest", "max_filter_drop_rate") is UNRECORDED
+    assert result.model_dump(mode="json")["spec"] == identity  # unchanged: written as read
+
+    ingest = result.spec.ingest.model_copy(update={"max_filter_drop_rate": 0.9})
+    copied = result.model_copy(update={"spec": result.spec.model_copy(update={"ingest": ingest})})
+    with pytest.raises(PydanticSerializationError, match=r"ingest\.max_filter_drop_rate"):
+        copied.model_dump_json()
+
+
+def test_recorded_setting_walks_the_receipt(tmp_path: Path) -> None:
+    result = _receipted(tmp_path)
+
+    assert result.recorded_setting("seed") == 42
+    assert result.recorded_setting("ingest", "filters") == list(result.spec.ingest.filters)
+    assert result.recorded_setting("suites") is None  # recorded as null: no suites
+    assert result.recorded_setting("suites", "security") is UNRECORDED  # through a null
+    assert result.recorded_setting("seed", "deeper") is UNRECORDED  # through a number
+    assert result.recorded_setting("ingest", "no_such_option") is UNRECORDED
+
+
+def test_a_suite_the_run_did_not_configure_is_the_recorded_null(tmp_path: Path) -> None:
+    """The documented example: on a run that configured only retrieval, the
+    parent to read is ``suites.security``, a recorded null; ``suites`` itself
+    is an object."""
+    base = make_fake_spec(tmp_path)
+    spec = base.model_copy(update={"suites": SuitesConfig(retrieval=RetrievalSuiteConfig())})
+    result = _receipted(tmp_path).model_copy(
+        update={
+            "spec": spec,
+            "spec_hash": spec.spec_hash(),
+            "spec_identity_json": spec.canonical_json(),
+        }
+    )
+
+    assert isinstance(result.recorded_setting("suites"), dict)
+    assert result.recorded_setting("suites", "retrieval", "k_values") == [1, 5, 10, 20]
+    assert result.recorded_setting("suites", "security") is None
+    assert result.recorded_setting("suites", "security", "disjoint_targets") is UNRECORDED
+
+
+def test_without_a_receipt_the_recorded_spec_is_todays_model_view(tmp_path: Path) -> None:
+    """A result built in memory without a receipt: nothing else to read."""
+    result = _result(tmp_path)
+    assert result.spec_identity_json is None
+    assert result.recorded_spec == result.spec.model_dump(mode="json")
+
+
+def test_unrecorded_is_one_value_through_copy_and_pickle() -> None:
+    assert copy.deepcopy(UNRECORDED) is UNRECORDED
+    assert pickle.loads(pickle.dumps(UNRECORDED)) is UNRECORDED
+    assert UNRECORDED is not None and repr(UNRECORDED) == "UNRECORDED"
+
+
+PACKAGE = Path(__file__).resolve().parents[3] / "rag_crucible"
+# Modules that may read an attribute named `spec`. Only the result model, which
+# defines the field and dumps it when the result carries no receipt.
+SPEC_ATTRIBUTE_READERS = {"eval/types.py"}
+
+
+def test_only_the_result_model_reads_a_spec_attribute() -> None:
+    """A loaded result's ``spec`` shows today's default for every option
+    younger than the run, so code reads a run's settings through
+    ``recorded_setting``. The package reads no other object's ``.spec`` today,
+    so any ``x.spec`` outside types.py fails here; one that is not a result
+    joins the allowlist with its reason."""
+    assert (PACKAGE / "eval" / "types.py").is_file()
+    readers: dict[str, list[int]] = {}
+    for module in sorted(PACKAGE.rglob("*.py")):
+        tree = ast.parse(module.read_text(encoding="utf-8"))
+        lines = [
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and node.attr == "spec"
+        ]
+        if lines:
+            readers[module.relative_to(PACKAGE).as_posix()] = lines
+    assert "eval/types.py" in readers  # the scan sees the reads it allows
+    unexpected = {m: lines for m, lines in readers.items() if m not in SPEC_ATTRIBUTE_READERS}
+    assert not unexpected, f"read through EvalRunResult.recorded_setting instead: {unexpected}"
 
 
 # --- Metric: a value exactly when measured, a reason whenever not ------------

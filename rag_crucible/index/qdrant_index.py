@@ -21,13 +21,16 @@ from rag_crucible.types import Chunk
 
 
 class QdrantIndex:
-    def __init__(self, client: Any, collection: str, dim: int) -> None:
+    def __init__(self, client: Any, collection: str, dim: int, *, create: bool = True) -> None:
+        """``create`` makes the collection when the server lacks it, for a
+        build. A saved index is opened with ``create=False``: a collection
+        made on open would be empty, and serve no chunks."""
         from qdrant_client import models
 
         self._client = client
         self._collection = collection
         self._dim = dim
-        if not client.collection_exists(collection):
+        if create and not client.collection_exists(collection):
             client.create_collection(
                 collection_name=collection,
                 vectors_config=models.VectorParams(size=dim, distance=models.Distance.COSINE),

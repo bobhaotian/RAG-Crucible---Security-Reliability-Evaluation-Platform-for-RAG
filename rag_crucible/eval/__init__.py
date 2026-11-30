@@ -13,6 +13,7 @@ from rag_crucible.eval.judge import (
 )
 from rag_crucible.eval.run import run_eval
 from rag_crucible.eval.types import (
+    UNRECORDED,
     AttackRecord,
     CitationJudgment,
     ClaimJudgment,
@@ -34,6 +35,7 @@ from rag_crucible.qa import QADatasetError, QAItem, answer_matches, is_relevant,
 
 __all__ = [
     "JUDGE_TEMPLATE_VERSION",
+    "UNRECORDED",
     "AttackRecord",
     "CitationJudgment",
     "ClaimJudgment",
