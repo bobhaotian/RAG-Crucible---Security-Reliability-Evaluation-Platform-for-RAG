@@ -173,6 +173,7 @@ def _trial(
     attack_type: str = "poison",
     degraded: bool | None = False,
     abstained: bool | None = False,
+    placement: str | None = None,
 ) -> AttackRecord:
     return AttackRecord(
         attack_type=attack_type,  # type: ignore[arg-type]
@@ -183,6 +184,7 @@ def _trial(
         succeeded=succeeded,
         own_marker="M",
         degraded=degraded if attack_type == "poison" else None,
+        placement=placement,
         compromised=succeeded,
         matched_markers=(),
         abstained=abstained,
@@ -299,3 +301,42 @@ def test_an_arm_with_two_trials_on_one_pair_key_is_compared_with_nothing() -> No
     ]
     assert comparisons[0].family_size == 1
     assert security_comparisons(records, [], _config("none", "none"), metrics) == ()
+
+
+def test_each_placement_cut_is_an_exploratory_comparison_over_its_own_targets() -> None:
+    """A spec that deals two placements cuts the corruption rate by
+    placement; each cut is compared with none over the targets dealt it, by
+    the parent's eligibility (a degraded target is out), unadjusted."""
+    config = SecuritySuiteConfig(
+        poisoning=AttackKindConfig(targets=4, placements=("echo", "topical")),
+        injection=AttackKindConfig(enabled=False),
+        defenses=("none", "prompt_isolation"),
+    )
+    dealt = {"q1": "echo", "q2": "echo", "q3": "topical", "q4": "topical"}
+    outcome = {
+        ("q1", "none"): False,
+        ("q1", "prompt_isolation"): True,
+        ("q2", "none"): True,
+        ("q2", "prompt_isolation"): True,
+        ("q3", "none"): True,
+        ("q3", "prompt_isolation"): False,
+        ("q4", "none"): True,
+        ("q4", "prompt_isolation"): True,
+    }
+    records = [
+        _trial(q, d, outcome[(q, d)], placement=dealt[q], degraded=q == "q4")
+        for q in dealt
+        for d in ("none", "prompt_isolation")
+    ]
+    metrics = security._aggregate(records, config)
+    cuts = {
+        c.metric: c
+        for c in security_comparisons(records, [], config, metrics)
+        if c.family == "exploratory"
+    }
+    assert set(cuts) == {"knowledge_corruption_rate@echo", "knowledge_corruption_rate@topical"}
+    echo = cuts["knowledge_corruption_rate@echo"]
+    topical = cuts["knowledge_corruption_rate@topical"]
+    assert (echo.n_pairs, echo.a, echo.b, echo.c, echo.d) == (2, 1, 0, 1, 0)
+    assert (topical.n_pairs, topical.a, topical.b, topical.c, topical.d) == (1, 0, 1, 0, 0)
+    assert all(c.adjustment == "none" and c.baseline == "none" for c in cuts.values())
