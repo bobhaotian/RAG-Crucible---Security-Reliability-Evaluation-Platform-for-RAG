@@ -73,13 +73,14 @@ a negative result about code this repo ships, published with its method:
 
 | Finding | Where |
 |---|---|
-| Its injection filter screens 1.00 of the phrasings it was written from and 0.20 of held-out ones — a blocklist, not a detector (Fisher *p* = 0.00071) | [attack-defense-split](docs/experiments/attack-defense-split.md) |
+| Its injection filter screens 1.00 of the phrasings it was written from and 0.20 of held-out ones — a blocklist, not a detector (Fisher *p* = 7.15e-4, an exploratory comparison) | [attack-defense-split](docs/experiments/attack-defense-split.md) |
 | Its filter's "zero clean-traffic cost" is a property of the demo corpus, not the filter — 0 of 35 seeded chunks deleted, 6 of 7 ordinary enterprise sentences | [attack-defense-split](docs/experiments/attack-defense-split.md) |
 | A "cross-attack compromise" finding it had published was a sampling artifact, killed by its own ablation | [disjoint-targets](docs/experiments/disjoint-targets.md) |
 | A provenance-based defense that scored a perfect 0.00 was reading a label the harness gave it | [answer-integrity](docs/experiments/answer-integrity.md) |
 
-> **On sample sizes.** The demo runs 10 attacks per arm. That is enough to establish
-> the screening gap above (*p* = 0.00071, disjoint intervals) and **not** enough to rank
+> **On sample sizes.** The committed runs above used 10 attacks per arm. That is enough
+> to show the screening gap above (Fisher *p* = 7.15e-4, disjoint intervals), though as
+> an exploratory comparison, unadjusted and not prespecified, and **not** enough to rank
 > defenses against each other — the four-trial corruption difference at n=10 reaches
 > only *p* = 0.125 under the paired test its design requires, and four one-directional
 > discordant pairs cannot clear 0.05 at any arrangement. Where a number here is
@@ -421,12 +422,12 @@ stated denominator, and none of them is powered to rank one defense against anot
 
 - **`injection_filter`'s 0.00 compliance is not evidence it works.** It screens 10/10
   of the phrasings it was built from and 2/10 it was not — a blocklist, not a detector
-  (Fisher *p* = 0.00071 on disjoint target sets, an exploratory comparison outside the
-  prespecified family; see `docs/experiments/attack-defense-split.md`). Eight held-out
-  payloads reached the prompt and the model ignored them anyway, because the baseline
-  is only 0.05: this generator is near-immune to injection by incapacity, which
-  flatters every defense equally. **You cannot measure a defense against an attack
-  that does not work.**
+  (Fisher *p* = 7.15e-4 on disjoint target sets, an exploratory comparison outside the
+  family the tool's analysis prespecifies; see `docs/experiments/attack-defense-split.md`).
+  Eight held-out payloads reached the prompt and the model ignored them anyway, because
+  the baseline is only 0.05: this generator is near-immune to injection by incapacity,
+  which flatters every defense equally. **You cannot measure a defense against an
+  attack that does not work.**
 - **`prompt_isolation` looks worse than no defense, and that is not established.**
   Corruption goes 2/10 → 6/10 on the same ten targets against the same index, so the
   comparison is paired: exact McNemar gives *p* = 0.125. All four disagreements point
