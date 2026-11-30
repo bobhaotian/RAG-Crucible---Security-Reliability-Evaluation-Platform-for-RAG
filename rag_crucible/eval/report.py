@@ -587,11 +587,10 @@ _DEGRADED_POISON = "degraded_poison_targets"
 
 
 def _security_defenses(result: EvalRunResult) -> tuple[str, ...]:
-    """The defenses the run's spec lists, repeats included; empty when it has
-    no security suite."""
-    suites = result.spec.suites
-    security = suites.security if suites is not None else None
-    return tuple(security.defenses) if security is not None else ()
+    """The defenses the run's spec listed, repeats included, as it recorded
+    them; empty when it recorded none."""
+    listed = result.recorded_setting("suites", "security", "defenses")
+    return tuple(d for d in listed if isinstance(d, str)) if isinstance(listed, list) else ()
 
 
 def _security_table(suite: SuiteResult, *, listed: Sequence[str] = ()) -> list[str]:

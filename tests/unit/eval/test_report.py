@@ -1841,9 +1841,17 @@ def _repeated_defense_run(tmp_path: Path, *defenses: str) -> EvalRunResult:
         records=(),
         comparisons=security_comparisons(records, [], config, metrics),
     )
-    result = _result(tmp_path, suite)
-    spec = result.spec.model_copy(update={"suites": SuitesConfig(security=config)})
-    return result.model_copy(update={"spec": spec})
+    spec = make_fake_spec(tmp_path).model_copy(update={"suites": SuitesConfig(security=config)})
+    return EvalRunResult(
+        name=spec.name,
+        spec_hash=spec.spec_hash(),
+        seed=spec.seed,
+        started_at="2026-01-01T00:00:00+00:00",
+        finished_at="2026-01-01T00:00:01+00:00",
+        suites=(suite,),
+        stage_stats=(),
+        spec=spec,
+    )
 
 
 def test_a_defense_listed_twice_is_named_as_why_it_was_not_compared(tmp_path: Path) -> None:
