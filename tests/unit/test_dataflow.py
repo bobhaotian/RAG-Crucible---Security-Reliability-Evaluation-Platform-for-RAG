@@ -44,6 +44,7 @@ from rag_crucible.dataflow import (
     QUESTIONS,
     RETRIEVED,
     STORED_CHUNKS,
+    UNPARSEABLE,
     WARMUP,
     Flow,
     assume_yes_from_env,
@@ -232,30 +233,69 @@ def test_the_cohere_client_is_built_for_the_destination_disclosed(
     assert built["base_url"] == cohere_base_url() == "http://127.0.0.1:8080"
 
 
+CREDENTIALS_AND_QUERY = ("user", "s3cret", "k3y")
+
+
 @pytest.mark.parametrize(
-    ("base_url", "shown"),
+    ("base_url", "shown", "hidden"),
     [
         (
             "https://user:s3cret@llm.example.com:8443/v1?api_key=k3y#frag",
             "https://llm.example.com:8443/v1",
+            CREDENTIALS_AND_QUERY,
         ),
-        # These do not parse (a port out of range, an unclosed bracket, no
-        # scheme), so they are quoted as given, cut the same way.
+        # A port out of range: httpx still addresses the host urlsplit reads, so
+        # that host is shown, quoted, whatever "@" the password, path or query holds.
         (
             "https://user:s3cret@gw.example.com:99999/v1?api_key=k3y",
             "'https://gw.example.com:99999/v1'",
+            CREDENTIALS_AND_QUERY,
         ),
-        ("https://user:s3cret@[::1:9/v1#k3y", "'https://[::1:9/v1'"),
-        ("user:s3cret@gw.example.com/v1?api_key=k3y", "'gw.example.com/v1'"),
+        (
+            "https://gw.example.com:99999/v1?email=ops@corp.example",
+            "'https://gw.example.com:99999/v1'",
+            ("ops@", "corp.example"),
+        ),
+        (
+            "https://gw.example.com:99999/v1/@team/x",
+            "'https://gw.example.com:99999/v1/@team/x'",
+            (),
+        ),
+        (
+            "https://user:p@ss@gw.example.com:99999/v1",
+            "'https://gw.example.com:99999/v1'",
+            ("user", "p@", "ss@"),
+        ),
+        (
+            "https://user:p@s:s@gw.example.com:99999/v1",
+            "'https://gw.example.com:99999/v1'",
+            ("user", "p@", "s:s"),
+        ),
+        (
+            "https://user:s3cret@[::1]:99999/v1?api_key=k3y",
+            "'https://[::1]:99999/v1'",
+            CREDENTIALS_AND_QUERY,
+        ),
+        # Nothing else parses with a host and a port (an unclosed bracket, a port
+        # that is not a number, no scheme): quoted, cut at the first ? or #, or
+        # not shown at all when it holds an "@".
+        ("https://[::1:9/v1#k3y", "'https://[::1:9/v1'", ("k3y",)),
+        ("gw.example.com/v1?api_key=k3y", "'gw.example.com/v1'", ("k3y",)),
+        ("https://user:s3cret@[::1:9/v1#k3y", UNPARSEABLE, CREDENTIALS_AND_QUERY),
+        ("user:s3cret@gw.example.com/v1?api_key=k3y", UNPARSEABLE, CREDENTIALS_AND_QUERY),
+        ("gw.example.com/v1?email=ops@corp.example", UNPARSEABLE, ("ops@", "corp.example")),
+        ("https://user:p?ss@gw.example.com/v1", UNPARSEABLE, ("user", "p?", "ss@")),
     ],
 )
-def test_a_destination_is_shown_without_its_credentials_or_query(base_url: str, shown: str) -> None:
+def test_a_destination_is_shown_without_its_credentials_or_query(
+    base_url: str, shown: str, hidden: tuple[str, ...]
+) -> None:
     env = {"OPENAI_BASE_URL": base_url}
     flows = describe_flows(_spec(generator=OPENAI_GENERATOR), "worker", environ=env)
     assert _flow(flows, "generator").destination == shown
     # The worker stores its refusal as the run's error, which the API serves.
     for text in ("\n".join(render_disclosure(flows)), refusal(flows, who="this worker")):
-        assert "s3cret" not in text and "k3y" not in text and "user" not in text
+        assert [piece for piece in hidden if piece in text] == []
 
 
 LOOPBACK_BASE = {"OPENAI_BASE_URL": "http://127.0.0.1:9/v1"}

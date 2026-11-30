@@ -70,6 +70,7 @@ IN_PROCESS = "in-process"
 ASSUME_YES_ENV = "RAG_CRUCIBLE_ASSUME_YES"
 ACKNOWLEDGE_HINT = f"pass --yes or set {ASSUME_YES_ENV}=1"
 NONE_LINE = "outbound: none (in-process)"
+UNPARSEABLE = "<unparseable URL>"  # printed for a destination _shown cannot cut safely
 
 # Where each command's flows come from. submit, the worker and serve build the
 # index first when it is missing or was built from another configuration.
@@ -127,7 +128,7 @@ class Flow:
     provider: str
     model: str | None  # the model hub's flow names every model it is asked for
     # IN_PROCESS, or the URL with any credentials, query and fragment cut; one that
-    # does not parse is quoted, cut the same way.
+    # does not parse is quoted, or UNPARSEABLE when it holds an "@" (see _shown).
     destination: str
     # Where the content goes first: the less local of the destination and the
     # proxy it is sent through, when there is one.
@@ -179,32 +180,55 @@ def classify_destination(destination: str) -> Locality:
 
 
 def _shown(destination: str) -> str:
-    """The destination as printed: no user name, password, query or fragment."""
+    """The destination as printed: no user name, password, query or fragment.
+
+    A URL with a host is printed as ``scheme://host[:port]/path``, the host
+    urlsplit reads, which is the one httpx sends to and the one classified. A
+    port out of range does not stop httpx (a proxy would receive the request), so
+    such a URL is printed the same way, quoted, with the port as written.
+    Anything else is printed by ``_unparsed``. A password holding an unencoded
+    ``/``, ``?`` or ``#`` ends the host there, for httpx too, so what comes
+    before it is printed as the host, which is where httpx sends the request."""
     if destination in (IN_PROCESS, ":memory:"):
         return IN_PROCESS
     try:
         parts = urlsplit(destination)
-        host, port = parts.hostname, parts.port
     except ValueError:
-        return _redacted(destination)
+        return _unparsed(destination)
+    host = parts.hostname
     if not host:
-        return _redacted(destination)
+        return _unparsed(destination)
     netloc = f"[{host}]" if ":" in host else host
+    try:
+        port = parts.port
+    except ValueError:
+        written = _port_as_written(parts.netloc)
+        if not (written.isascii() and written.isdigit()):
+            return _unparsed(destination)  # not a number, which httpx refuses
+        return repr(f"{parts.scheme}://{netloc}:{written}{parts.path}")
     if port is not None:
         netloc += f":{port}"
     return f"{parts.scheme}://{netloc}{parts.path}"
 
 
-def _redacted(destination: str) -> str:
-    """A destination that does not parse as a URL with a host, quoted, cut as a
-    parsed one is: nothing up to the last ``@`` after the scheme (a user name and
-    password), and nothing from the first ``?`` or ``#`` after that."""
-    scheme, separator, rest = destination.partition("://")
-    if not separator:
-        scheme, rest = "", destination
-    rest = rest.rpartition("@")[2]
-    rest = re.split(r"[?#]", rest, maxsplit=1)[0]
-    return repr(f"{scheme}{separator}{rest}")
+def _port_as_written(netloc: str) -> str:
+    """The text urlsplit's ``port`` reads from ``netloc`` before it checks it."""
+    hostinfo = netloc.rpartition("@")[2]
+    _, bracket, bracketed = hostinfo.partition("[")
+    if bracket:
+        return bracketed.partition("]")[2].partition(":")[2]
+    return hostinfo.partition(":")[2]
+
+
+def _unparsed(destination: str) -> str:
+    """A destination with no host urlsplit can read, or with a port that is not a
+    number: quoted, cut at the first ``?`` or ``#``. One that holds an ``@`` is
+    not shown at all, since nothing parsed says whether that ``@`` ends a user
+    name and password or sits in the path or query, and a guess prints either a
+    piece of the password or a host taken from the query."""
+    if "@" in destination:
+        return UNPARSEABLE
+    return repr(re.split(r"[?#]", destination, maxsplit=1)[0])
 
 
 def hub_endpoint(environ: Mapping[str, str] | None = None) -> str:
