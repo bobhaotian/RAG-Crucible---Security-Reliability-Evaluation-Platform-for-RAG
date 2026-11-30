@@ -2563,6 +2563,30 @@ describe("paired comparisons", () => {
     assert.equal(pairedOf(compared([], [ACCEPTANCE]), "security", "knowledge_corruption_rate", "prompt_isolation"), ACCEPTANCE);
   });
 
+  test("a bar's comparison is the one against none, whichever the run listed first", () => {
+    // defenses [prompt_isolation, none, injection_filter]: the arm's comparison
+    // against the first-listed arm comes first, and is not against none.
+    const vsFirst = { ...ACCEPTANCE, arm: "injection_filter", baseline: "prompt_isolation", family: "secondary" };
+    const vsNone = { ...ACCEPTANCE, arm: "injection_filter" };
+    const metrics = [
+      m("security", "knowledge_corruption_rate", "defense=none", 0.2),
+      m("security", "knowledge_corruption_rate", "defense=injection_filter", 0.6),
+    ];
+    const results = compared(metrics, [vsFirst, vsNone]);
+    assert.equal(pairedOf(results, "security", "knowledge_corruption_rate", "injection_filter"), vsNone);
+    assert.equal(
+      pairedOf(results, "security", "knowledge_corruption_rate", "injection_filter", "prompt_isolation"),
+      vsFirst,
+    );
+    const [group] = defenseGroups(results, "security");
+    assert.equal(group.bars.find((b) => b.defense === "injection_filter").paired, vsNone);
+    // With no comparison against none, the bar carries none at all.
+    const only = compared(metrics, [vsFirst]);
+    assert.equal(pairedOf(only, "security", "knowledge_corruption_rate", "injection_filter"), undefined);
+    const [alone] = defenseGroups(only, "security");
+    assert.equal(alone.bars.find((b) => b.defense === "injection_filter").paired, undefined);
+  });
+
   test("a suite that never compared is not read as one that compared nothing", () => {
     assert.equal(comparisonCount(run(), "security"), undefined);
     assert.equal(comparisonCount(compared([], []), "security"), 0);
