@@ -43,8 +43,9 @@ class SuiteSummary(StrictModel):
     # schema 13; 0 is "compared, and none could be made". The comparisons
     # table alone cannot tell the two apart.
     comparison_count: int | None = None
-    # Requested vs achieved for each unit the suite samples; None when not
-    # recorded (a suite that samples none, or a run before result schema 13).
+    # Requested vs achieved for each unit the security and privacy suites
+    # sample; None when not recorded (retrieval, faithfulness, whose request
+    # is not recorded yet, or a run before result schema 13).
     sample_sizes: list[SampleSize] | None = None
 
 

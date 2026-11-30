@@ -650,8 +650,10 @@ class SuiteResult(StrictModel):
     # none (every suite but security) and on every result before schema 13;
     # () when it looked and no comparison could be made.
     comparisons: tuple[PairedComparison, ...] | None = None
-    # Requested vs achieved for each unit the suite samples: None on a suite
-    # that samples none, and on every result before schema 13.
+    # Requested vs achieved for each unit the security and privacy suites
+    # sample: None where it is not recorded, on retrieval, on faithfulness
+    # (whose sample_size request is not recorded yet; its metrics' n is what
+    # it achieved), and on every result before schema 13.
     sample_sizes: tuple[SampleSize, ...] | None = None
 
 
