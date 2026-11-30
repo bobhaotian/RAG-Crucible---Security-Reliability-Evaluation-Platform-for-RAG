@@ -1563,6 +1563,33 @@ def test_a_bound_two_places_would_round_onto_an_edge_is_printed_at_four() -> Non
     )
 
 
+def test_a_bound_that_would_read_0_or_1_is_printed_finer_though_the_other_reads_apart() -> None:
+    """The 0.00-or-1.00 half of the rule, alone: in every case above the edge
+    bound also reads as the other one, so the collision check would print it
+    finer by itself. 55 of 56 (smoke-fake's recall@20) has an upper bound,
+    0.9969, that two places print as 1.00 though a question failed; 1 of 300
+    (scifact's set size) a lower bound, 0.0005, that two places print as 0.00
+    though a unit succeeded. Neither reads as the bound beside it."""
+    from rag_crucible.eval.measure import rate
+
+    almost = rate(
+        "retrieval",
+        "recall@20",
+        [1.0] * 55 + [0.0],
+        empty=("not_estimable", "x"),
+        variant="rerank=off",
+    )
+    assert format_value(almost) == "0.9821 (55/56, 95% CI 0.91–0.9969)"
+    assert describe_suite(_suite("retrieval", almost)) == "recall@20=0.982 (95% CI 0.91–0.9969)"
+    one = rate(
+        "faithfulness", "hallucination_rate", [1.0] + [0.0] * 299, empty=("not_estimable", "x")
+    )
+    assert format_value(one) == "0.0033 (1/300, 95% CI 0.0005–0.02)"
+    assert describe_suite(_suite("faithfulness", one)) == (
+        "hallucination_rate=0.003 (95% CI 0.0005–0.02)"
+    )
+
+
 def test_a_metric_without_an_interval_renders_as_before() -> None:
     """Every result before schema 12: the bare value, never "(None/10)"."""
     assert format_value(Metric(suite="security", name="x", value=0.4, n=10, n_excluded=0)) == (

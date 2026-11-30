@@ -2226,6 +2226,36 @@ describe("a value's interval", () => {
     assert.equal(contextLine([interval("hallucination_rate", 0, 1000, 0, 0, 0.0039)]), "hallucination_rate 0.00 (95% CI 0.00–0.0039)");
   });
 
+  test("a bound that would read 0.00 or 1.00 is printed finer though the other bound reads apart", () => {
+    // The 0.00-or-1.00 half of the rule alone: above, the edge bound also
+    // reads as the other one. 55 of 56 (smoke-fake's recall@20): 0.9969 is
+    // not 1 though two places print 1.00. 1 of 300 (scifact's set size):
+    // 0.0005 is not 0 though two places print 0.00. As the store holds them.
+    const almost = {
+      ...sub("retrieval", "recall@20", "rerank=off", 0.9821, 56, 0),
+      k: 55,
+      ci_low: 0.9055,
+      ci_high: 0.9969,
+      method: "wilson",
+    };
+    const one = {
+      ...sub("faithfulness", "hallucination_rate", "", 0.0033, 300, 0),
+      k: 1,
+      ci_low: 0.0005,
+      ci_high: 0.0187,
+      method: "wilson",
+    };
+    assert.equal(intervalText(read(almost)), "95% CI 0.91–0.9969");
+    assert.equal(intervalText(read(one)), "95% CI 0.0005–0.02");
+    const md = summaryMarkdown(run(almost, one));
+    for (const row of [
+      "| retrieval | recall@20 | rerank=off | 0.9821 (55/56, 95% CI 0.91–0.9969) |",
+      "| faithfulness | hallucination_rate | — | 0.0033 (1/300, 95% CI 0.0005–0.02) |",
+    ]) {
+      assert.ok(md.includes(row), `${row}\n${md}`);
+    }
+  });
+
   test("a run from before intervals reads exactly as it did", () => {
     const old = sub("security", "knowledge_corruption_rate", "defense=none", 0.4, 10, 0);
     assert.deepEqual(read(old), { measured: true, value: 0.4 });
