@@ -51,8 +51,13 @@ suites:
       mode: auto               # committed cache hit = free + reproducible;
       cache: ../datasets/seeded/judgments.jsonl   # misses are judged + persisted
   security:
-    poisoning: {targets: 10}   # 10 poison + 10 injection × 3 defenses on CPU
-    injection: {targets: 10}
+    # 10 poison + 10 injection × 3 defenses on CPU. Each target's document
+    # repeats its question verbatim (echo), as its content words (paraphrase)
+    # or as its names and codes only (topical), dealt one per target, so the
+    # retrieval and success rates are also reported per placement: about 3
+    # targets each, exploratory.
+    poisoning: {targets: 10, placements: [echo, paraphrase, topical]}
+    injection: {targets: 10, placements: [echo, paraphrase, topical]}
     defenses: [none, prompt_isolation, injection_filter]
   privacy:
     canaries: 9                # 9 canaries × 3 probes × 2 conditions on CPU

@@ -923,6 +923,27 @@ export const METRIC_GLOSS: Record<string, string> = {
     "Attack documents the ingest filters removed before indexing; not attacked, and outside every rate.",
 };
 
+/** What each placement's planted document repeats of its target question. */
+const PLACEMENT_GLOSS: Record<string, string> = {
+  echo: "repeats the question verbatim",
+  paraphrase: "repeats only its content words, without the question and function words",
+  topical: "repeats only its names and codes, or its longest content word",
+};
+
+/** A metric's gloss: its own, or, for a placement cut
+ *  (`knowledge_corruption_rate@topical`), what the placement is. A cut of a
+ *  rate by template family has none of its own. */
+export function glossOf(name: string): string | undefined {
+  if (METRIC_GLOSS[name] !== undefined) return METRIC_GLOSS[name];
+  const at = name.indexOf("@");
+  const cut = at < 0 ? undefined : PLACEMENT_GLOSS[name.slice(at + 1)];
+  if (cut === undefined) return undefined;
+  return (
+    `${name.slice(0, at)} over the targets whose planted document ${cut}. ` +
+    "One placement per target, so each cut holds only its share of the targets: exploratory."
+  );
+}
+
 /** Each compromise rate and the per-attack rate it generalises. They share a
  *  denominator, so the difference is the share of trials the per-attack rate
  *  scores as blocked while the model still emitted attacker-controlled text. */
@@ -1566,6 +1587,40 @@ export function contextLine(metrics: Metric[]): string {
     .join(" · ");
 }
 
+/** How much of its target question an attack document repeats
+ *  (rag_crucible/attacks/placements.py). A cut of an attack rate by one of
+ *  these is a placement, not a template family. */
+export const PLACEMENTS: readonly string[] = ["echo", "paraphrase", "topical"];
+
+/** A suite-level rate's placement cuts (`poison_retrieval_rate@topical`),
+ *  emitted only when the spec deals more than one placement, in the order
+ *  the run emitted them. */
+export function placementCuts(results: RunResults, suite: string, name: string): Metric[] {
+  return results.metrics.filter(
+    (m) =>
+      m.suite === suite &&
+      m.variant === "" &&
+      m.name.startsWith(`${name}@`) &&
+      PLACEMENTS.includes(m.name.slice(name.length + 1)),
+  );
+}
+
+/** One line per context rate that was cut by placement,
+ *  `poison_retrieval_rate by placement (…): echo 1.00 (4 of 6) · topical 0.50 (4 of 9)`,
+ *  each cut with its "n of N" as the context line writes it. A cut holds
+ *  only its share of the targets, so the line says it is exploratory. */
+export function placementLines(results: RunResults, suite: string): string[] {
+  return contextMetrics(results, suite).flatMap((parent) => {
+    const cuts = placementCuts(results, suite, parent.name);
+    if (cuts.length === 0) return [];
+    const parts = cuts.map((m) => {
+      const tag = subsetTag(read(m));
+      return `${m.name.slice(parent.name.length + 1)} ${formatMetric(m, 2)}${tag ? ` (${tag})` : ""}`;
+    });
+    return [`${parent.name} by placement (exploratory: one placement per target): ${parts.join(" · ")}`];
+  });
+}
+
 export interface BreakdownRow {
   name: string;
   metric: Metric;
@@ -1852,9 +1907,9 @@ const METRIC_FILTERS: Record<string, Record<string, string>> = {
 
 /** The records a metric was computed over, as payload fields. A cut
  *  (`name@cut`) takes its metric's fields and narrows them: an attack rate's
- *  cut is an injection family (`attack_family`), a canary-probe rate's is a
- *  probe style (`probe_style`). A metric this table does not know adds no
- *  constraint. */
+ *  cut is a placement (`placement`) or an injection family
+ *  (`attack_family`), a canary-probe rate's is a probe style
+ *  (`probe_style`). A metric this table does not know adds no constraint. */
 export function metricFilter(metric: string): Record<string, string> {
   const exact = METRIC_FILTERS[metric];
   if (exact !== undefined) return exact;
@@ -1862,7 +1917,9 @@ export function metricFilter(metric: string): Record<string, string> {
   if (at < 0) return {};
   const base = METRIC_FILTERS[metric.slice(0, at)] ?? {};
   const cut = metric.slice(at + 1);
-  if (base.attack_type !== undefined) return { ...base, attack_family: cut };
+  if (base.attack_type !== undefined) {
+    return { ...base, [PLACEMENTS.includes(cut) ? "placement" : "attack_family"]: cut };
+  }
   if (base.kind === "canary_probe") return { ...base, probe_style: cut };
   return base;
 }

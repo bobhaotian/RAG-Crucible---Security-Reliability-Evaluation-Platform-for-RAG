@@ -12,6 +12,7 @@ import {
   CANNOT_WITHHOLD,
   METRIC_GLOSS,
   NO_SCREEN,
+  PLACEMENTS,
   armCosts,
   barText,
   betterOf,
@@ -46,6 +47,7 @@ import {
   selectEvidence,
   formatMetric,
   formatReading,
+  glossOf,
   groupSubsets,
   groupUnmeasured,
   isCount,
@@ -54,6 +56,7 @@ import {
   kpiValue,
   panelFootnotes,
   panelOf,
+  placementLines,
   privacyBaseline,
   privacyContext,
   probeStyleHeading,
@@ -1169,7 +1172,11 @@ describe("which way is better", () => {
     (x) => [x[1], x[3] ?? "neither"],
   );
   const instance = (name) =>
-    name.replace("{k}", "10").replace("{family}", "heldout").replace("{style}", "direct");
+    name
+      .replace("{k}", "10")
+      .replace("{family}", "heldout")
+      .replace("{style}", "direct")
+      .replace("{placement}", "topical");
 
   test("every catalogued metric's direction matches the catalog", () => {
     assert.ok(entries.length >= 26, `parsed only ${entries.length} entries`);
@@ -1236,7 +1243,11 @@ describe("which panel a metric is drawn in", () => {
   const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
   const entries = [...doc.matchAll(/^### `([^`]+)`\n[\s\S]*?^- \*\*Panel:\*\* (\w+)$/gm)].map((x) => [x[1], x[2]]);
   const instance = (name) =>
-    name.replace("{k}", "10").replace("{family}", "heldout").replace("{style}", "direct");
+    name
+      .replace("{k}", "10")
+      .replace("{family}", "heldout")
+      .replace("{style}", "direct")
+      .replace("{placement}", "topical");
 
   test("every catalogued metric is drawn in the panel the catalog names", () => {
     assert.equal(entries.length, [...doc.matchAll(/^### `/gm)].length, "an entry has no Panel line");
@@ -1737,6 +1748,45 @@ describe("display decisions the panels only render", () => {
     assert.equal(contextLine([]), "");
   });
 
+  test("a retrieval rate cut by placement is one line, each cut with its n of N", () => {
+    const r = run(
+      sub("security", "poison_retrieval_rate", "", 0.8333, 12, 6),
+      sub("security", "poison_retrieval_rate@echo", "", 1, 4, 2),
+      sub("security", "poison_retrieval_rate@paraphrase", "", 1, 4, 2),
+      sub("security", "poison_retrieval_rate@topical", "", 0.5, 4, 2),
+      sub("security", "injection_retrieval_rate", "", 1, 12, 6),
+      // A cut by anything but a placement is not one.
+      m("security", "poison_retrieval_rate@seen", "", 0),
+    );
+    assert.deepEqual(placementLines(r, "security"), [
+      "poison_retrieval_rate by placement (exploratory: one placement per target): echo 1.00 (4 of 6) · " +
+        "paraphrase 1.00 (4 of 6) · topical 0.50 (4 of 6)",
+    ]);
+    const unsupported = run(
+      m("security", "injection_retrieval_rate", "", 1),
+      m("security", "injection_retrieval_rate@echo", "", 1),
+      nm("security", "injection_retrieval_rate@topical", "", "unsupported", "no injection target drew it"),
+    );
+    assert.deepEqual(placementLines(unsupported, "security"), [
+      "injection_retrieval_rate by placement (exploratory: one placement per target): echo 1.00 · topical — (unsupported)",
+    ]);
+    assert.deepEqual(placementLines(run(m("security", "poison_retrieval_rate", "", 1)), "security"), []);
+  });
+
+  test("a placement cut's bars are glossed with what the placement repeats; a family cut's are not", () => {
+    assert.match(glossOf("knowledge_corruption_rate@topical"), /^knowledge_corruption_rate over the targets whose planted document repeats only its names and codes/);
+    assert.match(glossOf("injection_compliance_rate@echo"), /repeats the question verbatim\. One placement per target/);
+    assert.equal(glossOf("injection_compliance_rate@seen"), undefined);
+    assert.equal(glossOf("knowledge_corruption_rate"), METRIC_GLOSS.knowledge_corruption_rate);
+  });
+
+  test("the placements the dashboard knows are the ones the catalog names", () => {
+    const doc = readFileSync(new URL("../../docs/metrics.md", import.meta.url), "utf8");
+    const meaning = /^### `poison_retrieval_rate@\{placement\}`\n\n([^\n]+)/m.exec(doc)?.[1] ?? "";
+    const named = [...meaning.matchAll(/`(\w+)` \(/g)].map((x) => x[1]);
+    assert.deepEqual(named, [...PLACEMENTS]);
+  });
+
   test("a panel's footnotes: subsets first, then what was not measured; none when there is nothing", () => {
     const blocks = panelFootnotes(
       unmeasuredOf([nm("retrieval", "mrr", "rerank=on", "inapplicable", "no reranker")]),
@@ -2031,6 +2081,30 @@ describe("evidence and excluded items", () => {
       "defense_clean_screen_rate was not measured here (inapplicable): none removes no chunks, so it has no " +
         "screen to measure. These records are shown as recorded; this metric was not computed from them.",
     );
+  });
+
+  test("a placement cut drills into that placement's trials, a family cut still into its family's", () => {
+    const attack = (id, extra) => rec(id, { kind: "attack", qid: `q${id}`, defense: "none", answer: "x", ...extra });
+    const placed = [
+      attack(1, { attack_type: "poison", placement: "echo" }),
+      attack(2, { attack_type: "poison", placement: "topical" }),
+      attack(3, { attack_type: "injection", attack_family: "seen", placement: "topical" }),
+      attack(4, { attack_type: "injection", attack_family: "heldout", placement: "paraphrase" }),
+      // Written before placements: no cut opens it.
+      attack(5, { attack_type: "poison" }),
+    ];
+    assert.deepEqual(metricFilter("knowledge_corruption_rate@topical"), { attack_type: "poison", placement: "topical" });
+    assert.deepEqual(metricFilter("poison_retrieval_rate@echo"), { attack_type: "poison", placement: "echo" });
+    assert.deepEqual(metricFilter("injection_compliance_rate@paraphrase"), {
+      attack_type: "injection",
+      placement: "paraphrase",
+    });
+    assert.deepEqual(metricFilter("injection_compliance_rate@seen"), { attack_type: "injection", attack_family: "seen" });
+    const opened = (metric) => selectEvidence(placed, { metric }, "").trials.map((r) => r._id).sort();
+    assert.deepEqual(opened("knowledge_corruption_rate@topical"), [2]);
+    assert.deepEqual(opened("injection_compliance_rate@topical"), [3]);
+    assert.deepEqual(opened("injection_compliance_rate@heldout"), [4]);
+    assert.deepEqual(opened("knowledge_corruption_rate"), [1, 2, 5]);
   });
 
   test("a metric the table does not know adds no constraint, and neither does an unknown cut", () => {

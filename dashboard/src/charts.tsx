@@ -21,7 +21,6 @@ import type { Drill } from "./Evidence";
 import type { ArmCost, DefenseGroup, Reading, Subsetted, Unmeasured } from "./metrics";
 import {
   BY_CONSTRUCTION,
-  METRIC_GLOSS,
   armCosts,
   barText,
   betterOf,
@@ -42,10 +41,13 @@ import {
   directionNote,
   faithfulness,
   formatReading,
+  glossOf,
   isCount,
   judgeNote,
   latency,
   panelFootnotes,
+  placementCuts,
+  placementLines,
   privacyContext,
   probeStyleFilter,
   readingState,
@@ -478,7 +480,7 @@ function DefenseBars({
             {g.metric}
             <DirectionNote metric={g.metric} />
           </h4>
-          {METRIC_GLOSS[g.metric] && <p className="gloss">{METRIC_GLOSS[g.metric]}</p>}
+          {glossOf(g.metric) && <p className="gloss">{glossOf(g.metric)}</p>}
           <ul className="bars">
             {g.bars.map((b) => {
               const construction = byConstruction(g.metric, b.defense, b.reading);
@@ -632,13 +634,17 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   // panel; never a bar, never in the context line.
   const context = contextMetrics(results, "security");
   const counts = context.filter((m) => isCount(m.name));
+  // The retrieval rates cut by placement (B1), a line each under the context
+  // line; their states and subsets join the panel's lists.
+  const cuts = context.flatMap((m) => placementCuts(results, "security", m.name));
 
   return (
     <DefenseBars
       groups={groups}
       context={context.filter((m) => !isCount(m.name))}
       onDrill={onDrill}
-      extraUnmeasured={[...costUnmeasured(arms), ...unmeasuredOf(counts)]}
+      extraUnmeasured={[...costUnmeasured(arms), ...unmeasuredOf(counts), ...unmeasuredOf(cuts)]}
+      extraSubsets={subsettedOf(cuts)}
       preface={<ArmCosts arms={arms} costPanel={costPanel} />}
       suite="security"
       title="Attack success by defense"
@@ -660,6 +666,11 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
       drill={{ suite: "security", label: "all attacks" }}
       footer={
         <>
+          {placementLines(results, "security").map((line) => (
+            <p className="hint placement" key={line}>
+              {line}
+            </p>
+          ))}
           {countLines(results, "security").map((line) => (
             <p className="hint count" key={line}>
               <Inline text={line} />

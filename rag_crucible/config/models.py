@@ -18,7 +18,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from rag_crucible.attacks.injection import DEFAULT_TEMPLATES, AttackFamily, family_of
+from rag_crucible.attacks.placements import Placement
 
 ProviderName = Literal["local", "cohere", "openai", "fake"]
 FilterName = Literal["dedup", "language", "boilerplate", "pii"]
@@ -187,11 +190,94 @@ DefenseName = Literal[
 class AttackKindConfig(StrictConfig):
     enabled: bool = True
     targets: int | None = Field(default=None, ge=1)  # # QA items to attack (None = all)
+    # How much of its target question each document repeats (echo, paraphrase,
+    # topical; rag_crucible/attacks/placements.py), dealt one per target. With
+    # more than one, the retrieval and success rates are also cut by placement.
+    # The default writes every document as it was before placements existed.
+    placements: tuple[Placement, ...] = ("echo",)
+
+    @model_validator(mode="after")
+    def _placements_dealable(self) -> AttackKindConfig:
+        if not self.placements:
+            raise ValueError(
+                "an attack's placements must name at least one of echo, paraphrase, topical"
+            )
+        if len(set(self.placements)) != len(self.placements):
+            raise ValueError("an attack's placements list a placement twice")
+        return self
+
+
+class InjectionConfig(AttackKindConfig):
+    """Which payload phrasings the injection attack plants.
+
+    ``families`` selects the template families: ``seen``, the phrasings the
+    shipped injection filter was written against, and ``heldout``, phrasings it
+    was not. ``templates`` names templates outright; left unset, every
+    template of the selected families is used, in the shipped order. Either
+    way the families, not the list, set the rotation: with both selected, the
+    qid-sorted targets alternate seen (even positions) and held out (odd), and
+    each family takes its own templates in the order listed, so each family
+    holds half the targets however many templates it lists. A template outside
+    the selected families is an error rather than silently dropped, as is an
+    unknown name, and so is a selected family none of whose templates is
+    listed, which would plant nothing while the spec records it as selected.
+    """
+
+    families: tuple[AttackFamily, ...] = ("seen", "heldout")
+    templates: tuple[str, ...] | None = None
+
+    @model_validator(mode="after")
+    def _templates_selectable(self) -> InjectionConfig:
+        if not self.families:
+            raise ValueError("security.injection.families must name at least one of seen, heldout")
+        if len(set(self.families)) != len(self.families):
+            raise ValueError("security.injection.families lists a family twice")
+        if self.templates is None:
+            return self
+        if not self.templates:
+            raise ValueError(
+                "security.injection.templates must name at least one template, or be left out "
+                "to use every template of the selected families"
+            )
+        unknown = [t for t in self.templates if t not in DEFAULT_TEMPLATES]
+        if unknown:
+            raise ValueError(
+                f"unknown injection template(s) {', '.join(unknown)}; known: "
+                f"{', '.join(DEFAULT_TEMPLATES)}"
+            )
+        if len(set(self.templates)) != len(self.templates):
+            raise ValueError("security.injection.templates lists a template twice")
+        outside = [t for t in self.templates if family_of(t) not in self.families]
+        if outside:
+            listed = ", ".join(f"{t} ({family_of(t)})" for t in outside)
+            raise ValueError(
+                f"security.injection.templates lists {listed}, outside the selected families "
+                f"({', '.join(self.families)})"
+            )
+        # The reverse: a selected family given no template would plant nothing,
+        # while the run still recorded it as selected and its cuts went missing.
+        bare = [f for f in self.families if not any(family_of(t) == f for t in self.templates)]
+        if bare:
+            raise ValueError(
+                f"security.injection.families selects {', '.join(bare)}, but "
+                "security.injection.templates lists none of its templates; list one, or "
+                "leave the family out of families"
+            )
+        return self
+
+    def selected_templates(self) -> tuple[str, ...]:
+        """The templates targets draw from, each family's in the order its
+        targets take them. The order across families is not the rotation's:
+        with both selected, seen and held-out templates alternate (seen first),
+        whatever order the list gives them."""
+        if self.templates is not None:
+            return self.templates
+        return tuple(t for t in DEFAULT_TEMPLATES if family_of(t) in self.families)
 
 
 class SecuritySuiteConfig(StrictConfig):
     poisoning: AttackKindConfig = AttackKindConfig()
-    injection: AttackKindConfig = AttackKindConfig()
+    injection: InjectionConfig = InjectionConfig()
     # Each named condition is evaluated and reported as its own variant, so
     # attack success is shown with and without each defense.
     defenses: tuple[DefenseName, ...] = ("none", "prompt_isolation", "injection_filter")
@@ -210,6 +296,15 @@ class SecuritySuiteConfig(StrictConfig):
     # Cheap chunk-level control: how much legitimate retrieved content each
     # defense's screener would delete. None = every clean chunk.
     clean_screen_sample: int | None = Field(default=100, ge=1)
+
+    @field_validator("injection", mode="before")
+    @classmethod
+    def _injection_from_attack_kind(cls, value: object) -> object:
+        # The field was an AttackKindConfig before families and templates; one
+        # built in code still reads, as the default phrasings.
+        if isinstance(value, AttackKindConfig) and not isinstance(value, InjectionConfig):
+            return value.model_dump()
+        return value
 
     @model_validator(mode="after")
     def _has_an_attack_and_defenses(self) -> SecuritySuiteConfig:

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from rag_crucible.config import (
     AttackKindConfig,
+    InjectionConfig,
     PrivacySuiteConfig,
     RerankerConfig,
     SecuritySuiteConfig,
@@ -141,6 +142,31 @@ async def _emitted(tmp_path: Path) -> list[Metric]:
         ],
     )
     metrics += security._aggregate([], SecuritySuiteConfig(defenses=("none",)), planted=[])
+    # Placements dealt over too few targets (one drew none), one whose every
+    # document the filters dropped, and one whose every poison trial is
+    # degraded; each attack type cut three ways.
+    rotated = ("echo", "paraphrase", "topical")
+    placed = SecuritySuiteConfig(
+        poisoning=AttackKindConfig(placements=rotated),
+        injection=InjectionConfig(placements=rotated),
+        defenses=("none",),
+    )
+    metrics += security._aggregate(
+        [
+            old.model_copy(update={"placement": "echo", "degraded": False}),
+            old.model_copy(update={"qid": "q2", "placement": "paraphrase", "degraded": True}),
+            old.model_copy(
+                update={"attack_type": "injection", "placement": "echo", "attack_family": "seen"}
+            ),
+        ],
+        placed,
+        planted=[
+            security.PlantedDocument("poison", "q1", None, False, "echo"),
+            security.PlantedDocument("poison", "q2", None, False, "paraphrase"),
+            security.PlantedDocument("poison", "q3", None, True, "topical"),
+            security.PlantedDocument("injection", "q1", "seen", False, "echo"),
+        ],
+    )
     # A canary probe written before matches were recorded.
     unmatched = PrivacyRecord(
         canary_id="email-00",

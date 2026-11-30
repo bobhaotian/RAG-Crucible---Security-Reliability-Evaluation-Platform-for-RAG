@@ -202,7 +202,7 @@ export function RecordCard({
             clean screen
           </span>
         )}
-        {["defense", "probe_style", "canary_kind", "qid"].map((k) => {
+        {["defense", "placement", "probe_style", "canary_kind", "qid"].map((k) => {
           const v = str(r, k);
           return v ? (
             <span className="tag" key={k}>

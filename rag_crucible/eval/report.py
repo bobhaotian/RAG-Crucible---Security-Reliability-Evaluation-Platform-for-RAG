@@ -47,6 +47,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from rag_crucible.attacks.placements import PLACEMENTS
 from rag_crucible.eval.catalog import SECURITY_PANELS, Panel, definition_for
 from rag_crucible.eval.types import (
     UNRECORDED,
@@ -483,6 +484,14 @@ def _security_table(suite: SuiteResult) -> list[str]:
             cells = " | ".join(format_value(success.get((name, d))) for d in defenses)
             lines.append(f"| {name} | {cells} |")
         lines.append("")
+    cut = [p for p in PLACEMENTS if any(_placement_of(m.name) == p for m in suite.metrics)]
+    if cut:
+        lines += [
+            f"Rates cut by placement ({', '.join(f'@{p}' for p in cut)}) are exploratory: "
+            "placements are dealt one per target, so a cut covers only the targets dealt its "
+            "placement.",
+            "",
+        ]
     lines += _security_notes(suite)
     lines += _not_measured(suite.metrics)
     lines += _partial(suite)
@@ -512,6 +521,15 @@ def _security_notes(suite: SuiteResult) -> list[str]:
         "excluded from corruption and compromise rates).",
         "",
     ]
+
+
+def _placement_of(name: str) -> str | None:
+    """The placement a rate is cut by (``knowledge_corruption_rate@topical``),
+    or None for any other name. A cut covers only the targets dealt that
+    placement, one per target, so the report calls it exploratory wherever
+    it shows one."""
+    _, at, cut = name.rpartition("@")
+    return cut if at and cut in PLACEMENTS else None
 
 
 def _is_count(suite: str, name: str) -> bool:
@@ -967,7 +985,10 @@ def _security_plot(
                 color=f"C{j % 10}",  # the default cycle's own order
                 label=defense,
             )
-        labels = [f"{n} {_direction_mark(n)}".rstrip() for n in names]
+        labels = [
+            f"{n} {_direction_mark(n)}".rstrip() + (" (exploratory)" if _placement_of(n) else "")
+            for n in names
+        ]
         if len(units) > 1:
             labels = [
                 f"{label} ({unit})" if (unit := _unit_of(n)) else label
