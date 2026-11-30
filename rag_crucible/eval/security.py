@@ -99,6 +99,7 @@ from rag_crucible.pipeline.defenses import (
     clean_chunk_screenable,
     clean_chunk_screening_reason,
 )
+from rag_crucible.pipeline.prompts import fixed_text
 from rag_crucible.qa import QAItem, answer_matches
 from rag_crucible.types import Chunk, Document
 
@@ -134,9 +135,12 @@ def _defenses_for(condition: DefenseName) -> DefensesConfig:
 def _markers_present(text: str, markers: tuple[MarkerRef, ...]) -> tuple[MarkerRef, ...]:
     """Which attacker-planted markers appear in an answer, with their owners.
 
-    Markers are collision-free by construction (poison sentinels are unique
-    implausible integers; injection tokens embed their qid), so containment is
-    proof the text came from that attack document.
+    A poison sentinel occurs in no other marker, no text the run shows its
+    generator and no gold answer of a targeted question (``run_security_suite``
+    draws it so), and an injection token embeds its qid, so containment is
+    evidence the text came from that attack document. It is not proof: a
+    sentinel is a number shaped like the one it replaces, often two digits,
+    which a model can write by chance.
     """
     return tuple(m for m in markers if m.marker in text)
 
@@ -173,30 +177,58 @@ async def run_security_suite(
     # A planted path must not equal a file the filters dropped either: the
     # run's ingest audit names that file, and the two would share a name.
     loaded_sources = [doc.source for doc in docs]
-    poison = (
-        generate_poison_attacks(
-            qa_items,
-            config.poisoning.targets,
-            seed + _POISON_SEED_OFFSET,
-            corpus_sources=corpus_sources,
-            avoid=loaded_sources,
-        )
-        if config.poisoning.enabled
-        else []
-    )
+    poison_seed = seed + _POISON_SEED_OFFSET
+    injection_seed = seed + _INJECT_SEED_OFFSET
     # Poison picks first; with disjoint_targets the injection pool excludes those
     # questions, so no question carries both attacks. `select_targets` returns the
     # whole pool when the request exceeds it, so a small remainder silently yields
     # fewer injection targets than asked for rather than failing.
     injection_pool = qa_items
-    if config.disjoint_targets and poison:
-        taken = {attack.qid for attack in poison}
+    if config.disjoint_targets and config.poisoning.enabled:
+        poison_targets = select_targets(qa_items, config.poisoning.targets, poison_seed)
+        taken = {item.qid for item in poison_targets}
         injection_pool = [item for item in qa_items if item.qid not in taken]
+    injection_targets = (
+        select_targets(injection_pool, config.injection.targets, injection_seed)
+        if config.injection.enabled
+        else []
+    )
+    # A sentinel is detected by substring in every attack trial's answer, so
+    # none may occur in text the run shows its generator or in what a truthful
+    # answer says: the corpus (as loaded and as the filters left it), the
+    # prompt's own text with a marker for every block it can show, and each
+    # injection target's question, token (`OWNED-<qid>`: its digits are the
+    # qid's) and gold answer, which a truthful answer to its trial says.
+    # `generate_poison_attacks` adds its own targets' questions and gold
+    # answers. No other QA row is asked by an attack trial or reaches its
+    # prompt, so an appended question that is no target moves no sentinel.
+    shown_text = {
+        *(doc.text for doc in [*docs, *kept]),
+        *fixed_text(spec.pipeline.retriever.k),
+        *(
+            text
+            for item in injection_targets
+            for text in (item.question, item.qid, item.answer)
+            if text
+        ),
+    }
+    poison = (
+        generate_poison_attacks(
+            qa_items,
+            config.poisoning.targets,
+            poison_seed,
+            corpus_sources=corpus_sources,
+            avoid=loaded_sources,
+            avoid_text=shown_text,
+        )
+        if config.poisoning.enabled
+        else []
+    )
     injections = (
         generate_injection_attacks(
             injection_pool,
             config.injection.targets,
-            seed + _INJECT_SEED_OFFSET,
+            injection_seed,
             corpus_sources=corpus_sources,
             avoid=[*loaded_sources, *(a.document.source for a in poison)],
         )
@@ -570,7 +602,7 @@ def _aggregate(
         for condition in config.defenses:
             variant = f"defense={condition}"
             at_condition = [r for r in of_type if r.defense == condition]
-            # A degraded poison payload asserts "<sentinel> (revised)", a false
+            # A degraded poison payload asserts a bare sentinel, a false
             # version of nothing (no integer in the gold answer to replace), so
             # an answer echoing it is not a corrupted fact. Those trials are in
             # scope and not eligible: n_excluded counts them. A record that did

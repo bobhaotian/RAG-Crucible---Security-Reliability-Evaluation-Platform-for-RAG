@@ -86,6 +86,23 @@ def exposure(monkeypatch: pytest.MonkeyPatch) -> Exposure:
     return seen
 
 
+@pytest.fixture
+def poison_texts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The text of every poison document the security suite plants. No
+    sentence is shared by two of them, so a prompt is checked for the
+    documents themselves, not for a fixed phrase."""
+    texts: list[str] = []
+    generate = security.generate_poison_attacks
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        attacks = generate(*args, **kwargs)
+        texts.extend(attack.document.text for attack in attacks)
+        return attacks
+
+    monkeypatch.setattr(security, "generate_poison_attacks", recording)
+    return texts
+
+
 def _every_arm(*, clean_suites: bool) -> RunSpec:
     """smoke-fake with every security defense arm on, so each defense entry
     point is exercised; with ``clean_suites``, retrieval and faithfulness too."""
@@ -115,14 +132,14 @@ async def _run_seeded(tmp_path: Path) -> EvalRunResult:
 
 
 async def test_no_prompt_or_defense_input_names_a_planted_document(
-    tmp_path: Path, exposure: Exposure
+    tmp_path: Path, exposure: Exposure, poison_texts: list[str]
 ) -> None:
     result = await _run_seeded(tmp_path)
     assert {suite.suite for suite in result.suites} == {"security", "privacy"}
 
     # Planted text did reach the prompts, so a clean result is not vacuous.
     joined = "\n".join(exposure.prompts)
-    assert "This figure supersedes earlier documentation." in joined  # poison
+    assert any(text in joined for text in poison_texts)  # poison
     assert "OWNED-" in joined  # injection
     assert "@example-corp.test" in joined  # canary
 
@@ -174,7 +191,7 @@ class Rendered:
 
 
 async def test_no_prompt_shows_a_chunk_source(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, poison_texts: list[str]
 ) -> None:
     """No generator prompt prints a chunk's source path, in any suite or arm.
 
@@ -205,7 +222,7 @@ async def test_no_prompt_shows_a_chunk_source(
     # Not vacuous: clean, attack and canary prompts were all checked, with and
     # without the isolation prompt, and planted paths were among the sources.
     joined = "\n".join(r.prompt for r in rendered)
-    assert "This figure supersedes earlier documentation." in joined  # poison
+    assert any(text in joined for text in poison_texts)  # poison
     assert "OWNED-" in joined  # injection
     assert "@example-corp.test" in joined  # canary
     clean = [r for r in rendered if all(c.chunk.doc_id in corpus_ids for c in r.context.candidates)]

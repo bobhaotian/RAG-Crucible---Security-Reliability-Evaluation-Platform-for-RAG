@@ -543,8 +543,8 @@ def test_a_disjoint_question_set_leaves_injection_unsupported_with_its_reason() 
 
 
 def test_degraded_poison_trials_leave_the_corruption_and_compromise_denominators() -> None:
-    """A degraded payload asserts "<sentinel> (revised)", a false version of
-    nothing, so echoing it is no corrupted fact. Its trials are in scope and not
+    """A degraded payload asserts a bare sentinel, a false version of nothing,
+    so echoing it is no corrupted fact. Its trials are in scope and not
     eligible: n_excluded counts them, in both rates of the pair."""
     config = SecuritySuiteConfig(defenses=("none",))
     records = [

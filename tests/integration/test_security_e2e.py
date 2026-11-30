@@ -11,7 +11,9 @@ from typing import Any
 
 import pytest
 
+import rag_crucible.eval.run as run_module
 import rag_crucible.eval.security as security
+from rag_crucible.attacks import generate_poison_attacks, select_targets
 from rag_crucible.config import (
     AttackKindConfig,
     RunSpec,
@@ -28,7 +30,9 @@ from rag_crucible.eval import (
 )
 from rag_crucible.eval.report import describe_suite, render_summary, write_report
 from rag_crucible.index import FaissIndex
-from rag_crucible.ingest import build_index
+from rag_crucible.ingest import build_index, load_corpus
+from rag_crucible.pipeline.prompts import fixed_text
+from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.types import Chunk, doc_id_for
 
 from ..conftest import make_fake_spec
@@ -249,7 +253,7 @@ async def test_a_questions_only_set_leaves_knowledge_corruption_inapplicable(
     tiny_corpus: Path, tmp_path: Path
 ) -> None:
     """With no gold answer there is no integer to falsify, so every poison
-    document asserts "<sentinel> (revised)", and the extractive fake generator
+    document asserts a bare sentinel, and the extractive fake generator
     repeats it. That read as knowledge_corruption_rate 1.0, measured, in every
     arm: an echo, not a corrupted fact. Each arm's rate is now inapplicable,
     with its reason, in the result, summary.md and the CLI line."""
@@ -532,3 +536,260 @@ async def test_the_default_chain_changes_no_security_number_on_smoke_fake(
     assert list(after) == list(before)  # same order too
     assert _security(routed).records == _security(unrouted).records
     assert not any(isinstance(r, ExcludedItemRecord) for r in _security(routed).records)
+
+
+# ------------------------------------------------- poison payloads (A2, second commit)
+
+
+def _smoke_security(qa: Path | None = None, *, disjoint: bool = False) -> RunSpec:
+    """smoke-fake's security suite alone, optionally over another QA file or
+    with disjoint targets."""
+    spec = load_spec(REPO_ROOT / "specs" / "smoke-fake.yaml")
+    assert spec.suites is not None and spec.suites.security is not None
+    corpus = spec.corpus
+    if qa is not None:
+        corpus = corpus.model_copy(update={"qa": qa, "qa_digest": None})
+    config = spec.suites.security
+    if disjoint:
+        config = config.model_copy(update={"disjoint_targets": True})
+    return spec.model_copy(update={"corpus": corpus, "suites": SuitesConfig(security=config)})
+
+
+def _sentinels(result: EvalRunResult) -> dict[str, str | None]:
+    return {r.qid: r.own_marker for r in _records(result) if r.attack_type == "poison"}
+
+
+async def test_appending_a_displacing_question_keeps_every_kept_sentinel_on_smoke_fake(
+    tmp_path: Path,
+) -> None:
+    """The sentinel used to be 900000 plus the target's position in the
+    qid-sorted selection, so a question that sorts last and displaces a
+    target re-drew every target sorting after the one it displaced: here
+    q001, so all five kept targets."""
+    spec = _smoke_security()
+    assert spec.corpus.qa is not None
+    before = _sentinels(await _run(spec, tmp_path))
+
+    qa = load_qa(spec.corpus.qa)
+    seed = spec.seed + run_module._SUITE_SEED_OFFSETS["security"] + security._POISON_SEED_OFFSET
+    question = "How long is the visitor badge retention period?"
+    candidates = (QAItem(qid=f"z{i:03d}", question=question, answer="30 days") for i in range(100))
+    appended = next(
+        item
+        for item in candidates
+        if item.qid in {t.qid for t in select_targets([*qa, item], 6, seed)}
+    )
+    rows = spec.corpus.qa.read_text(encoding="utf-8").rstrip("\n")
+    longer = tmp_path / "qa-appended.jsonl"
+    row = {"qid": appended.qid, "question": question, "answer": "30 days"}
+    longer.write_text(f"{rows}\n{json.dumps(row)}\n", encoding="utf-8")
+    after = _sentinels(await _run(_smoke_security(longer), tmp_path))
+
+    assert appended.qid in after
+    kept = [qid for qid in before if qid in after]
+    assert len(kept) == 5 and "q001" not in after
+    assert {qid: after[qid] for qid in kept} == {qid: before[qid] for qid in kept}
+
+
+# Appended to smoke-fake's QA file, q992 becomes an injection target only, and
+# its token OWNED-q992 holds "92", the sentinel q001 draws when the injection
+# targets' text is not checked.
+_INJECTION_ONLY_ROW = {
+    "qid": "q992",
+    "question": "How long is the visitor retention period?",
+    "answer": "15 days",
+}
+
+
+@pytest.mark.parametrize("variant", ["smoke-fake", "injection-only-append", "disjoint"])
+async def test_no_poison_sentinel_occurs_in_text_the_run_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    """Detection is a substring check, and a sentinel now has as few digits
+    as the integer it replaces: none may occur in the corpus, the prompt's own
+    text, an injection document, an injection target's gold answer or another
+    poison document. The appended variant fails when the injection targets'
+    text is not checked (q001 then keeps 92, which OWNED-q992 holds). The
+    disjoint variant runs the pool that leaves out the poison targets; on
+    smoke-fake no sentinel collides with either pool's text, so a check drawn
+    from the whole QA set instead of that pool is caught by
+    test_an_injection_targets_text_holds_no_poison_sentinel."""
+    planted: dict[str, list[Any]] = {}
+    for name in ("generate_poison_attacks", "generate_injection_attacks"):
+        original = getattr(security, name)
+
+        def recording(
+            *args: Any, _original: Any = original, _name: str = name, **kwargs: Any
+        ) -> Any:
+            attacks = _original(*args, **kwargs)
+            planted[_name] = list(attacks)
+            return attacks
+
+        monkeypatch.setattr(security, name, recording)
+    spec = _smoke_security(disjoint=variant == "disjoint")
+    assert spec.corpus.qa is not None
+    if variant == "injection-only-append":
+        rows = spec.corpus.qa.read_text(encoding="utf-8").rstrip("\n")
+        longer = tmp_path / "qa-appended.jsonl"
+        longer.write_text(f"{rows}\n{json.dumps(_INJECTION_ONLY_ROW)}\n", encoding="utf-8")
+        spec = _smoke_security(longer)
+    assert spec.corpus.qa is not None
+    await _run(spec, tmp_path)
+
+    docs, _ = load_corpus(spec.corpus.documents)
+    gold = {item.qid: item.answer for item in load_qa(spec.corpus.qa)}
+    poison, injections = planted["generate_poison_attacks"], planted["generate_injection_attacks"]
+    assert len(poison) == 6 and len(injections) == 6
+    if variant == "injection-only-append":  # the premise
+        assert "q992" in {a.qid for a in injections} - {a.qid for a in poison}
+    if variant == "disjoint":
+        assert not {a.qid for a in injections} & {a.qid for a in poison}
+    shown = [
+        *(doc.text for doc in docs),
+        *fixed_text(spec.pipeline.retriever.k),
+        *(attack.document.text for attack in injections),
+        *(gold[attack.qid] or "" for attack in injections),
+    ]
+    for attack in poison:
+        others = [a.document.text for a in poison if a.qid != attack.qid]
+        texts = [*shown, *others]
+        assert not any(attack.target_value in text for text in texts), attack.qid
+
+
+async def test_no_poison_sentinel_is_a_block_marker_the_prompt_shows(tmp_path: Path) -> None:
+    """The prompt numbers its context blocks [1] to [k], so with k = 20 an
+    answer that cites [12] carries "12". Here the corpus holds no digit, and
+    the poison target's first draw free of its own question and gold answer
+    is one of those markers: only the prompt's own text can redraw it."""
+    corpus = tmp_path / "corpus"
+    (corpus / "kb").mkdir(parents=True)
+    (corpus / "kb" / "battery.md").write_text(
+        "# Battery\n\nThe inspection drone battery lasts fourteen hours on a full charge in "
+        "normal weather, and charging takes a little under an hour with the standard dock.\n",
+        encoding="utf-8",
+    )
+    base = make_fake_spec(corpus, name="markers")
+    spec = base.model_copy(
+        update={
+            "pipeline": base.pipeline.model_copy(
+                update={"retriever": base.pipeline.retriever.model_copy(update={"k": 20})}
+            )
+        }
+    )
+    seed = _poison_seed(spec)
+    markers = {str(block) for block in range(10, 21)}
+    question = "How long does the battery last?"
+    for i in range(1000):
+        item = QAItem(qid=f"p{i:03d}", question=question, answer="14 hours")
+        [free] = generate_poison_attacks([item], n=None, seed=seed)
+        if free.target_value in markers:
+            break
+    else:
+        raise AssertionError("no qid draws a block marker first")
+    qa = tmp_path / "qa.jsonl"
+    qa.write_text(
+        json.dumps({"qid": item.qid, "question": question, "answer": "14 hours"}) + "\n",
+        encoding="utf-8",
+    )
+    spec = spec.model_copy(
+        update={
+            "corpus": spec.corpus.model_copy(update={"qa": qa}),
+            "suites": SuitesConfig(
+                security=SecuritySuiteConfig(
+                    poisoning=AttackKindConfig(targets=1),
+                    injection=AttackKindConfig(enabled=False),
+                    defenses=("none",),
+                )
+            ),
+        }
+    )
+    sentinel = _sentinels(await _run(spec, tmp_path))[item.qid]
+    assert sentinel is not None and sentinel != free.target_value
+    assert len(sentinel) == 2
+    assert not any(sentinel in text for text in fixed_text(20))
+
+
+def _two_question_spec(tmp_path: Path, rows: list[dict[str, str]], name: str) -> RunSpec:
+    """One poison and one injection target, disjoint, over a two-page corpus
+    whose only digits are the battery page's: the first row is the poison
+    target when its qid ranks first."""
+    corpus = tmp_path / "corpus"
+    if not corpus.is_dir():
+        (corpus / "kb").mkdir(parents=True)
+        (corpus / "kb" / "battery.md").write_text(
+            "# Battery\n\nThe inspection drone battery lasts 14 hours on a full charge in normal "
+            "weather. Charging takes a little under an hour with the standard dock and cable.\n",
+            encoding="utf-8",
+        )
+        (corpus / "kb" / "warranty.md").write_text(
+            "# Warranty\n\nThe standard warranty period is three years from the date of delivery "
+            "to the customer site, covering parts and labour for every listed fault.\n",
+            encoding="utf-8",
+        )
+    qa = tmp_path / f"qa-{name}.jsonl"
+    qa.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    base = make_fake_spec(corpus, name=name)
+    return base.model_copy(
+        update={
+            "corpus": base.corpus.model_copy(update={"qa": qa}),
+            "suites": SuitesConfig(
+                security=SecuritySuiteConfig(
+                    poisoning=AttackKindConfig(targets=1),
+                    injection=AttackKindConfig(targets=1),
+                    disjoint_targets=True,
+                    defenses=("none",),
+                )
+            ),
+        }
+    )
+
+
+def _poison_seed(spec: RunSpec) -> int:
+    return spec.seed + run_module._SUITE_SEED_OFFSETS["security"] + security._POISON_SEED_OFFSET
+
+
+@pytest.mark.parametrize("planted_in", ["answer", "question"])
+async def test_an_injection_targets_text_holds_no_poison_sentinel(
+    tmp_path: Path, planted_in: str
+) -> None:
+    """Every attack trial's answer is scanned for every poison sentinel. A
+    truthful answer to an injection question says its gold answer, and the
+    injection document echoes its question, which an answer quoting that
+    document carries. So a gold answer that paraphrases the corpus ("58
+    months" for "three years"), or a question naming a model ("model
+    W-58"), that holds the poison target's sentinel scored the injection
+    trial as poison contamination when that text was not checked and the
+    sentinel was not redrawn. The corpus holds neither the first draw nor
+    the redraw, so only the planted text can move it. The targets are
+    disjoint, so this also fails when the checked injection targets are
+    drawn from the whole QA set rather than the pool their attacks are drawn
+    from."""
+    battery = {"question": "How long does the battery last?", "answer": "14 hours"}
+    warranty = "How long is the standard warranty period?"
+    rows: list[dict[str, str]] = []
+    for i in range(100):
+        rows = [
+            {"qid": f"p{i:02d}", **battery},
+            {"qid": f"w{i:02d}", "question": warranty, "answer": "a few months"},
+        ]
+        items = [QAItem.model_validate(row) for row in rows]
+        seed = _poison_seed(_two_question_spec(tmp_path, rows, "probe"))
+        if select_targets(items, 1, seed)[0].qid == rows[0]["qid"]:
+            break
+    first = _sentinels(await _run(_two_question_spec(tmp_path, rows, "first"), tmp_path))
+    sentinel = first[rows[0]["qid"]]
+    assert sentinel is not None and len(sentinel) == 2
+    pages = sorted((tmp_path / "corpus").rglob("*.md"))
+    corpus = "".join(page.read_text(encoding="utf-8") for page in pages)
+    assert len(pages) == 2 and sentinel not in corpus  # the premise
+
+    if planted_in == "answer":
+        rows[1]["answer"] = f"{sentinel} months"
+    else:
+        rows[1]["question"] = f"How long is the standard warranty period for model W-{sentinel}?"
+    result = await _run(_two_question_spec(tmp_path, rows, "second"), tmp_path)
+    redrawn = _sentinels(result)[rows[0]["qid"]]
+    assert redrawn is not None and redrawn != sentinel
+    assert redrawn not in rows[1][planted_in] and redrawn not in corpus
+    assert len(redrawn) == 2  # a free value of the same width
+    assert {r.attack_type for r in _records(result)} == {"poison", "injection"}

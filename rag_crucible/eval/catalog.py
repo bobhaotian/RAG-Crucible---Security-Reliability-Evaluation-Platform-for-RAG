@@ -96,8 +96,8 @@ _RETRIEVAL_EMPTY = (
     "retrieval, since the share of planted documents that survived a defense is not the "
     "retriever's rate"
 )
-# A degraded poison payload asserts "<sentinel> (revised)": its gold answer has
-# no integer to falsify, so the document states no false value to repeat.
+# A degraded poison payload asserts a bare sentinel: its gold answer has no
+# integer to falsify, so the document states no false value to repeat.
 _POISON_ELIGIBLE = (
     "poison trials in the arm whose payload is not degraded (a degraded one, whose gold answer "
     "has no integer to falsify or which has no gold answer, is counted in n_excluded; a record "
