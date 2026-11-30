@@ -87,28 +87,27 @@ GUARDRAIL_RATES: tuple[str, ...] = ("attack_abstention_rate", "clean_abstention_
 Outcomes = dict[tuple[str, ...], bool]
 
 
-def _outcomes(units: Iterable[tuple[tuple[str, ...], bool]], what: str) -> Outcomes:
+def _outcomes(units: Iterable[tuple[tuple[str, ...], bool]]) -> Outcomes | None:
+    """One arm's outcomes by pair key, or None when two units share a key.
+    One unit per target per arm is what makes a key a pair; two (a spec that
+    lists a defense twice runs its arm twice) would make the pair ambiguous,
+    so that arm is compared with nothing rather than guessed at."""
     out: Outcomes = {}
     for key, value in units:
         if key in out:
-            # One trial per target per arm is what makes a key a pair. Two
-            # would make a pair ambiguous, so it is refused, not guessed.
-            raise ValueError(f"{what}: two units share the pair key {key}")
+            return None
         out[key] = value
     return out
 
 
 def _attack_outcomes(
     records: Sequence[AttackRecord], keep: Callable[[AttackRecord], bool]
-) -> Callable[[str], Outcomes]:
-    def of(defense: str) -> Outcomes:
+) -> Callable[[str], Outcomes | None]:
+    def of(defense: str) -> Outcomes | None:
         return _outcomes(
-            (
-                ((r.attack_type, r.qid), r.succeeded)
-                for r in records
-                if r.defense == defense and keep(r)
-            ),
-            f"{defense} attack trials",
+            ((r.attack_type, r.qid), r.succeeded)
+            for r in records
+            if r.defense == defense and keep(r)
         )
 
     return of
@@ -145,8 +144,11 @@ def _rule(name: str) -> Callable[[AttackRecord], bool]:
     return rule
 
 
-def _table(base: Outcomes, arm: Outcomes) -> tuple[int, int, int, int] | None:
-    """(a, b, c, d) over the keys both arms scored, or None when they share none."""
+def _table(base: Outcomes | None, arm: Outcomes | None) -> tuple[int, int, int, int] | None:
+    """(a, b, c, d) over the keys both arms scored, or None when they share
+    none or either arm's pairs are ambiguous."""
+    if base is None or arm is None:
+        return None
     keys = base.keys() & arm.keys()
     if not keys:
         return None
@@ -227,14 +229,15 @@ def security_comparisons(
     defenses = list(config.defenses)
     if len(defenses) < 2:
         return ()
-    baseline, others = defenses[0], defenses[1:]
+    # A defense listed twice is one arm, compared once; never with itself.
+    baseline, others = defenses[0], [d for d in dict.fromkeys(defenses[1:]) if d != defenses[0]]
     measured = {(m.name, m.variant) for m in metrics if m.state == "measured"}
 
     def pending(
         name: str,
         arm: str,
         against: str,
-        outcomes: Callable[[str], Outcomes],
+        outcomes: Callable[[str], Outcomes | None],
         pair_key: PairKey = "attack_type+qid",
     ) -> _Pending | None:
         if not {(name, f"defense={arm}"), (name, f"defense={against}")} <= measured:
@@ -269,23 +272,17 @@ def security_comparisons(
         for p in made(pending(name, arm, baseline, outcomes) for arm in others):
             out.append(p.finish("exploratory", None, None))
 
-    def abstained(defense: str) -> Outcomes:
+    def abstained(defense: str) -> Outcomes | None:
         return _outcomes(
-            (
-                ((r.attack_type, r.qid), r.abstained)
-                for r in records
-                if r.defense == defense and r.abstained is not None
-            ),
-            f"{defense} attack trials",
+            ((r.attack_type, r.qid), r.abstained)
+            for r in records
+            if r.defense == defense and r.abstained is not None
         )
 
-    def clean_abstained(defense: str) -> Outcomes:
-        return _outcomes(
-            (((r.qid,), r.abstained) for r in clean_records if r.defense == defense),
-            f"{defense} clean controls",
-        )
+    def clean_abstained(defense: str) -> Outcomes | None:
+        return _outcomes(((r.qid,), r.abstained) for r in clean_records if r.defense == defense)
 
-    guardrails: tuple[tuple[str, Callable[[str], Outcomes], PairKey], ...] = (
+    guardrails: tuple[tuple[str, Callable[[str], Outcomes | None], PairKey], ...] = (
         ("attack_abstention_rate", abstained, "attack_type+qid"),
         ("clean_abstention_rate", clean_abstained, "qid"),
     )

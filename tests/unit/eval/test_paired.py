@@ -277,18 +277,25 @@ def test_a_guardrail_is_holm_adjusted_and_never_floor_limited() -> None:
     assert (clean_guard.pair_key, clean_guard.n_pairs, clean_guard.c) == ("qid", 2, 2)
 
 
-def test_two_trials_with_one_pair_key_are_refused_not_guessed() -> None:
-    config = _config("none", "prompt_isolation")
+def test_an_arm_with_two_trials_on_one_pair_key_is_compared_with_nothing() -> None:
+    """A spec that lists a defense twice runs that arm twice, so a target has
+    two trials in it and a key is no longer one pair. That arm is compared
+    with nothing, never guessed at, and the run is not failed for it; the
+    other arm is still compared, and a defense listed twice is compared once."""
+    config = _config("none", "prompt_isolation", "prompt_isolation", "injection_filter")
     records = [
         _trial("q1", "none", False),
-        _trial("q1", "none", True),
         _trial("q1", "prompt_isolation", True),
+        _trial("q1", "prompt_isolation", True),
+        _trial("q1", "injection_filter", False),
     ]
     metrics = [
-        Metric(
-            suite="security", name="knowledge_corruption_rate", variant=f"defense={d}", value=0.5
-        )
-        for d in ("none", "prompt_isolation")
+        Metric(suite="security", name="knowledge_corruption_rate", variant=f"defense={d}", value=v)
+        for d, v in (("none", 0.0), ("prompt_isolation", 1.0), ("injection_filter", 0.0))
     ]
-    with pytest.raises(ValueError, match="share the pair key"):
-        security_comparisons(records, [], config, metrics)
+    comparisons = security_comparisons(records, [], config, metrics)
+    assert [(c.family, c.arm, c.baseline) for c in comparisons] == [
+        ("primary", "injection_filter", "none")
+    ]
+    assert comparisons[0].family_size == 1
+    assert security_comparisons(records, [], _config("none", "none"), metrics) == ()

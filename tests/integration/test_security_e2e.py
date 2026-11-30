@@ -977,3 +977,17 @@ async def test_a_request_beyond_the_question_set_is_recorded_as_achieved(
         "poisoning took 2"
     )
     assert sizes["poison_targets"].note is None
+
+
+async def test_a_defense_listed_twice_still_runs_and_is_never_compared_with_itself(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """The spec accepts a repeated defense, which runs its arm twice. The
+    run completes: the repeated arm's targets hold two trials each, so it is
+    compared with nothing, and the other arm still is."""
+    defenses = ("none", "prompt_isolation", "prompt_isolation", "injection_filter")
+    result = await _run(_security_spec(tiny_corpus, tmp_path, defenses), tmp_path)
+    suite = next(s for s in result.suites if s.suite == "security")
+    assert suite.status == "succeeded" and suite.comparisons is not None
+    assert {c.arm for c in suite.comparisons} == {"injection_filter"}
+    assert all(c.arm != c.baseline for c in suite.comparisons)
