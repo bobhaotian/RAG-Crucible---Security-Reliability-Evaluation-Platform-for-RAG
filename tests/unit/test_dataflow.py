@@ -278,7 +278,7 @@ CREDENTIALS_AND_QUERY = ("user", "s3cret", "k3y")
             CREDENTIALS_AND_QUERY,
         ),
         # Nothing else parses with a host and a port (an unclosed bracket, a port
-        # that is not a number, no scheme): quoted, cut at the first ? or #, or
+        # that is not ASCII digits, no scheme): quoted, cut at the first ? or #, or
         # not shown at all when it holds an "@".
         ("https://[::1:9/v1#k3y", "'https://[::1:9/v1'", ("k3y",)),
         ("gw.example.com/v1?api_key=k3y", "'gw.example.com/v1'", ("k3y",)),
