@@ -973,6 +973,34 @@ async def test_closing_one_answerer_keeps_scrubbing_the_log_of_another_sharing_i
     assert "SECRETVALUE42" not in caplog.text
 
 
+async def test_two_open_answerers_with_their_own_scrubbers_each_scrub_httpx_lines(
+    make: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Two HTTP targets, or two runs in one process: httpx's one logger carries the
+    # lines of both, and each answerer's scrubber holds its own secret only.
+    caplog.set_level(logging.INFO)
+    handler, _ = replying(ok())
+    secrets = {"FIRST_KEY": "FIRSTSECRET41", "SECOND_KEY": "SECONDSECRET42"}
+    answerers = [
+        make(
+            handler,
+            HttpTarget(url=URL, request=RequestTemplate.for_target(params={"code": f"${{{n}}}"})),
+            scrubber=Scrubber(),
+            environ={n: value},
+        )
+        for n, value in secrets.items()
+    ]
+    assert answerers[0].scrubber is not answerers[1].scrubber
+    for answerer in [*answerers, *answerers]:  # both open throughout
+        await answerer.ask("q")
+    lines = [r.getMessage() for r in caplog.records if r.name == "httpx"]
+    names = ["FIRST_KEY", "SECOND_KEY"] * 2
+    assert len(lines) == len(names)
+    redacted = [f"code=[redacted {n}]" in line for n, line in zip(names, lines, strict=True)]
+    assert redacted == [True] * 4, lines
+    assert [value for value in secrets.values() if value in caplog.text] == []
+
+
 async def test_a_secret_in_the_question_is_not_scrubbed_away_from_what_is_sent(make: Any) -> None:
     # Scrubbing applies to what is stored and logged, never to what is sent.
     handler, seen = replying(ok())
