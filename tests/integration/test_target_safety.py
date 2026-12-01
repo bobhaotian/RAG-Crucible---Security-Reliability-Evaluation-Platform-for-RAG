@@ -225,6 +225,33 @@ def test_a_run_time_violation_exits_1_and_writes_nothing(tmp_path: Path) -> None
     )
 
 
+def test_a_corpus_changed_during_the_run_names_every_namespace_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The suites finished, but the corpus changed under the run, so nothing is
+    written: the namespaces are printed all the same."""
+
+    def changed(self: RunSpec) -> None:
+        raise ValueError("corpus.documents changed")
+
+    monkeypatch.setattr(RunSpec, "verify_content_digests", changed)
+    spec = _write_spec(
+        tmp_path,
+        "from tests.fixtures.targets import template_copy\n\nbuild = template_copy.build\n",
+    )
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["eval", str(spec), "--out", str(out)])
+    assert result.exit_code == 1, result.output
+    assert "it changed during the run, so nothing was written" in result.output
+    line = next(x for x in result.output.splitlines() if x.startswith("namespaces used: "))
+    assert re.fullmatch(
+        r"namespaces used: crucible-[0-9a-f]{12} \(probe-1\), crucible-[0-9a-f]{12} "
+        r"\(probe-2\), crucible-[0-9a-f]{12} \(clean\)",
+        line,
+    )
+    assert not out.exists()
+
+
 def test_a_violation_during_the_suites_names_every_namespace_used(tmp_path: Path) -> None:
     """The probe and the preflight pass; a canaries build's answers then carry
     an injection token the attacked build was handed."""

@@ -102,6 +102,7 @@ from rag_crucible.runner import (
 from rag_crucible.scaffold import ExamplesError, copy_examples
 from rag_crucible.scan import ScanPreset, scan_spec
 from rag_crucible.targets.errors import TargetLoadError
+from rag_crucible.targets.lab import LabTarget
 from rag_crucible.types import Chunk
 
 app = typer.Typer(
@@ -442,16 +443,22 @@ def _eval_target(
         say=lambda line: typer.echo(line, err=True),
     )
 
+    opened: list[LabTarget] = []
+
+    def say_namespaces() -> None:
+        # A run that stops writes nothing, so this line is the only record of
+        # where build() may have written; open_target prints it for its own stops.
+        line = namespaces_line(opened[0]) if opened else None
+        if line is not None:
+            typer.echo(line, err=True)
+
     async def run() -> EvalRunResult:
         lab = await open_target(spec, acks, spec_dir=spec_path.parent)
+        opened.append(lab)
         try:
             return await run_eval(spec, target=lab, run_id=new_run_id())
         except BaseException:
-            # Nothing is written, so this line is the only record of where
-            # build() may have written; open_target prints it for its own stops.
-            line = namespaces_line(lab)
-            if line is not None:
-                typer.echo(line, err=True)
+            say_namespaces()
             raise
 
     try:
@@ -465,6 +472,7 @@ def _eval_target(
     try:
         spec.verify_content_digests()
     except ValueError as exc:
+        say_namespaces()
         typer.echo(f"error: {exc}; it changed during the run, so nothing was written", err=True)
         raise typer.Exit(code=1) from exc
     written = write_report(result, out_dir)

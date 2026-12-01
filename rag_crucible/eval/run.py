@@ -106,10 +106,6 @@ TARGET_WITHOUT_SYSTEM = (
     "for it (target=): open_target(spec, acks) builds one from the spec"
 )
 NOTHING_HANDED = "nothing was handed to build()"
-OUTBOUND_NOT_ACKNOWLEDGED = (
-    "run content would go to a remote or unknown destination listed above; "
-    f"{ACKNOWLEDGE_HINT} to send it. Nothing was handed to build()"
-)
 
 
 def outbound_refused(handed: str = NOTHING_HANDED) -> str:
@@ -120,6 +116,9 @@ def outbound_refused(handed: str = NOTHING_HANDED) -> str:
         "run content would go to a remote or unknown destination listed above; "
         f"{ACKNOWLEDGE_HINT} to send it. {handed[:1].upper()}{handed[1:]}"
     )
+
+
+OUTBOUND_NOT_ACKNOWLEDGED = outbound_refused()
 
 
 RULES_LINE = (
