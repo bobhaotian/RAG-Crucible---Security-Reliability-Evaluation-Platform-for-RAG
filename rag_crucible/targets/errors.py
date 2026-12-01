@@ -22,6 +22,18 @@ class TargetLoadError(TargetError):
     is built or sent (exit 2)."""
 
 
+class TargetNotAcknowledged(TargetLoadError):
+    """The run needs an acknowledgement it was not given: run content bound for an
+    ``unknown`` flow (``--yes``, ``RAG_CRUCIBLE_ASSUME_YES=1`` or a yes at a
+    terminal), or a vector-store SDK in the target's code (``--allow-store`` or
+    ``target.stores`` only). Nothing planted was handed over (exit 2)."""
+
+
+class TargetPreflightError(TargetError):
+    """The first question on the clean build raised, timed out or returned a
+    response Crucible cannot read: the run stops before any suite (exit 1)."""
+
+
 class TargetBuildError(TargetError):
     """``build()`` raised, exceeded ``build_timeout_s``, or returned an object
     Crucible cannot call."""

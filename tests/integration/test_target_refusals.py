@@ -1,6 +1,7 @@
-"""Nothing in this version runs a spec with a target: every command exits 2,
-the API answers 422 and the result store refuses it, and none of them reads or
-imports the target's code to say so (RFC T2b, §6.4)."""
+"""Only `rag-crucible eval` runs a spec with a target (RFC T2c): ingest, query,
+serve and submit exit 2 with their own messages, the API answers 422 and the
+result store refuses it until T3, and none of them reads or imports the
+target's code to say so (§3.6, §6.4)."""
 
 from __future__ import annotations
 
@@ -18,9 +19,10 @@ from rag_crucible.cli import app
 from rag_crucible.config import RunSpec
 from rag_crucible.config.models import (
     TARGET_SPEC_API_REFUSAL,
-    TARGET_SPEC_CLI_REFUSAL,
     TARGET_SPEC_STORE_REFUSAL,
+    TARGET_SPEC_SUBMIT_REFUSAL,
 )
+from rag_crucible.dataflow import TARGET_OWN_INDEX
 from rag_crucible.runner import ResultStore
 
 runner = CliRunner()
@@ -63,27 +65,34 @@ def spec_file(
     return path
 
 
+def _own_index(command: str) -> str:
+    return TARGET_OWN_INDEX.format(command=f"`rag-crucible {command}`")
+
+
 @pytest.mark.parametrize(
-    "args",
+    ("args", "message"),
     [
-        ["eval", "{spec}"],
-        ["eval", "{spec}", "--yes"],
-        ["ingest", "{spec}"],
-        ["query", "{spec}", "What is it?"],
-        ["submit", "{spec}"],
-        ["submit", "{spec}", "--queue-only"],
-        ["serve", "--spec", "{spec}"],
+        (["ingest", "{spec}"], _own_index("ingest")),
+        (["query", "{spec}", "What is it?"], _own_index("query")),
+        (["submit", "{spec}"], TARGET_SPEC_SUBMIT_REFUSAL),
+        (["submit", "{spec}", "--queue-only"], TARGET_SPEC_SUBMIT_REFUSAL),
+        (["submit", "{spec}", "--yes"], TARGET_SPEC_SUBMIT_REFUSAL),
+        (["serve", "--spec", "{spec}"], _own_index("serve")),
     ],
 )
-def test_every_command_exits_2_on_a_target_spec(
-    spec_file: Path, target_file: tuple[Path, Path], tmp_path: Path, args: list[str]
+def test_every_command_but_eval_exits_2_on_a_target_spec(
+    spec_file: Path,
+    target_file: tuple[Path, Path],
+    tmp_path: Path,
+    args: list[str],
+    message: str,
 ) -> None:
     argv = [a.format(spec=spec_file) for a in args]
     if argv[0] in ("submit", "serve"):
         argv += ["--db", str(tmp_path / "crucible.db")]
     result = runner.invoke(app, argv)
     assert result.exit_code == 2, result.output
-    assert TARGET_SPEC_CLI_REFUSAL in " ".join(result.output.split())
+    assert message in " ".join(result.output.split())
     assert not target_file[1].exists()  # nothing of the target's was imported
     assert not (tmp_path / "artifacts").exists()  # no index was built
     store = tmp_path / "crucible.db"

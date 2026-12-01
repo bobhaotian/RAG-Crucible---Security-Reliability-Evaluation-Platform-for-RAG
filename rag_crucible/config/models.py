@@ -402,8 +402,9 @@ class TargetConfig(StrictConfig):
     target, RFC §3.1): ``build`` names a function Crucible calls with the
     documents of each run condition, which returns what answers questions.
 
-    Nothing here is imported or read when a spec validates. This version
-    runs no target from a spec: every command and the API refuse one."""
+    Nothing here is imported or read when a spec validates. ``rag-crucible
+    eval`` runs a spec with a target (``rag_crucible.eval.run.open_target``);
+    the API refuses one, and the result store does not take one yet."""
 
     build: str = Field(min_length=1)  # path/to/file.py:attr or package.module:attr
     app_dir: Path | None = None  # first on sys.path for a module ref
@@ -446,19 +447,21 @@ INDEX_WITH_TARGET = (
     "this run does not build"
 )
 CHUNKER_WITH_TARGET = "your build chunks its own documents; drop ingest.chunker"
-# What every surface that would run a spec says of one with a target, until the
-# versions that run them (RFC T2c, T3) land.
-TARGET_SPEC_CLI_REFUSAL = (
-    "this spec names a target (target.build); this version cannot run target specs from "
-    "the command line yet"
+# What the surfaces that do not run a spec with a target say of one. `rag-crucible
+# eval` runs it (RFC T2c); the result store, and so `submit` and the worker, take
+# one from T3; the API never does.
+TARGET_SPEC_SUBMIT_REFUSAL = (
+    "this spec names a target (target.build), and the result store does not accept one "
+    "yet, so submit cannot queue it; run it with `rag-crucible eval`, which writes its "
+    "report without the store"
 )
 TARGET_SPEC_API_REFUSAL = (
-    "a spec with a target runs your own Python code, which the API never accepts; "
-    "this version cannot run target specs from the command line yet either"
+    "a spec with a target runs your own Python code, which the API never accepts; run it "
+    "from the command line with `rag-crucible eval`"
 )
 TARGET_SPEC_STORE_REFUSAL = (
-    "the result store does not accept a spec with a target yet: this version cannot "
-    "run target specs"
+    "the result store does not accept a spec with a target yet; `rag-crucible eval` runs "
+    "one and writes its report without the store"
 )
 NO_NONE_ARM = (
     "security.defenses must include none: an external target is measured as built, under "

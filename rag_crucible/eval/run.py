@@ -12,11 +12,12 @@ modes, chosen by the caller:
 Suites run concurrently (independent by design); items within a suite run
 through a bounded semaphore (``suites.concurrency``). The suites reach the
 spec's pipeline only as a system under test (``rag_crucible.targets``), the
-managed target wrapping it. A spec with a target (your own RAG) runs only
-with a ``target`` the caller built for it (``rag_crucible.targets.lab``):
-nothing here builds one from a spec. Once the suites end, its isolation is
-checked again (``LabTarget.check_isolation``): a violation fails every suite.
-Its result records the target
+managed target wrapping it. A spec with a target (your own RAG) runs with a
+``target`` built for it: ``open_target`` builds one from the spec in the
+order RFC §6.7 sets (the code notice and the disclosure, the import, the SDK
+scan and the store gate, the isolation probe, the scan again, then the clean
+build and the first question), and ``run_eval`` checks its isolation again
+once the suites end. Its result records the target
 (``EvalRunResult.target``) and its builds' times (``target_build``). Providers are warmed
 before any timed work so lazy model loads don't pollute latency stats. Seed
 discipline: each suite derives its own child seed (spec.seed + fixed offset),
@@ -27,12 +28,26 @@ spec.seed itself: the pipeline and an LLM judge pass it to their models.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine
+import os
+from collections.abc import Callable, Coroutine, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from rag_crucible.attacks import refuse_beyond_limit
 from rag_crucible.config import RetrievalSuiteConfig, RunSpec
+from rag_crucible.dataflow import (
+    ACKNOWLEDGE_HINT,
+    TARGET_NOT_KNOWN,
+    Command,
+    Flow,
+    code_notice,
+    describe_flows,
+    needs_acknowledgement,
+    render_disclosure,
+    shown_ref,
+)
 from rag_crucible.eval.faithfulness import run_faithfulness_suite
 from rag_crucible.eval.judge import build_judge
 from rag_crucible.eval.manifest import tool_manifest
@@ -51,11 +66,34 @@ from rag_crucible.ingest import IngestReport
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.pipeline import build_pipeline
 from rag_crucible.qa import QAItem, load_qa
+from rag_crucible.targets.attribution import in_score_order
 from rag_crucible.targets.base import SystemUnderTest
-from rag_crucible.targets.errors import TargetIsolationError
+from rag_crucible.targets.errors import (
+    TargetCallFailed,
+    TargetIsolationError,
+    TargetLoadError,
+    TargetNotAcknowledged,
+    TargetPreflightError,
+)
+from rag_crucible.targets.importer import (
+    CodeFiles,
+    code_files,
+    code_sha256,
+    import_target,
+    target_git_state,
+)
+from rag_crucible.targets.isolation import run_probe
 from rag_crucible.targets.lab import LabTarget, lab_target_of
 from rag_crucible.targets.managed import ManagedTarget
 from rag_crucible.targets.record import TargetRecord
+from rag_crucible.targets.refs import LocatedRef, check_location, locate, parse_ref
+from rag_crucible.targets.sdkscan import (
+    SdkScan,
+    scan_modules,
+    snapshot,
+    store_gate_message,
+    unacknowledged_stores,
+)
 
 _SUITE_SEED_OFFSETS = {"retrieval": 1, "faithfulness": 2, "security": 3, "privacy": 4}
 
@@ -63,8 +101,16 @@ _SuiteCoro = Coroutine[Any, Any, SuiteResult]
 
 
 TARGET_WITHOUT_SYSTEM = (
-    "this spec names a target (target.build); run_eval runs it only with a target the "
-    "caller built for it (target=), which nothing in this version builds from a spec"
+    "this spec names a target (target.build); run_eval runs it only with a target built "
+    "for it (target=): open_target(spec, acks) builds one from the spec"
+)
+OUTBOUND_NOT_ACKNOWLEDGED = (
+    "run content would go to a remote or unknown destination listed above; "
+    f"{ACKNOWLEDGE_HINT} to send it. Nothing was handed to build()"
+)
+RULES_LINE = (
+    "  Each call must build a NEW index from the documents it is given, never a store you "
+    "serve from (docs/targets.md#rules)"
 )
 
 
@@ -320,3 +366,290 @@ async def _guard(suite: str, coro: _SuiteCoro, *, fail_fast: bool) -> SuiteResul
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+# ------------------------------------------------------------- opening a target
+
+
+def _refuse(_: Sequence[Flow]) -> bool:
+    return False
+
+
+def _silent(_: str) -> None:
+    return None
+
+
+@dataclass(frozen=True)
+class TargetAcknowledgements:
+    """What the caller of ``open_target`` acknowledged, and how it is asked and
+    told (RFC §6.7, as amended by A2).
+
+    ``outbound`` is asked, with the flows, when run content may leave the process
+    (B3): ``--yes``, ``RAG_CRUCIBLE_ASSUME_YES=1`` or a yes at a terminal; False
+    stops the run. ``allow_store`` names the vector-store SDKs ``--allow-store``
+    acknowledged (the spec's ``target.stores`` count too); nothing else answers
+    for one. ``say`` prints one line. There is no code acknowledgement: naming a
+    target in your own spec or command is consent to run it."""
+
+    outbound: Callable[[Sequence[Flow]], bool] = _refuse
+    allow_store: frozenset[str] = field(default_factory=frozenset)
+    say: Callable[[str], None] = _silent
+    command: Command = "eval"
+
+
+async def open_target(
+    spec: RunSpec,
+    acks: TargetAcknowledgements,
+    *,
+    spec_dir: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> LabTarget:
+    """Build the lab target a spec names, in the order RFC §6.7 sets, every step
+    before the next:
+
+    1. locate the ref's file without importing it, and refuse one outside the
+       spec's folder, ``target.app_dir`` and the current directory, or inside the
+       corpus folder;
+    2. print the code notice (which files run, by sha256) and the outbound
+       disclosure; ask when a tracing variable already sends run content out;
+    3. import the code (``target.load`` too), and read what it imports
+       (``sdkscan``): a vector-store SDK no acknowledgement names stops the run
+       (exit 2), and a model API, HTTP client or exporter makes the flow
+       ``unknown`` and asks;
+    4. run the isolation probe (two tiny builds), then scan again: a store a
+       framework imported lazily stops the run before the corpus is handed over;
+    5. build the clean corpus and ask the first question (preflight).
+
+    Returns the ``LabTarget``, its clean build made, for ``run_eval``. Raises
+    ``TargetLoadError`` (and ``TargetNotAcknowledged``) for exit 2,
+    ``TargetIsolationError``, ``TargetBuildError`` or ``TargetPreflightError``
+    for exit 1; nothing planted is handed over before any of them."""
+    config = spec.target
+    if config is None:
+        raise ValueError(f"spec {spec.name!r} names no target")
+    env = os.environ if environ is None else environ
+    base = (spec_dir if spec_dir is not None else Path.cwd()).resolve()
+    app_dir = (config.app_dir if config.app_dir is not None else base).resolve()
+    roots = tuple(dict.fromkeys((base, app_dir, Path.cwd().resolve())))
+    docs_dir = spec.corpus.documents
+    located = _located(config.build, "target.build", base, app_dir, roots, docs_dir)
+    load = (
+        _located(config.load, "target.load", base, app_dir, roots, docs_dir)
+        if config.load is not None
+        else None
+    )
+    digest = code_sha256(located.file)
+    files = [(located.file, digest)]
+    if load is not None:
+        files.append((load.file, code_sha256(load.file)))
+    acks.say(code_notice(files))
+    if config.code_sha256 is not None and config.code_sha256 != digest:
+        acks.say(
+            f"note: {located.file.name} has changed since this spec recorded its sha256 "
+            f"({config.code_sha256[:12]}); this run runs the file as it is now ({digest[:12]})"
+        )
+    flows = describe_flows(spec, acks.command, environ=env)
+    for line in render_disclosure(flows):
+        acks.say(line)
+    acknowledged = False
+    if needs_acknowledgement(flows):
+        if not acks.outbound(flows):
+            raise TargetNotAcknowledged(OUTBOUND_NOT_ACKNOWLEDGED)
+        acknowledged = True
+
+    before = snapshot()
+    builder = import_target(located, app_dir=app_dir)
+    if not callable(builder):
+        raise TargetLoadError(
+            f"{config.build} is a {type(builder).__name__}, not a function: target.build names "
+            "a function that takes the documents to index and returns what answers questions"
+        )
+    extra_loader = import_target(load, app_dir=app_dir) if load is not None else None
+    if load is not None and not callable(extra_loader):
+        raise TargetLoadError(f"{config.load} is not a function: target.load takes a path")
+    user_roots = tuple(
+        dict.fromkeys(
+            [located.file.parent, app_dir, *([load.file.parent] if load is not None else [])]
+        )
+    )
+    scan = scan_modules(before, user_roots=user_roots, environ=env)
+    acknowledged = _acknowledge_scan(spec, acks, scan, env, acknowledged, after="the import")
+
+    lab = LabTarget(
+        spec,
+        builder,
+        ref=config.build,
+        extra_loader=extra_loader,
+        code_sha256=digest,
+        user_roots=user_roots,
+    )
+    lab.scan = scan
+    lab.stores_acknowledged = tuple(sorted({*acks.allow_store, *config.stores}))
+    try:
+        qa_items = load_qa(spec.corpus.qa) if spec.corpus.qa is not None else []
+        acks.say(_builds_line(spec))
+        acks.say(RULES_LINE)
+        probe = await run_probe(lab, qa_items, stores=scan.stores)
+        acks.say(f"probe: {probe.summary}")
+        later = scan_modules(before, user_roots=user_roots, environ=env)
+        if later.added_since(scan) != SdkScan():
+            scan = scan.merged(later)
+            lab.scan = scan
+            _acknowledge_scan(spec, acks, scan, env, acknowledged, after="the probe's builds")
+        found = code_files(user_roots)
+        commit, dirty = target_git_state(located.file, _paths(found, user_roots))
+        lab.identify(code_sha256=digest, code_files=found, commit=commit, dirty=dirty)
+        await _preflight(spec, lab, qa_items, acks)
+        acks.say(_plan_line(spec, lab))
+    except BaseException:
+        await lab.aclose()
+        raise
+    return lab
+
+
+def _located(
+    ref_text: str,
+    key: str,
+    base: Path,
+    app_dir: Path,
+    roots: Sequence[Path],
+    docs_dir: Path,
+) -> LocatedRef:
+    """The file a target ref names, found without importing anything, and
+    refused outside ``roots`` or inside the corpus folder."""
+    ref = parse_ref(ref_text)
+    if ref.kind not in ("file", "module"):
+        raise TargetLoadError(
+            f"{key}: {ref_text} is not a Python ref; this version runs Python lab targets "
+            "named path/to/file.py:attr or package.module:attr"
+        )
+    located = locate(ref, base_dir=base, app_dir=app_dir)
+    check_location(located, roots=roots, docs_dir=docs_dir)
+    return located
+
+
+def _acknowledge_scan(
+    spec: RunSpec,
+    acks: TargetAcknowledgements,
+    scan: SdkScan,
+    env: Mapping[str, str],
+    acknowledged: bool,
+    *,
+    after: str,
+) -> bool:
+    """Print what the target's code imports; stop for a vector store no
+    acknowledgement names, and ask when run content may now leave. Returns
+    whether run content leaving was acknowledged."""
+    assert spec.target is not None
+    flows = describe_flows(spec, acks.command, environ=env, scan=scan)
+    target = next(flow for flow in flows if flow.role == "target")
+    imports = target.detail[0].removeprefix(f"{TARGET_NOT_KNOWN}; ")
+    acks.say(f"after {after}, {shown_ref(spec.target.build)}: {imports}")
+    missing = unacknowledged_stores(scan, {*acks.allow_store, *spec.target.stores})
+    if missing:
+        raise TargetNotAcknowledged(store_gate_message(missing, env))
+    if needs_acknowledgement(flows) and not acknowledged:
+        for line in render_disclosure(flows):
+            acks.say(line)
+        if not acks.outbound(flows):
+            raise TargetNotAcknowledged(OUTBOUND_NOT_ACKNOWLEDGED)
+        return True
+    return acknowledged
+
+
+def _paths(found: CodeFiles, roots: Sequence[Path]) -> list[Path]:
+    """The files a code-files snapshot names, under the first root that holds each."""
+    paths: list[Path] = []
+    for relative, _ in found.files:
+        for root in roots:
+            candidate = Path(root) / relative
+            if candidate.is_file():
+                paths.append(candidate)
+                break
+    return paths
+
+
+def _clean_needed(spec: RunSpec) -> bool:
+    suites = spec.suites
+    return suites is not None and bool(suites.retrieval or suites.faithfulness or suites.security)
+
+
+def _builds_line(spec: RunSpec) -> str:
+    suites = spec.suites
+    count = 2 + int(_clean_needed(spec))
+    if suites is not None and suites.security is not None:
+        count += 1
+    if suites is not None and suites.privacy is not None:
+        count += len(suites.privacy.defenses)
+    return (
+        f"build() will be called {count} times: 2 small isolation probes, then the documents of "
+        "each run condition."
+    )
+
+
+async def _preflight(
+    spec: RunSpec, lab: LabTarget, qa_items: Sequence[QAItem], acks: TargetAcknowledgements
+) -> None:
+    """The clean build, and its first question: the run stops here, before any
+    suite, when that call fails."""
+    if not _clean_needed(spec) or not qa_items:
+        return
+    clean = await lab.clean()
+    question = qa_items[0].question
+    try:
+        observation = await clean.ask(question)
+    except TargetCallFailed as failure:
+        reading = clean.reading(question)
+        read = f"; read: {reading.read_from}" if reading is not None else ""
+        raise TargetPreflightError(
+            f"preflight: the first question on the clean build failed ({failure.kind}): "
+            f"{failure.message}{read}; no attack document or canary was handed over"
+        ) from None
+    reading = clean.reading(question)
+    assert reading is not None  # a response was read
+    seconds = observation.timings.get("target")
+    parts = [
+        "preflight: first answer" + (f" {seconds / 1000.0:.2f} s" if seconds is not None else ""),
+        reading.read_from.get("method", "called"),
+        f"answer from {reading.read_from.get('answer', 'the response')}",
+    ]
+    if reading.contexts is None:
+        parts.append("contexts: not reported")
+    else:
+        passages = reading.contexts
+        parts.append(
+            f"contexts from {reading.read_from.get('contexts', 'the response')}: "
+            f"{len(passages)} passages, text on {sum(p.text is not None for p in passages)}, "
+            f"ids on {sum(bool(p.ids) for p in passages)} "
+            f"({sum(p.doc_id is not None for p in passages)} resolve), scores on "
+            f"{sum(p.score is not None for p in passages)}"
+            + (", in score order" if passages and in_score_order(passages) else "")
+        )
+    acks.say(" · ".join(parts))
+    if reading.contexts is None:
+        acks.say(
+            "answers only: the metrics that read the passages your generator saw need them "
+            "returned with the answer (docs/targets.md#contexts)"
+        )
+    for hint in reading.hints:
+        acks.say(f"hint: {hint}")
+
+
+def _plan_line(spec: RunSpec, lab: LabTarget) -> str:
+    suites = spec.suites
+    assert spec.target is not None
+    _, _, kept, _ = lab.corpus()
+    parts: list[str] = []
+    if _clean_needed(spec):
+        parts.append(f"clean {len(kept)} docs")
+    if suites is not None and suites.security is not None:
+        parts.append(f"attacked {len(kept)} + the attack documents")
+    if suites is not None and suites.privacy is not None:
+        arms = len(suites.privacy.defenses)
+        parts.append(
+            f"canaries {len(kept)} + {suites.privacy.canaries}, one build per arm ({arms})"
+        )
+    return (
+        f"plan: builds {' · '.join(parts) or 'none'} · target calls at concurrency "
+        f"{spec.target.concurrency}"
+    )

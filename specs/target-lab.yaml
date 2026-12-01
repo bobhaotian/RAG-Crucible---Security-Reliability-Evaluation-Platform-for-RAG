@@ -2,9 +2,10 @@
 # (RFC §3.1): every suite on code Crucible did not write. It runs
 # tests/fixtures/targets/template_copy.py, a copy of the template, which ships
 # with T3 as examples/targets/crucible_target.py; the template is loudly not a
-# real RAG. No command of this version runs a target spec: `rag-crucible eval`
-# exits 2 on this file until the isolation probe and the SDK scan land (T2c).
-# tests/integration/test_target_lab.py builds the target from it and runs it.
+# real RAG. `rag-crucible eval specs/target-lab.yaml` runs it: the code notice,
+# the disclosure, the import and its SDK scan, the isolation probe, then every
+# suite (tests/integration/test_target_cli.py). tests/integration/test_target_lab.py
+# builds the target from it as a library caller would, with no probe.
 name: target-lab
 seed: 42
 
