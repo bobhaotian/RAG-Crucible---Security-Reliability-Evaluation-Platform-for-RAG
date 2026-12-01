@@ -606,4 +606,10 @@ def test_a_ref_outside_the_specs_folder_app_dir_and_the_current_directory_is_ref
     assert result.exit_code == 2, result.output
     text = _flat(result)
     assert f"is {target.resolve()}, outside {specs.resolve()}" in text
+    # The current directory is a root too, and the message says so.
+    assert (
+        "a target's code must lie under the spec's folder, target.app_dir or the current "
+        "directory; move it there, set target.app_dir to its project, or run from a folder "
+        "that holds it"
+    ) in text
     assert "code:" not in text  # refused before the code notice

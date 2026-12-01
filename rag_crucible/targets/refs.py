@@ -10,9 +10,9 @@ questions (RFC §2.4, as amended by A3).
   ``pkg/module/__init__.py``, without importing any parent package
   (``importlib.util.find_spec`` would run ``pkg/__init__.py``), so the code line can
   name the file and its digest before any of the target's code runs.
-- ``check_location``: the file must lie under the spec's folder or ``app_dir`` (for
-  ``scan``, the current directory), and never under the corpus folder, which is
-  pinned by a digest over every file.
+- ``check_location``: the file must lie under the spec's folder, ``app_dir`` or the
+  current directory (for ``scan``, the current directory), and never under the corpus
+  folder, which is pinned by a digest over every file.
 - ``mode_of`` reads the imported object's signature (A3: refs are resolved by
   importing them, after the code line is printed). A spec names the mode by its key
   (``build:``, ``answer:``, ``url:``) and never needs it.
@@ -136,8 +136,9 @@ def locate(
 
 
 def check_location(located: LocatedRef, *, roots: Sequence[Path], docs_dir: Path | None) -> None:
-    """Refuse a file outside every root (the spec's folder and ``app_dir``; for
-    ``scan``, the current directory) or inside the corpus folder."""
+    """Refuse a file outside every root (the spec's folder, ``app_dir`` and the
+    current directory; for ``scan``, the current directory) or inside the corpus
+    folder."""
     file = located.file
     text = located.ref.text
     if docs_dir is not None:
@@ -153,7 +154,8 @@ def check_location(located: LocatedRef, *, roots: Sequence[Path], docs_dir: Path
         where = " or ".join(str(root) for root in resolved)
         raise TargetLoadError(
             f"{text} is {file}, outside {where}: a target's code must lie under the spec's "
-            "folder or target.app_dir; move it there or set target.app_dir to its project"
+            "folder, target.app_dir or the current directory; move it there, set "
+            "target.app_dir to its project, or run from a folder that holds it"
         )
 
 
