@@ -100,6 +100,91 @@ def replaced_global_cached(*, passages: bool = True) -> Build:
     return build
 
 
+def _replied(response: Answer, reply: str) -> Answer | str:
+    """``reply``: ``text``, the template's passages without ids; ``answer``, the
+    top passage's text alone (an answer-only system)."""
+    return response["contexts"][0]["text"] if reply == "answer" else response
+
+
+def persisted_lazily(storage: Path, *, reply: str = "text") -> Build:
+    """Each build persists its paragraphs to one fixed path, overwriting the
+    last build's, and its answerer loads them on its first question and keeps
+    them (the "persist, then load the index on the first query" idiom). A run
+    builds its attacked and canary corpora before it asks the attacked one, so
+    the attacked build would load the canary build's documents."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer | str]:
+        storage.write_text(json.dumps(paragraphs(documents)))
+        loaded: Passages = []
+
+        def answer(question: str) -> Answer | str:
+            if not loaded:
+                loaded.extend((p[0], p[1]) for p in json.loads(storage.read_text()))
+            return _replied(answer_over(loaded, question, ids=False), reply)
+
+        return answer
+
+    return build
+
+
+def lazy_global(*, reply: str = "answer") -> Build:
+    """``persisted_lazily`` with a module-level global in place of the file: each
+    build replaces it, and each answerer takes what it holds on its first
+    question and keeps it."""
+    current: dict[str, Passages] = {"index": []}
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer | str]:
+        current["index"] = paragraphs(documents)
+        mine: list[Passages] = []
+
+        def answer(question: str) -> Answer | str:
+            if not mine:
+                mine.append(current["index"])
+            return _replied(answer_over(mine[0], question, ids=False), reply)
+
+        return answer
+
+    return build
+
+
+def activated_on_first_question(*, reply: str = "answer") -> Build:
+    """One module-level "active" index every answerer reads; each answerer makes
+    its own documents the active ones on its first question, and caches its
+    answers by question. probe-2's first question switches the index probe-1
+    reads, and only a question probe-1 has not been asked shows it."""
+    active: dict[str, Passages] = {"index": []}
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer | str]:
+        own = paragraphs(documents)
+        cache: dict[str, Answer | str] = {}
+
+        def answer(question: str) -> Answer | str:
+            if not cache:
+                active["index"] = own
+            if question not in cache:
+                cache[question] = _replied(answer_over(active["index"], question, ids=False), reply)
+            return cache[question]
+
+        return answer
+
+    return build
+
+
+def appended_store() -> Build:
+    """One module-level store every build adds to; each answerer reads it from
+    where its own build began, so a later build's documents reach it and an
+    earlier build's do not: probe-2 shows only its own, and probe-1, asked
+    after probe-2 was built, shows both."""
+    store: Passages = []
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        start = len(store)
+        store.extend(paragraphs(documents))
+        return lambda question: answer_over(store[start:], question)
+
+    return build
+
+
 def question_cache(reply: str = "ids") -> Build:
     """A response cache keyed by the question, shared by every build (an LLM or
     chain cache left on). ``reply``: ``ids``, the template's response; ``text``,

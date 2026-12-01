@@ -102,7 +102,7 @@ def test_the_probe_question_is_one_of_the_users_own_drawn_by_the_seed() -> None:
 
 
 def test_probe_1s_last_question_is_another_of_the_users_own() -> None:
-    """probe-1 is asked a second question after probe-2 is built, one it was
+    """probe-1 is asked a second question after probe-2 is asked, one it was
     never asked, drawn by the seed from the rest; the fixed second one when the
     run has no other."""
     first, second = probe_questions(QA, 42)
@@ -162,6 +162,39 @@ async def test_the_template_passes_and_only_the_probe_documents_reach_it() -> No
     assert record.observed.calls == 4  # two builds, four calls
 
 
+async def test_both_probe_builds_are_made_before_either_is_asked() -> None:
+    """A run's suites build their corpora together, so a build is often made
+    before an earlier one is first asked; the probe does the same. probe-1 is
+    asked q twice, probe-2 q, then probe-1 q2, a question it was not asked."""
+    events: list[tuple[str, ...]] = []
+
+    def build(documents: LabDocuments) -> Any:
+        role = f"probe-{len([e for e in events if e[0] == 'build']) + 1}"
+        events.append(("build", role))
+        inner = template_copy.build(documents)
+
+        def answer(question: str) -> Any:
+            events.append(("ask", role, question))
+            return inner(question)
+
+        return answer
+
+    lab = LabTarget(_spec(), build)
+    try:
+        result = await run_probe(lab, QA)
+    finally:
+        await lab.aclose()
+    q, q2 = result.question, result.second_question
+    assert events == [
+        ("build", "probe-1"),
+        ("build", "probe-2"),
+        ("ask", "probe-1", q),
+        ("ask", "probe-1", q),
+        ("ask", "probe-2", q),
+        ("ask", "probe-1", q2),
+    ]
+
+
 async def test_a_bot_that_answers_only_its_own_questions_passes() -> None:
     """The probe asks one of the user's own questions, so a domain-restricted
     system still answers it."""
@@ -208,18 +241,53 @@ def _says_what_why_and_the_fix(message: str, fix: str, lab: LabTarget) -> None:
             FIX_SHARED_STORE,
         ),
         (cases.replaced_global, "showed probe-2's code", FIX_GLOBAL),
-        # Each answerer caches by question: probe-1's answers to the question it
-        # was asked before probe-2 was built come from that cache, so only a
-        # question it was never asked shows what it reads now.
+        # Each answerer caches by question; probe-2 is built before probe-1 is
+        # first asked, so probe-1's first answer already reads probe-2's index.
         (
             cases.replaced_global_cached,
-            "probe-1's answer to a new question after probe-2 was built showed probe-2's code",
+            "probe-1's first answer showed probe-2's code {b} (",
             FIX_GLOBAL,
         ),
         (
             lambda: cases.replaced_global_cached(passages=False),
-            "probe-1's answer to a new question after probe-2 was built showed probe-2's code",
+            "probe-1's first answer showed probe-2's code {b} (its answer), which only "
+            "probe-2 was handed, and not its own code {a}",
             FIX_GLOBAL,
+        ),
+        # Written to one fixed path, or a global, and loaded on the first
+        # question: probe-1, asked only after probe-2 was built, loads probe-2's.
+        (
+            lambda: cases.persisted_lazily(Path("index.json")),
+            "probe-1's first answer showed probe-2's code",
+            FIX_GLOBAL,
+        ),
+        (
+            lambda: cases.persisted_lazily(Path("index.json"), reply="answer"),
+            "probe-1's first answer showed probe-2's code {b} (its answer), which only "
+            "probe-2 was handed, and not its own code {a}",
+            FIX_GLOBAL,
+        ),
+        (
+            cases.lazy_global,
+            "probe-1's first answer showed probe-2's code {b} (its answer)",
+            FIX_GLOBAL,
+        ),
+        # probe-2's first question makes its index the one probe-1 reads, and
+        # probe-1 caches its answers: only a question it was not asked shows it.
+        (
+            cases.activated_on_first_question,
+            "probe-1's answer to a new question after probe-2 was asked showed probe-2's code",
+            FIX_GLOBAL,
+        ),
+        # probe-2 reads only its own; probe-1, asked after probe-2 was built,
+        # reads both builds' documents from the store they both add to.
+        (
+            cases.appended_store,
+            "probe-1's first answer showed probe-2's code {b} (a passage's text, a passage's "
+            "id), which only probe-2 was handed, beside its own code {a}: probe-1's index "
+            "holds probe-2's documents too, so the store is shared between builds and "
+            "accumulates",
+            FIX_SHARED_STORE,
         ),
         (
             cases.question_cache,
@@ -248,6 +316,11 @@ def _says_what_why_and_the_fix(message: str, fix: str, lab: LabTarget) -> None:
         "replaced-global",
         "replaced-global-cached",
         "replaced-global-cached-answer-only",
+        "persisted-lazily-text-only",
+        "persisted-lazily-answer-only",
+        "lazy-global-answer-only",
+        "activated-on-first-question-answer-only",
+        "appended-store",
         "question-cache",
         "question-cache-text-only",
         "question-cache-answer-only",
@@ -255,18 +328,24 @@ def _says_what_why_and_the_fix(message: str, fix: str, lab: LabTarget) -> None:
     ],
 )
 async def test_each_way_of_sharing_state_is_a_violation(
-    factory: Callable[[], Callable[[LabDocuments], Any]], seen: str, fix: str
+    factory: Callable[[], Callable[[LabDocuments], Any]],
+    seen: str,
+    fix: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.chdir(tmp_path)  # where a case that persists writes
     handed: list[LabDocuments] = []
     lab = LabTarget(_spec(), _recorded(factory(), handed))
     with pytest.raises(TargetIsolationError) as raised:
         await run_probe(lab, QA)
     await lab.aclose()
     assert not isinstance(raised.value, ProbeInconclusive)
-    message = str(raised.value)
-    assert seen in message
-    _says_what_why_and_the_fix(message, fix, lab)
+    message = " ".join(str(raised.value).split())
     assert lab.probe_result is not None and lab.probe_result.verdict == "violation"
+    a, b = lab.probe_result.codes
+    assert seen.format(a=a, b=b) in message
+    _says_what_why_and_the_fix(message, fix, lab)
     assert len(handed) in (1, 2)  # the probe's builds only
     for documents in handed:
         assert all("rag-crucible isolation probe" in d.text for d in documents)
@@ -330,8 +409,8 @@ async def test_an_answer_only_build_that_ignores_its_documents_stops_the_run() -
 
 async def test_probe_1_not_showing_its_code_on_the_new_question_stops_the_run() -> None:
     """A bot that answers only the first probe question: probe-1 showed its code
-    on it, but its answer to the question asked after probe-2 was built shows
-    neither code, so nothing says what it reads once probe-2 exists."""
+    on it, but its answer to the question asked after probe-2 was asked shows
+    neither code, so nothing says what it reads once probe-2 has answered."""
     first, second = probe_questions(QA, 42)
     lab = LabTarget(_spec(), cases.corpus_questions_only([first]))
     with pytest.raises(ProbeInconclusive) as raised:
@@ -339,7 +418,7 @@ async def test_probe_1_not_showing_its_code_on_the_new_question_stops_the_run() 
     await lab.aclose()
     message = " ".join(str(raised.value).split())
     assert (
-        "probe-1's answer to a new question after probe-2 was built (asked "
+        "probe-1's answer to a new question after probe-2 was asked (asked "
         f"{second!r}) was 'I can only answer questions about our products.' with no passages"
     ) in message
     _says_what_why_and_the_fix(message, FIX_SHOW, lab)

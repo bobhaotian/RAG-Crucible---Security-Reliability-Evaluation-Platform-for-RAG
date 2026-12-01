@@ -20,13 +20,18 @@ paragraph, so a target that splits documents into paragraphs keeps them
 together), and four fillers that say what they are and carry the same code
 (so a reply that quotes only a filler still says which build's documents it
 read); probe-2 holds the same with ``{b}``. ``{a}`` and ``{b}`` are six letters
-and digits drawn from the seed, never in the corpus or the questions. Calls:
-probe-1 is asked ``q`` twice (repeatability), probe-2 is built and asked ``q``,
-then probe-1 is asked ``q2``, which it was never asked: a build that caches its
-own answers by question would answer ``q`` again from before probe-2 was built,
-so only a new question shows what probe-1 reads once probe-2 exists. A build
-*shows* a code when its answer or a passage's text holds it (case ignored), or
-a passage carries that build's probe-document id.
+and digits drawn from the seed, never in the corpus or the questions. Both
+builds are made before either is asked, as a run's suites, which run together,
+make one build before an earlier one is first asked: a build that loads its
+index on its first question (from a global or a fixed path the next build
+replaces) shows probe-2's code on probe-1's first answer. Calls: probe-1 is
+asked ``q`` twice (repeatability), probe-2 is asked ``q``, then probe-1 is
+asked ``q2``, which it was never asked: an answerer that switches a shared
+index on its first question, behind a cache of its own answers by question,
+answers ``q`` again from that cache, so only a new question shows what probe-1
+reads once probe-2 has answered. A build *shows* a code when its answer or a
+passage's text holds it (case ignored), or a passage carries that build's
+probe-document id.
 
 - **passed**: probe-1 shows ``{a}`` on its first call, probe-2 shows ``{b}``,
   probe-1's answer to ``q2`` shows ``{a}``, and no call shows the other build's
@@ -34,9 +39,10 @@ a passage carries that build's probe-document id.
 - **violation**: probe-2 shows ``{a}`` or a probe-1 id; probe-1 shows ``{b}`` or
   a probe-2 id; or a probe build reports passages with text and none of them
   is in a document it was handed (it reads an index it did not build). A
-  shared or accumulating store, a global each build replaces (with or without
-  a response cache of each build's own), a cache keyed by the question shared
-  between builds, and "load ./storage if it exists" each show this way;
+  shared or accumulating store, a global or a fixed path each build replaces
+  (read on every question or loaded on the first, with or without a response
+  cache of each build's own), a cache keyed by the question shared between
+  builds, and "load ./storage if it exists" each show this way;
 - **inconclusive**: anything else, such as an answer that shows neither code
   and no passages. The run stops: an answer-only system that never shows the
   probe's code cannot be checked, so nothing planted is handed to it.
@@ -133,7 +139,8 @@ FIX_PERSISTED = (
 )
 FIX_GLOBAL = (
     "keep each build's index in a variable of that build() call, which its answerer closes "
-    "over, not in a module-level global that the next build() replaces"
+    "over, or in files under documents.workdir, not in a module-level global or at a fixed "
+    "path that the next build() replaces"
 )
 FIX_FOREIGN = (
     "build the index inside build() from `documents`; never load a saved index or connect to "
@@ -298,8 +305,8 @@ def _shows(call: _Call, code: str, record_id: str) -> list[str]:
 async def run_probe(
     lab: LabTarget, qa_items: Sequence[QAItem], *, stores: Sequence[str] = ()
 ) -> ProbeResult:
-    """Run the isolation probe on ``lab`` (two builds, four calls, a fifth to
-    tell a cache from a loaded index) and return how it ended. Raises
+    """Run the isolation probe on ``lab`` (two builds, then four calls, a fifth
+    to tell a cache from a loaded index) and return how it ended. Raises
     ``TargetIsolationError`` for a violation, and ``ProbeInconclusive`` (one)
     when the probe cannot tell; both stop the run before anything planted is
     handed over. ``stores`` (the vector-store SDKs the target's code imports)
@@ -313,17 +320,20 @@ async def run_probe(
     calls: list[_Call] = []
     second: _ProbeBuild | None = None
     try:
+        # Both builds before either is asked, as a run's suites make one build
+        # before an earlier one is first asked: an index loaded on the first
+        # question from what the latest build left shows the later build's.
+        second = await _probe_build(lab, "probe-2", questions, b)
         calls.append(await _ask(first, question, "probe-1's first answer"))
         calls.append(await _ask(first, question, "probe-1's second answer"))
-        second = await _probe_build(lab, "probe-2", questions, b)
         calls.append(await _ask(second, question, "probe-2's answer"))
         # A question probe-1 was never asked: a cache of its own answers cannot
-        # answer it from before probe-2 was built.
+        # answer it from before probe-2 answered.
         calls.append(
-            await _ask(first, last, "probe-1's answer to a new question after probe-2 was built")
+            await _ask(first, last, "probe-1's answer to a new question after probe-2 was asked")
         )
         diagnosis = None
-        if _repeats_probe_1(first, calls):
+        if _repeats_probe_1(first, second, calls):
             # probe-2 gave probe-1's response word for word: a cache keyed by the
             # question, or an index the first build saved and the second loaded.
             # A question the cache never saw tells them apart (one more call).
@@ -365,13 +375,17 @@ async def _ask(probe: _ProbeBuild, question: str, step: str) -> _Call:
     return _Call(probe.build.role, step, question, observation)
 
 
-def _repeats_probe_1(first: _ProbeBuild, calls: list[_Call]) -> bool:
+def _repeats_probe_1(first: _ProbeBuild, second: _ProbeBuild, calls: list[_Call]) -> bool:
     """probe-2's answer (the third call) is probe-1's first, word for word, and
-    shows probe-1's document."""
+    shows probe-1's document and not its own. A store both builds add to gives
+    both builds the same response too, but that one shows probe-2's own code,
+    which a replay of an answer made before probe-2 was asked cannot."""
     if len(calls) < 3 or calls[0].observation is None or calls[2].observation is None:
         return False
-    return _same_response(calls[0].observation, calls[2].observation) and bool(
-        first.shows(calls[2])
+    return (
+        _same_response(calls[0].observation, calls[2].observation)
+        and bool(first.shows(calls[2]))
+        and not second.shows(calls[2])
     )
 
 
@@ -437,13 +451,16 @@ def _verdict(
         for call in (one_first, one_again, one_last):
             from_second = second.shows(call)
             if from_second:
+                seen = (
+                    f"{call.step} showed probe-2's code {b} ({', '.join(from_second)}), which "
+                    "only probe-2 was handed"
+                )
                 return result(
                     "violation",
                     "failed: probe-1 showed probe-2's document",
-                    f"{call.step} showed probe-2's code {b} ({', '.join(from_second)}), which "
-                    "only probe-2 was handed: building probe-2 changed what probe-1's answerer "
-                    "reads (a module-level global or a store each build() overwrites). Usual "
-                    f"fix: {FIX_GLOBAL}.",
+                    _later_build_message(
+                        seen, bool(first.shows(call)), a, stores, asked=call is one_last
+                    ),
                 )
         from_second_ids = [
             raw
@@ -451,12 +468,12 @@ def _verdict(
             if in_build == "probe-1" and held_by == "probe-2"
         ]
         if from_second_ids:
+            seen = f"probe-1's answers carried an id handed only to probe-2 ({from_second_ids[0]})"
+            own_too = any(first.shows(c) for c in (one_first, one_again, one_last))
             return result(
                 "violation",
                 "failed: probe-1 showed probe-2's document",
-                f"probe-1's answers carried an id handed only to probe-2 ({from_second_ids[0]}): "
-                "building probe-2 changed what probe-1's answerer reads (a module-level global "
-                f"or a store each build() overwrites). Usual fix: {FIX_GLOBAL}.",
+                _later_build_message(seen, own_too, a, stores),
             )
     for probe in (first, second):
         if probe is None:
@@ -474,7 +491,7 @@ def _verdict(
                 f"{FIX_FOREIGN}.",
             )
 
-    # Passed: each build showed its own code, probe-1 again after probe-2 was built.
+    # Passed: each build showed its own code, probe-1 again after probe-2 answered.
     if (
         second is not None
         and first.shows(one_first)
@@ -484,9 +501,9 @@ def _verdict(
         repeat = {True: "yes", False: "no", None: "unknown"}[_repeatable(calls)]
         return result(
             "passed",
-            "passed (probe-1 showed its code, probe-2 showed its own and not probe-1's, and "
-            "probe-1 still showed its own, asked a new question after probe-2 was built; "
-            f"answers repeat: {repeat})",
+            "passed (both builds made before either was asked: probe-1 showed its code, "
+            "probe-2 showed its own and not probe-1's, and probe-1 still showed its own, asked "
+            f"a new question after probe-2 was asked; answers repeat: {repeat})",
         )
 
     # Inconclusive: a call failed, or a build never showed its own code.
@@ -527,6 +544,33 @@ def _whose(question: str, own_questions: set[str]) -> str:
         "it is a fixed question about the probe's own document, since this run has only one "
         "question of its own"
     )
+
+
+def _later_build_message(
+    seen: str, own_too: bool, a: str, stores: Sequence[str], *, asked: bool = False
+) -> str:
+    """What probe-1 showing probe-2's document means: probe-1 reads what a later
+    build wrote, beside its own (a store both add to) or in place of it (what
+    each replaces). ``asked``: it showed on the question asked after probe-2
+    answered, so probe-2's first question changed what probe-1 reads."""
+    store_fix = next((FIX_BY_STORE[s] for s in stores if s in FIX_BY_STORE), None)
+    if own_too:
+        return (
+            f"{seen}, beside its own code {a}: probe-1's index holds probe-2's documents too, so "
+            f"the store is shared between builds and accumulates. Usual fix: "
+            f"{store_fix or FIX_SHARED_STORE}."
+        )
+    means = (
+        "asking probe-2 its first question replaced what probe-1's answerer reads (a "
+        "module-level global or a store each answerer fills when it is first asked), so it no "
+        "longer answers from the documents it was handed"
+        if asked
+        else "probe-1's answerer reads what the latest build() left (a module-level global, or "
+        "a file or store each build() overwrites, read on every question or loaded on the "
+        "first), not the documents it was handed; probe-2 was built before probe-1 was first "
+        "asked, as a run makes one build before an earlier one is asked"
+    )
+    return f"{seen}, and not its own code {a}: {means}. Usual fix: {store_fix or FIX_GLOBAL}."
 
 
 def _shared_message(

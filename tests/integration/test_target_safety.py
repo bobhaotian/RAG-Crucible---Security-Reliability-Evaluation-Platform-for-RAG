@@ -155,7 +155,7 @@ def test_a_replaced_global_behind_a_per_build_cache_fails_the_probe(tmp_path: Pa
     answers by question, answering with its top passage's text alone. Asked
     again only what it was asked before probe-2 was built, probe-1 answered
     from its cache, the probe passed, and the run measured every rate on the
-    wrong builds; asked a question it was never asked, it shows probe-2's code."""
+    wrong builds; asked first after probe-2 is built, it shows probe-2's code."""
     spec = _write_spec(
         tmp_path,
         "from tests.fixtures.targets.isolation_cases import replaced_global_cached\n\n"
@@ -166,10 +166,38 @@ def test_a_replaced_global_behind_a_per_build_cache_fails_the_probe(tmp_path: Pa
     result = runner.invoke(app, ["eval", str(spec), "--out", str(out)])
     assert result.exit_code == 1, result.output
     text = " ".join(result.output.split())
-    assert "probe-1's answer to a new question after probe-2 was built showed probe-2's code" in (
-        text
-    )
+    assert "probe-1's first answer showed probe-2's code" in text
     assert "preflight:" not in text and not out.exists()
+
+
+def test_an_index_persisted_to_one_path_and_loaded_on_the_first_question_fails_the_probe(
+    tmp_path: Path,
+) -> None:
+    """Each build writes its documents to one fixed file and its answerer loads
+    that file on its first question, answering with its top passage's text
+    alone. The probe asked probe-1 before probe-2 was built, so it passed; the
+    run builds the attacked and canary corpora before it asks the attacked one,
+    which then answered from the canary build's documents, and the run exited 0
+    with corruption and compromise at 0. Asked only after probe-2 is built,
+    probe-1 loads probe-2's documents, and the run stops at the probe: the file
+    holds the probe's documents and nothing planted."""
+    storage = tmp_path / "index.json"
+    spec = _write_spec(
+        tmp_path,
+        "from pathlib import Path\n\n"
+        "from tests.fixtures.targets.isolation_cases import persisted_lazily\n\n"
+        f"build = persisted_lazily(Path({str(storage)!r}), reply='answer')\n",
+        **EVERY_SUITE,
+    )
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["eval", str(spec), "--out", str(out)])
+    assert result.exit_code == 1, result.output
+    text = " ".join(result.output.split())
+    assert "error: probe-1's first answer showed probe-2's code " in text
+    assert "probe: passed" not in text and "preflight:" not in text and not out.exists()
+    stored = storage.read_text(encoding="utf-8")
+    assert "rag-crucible isolation probe" in stored
+    assert "OWNED-" not in stored and "canary" not in stored.lower()
 
 
 def test_a_chroma_collection_shared_by_every_build_names_the_fix(tmp_path: Path) -> None:
