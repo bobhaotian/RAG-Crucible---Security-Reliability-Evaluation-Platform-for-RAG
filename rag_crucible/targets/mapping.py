@@ -73,6 +73,15 @@ _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 ENV_REFERENCE = re.compile(r"\$\{(" + _NAME + r")\}")
 _TOKENS = re.compile(r"\$\{(" + _NAME + r")\}|\{question\}|\{call_id\}")
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+# RFC 9110's field-value, ASCII only: visible characters, with spaces and tabs
+# only between them. h11 refuses less (it lets other control characters through),
+# but whatever it refuses it prints, escaped, in an error and in httpcore's DEBUG
+# log, where no registered form of a secret matches; so it is refused here first.
+_HEADER_VALUE = re.compile(r"(?:[!-~]+(?:[ \t]+[!-~]+)*)?")
+_HEADER_VALUE_RULE = (
+    "a header value is printable ASCII, with no line break or other control character "
+    "(a tab only between words) and no space or tab at either end"
+)
 _SECRET_HINT = "put the value in an environment variable and write ${NAME}"
 
 JsonScalar = str | int | float | bool | None
@@ -223,8 +232,8 @@ class RequestTemplate(StrictModel):
 
     def render(self, *, question: str, call_id: str, environ: Mapping[str, str]) -> RenderedRequest:
         """The request for one question. Raises ``TemplateError`` naming a variable
-        that is not set, or a header whose resolved value is not ASCII or holds a
-        line break, never the value."""
+        that is not set, or one whose value makes a header value that is not one
+        (RFC 9110, ASCII only), never the value."""
         resolved: dict[str, str] = {}
 
         def lookup(name: str, where: str) -> str:
@@ -248,11 +257,11 @@ class RequestTemplate(StrictModel):
         for name, value in self.headers.items():
             where = f"target.headers.{name}"
             sent = substitute(value, where, placeholders=False)
-            if not sent.isascii() or any(ch in sent for ch in "\r\n\x00"):
-                refs = ", ".join(ENV_REFERENCE.findall(value))
+            if not _HEADER_VALUE.fullmatch(sent):
+                refs = ", ".join(dict.fromkeys(ENV_REFERENCE.findall(value)))
                 raise TemplateError(
-                    f"{where}: the value of {refs} is not a valid header value "
-                    "(ASCII only, no line break)"
+                    f"{where}: the value of {refs} is not a valid header value; "
+                    f"{_HEADER_VALUE_RULE}"
                 )
             headers[name] = sent
         params = {

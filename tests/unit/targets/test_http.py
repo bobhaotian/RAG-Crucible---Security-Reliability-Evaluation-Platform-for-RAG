@@ -1083,6 +1083,26 @@ async def test_end_to_end_secrets_stay_out_of_errors_and_httpcore_logs(
         assert MARK not in text
 
 
+@pytest.mark.parametrize("end", ["\t", "\x0b", "\x0c", " "])
+async def test_end_to_end_a_secret_no_header_can_carry_is_refused_unsent_and_unlogged(
+    real: Any, server: _Server, caplog: pytest.LogCaptureFixture, end: str
+) -> None:
+    # h11 refuses these values and prints them in its error and in httpcore's
+    # DEBUG line, escaped, where no registered form of the secret matches.
+    caplog.set_level(logging.DEBUG)
+    target = HttpTarget(
+        url=at(server, "/ask"),
+        request=RequestTemplate.for_target(headers={"Authorization": "Bearer ${SENTINEL_TOKEN}"}),
+    )
+    answerer = real(target, environ={"SENTINEL_TOKEN": f"{MARK}-tok-{MARK}{end}"})
+    with pytest.raises(HttpRequestError) as raised:
+        await answerer.ask("q")
+    assert "the value of SENTINEL_TOKEN is not a valid header value" in str(raised.value)
+    assert (raised.value.attempts, server.seen) == (0, [])
+    for text in (str(raised.value), repr(raised.value), caplog.text):
+        assert MARK not in text
+
+
 # ------------------------------------------------------------------------- imports
 
 

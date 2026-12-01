@@ -152,12 +152,43 @@ def test_a_name_that_is_not_set_is_named_and_its_neighbours_values_are_not() -> 
         render(template)
 
 
-def test_a_resolved_header_value_that_is_not_a_header_value_is_refused_without_it() -> None:
+@pytest.mark.parametrize(
+    "value",
+    [
+        "line\r\nInjected: yes",
+        "tök",
+        "tok\t",  # h11 refuses a value that ends or starts with a tab or a space
+        "\ttok",
+        "tok ",
+        " tok",
+        "to\x0bk",  # and a vertical tab or a form feed anywhere
+        "to\x0ck",
+        "to\x00k",
+        "to\x01k",  # which RFC 9110 refuses too, as it does every other control character
+        "to\x1fk",
+        "to\x7fk",
+    ],
+)
+def test_a_resolved_header_value_that_is_not_a_header_value_is_refused_without_it(
+    value: str,
+) -> None:
     template = RequestTemplate.for_target(headers={"X-Api-Key": "${BAD}"})
-    for value in ("line\r\nInjected: yes", "tök"):
-        with pytest.raises(TemplateError, match="the value of BAD is not a valid header") as raised:
-            template.render(question="q", call_id="c", environ={"BAD": value})
-        assert value not in str(raised.value)
+    with pytest.raises(TemplateError, match="the value of BAD is not a valid header") as raised:
+        template.render(question="q", call_id="c", environ={"BAD": value})
+    assert "tok" not in str(raised.value)
+    assert "no space or tab at either end" in str(raised.value)
+
+
+def test_a_variable_that_leaves_a_space_at_the_end_of_a_header_is_named() -> None:
+    template = RequestTemplate.for_target(headers={"Authorization": "Bearer ${TOKEN}"})
+    with pytest.raises(TemplateError, match="the value of TOKEN is not a valid header"):
+        template.render(question="q", call_id="c", environ={"TOKEN": ""})
+
+
+def test_a_tab_or_spaces_between_words_of_a_header_value_are_sent() -> None:
+    template = RequestTemplate.for_target(headers={"X-Thing": "a ${MID} b"})
+    sent = template.render(question="q", call_id="c", environ={"MID": "x\ty  z"})
+    assert sent.headers == {"X-Thing": "a x\ty  z b"}
 
 
 @pytest.mark.parametrize("ref", ["${}", "${1ABC}", "${A-B}", "${OPEN", "x ${ y}"])
