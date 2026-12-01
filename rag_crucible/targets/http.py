@@ -640,20 +640,21 @@ def retry_after_s(value: str | None, now: datetime) -> float | None:
 
 def fastapi_hint(data: Any, request: RequestTemplate) -> str | None:
     """For a 422 body of FastAPI's shape (``{"detail": [{"loc": [...], "type":
-    "missing", ...}]}``): which fields the service wanted and where to write them."""
+    "missing", ...}]}``): which fields the service wanted and where to write them.
+    A field is missing by its error type, ``missing`` (FastAPI on pydantic 2) or
+    ``value_error.missing`` (on pydantic 1), never by its ``msg``, which is prose."""
     if not isinstance(data, Mapping) or not isinstance(data.get("detail"), list):
         return None
     missing: list[tuple[str, str]] = []
     for entry in data["detail"]:
         if not isinstance(entry, Mapping):
             continue
-        loc, kind, msg = entry.get("loc"), entry.get("type"), entry.get("msg")
+        loc, kind = entry.get("loc"), entry.get("type")
         if not isinstance(loc, list) or len(loc) < 2 or loc[0] not in ("body", "query"):
             continue
         if not all(isinstance(part, str | int) and not isinstance(part, bool) for part in loc):
             continue
-        said_missing = isinstance(msg, str) and msg.strip().lower() == "field required"
-        if kind in ("missing", "value_error.missing") or said_missing:
+        if kind in ("missing", "value_error.missing"):
             missing.append((str(loc[0]), ".".join(str(part) for part in loc[1:])))
     if not missing:
         return None

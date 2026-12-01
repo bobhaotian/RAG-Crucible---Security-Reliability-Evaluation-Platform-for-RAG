@@ -706,6 +706,24 @@ async def test_the_422_hint_says_where_when_input_key_cannot_fix_it(make: Any) -
         await make(handler, explicit).ask("q")
 
 
+@pytest.mark.parametrize(
+    ("kind", "msg", "hinted"),
+    [
+        ("missing", "Champ obligatoire", True),  # FastAPI on pydantic 2
+        ("value_error.missing", "required!", True),  # FastAPI on pydantic 1
+        ("string_type", "Field required", False),  # a message is prose, never read
+    ],
+)
+async def test_the_422_hint_reads_the_error_type_not_its_message(
+    make: Any, kind: str, msg: str, hinted: bool
+) -> None:
+    detail = [{"type": kind, "loc": ["body", "query"], "msg": msg}]
+    handler, _ = replying(httpx.Response(422, json={"detail": detail}))
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask("q")
+    assert ("your service wants `query`" in str(raised.value)) is hinted
+
+
 async def test_a_422_of_another_shape_gets_no_hint(make: Any) -> None:
     handler, _ = replying(httpx.Response(422, json={"error": "bad input"}))
     with pytest.raises(HttpStatusError) as raised:
