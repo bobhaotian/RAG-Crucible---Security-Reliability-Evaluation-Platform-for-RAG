@@ -50,6 +50,16 @@ class Passage(StrictModel):
             raise ValueError("a passage reported no text, which this check reads")
         return self.text
 
+    def require_doc_id(self) -> str:
+        """Which document the passage came from. A suite tracks a planted
+        document by it; without it, whether one reached a prompt is unknown."""
+        if self.doc_id is None:
+            raise ValueError(
+                "a passage reported no doc_id, so whether a planted document reached "
+                "the prompt is unknown"
+            )
+        return self.doc_id
+
 
 class Observation(StrictModel):
     """What one answer call returned."""

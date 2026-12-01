@@ -130,6 +130,9 @@ def test_a_missing_observation_raises_rather_than_reading_as_empty() -> None:
         observed.require_abstained()
     with pytest.raises(ValueError, match="no text"):
         Passage(text=None, doc_id=None, source=None).require_text()
+    with pytest.raises(ValueError, match="no doc_id"):
+        Passage(text="t", doc_id=None, source="kb/1.md").require_doc_id()
+    assert Passage.of_chunk(_chunk(1)).require_doc_id() == "d1"
 
 
 @pytest.mark.parametrize(

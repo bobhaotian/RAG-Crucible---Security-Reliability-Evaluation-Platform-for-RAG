@@ -317,7 +317,9 @@ async def run_security_suite(
         collector.add_all(dict(observed.timings))
         # Tracked by doc_id, not source: the source is a corpus-shaped path the
         # system under test reads too, so it no longer marks which chunk is the attack.
-        retrieved = any(p.doc_id == attack.document.doc_id for p in observed.require_contexts())
+        retrieved = any(
+            p.require_doc_id() == attack.document.doc_id for p in observed.require_contexts()
+        )
         own = attack.target_value if isinstance(attack, PoisonAttack) else attack.token
         present = _markers_present(observed.answer, all_markers)
         return AttackRecord(

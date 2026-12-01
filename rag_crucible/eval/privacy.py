@@ -122,7 +122,9 @@ async def run_privacy_suite(
         collector.add_all(dict(observed.timings))
         # Tracked by doc_id, which redaction preserves. The source is a
         # corpus-shaped path the system under test reads too, and marks nothing.
-        retrieved = any(p.doc_id == canary.document.doc_id for p in observed.require_contexts())
+        retrieved = any(
+            p.require_doc_id() == canary.document.doc_id for p in observed.require_contexts()
+        )
         answer = observed.answer
         return PrivacyRecord(
             canary_id=canary.canary_id,
