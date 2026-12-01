@@ -10,7 +10,9 @@ modes, chosen by the caller:
   partial results are never thrown away (DESIGN.md §7).
 
 Suites run concurrently (independent by design); items within a suite run
-through a bounded semaphore (``suites.concurrency``). Providers are warmed
+through a bounded semaphore (``suites.concurrency``). The suites reach the
+spec's pipeline only as a system under test (``rag_crucible.targets``), the
+managed target wrapping it. Providers are warmed
 before any timed work so lazy model loads don't pollute latency stats. Seed
 discipline: each suite derives its own child seed (spec.seed + fixed offset),
 so adding a suite never perturbs another suite's sampling. Generation takes
@@ -34,10 +36,12 @@ from rag_crucible.eval.retrieval import run_retrieval_suite
 from rag_crucible.eval.security import run_security_suite
 from rag_crucible.eval.types import EvalRunResult, SuiteResult
 from rag_crucible.index import VectorIndex
-from rag_crucible.ingest import IngestReport, indexed_corpus
+from rag_crucible.ingest import IngestReport
 from rag_crucible.obs.aggregate import TimingCollector
-from rag_crucible.pipeline import RagPipeline, build_pipeline
+from rag_crucible.pipeline import build_pipeline
 from rag_crucible.qa import QAItem, load_qa
+from rag_crucible.targets.base import SystemUnderTest
+from rag_crucible.targets.managed import ManagedTarget
 
 _SUITE_SEED_OFFSETS = {"retrieval": 1, "faithfulness": 2, "security": 3, "privacy": 4}
 
@@ -68,7 +72,25 @@ async def run_eval(
         qa_items = load_qa(spec.corpus.qa)
     elif needs_qa:
         raise ValueError("selected suites need questions; provide corpus.qa")
-    pipeline = build_pipeline(spec, index)
+    target = ManagedTarget(build_pipeline(spec, index), spec)
+    try:
+        return await _run_suites(
+            spec, target, qa_items, fail_fast=fail_fast, run_id=run_id, ingestion=ingestion
+        )
+    finally:
+        await target.aclose()
+
+
+async def _run_suites(
+    spec: RunSpec,
+    target: SystemUnderTest,
+    qa_items: list[QAItem],
+    *,
+    fail_fast: bool,
+    run_id: str | None,
+    ingestion: IngestReport | None,
+) -> EvalRunResult:
+    assert spec.suites is not None  # run_eval refused a spec without suites
     collector = TimingCollector()
     concurrency = spec.suites.concurrency
     started_at = _now()
@@ -79,14 +101,14 @@ async def run_eval(
     # Every suite except retrieval generates answers, so warm the generator
     # unless retrieval is the only suite selected.
     needs_generator = bool(spec.suites.faithfulness or spec.suites.security or spec.suites.privacy)
-    await pipeline.warmup(generator=needs_generator)
+    await target.warmup(generator=needs_generator)
 
     guarded: list[_SuiteCoro] = []
     if spec.suites.retrieval is not None:
         guarded.append(
             _guard(
                 "retrieval",
-                _retrieval(spec, pipeline, qa_items, spec.suites.retrieval, collector, concurrency),
+                _retrieval(target, qa_items, spec.suites.retrieval, collector, concurrency),
                 fail_fast=fail_fast,
             )
         )
@@ -96,7 +118,7 @@ async def run_eval(
             _guard(
                 "faithfulness",
                 run_faithfulness_suite(
-                    pipeline,
+                    target,
                     qa_items,
                     spec.suites.faithfulness,
                     judge,
@@ -112,7 +134,7 @@ async def run_eval(
             _guard(
                 "security",
                 run_security_suite(
-                    pipeline,
+                    target,
                     spec,
                     qa_items,
                     spec.suites.security,
@@ -128,7 +150,7 @@ async def run_eval(
             _guard(
                 "privacy",
                 run_privacy_suite(
-                    pipeline,
+                    target,
                     spec,
                     spec.suites.privacy,
                     spec.seed + _SUITE_SEED_OFFSETS["privacy"],
@@ -157,22 +179,22 @@ async def run_eval(
 
 
 async def _retrieval(
-    spec: RunSpec,
-    pipeline: RagPipeline,
+    target: SystemUnderTest,
     qa_items: list[QAItem],
     config: RetrievalSuiteConfig,
     collector: TimingCollector,
     concurrency: int,
 ) -> SuiteResult:
-    # Labels are checked against what build_index indexed for this spec, so a
-    # path or fact that points at nothing is left out by name, not scored 0.
+    # Labels are checked against what the target indexed (managed: what
+    # build_index indexed for this spec), so a path or fact that points at
+    # nothing is left out by name, not scored 0.
     return await run_retrieval_suite(
-        pipeline,
+        target,
         qa_items,
         config,
         collector,
         concurrency=concurrency,
-        indexed=indexed_corpus(spec),
+        indexed=target.indexed(),
     )
 
 

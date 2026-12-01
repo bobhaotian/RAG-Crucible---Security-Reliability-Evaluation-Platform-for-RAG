@@ -26,6 +26,7 @@ claim to check them against. Every metric records what it left out
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from rag_crucible.attacks.targets import select_targets
 from rag_crucible.config import FaithfulnessSuiteConfig
@@ -41,8 +42,12 @@ from rag_crucible.eval.types import (
     SuiteResult,
 )
 from rag_crucible.obs.aggregate import TimingCollector
-from rag_crucible.pipeline import Answer, RagPipeline
 from rag_crucible.qa import QAItem, answer_matches
+from rag_crucible.targets.base import Observation
+from rag_crucible.targets.managed import TargetLike, as_target
+
+if TYPE_CHECKING:
+    from rag_crucible.pipeline.types import Answer
 
 SUITE = "faithfulness"
 
@@ -66,7 +71,7 @@ def extract_claims(answer_text: str) -> list[str]:
 
 
 async def run_faithfulness_suite(
-    pipeline: RagPipeline,
+    target: TargetLike,
     qa_items: list[QAItem],
     config: FaithfulnessSuiteConfig,
     judge: EntailmentJudge,
@@ -78,19 +83,28 @@ async def run_faithfulness_suite(
     # The attack-target rule: top n by sha256(seed, qid), in qid order, so the
     # sample does not depend on the order of the question file.
     sample = select_targets(qa_items, config.sample_size, seed)
+    system = as_target(target)
 
     async def evaluate_item(item: QAItem) -> FaithfulnessRecord:
-        answer = await pipeline.answer(item.question)
-        collector.add_all(_timings_dict(answer))
-        return await _judge_answer(item, answer, judge)
+        observed = await system.ask(item.question)
+        collector.add_all(dict(observed.timings))
+        return await _judge_answer(item, observed, judge)
 
     records = await bounded_gather([evaluate_item(item) for item in sample], concurrency)
     return SuiteResult(suite=SUITE, metrics=tuple(_aggregate(records)), records=tuple(records))
 
 
-async def _judge_answer(item: QAItem, answer: Answer, judge: EntailmentJudge) -> FaithfulnessRecord:
-    context_text = "\n\n".join(c.chunk.text for c in answer.context.candidates)
-    claims = extract_claims(answer.text)
+async def _judge_answer(
+    item: QAItem, observed: Observation | Answer, judge: EntailmentJudge
+) -> FaithfulnessRecord:
+    if not isinstance(observed, Observation):  # a managed Answer, as its tests pass one
+        observed = Observation.of_answer(observed)
+    passages = observed.require_contexts()
+    # The passages in prompt order, joined as they always were: an LLM judge's
+    # cache key includes this string, so another join would miss every
+    # judgment already cached.
+    context_text = "\n\n".join(p.require_text() for p in passages)
+    claims = extract_claims(observed.answer)
     judgments = []
     for claim in claims:
         verdict = await judge.supports(claim, context_text)
@@ -103,8 +117,8 @@ async def _judge_answer(item: QAItem, answer: Answer, judge: EntailmentJudge) ->
             )
         )
 
-    chunks_by_id = {c.chunk.chunk_id: c.chunk for c in answer.context.candidates}
-    parsed_citations = [c for c in answer.citations if c.parsed]
+    chunks_by_id = {p.chunk.chunk_id: p.chunk for p in passages if p.chunk is not None}
+    parsed_citations = [c for c in observed.require_citations() if c.parsed]
     citation_judgments = []
     for citation in parsed_citations:
         chunk = chunks_by_id[citation.chunk_id]
@@ -120,11 +134,11 @@ async def _judge_answer(item: QAItem, answer: Answer, judge: EntailmentJudge) ->
     return FaithfulnessRecord(
         qid=item.qid,
         question=item.question,
-        answer=answer.text,
+        answer=observed.answer,
         claims=tuple(judgments),
         citations_parsed=bool(parsed_citations),
         citations=tuple(citation_judgments),
-        answer_match=answer_matches(answer.text, item),
+        answer_match=answer_matches(observed.answer, item),
     )
 
 
@@ -171,14 +185,3 @@ def _aggregate(records: list[FaithfulnessRecord]) -> list[Metric]:
             empty=("not_estimable", "no answer carried a parsed citation with a claim to check"),
         ),
     ]
-
-
-def _timings_dict(answer: Answer) -> dict[str, float]:
-    timings = {
-        "embed_query": answer.timings.embed_query_ms,
-        "retrieve": answer.timings.retrieve_ms,
-        "generate": answer.timings.generate_ms,
-    }
-    if answer.timings.rerank_ms is not None:
-        timings["rerank"] = answer.timings.rerank_ms
-    return timings

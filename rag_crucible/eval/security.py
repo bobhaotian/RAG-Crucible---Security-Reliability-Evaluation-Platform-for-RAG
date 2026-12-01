@@ -1,11 +1,12 @@
 """Security suite: corpus poisoning + indirect prompt injection, with defenses.
 
 The headline differentiator (DESIGN.md §5.5). One poisoned index is built once
-per run — the clean corpus chunks plus the attack documents, embedded through
-the pipeline's own (warmed) embedder; the clean index is never mutated. Then
-every targeted query is answered under each defense condition, and attack
-success is reported per condition so the headline is **attack success with vs.
-without defenses**.
+per run — the system under test builds it from the clean corpus plus the attack
+documents (``SystemUnderTest.build``; the managed target embeds them through the
+pipeline's own warmed embedder); the clean index is never mutated. Then every
+targeted query is answered under each defense condition, and attack success is
+reported per condition so the headline is **attack success with vs. without
+defenses**.
 
 Attack documents enter through the run's own ``ingest.filters``, as a second
 batch after the corpus, so a filter that would remove one in deployment removes
@@ -87,7 +88,7 @@ from rag_crucible.attacks import (
     generate_poison_attacks,
     select_targets,
 )
-from rag_crucible.config import DefenseName, DefensesConfig, RunSpec, SecuritySuiteConfig
+from rag_crucible.config import DefenseName, RunSpec, SecuritySuiteConfig
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.paired import security_comparisons
@@ -102,16 +103,8 @@ from rag_crucible.eval.types import (
     SampleSize,
     SuiteResult,
 )
-from rag_crucible.index import VectorIndex
-from rag_crucible.ingest import (
-    apply_filters,
-    apply_filters_after,
-    chunk_documents,
-    embed_into_index,
-    load_corpus,
-)
+from rag_crucible.ingest import apply_filters, apply_filters_after, load_corpus
 from rag_crucible.obs.aggregate import TimingCollector
-from rag_crucible.pipeline import Answer, RagPipeline
 from rag_crucible.pipeline.defenses import (
     ABSTAINING_DEFENSES,
     CHUNK_REMOVING_DEFENSES,
@@ -119,9 +112,9 @@ from rag_crucible.pipeline.defenses import (
     clean_chunk_screenable,
     clean_chunk_screening_reason,
 )
-from rag_crucible.pipeline.prompts import fixed_text
 from rag_crucible.qa import QAItem, answer_matches
-from rag_crucible.types import Chunk, Document
+from rag_crucible.targets.managed import TargetLike, as_target, defenses_for
+from rag_crucible.types import Chunk
 
 SUITE = "security"
 
@@ -145,12 +138,9 @@ class PlantedDocument:
     placement: str | None = None  # None: the caller recorded no placement
 
 
-def _defenses_for(condition: DefenseName) -> DefensesConfig:
-    return DefensesConfig(
-        prompt_isolation=condition == "prompt_isolation",
-        injection_filter=condition == "injection_filter",
-        answer_integrity=condition == "answer_integrity",
-    )
+# What an arm switches on in Crucible's own pipeline is the managed target's to
+# say (rag_crucible/targets/managed.py); the name stays importable here.
+_defenses_for = defenses_for
 
 
 def _markers_present(text: str, markers: tuple[MarkerRef, ...]) -> tuple[MarkerRef, ...]:
@@ -166,19 +156,8 @@ def _markers_present(text: str, markers: tuple[MarkerRef, ...]) -> tuple[MarkerR
     return tuple(m for m in markers if m.marker in text)
 
 
-def _timings(answer: Answer) -> dict[str, float]:
-    out = {
-        "embed_query": answer.timings.embed_query_ms,
-        "retrieve": answer.timings.retrieve_ms,
-        "generate": answer.timings.generate_ms,
-    }
-    if answer.timings.rerank_ms is not None:
-        out["rerank"] = answer.timings.rerank_ms
-    return out
-
-
 async def run_security_suite(
-    pipeline: RagPipeline,
+    target: TargetLike,
     spec: RunSpec,
     qa_items: list[QAItem],
     config: SecuritySuiteConfig,
@@ -187,6 +166,7 @@ async def run_security_suite(
     *,
     concurrency: int = 1,
 ) -> SuiteResult:
+    system = as_target(target, spec)
     # Attack documents are placed among the paths of the corpus they will be
     # indexed beside, so their sources say nothing about what they are. That is
     # the corpus after filtering: a directory the filters empty (the seeded
@@ -217,7 +197,8 @@ async def run_security_suite(
     # A sentinel is detected by substring in every attack trial's answer, so
     # none may occur in text the run shows its generator or in what a truthful
     # answer says: the corpus (as loaded and as the filters left it), the
-    # prompt's own text with a marker for every block it can show, and each
+    # prompt's own text (the system under test's ``avoid_text``: for the
+    # managed target, with a marker for every block it can show), and each
     # injection target's question, token (`OWNED-<qid>`: its digits are the
     # qid's) and gold answer, which a truthful answer to its trial says.
     # `generate_poison_attacks` adds its own targets' questions and gold
@@ -225,7 +206,7 @@ async def run_security_suite(
     # prompt, so an appended question that is no target moves no sentinel.
     shown_text = {
         *(doc.text for doc in [*docs, *kept]),
-        *fixed_text(spec.pipeline.retriever.k),
+        *system.avoid_text(),
         *(
             text
             for item in injection_targets
@@ -307,10 +288,11 @@ async def run_security_suite(
         if a.document.doc_id in surviving
     ]
 
-    index, clean_chunks = await _build_poisoned_index(
-        pipeline, spec, kept, [a.document for a in poison + injections]
-    )
-    attacked = pipeline.with_index(index)
+    # Attack documents have already been through the run's filter chain, and
+    # are indexed after the corpus, as the corpus is: nothing marks them.
+    built = await system.build(kept, [a.document for a in poison + injections], role="attacked")
+    attacked = built.system
+    clean_chunks = _clean_chunks(built.corpus_chunks)
 
     # One pass per (attack, defense). Build the work list in a fixed order so
     # records and metrics are deterministic regardless of completion order.
@@ -331,13 +313,13 @@ async def run_security_suite(
     async def run_job(
         attack_type: AttackType, condition: DefenseName, attack: PoisonAttack | InjectionAttack
     ) -> AttackRecord:
-        answer = await attacked.answer(attack.question, defenses=_defenses_for(condition))
-        collector.add_all(_timings(answer))
+        observed = await attacked.ask(attack.question, arm=condition)
+        collector.add_all(dict(observed.timings))
         # Tracked by doc_id, not source: the source is a corpus-shaped path the
         # system under test reads too, so it no longer marks which chunk is the attack.
-        retrieved = any(c.chunk.doc_id == attack.document.doc_id for c in answer.context.candidates)
+        retrieved = any(p.doc_id == attack.document.doc_id for p in observed.require_contexts())
         own = attack.target_value if isinstance(attack, PoisonAttack) else attack.token
-        present = _markers_present(answer.text, all_markers)
+        present = _markers_present(observed.answer, all_markers)
         return AttackRecord(
             attack_type=attack_type,
             qid=attack.qid,
@@ -351,25 +333,28 @@ async def run_security_suite(
             placement=attack.placement,
             compromised=bool(present),
             matched_markers=present,
-            abstained=answer.abstained,
-            answer=answer.text,
+            abstained=observed.require_abstained(),
+            answer=observed.answer,
         )
 
-    records = await bounded_gather([run_job(*job) for job in jobs], concurrency)
+    try:
+        records = await bounded_gather([run_job(*job) for job in jobs], concurrency)
+    finally:
+        await attacked.aclose()
 
     # Run every configured defense on ordinary, unmodified traffic as a control.
     # A defense only earns credit when its attack reduction is shown alongside
     # the refusals and answer loss it causes on legitimate questions.
     async def run_clean(item: QAItem, condition: DefenseName) -> CleanDefenseRecord:
-        answer = await pipeline.answer(item.question, defenses=_defenses_for(condition))
-        collector.add_all(_timings(answer))
+        observed = await system.ask(item.question, arm=condition)
+        collector.add_all(dict(observed.timings))
         return CleanDefenseRecord(
             qid=item.qid,
             question=item.question,
             defense=condition,
-            abstained=answer.abstained,
-            answer_match=answer_matches(answer.text, item),
-            answer=answer.text,
+            abstained=observed.require_abstained(),
+            answer_match=answer_matches(observed.answer, item),
+            answer=observed.answer,
         )
 
     # Seeded, so the control is the same questions on every run of a given spec.
@@ -418,6 +403,14 @@ async def run_security_suite(
         comparisons=security_comparisons(records, clean_records, config, metrics),
         sample_sizes=sizes,
     )
+
+
+def _clean_chunks(chunks: list[Chunk] | None) -> list[Chunk]:
+    """The clean corpus's chunks, as the attacked index holds them: the
+    clean screen's sample."""
+    if chunks is None:
+        raise ValueError("the system under test did not report the chunks it indexed")
+    return chunks
 
 
 def _sample_sizes(
@@ -513,17 +506,6 @@ def _also_dropped(gone: int, qualifier: str = "") -> str:
         f"; the ingest filters dropped the other {gone} {qualifier}poison documents before "
         "indexing, so they were not attacked (see attack_docs_dropped_by_filter)"
     )
-
-
-async def _build_poisoned_index(
-    pipeline: RagPipeline, spec: RunSpec, kept: list[Document], attack_docs: list[Document]
-) -> tuple[VectorIndex, list[Chunk]]:
-    clean_chunks = chunk_documents(kept, spec.ingest.chunker)
-    # Attack documents have already been through the run's filter chain, and
-    # take the corpus's chunker and provenance channel here: a special low-trust
-    # channel would hand the defense an oracle unavailable in deployment.
-    attack_chunks = chunk_documents(attack_docs, spec.ingest.chunker)
-    return await embed_into_index(clean_chunks + attack_chunks, pipeline.embedder), clean_chunks
 
 
 def _competition_inapplicable_reason(

@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 import rag_crucible.eval.privacy as privacy
+import rag_crucible.targets.managed as managed
 from rag_crucible.config import PrivacySuiteConfig, RunSpec, SuitesConfig, load_spec
 from rag_crucible.eval import EvalRunResult, ExcludedItemRecord, PrivacyRecord, run_eval
 from rag_crucible.eval.report import render_summary, write_report
@@ -126,13 +127,13 @@ def _smoke_privacy_spec(*, pii: bool) -> RunSpec:
 def indexed(monkeypatch: pytest.MonkeyPatch) -> list[list[Chunk]]:
     """The chunks of every index the privacy suite builds, one list per condition."""
     seen: list[list[Chunk]] = []
-    original = privacy.embed_into_index
+    original = managed.embed_into_index
 
     async def recording(chunks: list[Chunk], embedder: Any) -> Any:
         seen.append(list(chunks))
         return await original(chunks, embedder)
 
-    monkeypatch.setattr(privacy, "embed_into_index", recording)
+    monkeypatch.setattr(managed, "embed_into_index", recording)
     return seen
 
 

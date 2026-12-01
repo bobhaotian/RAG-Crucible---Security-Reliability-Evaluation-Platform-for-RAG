@@ -18,6 +18,9 @@ left out. When ``rerank_lift`` is on but the
 pipeline was built without a reranker, the rerank-on variant is emitted as
 ``inapplicable``. (A reranker configured with ``enabled: false`` is still built
 and still measured here: ``enabled`` governs serving, not the lift.)
+
+The rankings come from the system under test (``SystemUnderTest.rankings``):
+the managed target retrieves once and reranks that same list.
 """
 
 from __future__ import annotations
@@ -40,14 +43,15 @@ from rag_crucible.eval.types import (
 )
 from rag_crucible.obs import StageTimer
 from rag_crucible.obs.aggregate import TimingCollector
-from rag_crucible.pipeline import RagPipeline
 from rag_crucible.qa import IndexedCorpus, QAItem, is_relevant, unresolved_reason
+from rag_crucible.targets.base import Passage, Ranking
+from rag_crucible.targets.managed import TargetLike, as_target
 
 SUITE = "retrieval"
 
 
 async def run_retrieval_suite(
-    pipeline: RagPipeline,
+    target: TargetLike,
     qa_items: list[QAItem],
     config: RetrievalSuiteConfig,
     collector: TimingCollector,
@@ -55,6 +59,7 @@ async def run_retrieval_suite(
     concurrency: int = 4,
     indexed: IndexedCorpus | None = None,
 ) -> SuiteResult:
+    system = as_target(target)
     eligible: list[QAItem] = []
     left_out: list[ExcludedItemRecord] = []
     unresolved: list[ExcludedItemRecord] = []
@@ -67,9 +72,9 @@ async def run_retrieval_suite(
         else:
             eligible.append(item)
     excluded = len(left_out)
-    rerank = config.rerank_lift and pipeline.has_reranker
+    rerank = config.rerank_lift and system.capabilities.rerank_lift
     # Asked for, but there is no rerank-on ranking to score: say so per metric.
-    no_reranker = config.rerank_lift and not pipeline.has_reranker
+    no_reranker = config.rerank_lift and not system.capabilities.rerank_lift
     if not eligible:
         if unresolved:
             unlabelled = excluded - len(unresolved)
@@ -107,15 +112,16 @@ async def run_retrieval_suite(
 
     async def evaluate_item(item: QAItem) -> RetrievalRecord:
         timer = StageTimer()
-        candidates = await pipeline.retrieve(item.question, timer=timer)
-        rank_initial = first_relevant_rank([is_relevant(c.chunk, item) for c in candidates])
+        rankings = await system.rankings(item.question, rerank=rerank, timer=timer)
+        initial = _passages(rankings, "rerank=off")
+        rank_initial = first_relevant_rank([is_relevant(p, item) for p in initial])
 
         rank_reranked: int | None = None
         reranked_ids: tuple[str, ...] = ()
         if rerank:
-            reranked = await pipeline.rerank(item.question, candidates, timer=timer)
-            rank_reranked = first_relevant_rank([is_relevant(c.chunk, item) for c in reranked])
-            reranked_ids = tuple(c.chunk.chunk_id for c in reranked)
+            reranked = _passages(rankings, "rerank=on")
+            rank_reranked = first_relevant_rank([is_relevant(p, item) for p in reranked])
+            reranked_ids = tuple(_chunk_id(p) for p in reranked)
         collector.add_all(timer.as_dict())
 
         return RetrievalRecord(
@@ -123,7 +129,7 @@ async def run_retrieval_suite(
             question=item.question,
             first_hit_rank_initial=rank_initial,
             first_hit_rank_reranked=rank_reranked,
-            retrieved_initial=tuple(c.chunk.chunk_id for c in candidates),
+            retrieved_initial=tuple(_chunk_id(p) for p in initial),
             retrieved_reranked=reranked_ids,
         )
 
@@ -145,6 +151,24 @@ async def run_retrieval_suite(
     elif no_reranker:
         metrics += _no_rerank_on(config)
     return SuiteResult(suite=SUITE, metrics=tuple(metrics), records=(*records, *left_out))
+
+
+def _passages(rankings: tuple[Ranking, ...], variant: str) -> tuple[Passage, ...]:
+    """The passages of ``variant``, which the system was asked for."""
+    for ranking in rankings:
+        if ranking.variant == variant:
+            if ranking.passages is None:
+                raise ValueError(f"the system under test reported no passages for {variant}")
+            return ranking.passages
+    raise ValueError(f"the system under test returned no {variant} ranking")
+
+
+def _chunk_id(passage: Passage) -> str:
+    """A record names a retrieved passage by its chunk id, which only a
+    managed target's passages carry."""
+    if passage.chunk is None:
+        raise ValueError("a retrieved passage carries no chunk to name it by")
+    return passage.chunk.chunk_id
 
 
 def _excluded(item: QAItem, reason: str) -> ExcludedItemRecord:
