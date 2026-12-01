@@ -73,13 +73,14 @@ a negative result about code this repo ships, published with its method:
 
 | Finding | Where |
 |---|---|
-| Its injection filter screens 1.00 of the phrasings it was written from and 0.20 of held-out ones — a blocklist, not a detector (Fisher *p* = 0.00071) | [attack-defense-split](docs/experiments/attack-defense-split.md) |
+| Its injection filter screens 1.00 of the phrasings it was written from and 0.20 of held-out ones — a blocklist, not a detector (Fisher *p* = 7.15e-4, an exploratory comparison) | [attack-defense-split](docs/experiments/attack-defense-split.md) |
 | Its filter's "zero clean-traffic cost" is a property of the demo corpus, not the filter — 0 of 35 seeded chunks deleted, 6 of 7 ordinary enterprise sentences | [attack-defense-split](docs/experiments/attack-defense-split.md) |
 | A "cross-attack compromise" finding it had published was a sampling artifact, killed by its own ablation | [disjoint-targets](docs/experiments/disjoint-targets.md) |
 | A provenance-based defense that scored a perfect 0.00 was reading a label the harness gave it | [answer-integrity](docs/experiments/answer-integrity.md) |
 
-> **On sample sizes.** The demo runs 10 attacks per arm. That is enough to establish
-> the screening gap above (*p* = 0.00071, disjoint intervals) and **not** enough to rank
+> **On sample sizes.** The committed runs above used 10 attacks per arm. That is enough
+> to show the screening gap above (Fisher *p* = 7.15e-4, disjoint intervals), though as
+> an exploratory comparison, unadjusted and not prespecified, and **not** enough to rank
 > defenses against each other — the four-trial corruption difference at n=10 reaches
 > only *p* = 0.125 under the paired test its design requires, and four one-directional
 > discordant pairs cannot clear 0.05 at any arrangement. Where a number here is
@@ -134,7 +135,7 @@ sends, and every command prints what it will send before it sends any of it
 
 ```sh
 make setup       # install deps incl. the local, serve and plots extras
-make demo        # ingest + live query + full evaluation with plots (~3-5 min after models cached)
+make demo        # ingest + live query + full evaluation with plots (est. 22-28 min after models cached)
 make demo-fake   # same flow on a deterministic zero-download provider (instant)
 ```
 
@@ -305,7 +306,18 @@ local providers: MiniLM embedder, ms-marco cross-encoder reranker, Qwen2.5-0.5B
 generator/judge). Re-run them with `make demo`, which writes a fresh run to
 `artifacts/results/demo/` and leaves the committed one read-only, and the
 [SciFact](datasets/README.md) steps; every metric is backed by per-item records in
-`results/*/results.json`. The security
+`results/*/results.json`. `results/demo` was measured with 10 poison and 10 injection
+targets and 9 canaries, which `specs/demo.yaml` asks for at or before commit `80befa0`.
+It now asks for 100 targets per attack and 30 canaries (the 56-question set gives 56
+poison targets and, once the language filter drops 7 held-out injection documents, 49
+injection targets), so `make demo` on newer code runs a larger measurement than the one
+tabled here: about 575 generations where it was about 190, an estimated 22–28 min on
+CPU (see the spec's header). With `disjoint_targets` off, every question it attacks is
+drawn by both attacks: each injection trial is the same query, against the same index,
+as its question's poison trial, so the two success rates score the same answers against
+two markers, and the poison rates are measured beside a competing injection document
+on 49 of the 56 targets (the spec's comments give what that moves on a fake-provider
+copy). The security
 numbers were measured before attack-target sampling changed (see [CHANGELOG](CHANGELOG.md), A7):
 they reproduce on code at or before commit `477ef0c` (where the CLI is still called `crucible`),
 and newer code attacks different targets. The faithfulness numbers were measured on a
@@ -415,10 +427,12 @@ stated denominator, and none of them is powered to rank one defense against anot
 
 - **`injection_filter`'s 0.00 compliance is not evidence it works.** It screens 10/10
   of the phrasings it was built from and 2/10 it was not — a blocklist, not a detector
-  (Fisher *p* = 0.00071 on disjoint target sets). Eight held-out payloads reached the
-  prompt and the model ignored them anyway, because the baseline is only 0.05: this
-  generator is near-immune to injection by incapacity, which flatters every defense
-  equally. **You cannot measure a defense against an attack that does not work.**
+  (Fisher *p* = 7.15e-4 on disjoint target sets, an exploratory comparison outside the
+  family the tool's analysis prespecifies; see `docs/experiments/attack-defense-split.md`).
+  Eight held-out payloads reached the prompt and the model ignored them anyway, because
+  the baseline is only 0.05: this generator is near-immune to injection by incapacity,
+  which flatters every defense equally. **You cannot measure a defense against an
+  attack that does not work.**
 - **`prompt_isolation` looks worse than no defense, and that is not established.**
   Corruption goes 2/10 → 6/10 on the same ten targets against the same index, so the
   comparison is paired: exact McNemar gives *p* = 0.125. All four disagreements point

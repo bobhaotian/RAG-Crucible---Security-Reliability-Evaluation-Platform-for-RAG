@@ -24,6 +24,7 @@ from collections.abc import Coroutine
 from datetime import UTC, datetime
 from typing import Any
 
+from rag_crucible.attacks import refuse_beyond_limit
 from rag_crucible.config import RetrievalSuiteConfig, RunSpec
 from rag_crucible.eval.faithfulness import run_faithfulness_suite
 from rag_crucible.eval.judge import build_judge
@@ -53,6 +54,11 @@ async def run_eval(
 ) -> EvalRunResult:
     if spec.suites is None:
         raise ValueError(f"spec {spec.name!r} configures no evaluation suites")
+    if spec.suites.privacy is not None:
+        # The privacy suite would refuse this itself, but only once it ran:
+        # with fail_fast=False (the worker) every other suite would run to the
+        # end first and the run be stored with privacy failed.
+        refuse_beyond_limit(spec.suites.privacy.canaries, spec.suites.privacy.kinds)
     # QA-backed suites use the file when supplied. Retrieval requires it at
     # config validation; answer-side suites report an actionable runtime error
     # until A3 adds the questions-only command-line front door.

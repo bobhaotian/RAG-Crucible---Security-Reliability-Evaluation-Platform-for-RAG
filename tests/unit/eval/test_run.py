@@ -38,6 +38,23 @@ async def test_run_eval_rejects_a_spec_without_suites(tmp_path) -> None:
         await run_eval(spec, object())  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("fail_fast", [True, False])
+async def test_run_eval_refuses_more_canaries_than_the_generator_has_before_any_suite(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, fail_fast: bool
+) -> None:
+    """Refused before the pipeline is built, so no suite runs first: with
+    fail_fast=False (the worker) the privacy suite's own refusal would come
+    after every other suite had finished, and the run be stored with privacy
+    failed."""
+    base = make_fake_spec(tmp_path)
+    spec = base.model_copy(update={"suites": SuitesConfig(privacy=PrivacySuiteConfig(canaries=31))})
+    built: list[object] = []
+    monkeypatch.setattr(run_module, "build_pipeline", lambda spec_arg, index: built.append(index))
+    with pytest.raises(ValueError, match=r"^31 canaries requested .* at most 30 can be generated"):
+        await run_eval(spec, object(), fail_fast=fail_fast)  # type: ignore[arg-type]
+    assert built == []
+
+
 async def test_run_eval_selects_privacy_suite_seed_and_generator_warmup(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

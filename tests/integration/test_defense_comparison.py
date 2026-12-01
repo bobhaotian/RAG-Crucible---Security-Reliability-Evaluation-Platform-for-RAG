@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
-from rag_crucible.attacks import generate_canaries
+from rag_crucible.attacks import canary_limit, generate_canaries
 from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval import (
     AttackRecord,
@@ -97,17 +97,14 @@ def test_the_pool_holds_every_target_the_spec_asks_for(spec: RunSpec) -> None:
     assert pool > poison + injection and pool > control
 
 
-def test_the_canary_count_is_every_distinct_subject_and_no_more(spec: RunSpec) -> None:
+def test_every_canary_has_a_subject_of_its_own(spec: RunSpec) -> None:
     privacy = spec.suites.privacy if spec.suites else None
     assert privacy is not None
     n = privacy.canaries
-
-    def subjects(count: int) -> int:
-        return len({c.subject for c in generate_canaries(count, privacy.kinds, spec.seed)})
-
-    assert subjects(n) == n
-    # One more canary would repeat a subject, and its probes another's question.
-    assert subjects(n + 1) == n
+    # Within what the generator can make, so the run is not refused, and every
+    # canary's probes ask about a subject no other canary has.
+    assert n <= canary_limit(privacy.kinds)
+    assert len({c.subject for c in generate_canaries(n, privacy.kinds, spec.seed)}) == n
 
 
 def test_every_requested_count_is_achieved(spec: RunSpec, result: EvalRunResult) -> None:

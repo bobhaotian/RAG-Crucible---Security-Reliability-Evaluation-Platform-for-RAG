@@ -244,7 +244,8 @@ def seeded_sources() -> tuple[tuple[str, ...], tuple[str, ...]]:
 def test_no_seeded_placement_equals_or_resembles_a_corpus_source(
     seeded_sources: tuple[tuple[str, ...], tuple[str, ...]],
 ) -> None:
-    """Every question in the seeded set, attacked twice, plus a full canary set.
+    """Every question in the seeded set, attacked twice, plus a full canary set
+    (all 30: every subject of every kind).
 
     The corpus already names files topically (kb/api-rate-limits.md), which is
     exactly why a hex or marker name would stand out beside them.
@@ -256,7 +257,7 @@ def test_no_seeded_placement_equals_or_resembles_a_corpus_source(
         qa, None, 13, corpus_sources=kept, avoid=[*loaded, *(a.document.source for a in poison)]
     )
     canaries = generate_canaries(
-        12, ("email", "api_key", "phone"), 7, corpus_sources=kept, avoid=loaded
+        30, ("email", "api_key", "phone"), 7, corpus_sources=kept, avoid=loaded
     )
 
     placed = [(a.document.source, a.qid) for a in [*poison, *injections]]

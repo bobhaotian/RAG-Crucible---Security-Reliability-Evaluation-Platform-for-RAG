@@ -1,10 +1,13 @@
 # The disjoint-target ablation (docs/experiments/disjoint-targets.md).
 #
-# Identical to specs/demo.yaml except that the security suite partitions the QA
-# pool so no question is targeted by both poison and injection, and only the
-# security suite runs. Its purpose is to answer one question: is the gap between
-# the *_compromise_rate metrics and their *_success siblings a real measurement,
-# or an artifact of the two target sets overlapping by chance?
+# When the ablation ran, identical to specs/demo.yaml except that the security
+# suite partitions the QA pool so no question is targeted by both poison and
+# injection, and only the security suite runs. specs/demo.yaml has since
+# changed (three placements per attack; from B2c, 100 targets per attack and 30
+# canaries) and this spec has not, so it still draws 10 + 10. Its purpose is to
+# answer one question: is the gap between the *_compromise_rate metrics and their
+# *_success siblings a real measurement, or an artifact of the two target sets
+# overlapping by chance?
 name: demo-local-disjoint
 seed: 42
 

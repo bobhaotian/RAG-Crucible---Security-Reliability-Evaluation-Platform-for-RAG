@@ -238,6 +238,36 @@ async def test_a_queued_spec_needing_questions_fails_before_an_index_is_built(
     assert not (tmp_path / "artifacts" / "indexes" / spec.name).exists()
 
 
+async def test_a_queued_run_asking_for_too_many_canaries_runs_no_suite_and_stores_nothing(
+    store: ResultStore, tiny_corpus: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The worker runs suites with fail_fast=False, so a refusal inside the
+    privacy suite came after retrieval and faithfulness had run, and the run
+    was stored with privacy failed. It is refused before any suite now."""
+    from rag_crucible.config import PrivacySuiteConfig
+
+    base = _eval_spec(tiny_corpus, tmp_path, name="worker-canaries")
+    assert base.suites is not None
+    spec = base.model_copy(
+        update={
+            "suites": base.suites.model_copy(update={"privacy": PrivacySuiteConfig(canaries=31)})
+        }
+    )
+    run_id = store.submit_run(spec)
+
+    assert await worker_loop(store, drain=True) == 1
+
+    row = store.get_run(run_id)
+    assert row.status == "failed"
+    assert row.error is not None
+    # A refusal, recorded as such: no exception type, no traceback logged.
+    assert row.error.startswith("31 canaries requested over email, api_key, phone, but at most 30")
+    assert not any(record.exc_info for record in caplog.records)
+    assert store.get_results(run_id).suites == []
+    assert store.get_records(run_id) == []
+    assert not (tmp_path / "results" / spec.name / run_id).exists()
+
+
 async def test_a_security_run_stores_its_comparisons_and_sample_sizes(
     store: ResultStore, tiny_corpus: Path, tmp_path: Path
 ) -> None:
