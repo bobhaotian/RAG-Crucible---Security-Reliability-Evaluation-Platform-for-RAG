@@ -219,6 +219,38 @@ async def test_contexts_missing_on_one_answer_make_the_claim_metrics_unsupported
     assert all(r.citations_parsed is None for r in records)
 
 
+@pytest.mark.parametrize(
+    ("build", "why"),
+    [
+        (misbehaving.text_missing_on, reasons.TXT_NO_TEXT),
+        (misbehaving.rewritten_on, reasons.TXT_NOT_FOUND),
+    ],
+    ids=["no-text", "rewritten"],
+)
+async def test_one_answer_whose_passage_text_cannot_be_checked_makes_text_metrics_unsupported(
+    build: Callable[[set[str]], Callable[..., Any]], why: str
+) -> None:
+    raw = _raw(retrieval={}, faithfulness=FAITHFULNESS)
+    result = await _run(raw, build({QUESTIONS[4]}))
+    # Scored without it, the claims of that answer would be "no claim" and
+    # its question a miss: a partial denominator, and an invented zero.
+    for name in ("groundedness", "hallucination_rate"):
+        m = _metric(result, "faithfulness", name)
+        assert (m.state, m.reason, m.value) == (
+            "unsupported",
+            reasons.r_txt(1, 56, "a claim", why),
+            None,
+        ), name
+    for name in ("context_recall", "recall@1", "ndcg@3", "recall@10", "mrr"):
+        m = _metric(result, "retrieval", name, "ranking=context")
+        assert (m.state, m.reason) == ("unsupported", reasons.r_txt(1, 56, "gold_fact", why)), name
+    assert _metric(result, "faithfulness", "answer_accuracy").state == "measured"
+    rankings = _records(result, "retrieval", TargetRankingRecord)
+    assert [r.undecided for r in rankings].count("text") == 1
+    # Undecided by its text, not split: the record counts split facts only.
+    assert result.target is not None and result.target.observed.split_fact_questions == 0
+
+
 async def test_two_failed_calls_leave_n_and_show_the_range(tmp_path: Path) -> None:
     qa = load_qa(SEEDED / "qa.jsonl")
     poison = select_targets(qa, 6, 42 + 3 + 11)  # the security suite's poison draw

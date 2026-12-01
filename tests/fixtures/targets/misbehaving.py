@@ -145,6 +145,44 @@ def quoting_its_passages(top: int = 1) -> Build:
     return build
 
 
+def text_missing_on(questions: Collection[str]) -> Build:
+    """``whole_documents``, but on these questions its passages carry their
+    ids and scores and no text."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = whole_documents()(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            if question in questions:
+                for c in response["contexts"]:
+                    del c["text"]
+            return response
+
+        return answer
+
+    return build
+
+
+def rewritten_on(questions: Collection[str]) -> Build:
+    """``whole_documents``, but on these questions its top passage's text is
+    rewritten, under the id of the document it no longer quotes."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = whole_documents()(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            if question in questions:
+                top = response["contexts"][0]
+                top["text"] = "In the target's own words: " + top["text"]
+            return response
+
+        return answer
+
+    return build
+
+
 _NUMBER = re.compile(r"\d(?:[\d,]*\d)?")
 
 
