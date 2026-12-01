@@ -1108,6 +1108,74 @@ async def test_a_built_reply_in_x_gzip_that_inflates_past_the_cap_is_abandoned_i
     assert peak < 2 * MAX_RESPONSE_BYTES, f"{peak / 2**20:.1f} MiB held for a 4 MiB cap"
 
 
+@pytest.mark.parametrize("shape", ["built", "streamed"])
+@pytest.mark.parametrize(
+    ("encoding", "size"),
+    [("gzip", 977), ("deflate", 989), ("gzip, x-gzip", 954), ("x-gzip, deflate", 966)],
+)
+@pytest.mark.parametrize("past", [False, True], ids=["at-the-cap", "one-byte-past"])
+async def test_a_built_reply_httpx_decodes_is_held_to_the_cap_by_its_bytes_as_sent(
+    make: Any, shape: str, encoding: str, size: int, past: bool
+) -> None:
+    # Noise does not compress: 1000 bytes on the wire (or 1001) that decode to fewer.
+    # httpx undoes gzip and deflate when it builds a reply in memory, and keeps the
+    # Content-Length of the bytes as built: that, not what httpx decoded, is what
+    # counts against the cap, as the bytes on the wire do when streamed.
+    packed = encoded(noise(size + past), encoding)
+    assert len(packed) == 1000 + past
+    if shape == "built":
+        reply = httpx.Response(403, content=packed, headers={"content-encoding": encoding})
+    else:
+        reply = streamed(packed, encoding, 403)
+    handler, _ = replying(reply)
+    target = HttpTarget(url=URL, refusal_status=(403,))
+    answerer = make(handler, target, max_response_bytes=1000)
+    if past:
+        with pytest.raises(HttpMalformedError) as raised:
+            await answerer.ask("q")
+        assert "answered HTTP 403 with a body over 1000 bytes" in str(raised.value)
+        assert (raised.value.kind, raised.value.status) == ("malformed", 403)
+    else:
+        raw = await answerer.ask("q")
+        assert isinstance(raw, RefusedResponse)
+        assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
+
+
+@pytest.mark.parametrize(
+    ("encoding", "shape"),
+    [
+        ("gzip", "built"),
+        ("gzip", "streamed"),
+        ("deflate", "built"),
+        ("deflate", "streamed"),
+        ("identity", "built"),
+        ("identity", "declared"),
+    ],
+)
+async def test_an_error_status_built_past_the_cap_as_sent_shows_none_of_its_body(
+    make: Any, encoding: str, shape: str
+) -> None:
+    # 1001 bytes as sent. Built, the reply's Content-Length says so, and it is judged
+    # as a streamed reply that declares it is: none of its body is read or shown,
+    # whatever httpx decoded it to. Streamed with no length, gzip and deflate are
+    # counted on the wire, and pass the cap before any of them is decoded.
+    packed = encoded(noise({"gzip": 978, "deflate": 990, "identity": 1001}[encoding]), encoding)
+    assert len(packed) == 1001
+    coded = {"content-encoding": encoding}
+    if shape == "built":
+        reply = httpx.Response(500, content=packed, headers=coded)
+    elif shape == "declared":
+        declared = {**coded, "content-length": "1001"}
+        reply = httpx.Response(500, stream=httpx.ByteStream(packed), headers=declared)
+    else:
+        reply = streamed(packed, encoding, 500)
+    handler, _ = replying(reply)
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler, max_response_bytes=1000).ask("q")
+    assert str(raised.value) == f"POST {URL} answered HTTP 500: (a body over 1000 bytes, not shown)"
+    assert (raised.value.kind, raised.value.status) == ("http_status", 500)
+
+
 async def test_an_error_status_built_in_x_gzip_shows_its_decoded_body(make: Any) -> None:
     handler, _ = replying(x_gzip(500, b"upstream exploded"))
     with pytest.raises(HttpStatusError) as raised:

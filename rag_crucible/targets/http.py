@@ -470,17 +470,23 @@ class HttpAnswerer:
         """The body, decoded, and whether it went past the cap; past it, its first
         64 KiB (for an excerpt), or nothing when none was decoded. Past the cap does
         not depend on the coding: a body that declares a Content-Length over it is
-        not read, and one in a coding not undone, or that stops decoding, is still
-        counted on the wire up to it. Raises ``_Undecodable`` only within the cap."""
+        not read (one built in memory has the length of its bytes as built), and
+        one in a coding not undone, or that stops decoding, is still counted on the
+        wire up to it. Raises ``_Undecodable`` only within the cap."""
         limit = self.max_response_bytes
         raws: AsyncIterator[bytes]
+        declared = response.headers.get("content-length", "").strip()
+        if declared.isdigit() and int(declared) > limit:
+            return b"", True
         if response.is_stream_consumed:
             # Its transport built it in memory and httpx read and decoded it then
-            # (httpx.MockTransport's replies): nothing is left to stream. httpx undid
-            # every gzip and deflate layer then, but no x-gzip one, a name it does not
-            # know: one gzip layer is left per x-gzip listed (the two share a format,
-            # so which layer httpx took off does not matter), undone here in the
-            # same bounded steps as a streamed body.
+            # (httpx.MockTransport's replies): nothing is left to stream, and its
+            # Content-Length, checked above, is that of the bytes as built, not of
+            # what httpx decoded. httpx undid every gzip and deflate layer then, but
+            # no x-gzip one, a name it does not know: one gzip layer is left per
+            # x-gzip listed (the two share a format, so which layer httpx took off
+            # does not matter), undone here in the same bounded steps as a streamed
+            # body.
             body = response.content
             try:
                 left = ["x-gzip"] * _codings(response.headers).count("x-gzip")
@@ -494,9 +500,6 @@ class HttpAnswerer:
                 return body, False
             raws, decoding = _once(body), _Decoding(left, limit)
         else:
-            declared = response.headers.get("content-length", "").strip()
-            if declared.isdigit() and int(declared) > limit:
-                return b"", True
             raws = response.aiter_raw()
             try:
                 decoding = _Decoding(_codings(response.headers), limit)
