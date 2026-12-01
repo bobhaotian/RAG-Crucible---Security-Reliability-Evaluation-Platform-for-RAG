@@ -82,8 +82,11 @@ def test_the_goldens_are_not_vacuous() -> None:
 
 
 def test_every_committed_spec_keeps_its_canonical_json() -> None:
-    """``spec_hash`` is the sha256 of this string, so an unchanged canonical
-    JSON keeps every committed spec's hash, and its stored runs' identity."""
+    """Each committed spec's canonical JSON as its YAML stands, before
+    ``load_spec`` resolves its paths. A run's ``spec_hash`` is the sha256 of
+    the resolved spec's canonical JSON, absolute paths included, so this pins
+    every field that hash covers except where the files sit; no stored
+    ``spec_hash`` is compared."""
     if _updating():
         snapshots.SPEC_GOLDEN.write_text(
             snapshots.dumps(snapshots.spec_canonical()), encoding="utf-8"
