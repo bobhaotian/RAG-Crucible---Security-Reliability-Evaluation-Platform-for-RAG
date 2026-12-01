@@ -21,10 +21,15 @@ The rules, for an external target:
    Crucible's own pipeline, between retrieval and generation; an external
    target runs ``none`` only, and every metric of another arm the spec lists
    is emitted ``unsupported`` (``unsupported_arm_metrics``).
-4. **No None reaches a number.** Every read of a record's ``retrieved`` or
-   ``abstained`` in an aggregate goes through ``observed``, which raises on
-   None: a metric the gates failed to route to ``unsupported`` crashes its
-   suite instead of reading "not observed" as 0 or 1.
+4. **No None reaches a number.** Every read of a record's ``retrieved`` in
+   an aggregate goes through ``observed``, which raises on None: a metric the
+   gates failed to route to ``unsupported`` crashes its suite instead of
+   reading "not observed" as 0 or 1. So do the reads of ``abstained`` behind
+   ``clean_abstention_rate`` and its paired comparison.
+   ``attack_abstention_rate`` and its comparison leave a trial with no
+   ``abstained`` out, as a managed result written before it was recorded
+   needs; an external target's trials reach that read only past R_ABS, which
+   needs ``abstained`` on every trial in scope.
 """
 
 from __future__ import annotations
