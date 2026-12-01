@@ -990,6 +990,35 @@ async def test_a_declared_length_of_exactly_the_cap_is_read_and_one_byte_more_is
     assert stream.yielded == 0
 
 
+@pytest.mark.parametrize("shape", ["built", "streamed"])
+@pytest.mark.parametrize(
+    "length",
+    [
+        pytest.param(b"\xb2", id="superscript-two"),
+        pytest.param("٣".encode() * 8, id="arabic-indic-digits"),
+    ],
+)
+async def test_a_content_length_not_in_ascii_digits_declares_nothing(
+    make: Any, shape: str, length: bytes
+) -> None:
+    # httpx reads these as "²" and "٣٣٣٣٣٣٣٣". str.isdigit() accepts both; int()
+    # refuses the first and reads the second as 33333333, over the cap. A
+    # Content-Length is ASCII digits: any other value is no length, and the body is
+    # read and held to the cap as one that declares none.
+    def reply(body: bytes) -> httpx.Response:
+        headers = [(b"content-length", length)]
+        if shape == "built":
+            return httpx.Response(200, content=body, headers=headers)
+        return httpx.Response(200, stream=httpx.ByteStream(body), headers=headers)
+
+    handler, _ = replying(reply(json.dumps(ANSWER).encode()))
+    assert await make(handler).ask("q") == ANSWER
+    handler, _ = replying(reply(b'"' + b"x" * 999 + b'"'))
+    with pytest.raises(HttpMalformedError) as raised:
+        await make(handler, max_response_bytes=1000).ask("q")
+    assert "answered HTTP 200 with a body over 1000 bytes" in str(raised.value)
+
+
 @pytest.mark.parametrize("encoding", ["br", "zstd", "x-unknown"])
 async def test_a_built_reply_in_a_coding_not_undone_of_exactly_the_cap_is_within_it(
     make: Any, encoding: str

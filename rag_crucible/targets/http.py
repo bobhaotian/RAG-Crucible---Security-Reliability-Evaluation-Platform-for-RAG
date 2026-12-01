@@ -476,7 +476,9 @@ class HttpAnswerer:
         limit = self.max_response_bytes
         raws: AsyncIterator[bytes]
         declared = response.headers.get("content-length", "").strip()
-        if declared.isdigit() and int(declared) > limit:
+        # ASCII digits only: str.isdigit() also takes "²", which int() refuses, and
+        # "٣", which int() reads. Any other value declares no length.
+        if declared.isascii() and declared.isdigit() and int(declared) > limit:
             return b"", True
         if response.is_stream_consumed:
             # Its transport built it in memory and httpx read and decoded it then
