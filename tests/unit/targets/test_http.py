@@ -617,6 +617,22 @@ def test_the_target_checks_its_url_and_bounds() -> None:
     assert HttpTarget.from_url(URL, input_key="query").request.body == {"query": QUESTION}
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"url": "http://u:sk-live-LITERAL-0123456789@127.0.0.1:9/ask"},
+        {"request": {"body": {"q": QUESTION, "api_key": "sk-live-LITERAL-0123456789"}}},
+        {"request": {"body": {"q": QUESTION}, "headers": {"Host": "sk-live-LITERAL-0123456789"}}},
+    ],
+)
+def test_a_target_validation_error_never_shows_the_input_it_refused(fields: dict[str, Any]) -> None:
+    # HttpTarget is the outermost model here, so its setting is the one pydantic reads.
+    with pytest.raises(ValidationError) as raised:
+        HttpTarget(**{"url": URL, **fields})
+    assert "LITERAL" not in str(raised.value)
+    assert "LITERAL" not in repr(raised.value)
+
+
 @pytest.mark.parametrize("status", [200, 204, 302, 399, 429, 502, 503, 504, 600])
 def test_only_a_non_transient_4xx_or_5xx_can_be_declared_a_refusal(status: int) -> None:
     with pytest.raises(ValidationError, match=f"refusals.status {status}"):
