@@ -1334,7 +1334,9 @@ def read_by_its_transport(status: int, body: bytes, encoding: str, how: str) -> 
 
 
 @pytest.mark.parametrize("how", ["generator", "once"])
-@pytest.mark.parametrize("encoding", ["identity", "gzip", "x-gzip", "gzip, x-gzip"])
+@pytest.mark.parametrize(
+    "encoding", ["identity", "gzip", "x-gzip", "gzip, x-gzip", "x-gzip, x-gzip"]
+)
 async def test_a_reply_whose_stream_cannot_be_read_again_is_read_as_httpx_holds_it(
     make: Any, how: str, encoding: str
 ) -> None:
@@ -1351,6 +1353,11 @@ async def test_a_reply_whose_stream_cannot_be_read_again_is_read_as_httpx_holds_
         # What httpx decoded counts: x-gzip, which httpx leaves, is undone here.
         pytest.param("x-gzip", b"x" * 1000, False, id="x-gzip-decoded-at-the-cap"),
         pytest.param("x-gzip", b"x" * 1001, True, id="x-gzip-decoded-one-byte-past"),
+        # With nothing left to undo, what httpx decoded is the body that counts.
+        pytest.param("identity", b"x" * 1000, False, id="identity-at-the-cap"),
+        pytest.param("identity", b"x" * 1001, True, id="identity-one-byte-past"),
+        pytest.param("gzip", b"x" * 1000, False, id="gzip-decoded-at-the-cap"),
+        pytest.param("gzip", b"x" * 1001, True, id="gzip-decoded-one-byte-past"),
         # And the bytes as sent: gzipped noise of 1000 or 1001 bytes decodes to fewer.
         pytest.param("gzip", noise(977), False, id="gzip-sent-at-the-cap"),
         pytest.param("gzip", noise(978), True, id="gzip-sent-one-byte-past"),
@@ -1370,6 +1377,32 @@ async def test_a_reply_whose_stream_cannot_be_read_again_is_held_to_the_cap(
         with pytest.raises(HttpMalformedError) as raised:
             await answerer.ask("q")
         assert "answered HTTP 403 with a body over 1000 bytes" in str(raised.value)
+    else:
+        raw = await answerer.ask("q")
+        assert isinstance(raw, RefusedResponse)
+        assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
+
+
+@pytest.mark.parametrize("how", ["generator", "once"])
+@pytest.mark.parametrize("encoding", ["x-gzip, gzip", "x-gzip, x-gzip"])
+@pytest.mark.parametrize("past", [False, True], ids=["at-the-cap", "one-byte-past"])
+async def test_a_reply_whose_stream_cannot_be_read_again_is_held_to_the_cap_between_x_gzip_layers(
+    make: Any, how: str, encoding: str, past: bool
+) -> None:
+    # Under 50 bytes sent whose x-gzip stage is 1000 bytes (or 1001): x's in a gzip
+    # layer that keeps them as they are. httpx undid the gzip over it, or no layer
+    # in "x-gzip, x-gzip"; what it left is undone here, and that stage counts.
+    between = stored(b"x" * (977 + past), "gzip")
+    assert len(between) == 1000 + past
+    packed = gzip.compress(between, mtime=0)
+    assert len(packed) < 50
+    handler = read_by_its_transport(403, packed, encoding, how)
+    answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)), max_response_bytes=1000)
+    if past:
+        with pytest.raises(HttpMalformedError) as raised:
+            await answerer.ask("q")
+        assert "answered HTTP 403 with a body over 1000 bytes" in str(raised.value)
+        assert (raised.value.kind, raised.value.status) == ("malformed", 403)
     else:
         raw = await answerer.ask("q")
         assert isinstance(raw, RefusedResponse)
