@@ -538,14 +538,16 @@ class HttpAnswerer:
         if status == 422:
             found = fastapi_hint(_json_or_none(result.body), self.target.request)
             hint = f" {found};" if found else ""
-        over = " (over the size cap; first part shown)" if result.over_cap else ""
-        shown = (
-            f"(a body {result.undecodable}, not shown)"
-            if result.undecodable
-            else self._excerpt(result.body)
-        )
+        if result.undecodable:
+            shown = f"(a body {result.undecodable}, not shown)"
+        elif result.over_cap and not result.body:  # not read, or none of it decoded
+            shown = f"(a body over {self.max_response_bytes} bytes, not shown)"
+        elif result.over_cap:
+            shown = f"{self._excerpt(result.body)} (over the size cap; first part shown)"
+        else:
+            shown = self._excerpt(result.body)
         raise HttpStatusError(
-            self._clean(f"{self.label} answered HTTP {status}{tried}{note}:{hint} {shown}{over}"),
+            self._clean(f"{self.label} answered HTTP {status}{tried}{note}:{hint} {shown}"),
             attempts=attempts,
             status=status,
         )

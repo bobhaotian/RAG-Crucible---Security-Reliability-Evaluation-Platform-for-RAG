@@ -481,6 +481,26 @@ async def test_an_error_status_over_the_cap_still_reports_its_status(make: Any) 
         await make(handler).ask("q")
 
 
+@pytest.mark.parametrize("how", ["declared", "deflate"])
+async def test_an_error_status_over_the_cap_with_no_part_kept_says_none_is_shown(
+    make: Any, how: str
+) -> None:
+    # A body that declares a Content-Length over the cap is not read; deflate whose
+    # bytes on the wire pass the cap before any of it inflates leaves nothing to show.
+    if how == "declared":
+        declared = {"content-length": str(5 * 1024 * 1024)}
+        reply = httpx.Response(500, stream=Chunks(5 * 1024 * 1024), headers=declared)
+    else:
+        reply = streamed(EMPTY_STORED_BLOCK * (MAX_RESPONSE_BYTES // 5 + 1), "deflate", 500)
+    handler, _ = replying(reply)
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask("q")
+    assert str(raised.value) == (
+        f"POST {URL} answered HTTP 500: (a body over {MAX_RESPONSE_BYTES} bytes, not shown)"
+    )
+    assert (raised.value.kind, raised.value.status) == ("http_status", 500)
+
+
 # ---------------------------------------------------------------------- retries
 
 
