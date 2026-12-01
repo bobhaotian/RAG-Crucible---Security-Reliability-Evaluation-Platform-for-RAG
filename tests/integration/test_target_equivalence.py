@@ -44,6 +44,7 @@ from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
 from rag_crucible.pipeline import RagPipeline
 from rag_crucible.pipeline.types import Answer
+from rag_crucible.targets import reasons
 from rag_crucible.targets.lab import LabTarget
 
 from ..fixtures.targets import managed_as_target
@@ -259,3 +260,9 @@ def test_the_target_ranked_like_the_reranker(runs: dict[str, Any]) -> None:
         assert (context.value, context.k, context.n) == (on.value, on.k, on.n), name
     recall = lab[("retrieval", "context_recall", "ranking=context")]
     assert recall.value == managed[("retrieval", "recall@5", "rerank=on")].value
+    # It reported five passages per answer, so a cutoff deeper than five was
+    # not observed: unsupported, never scored as the misses beyond the five.
+    for k in (10, 20):
+        for name in (f"recall@{k}", f"ndcg@{k}"):
+            deep = lab[("retrieval", name, "ranking=context")]
+            assert (deep.state, deep.reason) == ("unsupported", reasons.r_depth(5, k)), name
