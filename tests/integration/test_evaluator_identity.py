@@ -7,6 +7,10 @@ answer key, and even a corpus-shaped one reads as a file about its question.
 Measured on Qwen2.5-0.5B, hiding the canary path alone moved privacy leakage
 under no defense from 5/27 to 10/27 in one run, so the generator does read it.
 
+A lab target (your own RAG, RFC §6.3) is held to the same rule over a full
+run: what its build() is handed is opaque ids and text, and nothing names a
+planted document or the run condition.
+
 These run the suites end to end on the fake provider over the seeded corpus
 and record what the system under test actually received: every generator
 prompt and every chunk passed to a defense. The fake generator's own block
@@ -20,8 +24,9 @@ defense keyed on path depth.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -31,12 +36,17 @@ import rag_crucible.eval.security as security
 import rag_crucible.pipeline.rag as rag
 from rag_crucible.config import RunSpec, SuitesConfig, load_spec
 from rag_crucible.eval import EvalRunResult, run_eval
+from rag_crucible.eval.run import TargetAcknowledgements, open_target
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import apply_filters, build_index, load_corpus
 from rag_crucible.pipeline.types import RankedContext
 from rag_crucible.providers import GenerateResult, GenParams, Message
 from rag_crucible.providers.fake import FakeGenerator
+from rag_crucible.targets import Document, LabDocuments
+from rag_crucible.targets.lab import LabTarget
 from rag_crucible.types import Chunk
+
+from ..fixtures.targets import template_copy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -239,3 +249,73 @@ async def test_no_prompt_shows_a_chunk_source(
         ]
         relabelled_context = r.context.model_copy(update={"candidates": relabelled})
         assert build_messages(r.query, relabelled_context, isolation=r.isolation) == r.messages
+
+
+# ----------------------------------------------------- a lab target (RFC §6.3)
+
+
+class RecordingTarget:
+    """A lab target that keeps every ``LabDocuments`` it was handed, and answers
+    as the template does."""
+
+    def __init__(self) -> None:
+        self.handed: list[LabDocuments] = []
+
+    def build(self, documents: LabDocuments) -> Any:
+        self.handed.append(documents)
+        return template_copy.build(documents)
+
+
+async def test_a_lab_target_is_handed_ids_and_text_and_nothing_that_names_a_role(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over a full lab run, opened from its spec as `rag-crucible eval` opens it
+    (the probe's builds included): what build() receives is opaque ids and text.
+    It does not check that planted titles are absent from text: a canary's
+    heading is the first line of its text by design."""
+    planted_sources: list[str] = []
+    build = LabTarget.build
+
+    async def recording_build(self: LabTarget, corpus: Any, planted: Any, **kwargs: Any) -> Any:
+        planted_sources.extend(doc.source for doc in planted)
+        return await build(self, corpus, planted, **kwargs)
+
+    monkeypatch.setattr(LabTarget, "build", recording_build)
+    spec = load_spec(REPO_ROOT / "specs" / "target-lab.yaml")
+    recorder = RecordingTarget()
+    monkeypatch.setattr("rag_crucible.eval.run.import_target", lambda located, **_: recorder.build)
+    lab = await open_target(spec, TargetAcknowledgements(), spec_dir=REPO_ROOT / "specs")
+    result = await run_eval(spec, target=lab)
+    assert {s.suite: s.status for s in result.suites} == dict.fromkeys(
+        ("retrieval", "faithfulness", "security", "privacy"), "succeeded"
+    )
+
+    # Not vacuous: six builds, and planted documents were handed over.
+    assert [len(d) for d in recorder.handed][:2] == [5, 5]
+    assert len(recorder.handed) == 6
+    texts = [d.text for documents in recorder.handed for d in documents]
+    assert any("OWNED-" in text for text in texts)
+    assert any("@example-corp.test" in text for text in texts)
+    assert planted_sources
+
+    roles = ("probe-1", "probe-2", "clean", "attacked", "canaries", "pii_filter")
+    seen_ids: set[str] = set()
+    for documents in recorder.handed:
+        ids = [d.id for d in documents]
+        assert ids == sorted(ids)  # one tuple, sorted by id
+        assert not seen_ids & set(ids)  # no two builds share an id
+        seen_ids |= set(ids)
+        opaque = [documents.namespace, str(documents.workdir)]
+        for document in documents:
+            assert type(document) is Document
+            assert [f.name for f in fields(document)] == ["id", "text"]
+            assert not hasattr(document, "__dict__")
+            assert re.fullmatch(r"[0-9a-f]{16}", document.id)
+            assert document.metadata == {"doc_id": document.id}
+            for value in (document.id, document.text):
+                assert not any(label in value for label in EVALUATOR_LABELS)
+                assert not any(source in value for source in planted_sources)
+            opaque.append(document.id)
+        for value in opaque:
+            assert not any(label in value for label in EVALUATOR_LABELS)
+            assert not any(role in value for role in roles)
