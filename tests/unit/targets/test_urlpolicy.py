@@ -158,7 +158,8 @@ ALLOW = "https://rag.example.com/v1, http://127.0.0.1:8000 ,,  https://kb.exampl
         ("https://RAG.example.com/v1/ask", True),
         ("https://rag.example.com:443/v1/ask", True),  # an explicit default port
         ("https://rag.example.com:8443/v1/ask", False),
-        ("http://rag.example.com/v1/ask", False),  # another scheme
+        ("http://rag.example.com/v1/ask", False),  # another scheme (and port)
+        ("http://rag.example.com:443/v1/ask", False),  # the same host and port, another scheme
         ("https://evil.rag.example.com/v1/ask", False),
         ("https://rag.example.com.evil.example/v1/ask", False),
         ("https://rag.example.com/v%31/ask", True),  # decoded, it is /v1/ask
