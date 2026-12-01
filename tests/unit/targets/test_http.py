@@ -242,15 +242,16 @@ async def test_a_relative_location_is_named_against_the_target_url(make: Any) ->
 
 
 class Chunks(httpx.AsyncByteStream):
-    """A body streamed in 64 KiB chunks with no Content-Length; counts what was read."""
+    """A body streamed in 64 KiB chunks (or ``size``) with no Content-Length; counts
+    what was read."""
 
-    def __init__(self, total: int, *, prefix: bytes = b"") -> None:
-        self.total, self.prefix, self.yielded = total, prefix, 0
+    def __init__(self, total: int, *, prefix: bytes = b"", size: int = 65536) -> None:
+        self.total, self.prefix, self.size, self.yielded = total, prefix, size, 0
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         sent = 0
         while sent < self.total:
-            chunk = (self.prefix if sent == 0 else b"") + b"x" * 65536
+            chunk = (self.prefix if sent == 0 else b"") + b"x" * self.size
             chunk = chunk[: self.total - sent]
             sent += len(chunk)
             self.yielded += 1
@@ -481,17 +482,21 @@ async def test_an_error_status_over_the_cap_still_reports_its_status(make: Any) 
         await make(handler).ask("q")
 
 
-@pytest.mark.parametrize("how", ["declared", "deflate"])
+@pytest.mark.parametrize("how", ["declared", "deflate", "br", "zstd"])
 async def test_an_error_status_over_the_cap_with_no_part_kept_says_none_is_shown(
     make: Any, how: str
 ) -> None:
     # A body that declares a Content-Length over the cap is not read; deflate whose
-    # bytes on the wire pass the cap before any of it inflates leaves nothing to show.
+    # bytes on the wire pass the cap before any of it inflates leaves nothing to show;
+    # and br or zstd, never decoded, is counted on the wire until it passes the cap.
     if how == "declared":
         declared = {"content-length": str(5 * 1024 * 1024)}
         reply = httpx.Response(500, stream=Chunks(5 * 1024 * 1024), headers=declared)
-    else:
+    elif how == "deflate":
         reply = streamed(EMPTY_STORED_BLOCK * (MAX_RESPONSE_BYTES // 5 + 1), "deflate", 500)
+    else:
+        coded = {"content-encoding": how}
+        reply = httpx.Response(500, stream=Chunks(5 * 1024 * 1024), headers=coded)
     handler, _ = replying(reply)
     with pytest.raises(HttpStatusError) as raised:
         await make(handler).ask("q")
@@ -870,21 +875,60 @@ async def test_a_status_not_declared_is_an_error_with_an_excerpt(make: Any) -> N
     assert len(message) <= len(f"POST {URL} answered HTTP 400: ") + 300
 
 
-@pytest.mark.parametrize("streamed_body", [False, True])
+@pytest.mark.parametrize("encoding", ["identity", "gzip", "br", "zstd"])
+@pytest.mark.parametrize("shape", ["built", "declared", "streamed"])
 async def test_a_declared_refusal_over_the_cap_is_malformed_not_a_refusal(
-    make: Any, streamed_body: bool
+    make: Any, shape: str, encoding: str
 ) -> None:
+    # Over the cap is over it whatever the body's coding: br and zstd, which are
+    # not decoded, are judged by their Content-Length or counted on the wire.
+    five_mib = 5 * 1024 * 1024
     head = b'{"contexts": ["'
-    reply = (
-        httpx.Response(403, stream=Chunks(5 * 1024 * 1024, prefix=head))
-        if streamed_body
-        else httpx.Response(403, content=head + b"x" * (5 * 1024 * 1024) + b'"]}')
-    )
+    payload = head + b"x" * five_mib + b'"]}'
+    coded = {} if encoding == "identity" else {"content-encoding": encoding}
+    stream = None
+    if shape == "built":  # read whole when built (gzip is decoded by httpx then)
+        content = gzip.compress(payload) if encoding == "gzip" else payload
+        reply = httpx.Response(403, content=content, headers=coded)
+    elif shape == "declared":  # a Content-Length over the cap: not read at all
+        stream = Chunks(five_mib, prefix=head)
+        declared = {**coded, "content-length": str(five_mib)}
+        reply = httpx.Response(403, stream=stream, headers=declared)
+    elif encoding == "gzip":  # a few KiB on the wire that inflate past the cap
+        reply = streamed(gzip.compress(payload), "gzip", 403)
+    else:  # no Content-Length: read until it passes the cap
+        stream = Chunks(five_mib, prefix=head)
+        reply = httpx.Response(403, stream=stream, headers=coded)
     handler, _ = replying(reply)
     with pytest.raises(HttpMalformedError) as raised:
         await make(handler, HttpTarget(url=URL, refusal_status=(403,))).ask("q")
     assert f"answered HTTP 403 with a body over {MAX_RESPONSE_BYTES} bytes" in str(raised.value)
     assert (raised.value.kind, raised.value.status) == ("malformed", 403)
+    if stream is not None:  # the 64th chunk passes the cap by the length of head
+        assert stream.yielded == (0 if shape == "declared" else 64), stream.yielded
+
+
+@pytest.mark.parametrize("encoding", ["identity", "br", "zstd", "gzip"])
+async def test_a_declared_refusal_streamed_past_a_small_cap_is_malformed_whatever_its_coding(
+    make: Any, encoding: str
+) -> None:
+    # 2000 bytes in 500-byte chunks, against a 1000-byte cap. None of them decodes:
+    # br and zstd are not undone, and as gzip the first chunk fails, under the cap.
+    target = HttpTarget(url=URL, refusal_status=(403,))
+    coded = {"content-encoding": encoding}
+    stream = Chunks(2000, size=500)
+    handler, _ = replying(httpx.Response(403, stream=stream, headers=coded))
+    with pytest.raises(HttpMalformedError) as raised:
+        await make(handler, target, max_response_bytes=1000).ask("q")
+    assert "answered HTTP 403 with a body over 1000 bytes" in str(raised.value)
+    assert (raised.value.kind, raised.value.status) == ("malformed", 403)
+    assert stream.yielded == 3  # the third passes the cap; the fourth never comes
+    # At the cap, the same reply is a refusal: its body, not JSON or not decoded,
+    # reports no contexts.
+    handler, _ = replying(httpx.Response(403, stream=Chunks(1000, size=500), headers=coded))
+    raw = await make(handler, target, max_response_bytes=1000).ask("q")
+    assert isinstance(raw, RefusedResponse)
+    assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
 
 
 async def test_a_declared_refusal_is_never_retried(make: Any) -> None:

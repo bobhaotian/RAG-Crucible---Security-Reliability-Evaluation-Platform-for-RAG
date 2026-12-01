@@ -16,10 +16,10 @@ and whose ``attempts`` says how many requests were sent:
   a read or write timed out: ``HttpTimeoutError`` (``timeout``);
 - a 3xx, named with its ``Location``, which is never followed, or a non-2xx
   status not declared a refusal: ``HttpStatusError`` (``http_status``);
-- a body over 4 MiB, a 2xx body in a ``Content-Encoding`` other than gzip or
-  deflate or one that does not decode, not JSON, or not readable by the
-  ``response:`` mapping: ``HttpMalformedError``, a ``MalformedResponse``
-  (``malformed``), with its status;
+- a 2xx or declared refusal whose body is over 4 MiB, whatever its coding, or a
+  2xx body in a ``Content-Encoding`` other than gzip or deflate or one that does
+  not decode, not JSON, or not readable by the ``response:`` mapping:
+  ``HttpMalformedError``, a ``MalformedResponse`` (``malformed``), with its status;
 - a request that could not be built or sent (a variable unset at call time):
   ``HttpRequestError`` (``raised``).
 
@@ -44,8 +44,11 @@ or deflate, each layer of a list) is undone 64 KiB at a time; every stage, from
 the bytes on the wire to the decoded body, is abandoned past 4 MiB. So a 5 MiB
 body, or a few hundred bytes that would inflate past 4 MiB, is an error and is
 never held whole: what is held is at most the 4 MiB cap and a step per layer.
-A body in any other ``Content-Encoding``, or one that does not decode, is not
-read, and its status decides the ending as for any reply: a retried status is
+Whether a body is over the cap does not depend on its coding: one that declares a
+``Content-Length`` over 4 MiB is not read, and one in any other
+``Content-Encoding``, or one that does not decode, is not decoded but is still
+counted on the wire until it passes 4 MiB or ends. Within the cap, such a body is
+set aside and its status decides the ending as for any reply: a retried status is
 retried, a declared refusal is a refusal whose contexts are not reported, another
 non-2xx is an ``HttpStatusError`` saying why its body is not shown, and a 2xx is
 malformed, naming the coding.
@@ -83,7 +86,7 @@ import threading
 import time
 import weakref
 import zlib
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -285,8 +288,8 @@ class _Received:
     body: bytes  # decoded; past the cap, its first 64 KiB, for an excerpt
     over_cap: bool
     content_type: str
-    # Why the body was not read (empty when it was): a Content-Encoding not undone,
-    # or one that did not decode; completes "a body ...".
+    # Why a body within the cap was not decoded (empty when it was): a
+    # Content-Encoding not undone, or one that did not decode; completes "a body ...".
     undecodable: str = ""
 
 
@@ -447,7 +450,7 @@ class HttpAnswerer:
                 try:
                     body, over = await self._read(response)
                 except _Undecodable as exc:
-                    # Its status still decides how the call ends, as for any reply.
+                    # Within the cap: its status still decides how the call ends.
                     return _Received(status, headers, b"", False, content_type, str(exc))
                 return _Received(status, headers, body, over, content_type)
         except TimeoutError:
@@ -465,21 +468,33 @@ class HttpAnswerer:
 
     async def _read(self, response: httpx.Response) -> tuple[bytes, bool]:
         """The body, decoded, and whether it went past the cap; past it, its first
-        64 KiB (for an excerpt). Raises ``_Undecodable``."""
+        64 KiB (for an excerpt), or nothing when none was decoded. Past the cap does
+        not depend on the coding: a body that declares a Content-Length over it is
+        not read, and one in a coding not undone, or that stops decoding, is still
+        counted on the wire up to it. Raises ``_Undecodable`` only within the cap."""
         limit = self.max_response_bytes
-        decoding = _Decoding(_codings(response.headers), limit)
         if response.is_stream_consumed:
             # Its transport built it in memory and httpx read and decoded it then
             # (httpx.MockTransport's replies): nothing is left to stream.
             body = response.content
-            return (body[:_EXCERPT_BYTES], True) if len(body) > limit else (body, False)
+            if len(body) > limit:
+                return body[:_EXCERPT_BYTES], True
+            _codings(response.headers)
+            return body, False
         declared = response.headers.get("content-length", "").strip()
         if declared.isdigit() and int(declared) > limit:
             return b"", True
+        raws = response.aiter_raw()
+        try:
+            decoding = _Decoding(_codings(response.headers), limit)
+        except _Undecodable:
+            if await _past_on_the_wire(raws, limit, 0):
+                return b"", True
+            raise
         chunks: list[bytes] = []
         total = 0
         try:
-            async for raw in response.aiter_raw():
+            async for raw in raws:
                 for chunk in decoding.feed(raw):
                     if total + len(chunk) > limit:
                         return _first([*chunks, chunk], _EXCERPT_BYTES), True
@@ -487,6 +502,10 @@ class HttpAnswerer:
                     chunks.append(chunk)
         except _OverCap:
             return _first(chunks, _EXCERPT_BYTES), True
+        except _Undecodable:
+            if await _past_on_the_wire(raws, limit, decoding.wire):
+                return b"", True
+            raise
         return b"".join(chunks), False
 
     def _retry_wait(
@@ -704,9 +723,9 @@ def fastapi_hint(data: Any, request: RequestTemplate) -> str | None:
 
 
 class _Undecodable(Exception):
-    """A body in a Content-Encoding rag-crucible does not undo, or that does not
-    decode; the message completes "a body ...". The reply's status still decides
-    how the call ends."""
+    """A body within the cap in a Content-Encoding rag-crucible does not undo, or
+    that does not decode; the message completes "a body ...". The reply's status
+    still decides how the call ends."""
 
 
 class _OverCap(Exception):
@@ -788,6 +807,17 @@ class _Decoding:
             if layer.produced > self.limit:
                 raise _OverCap
             yield from self._through(index + 1, out)
+
+
+async def _past_on_the_wire(raws: AsyncIterator[bytes], limit: int, counted: int) -> bool:
+    """Whether a body passes ``limit`` on the wire: ``counted`` bytes of it already
+    read, the rest in ``raws``, read without being kept until it passes or ends."""
+    if counted <= limit:
+        async for raw in raws:
+            counted += len(raw)
+            if counted > limit:
+                break
+    return counted > limit
 
 
 def _first(chunks: list[bytes], size: int) -> bytes:
