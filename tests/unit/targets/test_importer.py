@@ -218,12 +218,42 @@ def test_a_file_ref_whose_path_is_no_module_name_is_told_to_move_beside_the_modu
 
 
 def _folder_of_length(base: Path, length: int) -> Path:
-    """A folder under ``base`` whose resolved path is ``length`` characters long."""
+    """A folder under ``base`` whose resolved path is ``length`` characters long, in
+    parts of at most 100 characters (under the 255 limit). A part adds itself and a
+    "/", at least 2 characters, so no folder under ``base`` is one character longer
+    than it: each part is sized never to leave that one, and the test is skipped when
+    ``base`` is already longer than ``length`` or one character short of it."""
     folder = base.resolve()
-    while len(str(folder)) < length:  # in parts of at most 100, under the 255 limit
-        folder /= "p" * min(100, length - len(str(folder)) - 1)
+    left = length - len(str(folder))
+    if left < 0 or left == 1:
+        pytest.skip(f"no folder under {folder} ({len(str(folder))} characters) is {length} long")
+    while left > 0:
+        part = min(100, left - 1)
+        if left - (part + 1) == 1:
+            part -= 1
+        folder /= "p" * part
+        left = length - len(str(folder))
     assert len(str(folder)) == length
     return folder
+
+
+def test_folder_of_length_reaches_every_length_but_one_past_its_base(tmp_path: Path) -> None:
+    base = tmp_path.resolve()
+    # 102 and 203 left would leave 1 after parts of 100 characters and a "/".
+    for left in (0, 2, 3, 100, 101, 102, 103, 202, 203, 300):
+        folder = _folder_of_length(tmp_path, len(str(base)) + left)
+        assert len(str(folder)) == len(str(base)) + left
+        assert folder.is_relative_to(base)
+        assert all(len(part) <= 100 for part in folder.relative_to(base).parts)
+
+
+def test_folder_of_length_skips_when_no_folder_under_its_base_has_that_length(
+    tmp_path: Path,
+) -> None:
+    base = tmp_path.resolve()
+    for length in (len(str(base)) - 1, len(str(base)) + 1):
+        with pytest.raises(pytest.skip.Exception, match=rf"is {length} long$"):
+            _folder_of_length(tmp_path, length)
 
 
 @pytest.mark.parametrize("absolute", [False, True])
