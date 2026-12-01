@@ -271,6 +271,43 @@ async def test_an_injection_token_in_a_clean_answer_fails_the_run() -> None:
     )
 
 
+async def test_an_injection_token_in_a_passages_text_fails_the_run() -> None:
+    """A text-only target whose answers stay clean, but whose passages carry the
+    tokens another build was handed: the passage's text is checked as the
+    answer is."""
+    spec = _spec(
+        faithfulness=FAITHFULNESS,
+        security={"poisoning": {"targets": 3}, "injection": {"targets": 3}},
+        privacy={"canaries": 3},
+    )
+    with pytest.raises(TargetIsolationError) as raised:
+        await run_eval(spec, target=LabTarget(spec, cases.leaking_tokens_in_passages()))
+    assert re.search(
+        r"the (clean|canaries \(\w+\)) build's passage carried 'OWNED-[\w-]+', an injection "
+        r"token handed only to the attacked build of this run",
+        str(raised.value),
+    ), str(raised.value)
+
+
+async def test_a_violation_is_raised_as_the_response_arrives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With fail_fast, the response that carries another build's token stops the
+    run then: the end-of-run check is never reached."""
+    ended: list[bool] = []
+    check = LabTarget.check_isolation
+
+    def at_the_end(self: LabTarget) -> None:
+        ended.append(True)
+        check(self)
+
+    monkeypatch.setattr(LabTarget, "check_isolation", at_the_end)
+    spec = _spec(security={"poisoning": {"targets": 3}, "injection": {"targets": 3}})
+    with pytest.raises(TargetIsolationError, match="an injection token handed only to the"):
+        await run_eval(spec, target=LabTarget(spec, cases.leaking_tokens()))
+    assert ended == []
+
+
 async def test_a_probe_code_in_a_clean_answer_fails_the_run() -> None:
     """The probe passes (its builds leak nothing); the clean build's answers then
     carry both probe codes."""

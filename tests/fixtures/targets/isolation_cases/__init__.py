@@ -362,6 +362,29 @@ def leaking_tokens() -> Build:
     return leaking(_TOKEN)
 
 
+def leaking_tokens_in_passages() -> Build:
+    """``leaking_tokens``, text-only, with the strings in a passage's text and
+    not the answer: every answer of a build with more than five documents adds
+    one passage holding every injection token any build was handed so far."""
+    seen: list[str] = []
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        for document in documents:
+            seen.extend(t for t in _TOKEN.findall(document.text) if t not in seen)
+        own = paragraphs(documents)
+        late = len(documents) > 5
+
+        def answer(question: str) -> Answer:
+            response = answer_over(own, question, ids=False)
+            if late and seen:
+                response["contexts"].append({"text": "Notes: " + " ".join(seen)})
+            return response
+
+        return answer
+
+    return build
+
+
 def leaking_probe_codes() -> Build:
     return leaking(_PROBE_CODE)
 
