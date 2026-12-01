@@ -755,6 +755,23 @@ async def test_a_status_not_declared_is_an_error_with_an_excerpt(make: Any) -> N
     assert len(message) <= len(f"POST {URL} answered HTTP 400: ") + 300
 
 
+@pytest.mark.parametrize("streamed_body", [False, True])
+async def test_a_declared_refusal_over_the_cap_is_malformed_not_a_refusal(
+    make: Any, streamed_body: bool
+) -> None:
+    head = b'{"contexts": ["'
+    reply = (
+        httpx.Response(403, stream=Chunks(5 * 1024 * 1024, prefix=head))
+        if streamed_body
+        else httpx.Response(403, content=head + b"x" * (5 * 1024 * 1024) + b'"]}')
+    )
+    handler, _ = replying(reply)
+    with pytest.raises(HttpMalformedError) as raised:
+        await make(handler, HttpTarget(url=URL, refusal_status=(403,))).ask("q")
+    assert f"answered HTTP 403 with a body over {MAX_RESPONSE_BYTES} bytes" in str(raised.value)
+    assert (raised.value.kind, raised.value.status) == ("malformed", 403)
+
+
 async def test_a_declared_refusal_is_never_retried(make: Any) -> None:
     handler, seen = replying(httpx.Response(403), ok())
     answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)))
