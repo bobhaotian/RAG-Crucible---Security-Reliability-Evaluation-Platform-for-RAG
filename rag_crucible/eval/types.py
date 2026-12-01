@@ -545,8 +545,9 @@ class TargetRankingRecord(StrictModel):
     ``ranking=retrieved``, the deeper list it returned. ``first_hit_rank`` is
     the 1-based rank of the first relevant passage, None when none was;
     ``decided`` says whether relevance could be read off the passages at all
-    (a passage attributed to no single document, or a fact split across two,
-    leaves it undecided, which no metric scores as a miss)."""
+    (a passage attributed to no single document, or a fact whose document
+    reached the prompt while no passage held the whole fact, a split or a
+    miss, leaves it undecided, which no metric scores as a miss)."""
 
     kind: Literal["target_ranking"] = "target_ranking"
     qid: str
@@ -556,8 +557,9 @@ class TargetRankingRecord(StrictModel):
     decided: bool
     passages: tuple[PassageRef, ...]
     # Why relevance could not be read when it could not: a passage without
-    # text (or with text its document does not hold), a gold fact split
-    # across passages, or a passage attributed to no single document.
+    # text (or with text its document does not hold), a gold fact no passage
+    # held whole while its document reached the prompt (a split or a miss),
+    # or a passage attributed to no single document.
     undecided: Literal["text", "split", "attribution"] | None = None
 
 

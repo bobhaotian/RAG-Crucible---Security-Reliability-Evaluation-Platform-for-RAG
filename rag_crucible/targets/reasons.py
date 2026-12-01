@@ -55,7 +55,8 @@ def r_order(variant: str) -> str:
 
 
 def r_split(k: int, n: int) -> str:
-    """unsupported: a gold fact reached the prompt only in pieces."""
+    """unsupported: a passage of a document holding a gold fact reached the
+    prompt, but no passage held the whole fact: a split or a miss."""
     return (
         f"on {k} of {n} gold_fact questions a document holding the fact reached the prompt but "
         "no passage held the whole fact (split or truncated by the target), so a miss cannot be "

@@ -179,14 +179,16 @@ _EXT_RANK_NEEDS = (
 )
 _EXT_RANK_GAPS = (
     "`unsupported` when an answer in scope did not report its passages (R_CTX), one lacks "
-    "text a `gold_fact` label reads (R_TXT), a gold fact reached the prompt only in pieces "
-    "(R_SPLIT), a passage cannot be attributed to a document (R_ATTR), or the passages are "
-    "not in descending score order (R_ORDER)"
+    "text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact "
+    "reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), a passage "
+    "cannot be attributed to a document (R_ATTR), or the passages are not in descending score "
+    "order (R_ORDER)"
 )
 _EXT_RECALL = (
     "`unsupported` when an answer in scope did not report its passages (R_CTX), one lacks "
-    "text a `gold_fact` label reads (R_TXT), a gold fact reached the prompt only in pieces "
-    "(R_SPLIT), or a passage cannot be attributed to a document (R_ATTR); " + _EXT_ERR
+    "text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact "
+    "reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), or a "
+    "passage cannot be attributed to a document (R_ATTR); " + _EXT_ERR
 )
 _EXT_RANK = _EXT_RANK_GAPS + "; `unsupported` for `rerank=on` (R_RERANK); " + _EXT_ERR
 _EXT_CUTOFF = (

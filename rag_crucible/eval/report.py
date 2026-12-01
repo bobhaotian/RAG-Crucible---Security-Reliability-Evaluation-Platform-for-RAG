@@ -714,7 +714,9 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
     )
     if target.label_resolution is not None:
         split = (
-            f"; {o.split_fact_questions} gold_fact question(s) reached the prompt only in pieces"
+            f"; {o.split_fact_questions} gold_fact question(s) undecided: a passage of a document "
+            "holding the fact reached the prompt, but no passage held the whole fact (split by "
+            "the target, or a miss: Crucible cannot tell which)"
             if o.split_fact_questions
             else ""
         )

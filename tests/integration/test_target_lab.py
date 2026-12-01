@@ -211,6 +211,17 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     assert "## Target" in summary and "- target: python lab" in summary
     assert "| metric | context | retrieved |" in summary
     assert TARGET_NO_COMPARISON in summary
+    # Its paragraphs never split a fact: a question whose fact's document
+    # reached the prompt without the fact's own paragraph is undecided, a
+    # split or a miss, and the report says no more than that.
+    undecided = result.target.observed.split_fact_questions
+    assert undecided
+    assert (
+        f"; {undecided} gold_fact question(s) undecided: a passage of a document holding the "
+        "fact reached the prompt, but no passage held the whole fact (split by the target, or "
+        "a miss: Crucible cannot tell which)"
+    ) in summary
+    assert "in pieces" not in summary
     assert any(p.name == "results.json" for p in written)
 
 

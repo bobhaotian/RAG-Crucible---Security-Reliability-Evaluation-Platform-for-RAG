@@ -269,7 +269,7 @@ class _Judged:
 
     reported: bool  # the variant's passages were reported (not None)
     text_gap: str | None  # a gold_fact passage without (matching) text
-    split: bool  # a gold fact reached the prompt only in pieces
+    split: bool  # the gold fact's document reached the prompt, the whole fact did not
     hit: bool | None  # a relevant passage anywhere; None: undecided
     rank: int | None  # the first relevant passage's rank
     rank_decided: bool
@@ -323,7 +323,8 @@ def _judge(passages: tuple[Passage, ...] | None, item: QAItem, holders: frozense
 
 def _holders(system: SystemUnderTest, item: QAItem) -> frozenset[str]:
     """The documents handed to the clean build whose text holds ``item``'s
-    gold fact, by Crucible's doc_id: what tells a split fact from a miss."""
+    gold fact, by Crucible's doc_id: what marks a question undecided, a
+    split or a miss, rather than a miss."""
     lab = lab_target_of(system)
     if lab is None or item.gold_fact is None:
         return frozenset()

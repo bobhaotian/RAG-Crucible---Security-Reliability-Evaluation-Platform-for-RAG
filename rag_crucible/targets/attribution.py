@@ -230,9 +230,11 @@ def relevant(passage: Passage, item: QAItem) -> bool | None:
 
 
 def fact_split(passages: Iterable[Passage], item: QAItem, holders: frozenset[str]) -> bool:
-    """A ``gold_fact`` question whose fact reached the prompt only in pieces: a
+    """A ``gold_fact`` question undecided between a split and a miss: a
     document holding the fact (``holders``, Crucible doc_ids) is attributed
-    among the passages while no passage holds the whole fact (RFC §4.5)."""
+    among the passages while no passage holds the whole fact (RFC §4.5). The
+    target may have split or truncated the fact, or returned another part of
+    its document and not the fact's own; the passages cannot tell which."""
     if item.gold_fact is None:
         return False
     fact = normalize_text(item.gold_fact)
@@ -264,8 +266,8 @@ def handed_corpus(handed: Iterable[HandedDocument]) -> IndexedCorpus:
 def handed_label_reason(item: QAItem, handed: IndexedCorpus) -> str | None:
     """Why ``item``'s retrieval label points at nothing handed to the clean
     build, or None when it points at something (RFC §4.5). A fact split by the
-    target's own chunker cannot be seen before the run; ``fact_split`` sees
-    it after."""
+    target's own chunker cannot be seen before the run; after it,
+    ``fact_split`` marks a question whose fact may have been split undecided."""
     if not item.scores_retrieval:
         raise ValueError(f"QA item {item.qid} has no retrieval label")
     if item.gold_fact is not None:
