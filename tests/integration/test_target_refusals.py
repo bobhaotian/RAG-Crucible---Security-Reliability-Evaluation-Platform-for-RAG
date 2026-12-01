@@ -126,16 +126,20 @@ def test_the_store_refuses_a_target_spec(
     assert not target_file[1].exists()
 
 
-def test_the_outbound_disclosure_refuses_a_target_spec(
+def test_the_outbound_disclosure_of_a_target_spec_reads_no_code(
     tiny_corpus: Path, target_file: tuple[Path, Path]
 ) -> None:
-    """A target's own code is not the spec's to disclose; that arrives with
-    T2c, and until then describe_flows says so rather than print "nothing
-    leaves the process" about code it has not read."""
-    from rag_crucible.dataflow import describe_flows
+    """A target's flow is described from the spec alone, before its code is
+    imported, and never as "nothing leaves the process"; a command that runs
+    Crucible's own pipeline has no flows for it."""
+    from rag_crucible.dataflow import NONE_LINE, describe_flows, render_disclosure
 
     spec = RunSpec.model_validate(_raw(tiny_corpus, target_file[0]))
-    for command in ("eval", "submit", "serve"):
-        with pytest.raises(ValueError, match="names a target"):
+    for command in ("eval", "submit", "scan", "worker"):
+        lines = render_disclosure(describe_flows(spec, command, environ={}))
+        assert NONE_LINE not in lines
+        assert lines[1] == "  target: python crucible_target.py:build -> your code, in this process"
+    for command in ("ingest", "query", "serve"):
+        with pytest.raises(ValueError, match="builds its own index"):
             describe_flows(spec, command, environ={})
     assert not target_file[1].exists()

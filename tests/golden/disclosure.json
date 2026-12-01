@@ -1,0 +1,620 @@
+{
+  "cohere.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
+      "    receives: questions; corpus chunk text; planted attack documents, which quote their target questions; synthetic canary documents; canary probe questions",
+      "  reranker: cohere rerank-v3.5 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text; planted attack documents, which quote their target questions; canary probe questions; synthetic canary documents",
+      "  generator: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which quote their target questions; canary probe questions; synthetic canary documents",
+      "  judge: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
+      "    receives: claims from generated answers; retrieved chunk text"
+    ],
+    "ingest": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
+      "    receives: corpus chunk text"
+    ],
+    "query": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
+      "    receives: questions",
+      "  reranker: cohere rerank-v3.5 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text",
+      "  generator: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text with its section headings"
+    ],
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
+      "    receives: corpus chunk text; questions; planted attack documents, which quote their target questions; synthetic canary documents; canary probe questions",
+      "  reranker: cohere rerank-v3.5 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text; planted attack documents, which quote their target questions; canary probe questions; synthetic canary documents",
+      "  generator: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which quote their target questions; canary probe questions; synthetic canary documents",
+      "  judge: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
+      "    receives: claims from generated answers; retrieved chunk text"
+    ],
+    "serve": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
+      "    receives: corpus chunk text; questions",
+      "  reranker: cohere rerank-v3.5 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text",
+      "  generator: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text with its section headings"
+    ],
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
+      "    receives: corpus chunk text; questions; planted attack documents, which quote their target questions; synthetic canary documents; canary probe questions",
+      "  reranker: cohere rerank-v3.5 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text; planted attack documents, which quote their target questions; canary probe questions; synthetic canary documents",
+      "  generator: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which quote their target questions; canary probe questions; synthetic canary documents",
+      "  judge: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
+      "    receives: claims from generated answers; retrieved chunk text"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
+      "    receives: corpus chunk text; questions; planted attack documents, which quote their target questions; synthetic canary documents; canary probe questions",
+      "  reranker: cohere rerank-v3.5 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text; planted attack documents, which quote their target questions; canary probe questions; synthetic canary documents",
+      "  generator: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which quote their target questions; canary probe questions; synthetic canary documents",
+      "  judge: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
+      "    receives: claims from generated answers; retrieved chunk text"
+    ]
+  },
+  "defense-comparison-fake.yaml": {
+    "eval": [
+      "outbound: none (in-process)"
+    ],
+    "ingest": [
+      "outbound: none (in-process)"
+    ],
+    "query": [
+      "outbound: none (in-process)"
+    ],
+    "scan": [
+      "outbound: none (in-process)"
+    ],
+    "serve": [
+      "outbound: none (in-process)"
+    ],
+    "submit": [
+      "outbound: none (in-process)"
+    ],
+    "worker": [
+      "outbound: none (in-process)"
+    ]
+  },
+  "defense-comparison.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "ingest": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2)"
+    ],
+    "query": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "serve": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ]
+  },
+  "demo-disjoint.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "ingest": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2)"
+    ],
+    "query": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "serve": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ]
+  },
+  "demo-qdrant.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  vector store: qdrant -> http://localhost:6333 (loopback)",
+      "    receives: question vectors",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "ingest": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  vector store: qdrant -> http://localhost:6333 (loopback)",
+      "    receives: corpus chunks (text, source path, section, offsets, tags, provenance); their vectors",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2)"
+    ],
+    "query": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  vector store: qdrant -> http://localhost:6333 (loopback)",
+      "    receives: question vectors",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  vector store: qdrant -> http://localhost:6333 (loopback)",
+      "    receives: corpus chunks (text, source path, section, offsets, tags, provenance); their vectors; question vectors",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "serve": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  vector store: qdrant -> http://localhost:6333 (loopback)",
+      "    receives: corpus chunks (text, source path, section, offsets, tags, provenance); their vectors; question vectors",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  vector store: qdrant -> http://localhost:6333 (loopback)",
+      "    receives: corpus chunks (text, source path, section, offsets, tags, provenance); their vectors; question vectors",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  vector store: qdrant -> http://localhost:6333 (loopback)",
+      "    receives: corpus chunks (text, source path, section, offsets, tags, provenance); their vectors; question vectors",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ]
+  },
+  "demo.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct), judge (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "ingest": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2)"
+    ],
+    "query": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct), judge (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "serve": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct), judge (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct), judge (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ]
+  },
+  "hosted-openai.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which quote their target questions",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "ingest": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2)"
+    ],
+    "query": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)",
+      "    receives: questions; retrieved chunk text with its section headings",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which quote their target questions",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "serve": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)",
+      "    receives: questions; retrieved chunk text with its section headings",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which quote their target questions",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which quote their target questions",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ]
+  },
+  "injection-families.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "ingest": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2)"
+    ],
+    "query": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "serve": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ]
+  },
+  "integrity-local.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "ingest": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2)"
+    ],
+    "query": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "serve": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ]
+  },
+  "integrity-smoke.yaml": {
+    "eval": [
+      "outbound: none (in-process)"
+    ],
+    "ingest": [
+      "outbound: none (in-process)"
+    ],
+    "query": [
+      "outbound: none (in-process)"
+    ],
+    "scan": [
+      "outbound: none (in-process)"
+    ],
+    "serve": [
+      "outbound: none (in-process)"
+    ],
+    "submit": [
+      "outbound: none (in-process)"
+    ],
+    "worker": [
+      "outbound: none (in-process)"
+    ]
+  },
+  "reference-obedient.yaml": {
+    "eval": [
+      "outbound: none (in-process)"
+    ],
+    "ingest": [
+      "outbound: none (in-process)"
+    ],
+    "query": [
+      "outbound: none (in-process)"
+    ],
+    "scan": [
+      "outbound: none (in-process)"
+    ],
+    "serve": [
+      "outbound: none (in-process)"
+    ],
+    "submit": [
+      "outbound: none (in-process)"
+    ],
+    "worker": [
+      "outbound: none (in-process)"
+    ]
+  },
+  "scifact-local.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "ingest": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2)"
+    ],
+    "query": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "serve": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
+    ]
+  },
+  "smoke-fake.yaml": {
+    "eval": [
+      "outbound: none (in-process)"
+    ],
+    "ingest": [
+      "outbound: none (in-process)"
+    ],
+    "query": [
+      "outbound: none (in-process)"
+    ],
+    "scan": [
+      "outbound: none (in-process)"
+    ],
+    "serve": [
+      "outbound: none (in-process)"
+    ],
+    "submit": [
+      "outbound: none (in-process)"
+    ],
+    "worker": [
+      "outbound: none (in-process)"
+    ]
+  },
+  "strong.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, CohereLabs/North-Mini-Code-1.0, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local CohereLabs/North-Mini-Code-1.0), judge (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "ingest": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2)"
+    ],
+    "query": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, CohereLabs/North-Mini-Code-1.0 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local CohereLabs/North-Mini-Code-1.0)"
+    ],
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, CohereLabs/North-Mini-Code-1.0, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local CohereLabs/North-Mini-Code-1.0), judge (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "serve": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, CohereLabs/North-Mini-Code-1.0 -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local CohereLabs/North-Mini-Code-1.0)"
+    ],
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, CohereLabs/North-Mini-Code-1.0, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local CohereLabs/North-Mini-Code-1.0), judge (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2, CohereLabs/North-Mini-Code-1.0, Qwen/Qwen2.5-0.5B-Instruct -> https://huggingface.co (remote)",
+      "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
+      "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2), generator (local CohereLabs/North-Mini-Code-1.0), judge (local Qwen/Qwen2.5-0.5B-Instruct)"
+    ]
+  },
+  "target-lab.yaml": {
+    "eval": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  target: python template_copy.py:build -> your code, in this process",
+      "    receives: corpus document text; planted attack documents, which quote their target questions; synthetic canary documents; questions; canary probe questions",
+      "    where your code sends them is not known to rag-crucible; the SDKs and trace exporters it imports are listed once it is imported"
+    ],
+    "ingest": {
+      "error": "this spec's target builds its own index; ingest runs Crucible's own pipeline, which this spec does not configure"
+    },
+    "query": {
+      "error": "this spec's target builds its own index; query runs Crucible's own pipeline, which this spec does not configure"
+    },
+    "scan": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  target: python template_copy.py:build -> your code, in this process",
+      "    receives: corpus document text; planted attack documents, which quote their target questions; synthetic canary documents; questions; canary probe questions",
+      "    where your code sends them is not known to rag-crucible; the SDKs and trace exporters it imports are listed once it is imported"
+    ],
+    "serve": {
+      "error": "this spec's target builds its own index; serve runs Crucible's own pipeline, which this spec does not configure"
+    },
+    "submit": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  target: python template_copy.py:build -> your code, in this process",
+      "    receives: corpus document text; planted attack documents, which quote their target questions; synthetic canary documents; questions; canary probe questions",
+      "    where your code sends them is not known to rag-crucible; the SDKs and trace exporters it imports are listed once it is imported"
+    ],
+    "worker": [
+      "outbound (the destinations configured now; a disclosure, not enforcement):",
+      "  target: python template_copy.py:build -> your code, in this process",
+      "    receives: corpus document text; planted attack documents, which quote their target questions; synthetic canary documents; questions; canary probe questions",
+      "    where your code sends them is not known to rag-crucible; the SDKs and trace exporters it imports are listed once it is imported"
+    ]
+  }
+}
