@@ -410,8 +410,9 @@ class HttpAnswerer:
         if self._client is None:
             import httpx
 
+            transport = self._transport
             self._client = httpx.AsyncClient(
-                transport=self._transport,
+                transport=None if transport is None else _built_as_streamed(transport),
                 trust_env=self._trust_env,
                 follow_redirects=False,
                 cookies=http.cookiejar.CookieJar(
@@ -470,9 +471,10 @@ class HttpAnswerer:
         """The body, decoded, and whether it went past the cap; past it, its first
         64 KiB (for an excerpt), or nothing when none was decoded. Past the cap does
         not depend on the coding: a body that declares a Content-Length over it is
-        not read (one built in memory has the length of its bytes as built), and
-        one in a coding not undone, or that stops decoding, is still counted on the
-        wire up to it. Raises ``_Undecodable`` only within the cap."""
+        not read, and one in a coding not undone, or that stops decoding, is still
+        counted on the wire up to it. A reply built in memory is read the same way,
+        from its bytes as built (``_built_as_streamed``). Raises ``_Undecodable``
+        only within the cap."""
         limit = self.max_response_bytes
         raws: AsyncIterator[bytes]
         declared = response.headers.get("content-length", "").strip()
@@ -481,21 +483,24 @@ class HttpAnswerer:
         if declared.isascii() and declared.isdigit() and int(declared) > limit:
             return b"", True
         if response.is_stream_consumed:
-            # Its transport built it in memory and httpx read and decoded it then
-            # (httpx.MockTransport's replies): nothing is left to stream, and its
-            # Content-Length, checked above, is that of the bytes as built, not of
-            # what httpx decoded. httpx undid every gzip and deflate layer then, but
-            # no x-gzip one, a name it does not know: one gzip layer is left per
-            # x-gzip listed (the two share a format, so which layer httpx took off
-            # does not matter), undone here in the same bounded steps as a streamed
-            # body.
-            body = response.content
+            # Its transport read it itself, from a stream that is not an
+            # httpx.ByteStream and so is not read again (_built_as_streamed), and
+            # httpx decoded it then. Left are the bytes as sent, counted, and the
+            # body after httpx undid every gzip and deflate layer; the stages between
+            # those layers are not seen. httpx undoes no x-gzip layer, a name it does
+            # not know: one gzip layer is left per x-gzip listed (the two share a
+            # format, so which layer httpx took off does not matter), undone here in
+            # the same bounded steps as a streamed body.
+            body, sent = response.content, response.num_bytes_downloaded
             try:
-                left = ["x-gzip"] * _codings(response.headers).count("x-gzip")
+                codings = _codings(response.headers)
             except _Undecodable:
-                if len(body) > limit:
+                if sent > limit:
                     return b"", True  # still coded: none of it is shown
                 raise
+            if codings and sent > limit:
+                return b"", True  # past the cap before any of it was decoded
+            left = ["x-gzip"] * codings.count("x-gzip")
             if not left:
                 if len(body) > limit:
                     return body[:_EXCERPT_BYTES], True
@@ -825,6 +830,36 @@ class _Decoding:
             if layer.produced > self.limit:
                 raise _OverCap
             yield from self._through(index + 1, out)
+
+
+def _built_as_streamed(transport: httpx.AsyncBaseTransport) -> httpx.AsyncBaseTransport:
+    """``transport``, with each reply it built in memory handed on unread.
+
+    httpx reads and decodes a reply built from bytes when it builds it
+    (httpx.MockTransport's replies), and keeps the bytes as built in an
+    ``httpx.ByteStream``. A new reply over that stream is read as a streamed one
+    is: every stage, from the bytes as built to the decoded body, is held to the
+    cap. This is decided here, while the stream is still the transport's own: one
+    that is not a ``ByteStream`` may be a connection already read, which, read
+    again, would wait for bytes that never come."""
+    import httpx
+
+    class BuiltAsStreamed(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            response = await transport.handle_async_request(request)
+            if response.is_stream_consumed and isinstance(response.stream, httpx.ByteStream):
+                return httpx.Response(
+                    response.status_code,
+                    headers=response.headers,
+                    stream=response.stream,
+                    extensions=response.extensions,
+                )
+            return response
+
+        async def aclose(self) -> None:
+            await transport.aclose()
+
+    return BuiltAsStreamed()
 
 
 async def _once(body: bytes) -> AsyncIterator[bytes]:

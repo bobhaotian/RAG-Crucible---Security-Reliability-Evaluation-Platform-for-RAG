@@ -1222,6 +1222,160 @@ async def test_a_built_reply_in_x_gzip_that_does_not_decode_names_why(make: Any)
     )
 
 
+def stored(data: bytes, coding: str) -> bytes:
+    """``data`` in one gzip or deflate layer that keeps it as it is: 23 or 11 bytes more."""
+    if coding == "gzip":
+        return gzip.compress(data, compresslevel=0, mtime=0)
+    return zlib.compress(data, 0)
+
+
+async def assert_refused_and_error_status(
+    make: Any, reply: Callable[[int], httpx.Response], *, refused: bool, shown: str
+) -> None:
+    """Against a 1000-byte cap: ``reply(403)``, declared a refusal, is a refusal with
+    no contexts when ``refused`` and over the cap when not; ``reply(500)`` is an
+    ``HttpStatusError`` showing ``shown``."""
+    handler, _ = replying(reply(403))
+    answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)), max_response_bytes=1000)
+    if refused:
+        raw = await answerer.ask("q")
+        assert isinstance(raw, RefusedResponse)
+        assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
+    else:
+        with pytest.raises(HttpMalformedError) as malformed:
+            await answerer.ask("q")
+        assert "answered HTTP 403 with a body over 1000 bytes" in str(malformed.value)
+        assert (malformed.value.kind, malformed.value.status) == ("malformed", 403)
+    handler, _ = replying(reply(500))
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler, max_response_bytes=1000).ask("q")
+    assert str(raised.value) == f"POST {URL} answered HTTP 500: {shown}"
+
+
+@pytest.mark.parametrize("shape", ["built", "streamed"])
+@pytest.mark.parametrize("encoding", ["gzip, gzip", "deflate, gzip", "gzip, deflate"])
+@pytest.mark.parametrize("past", [False, True], ids=["at-the-cap", "one-byte-past"])
+async def test_a_built_reply_is_held_to_the_cap_between_the_layers_httpx_undid(
+    make: Any, shape: str, encoding: str, past: bool
+) -> None:
+    # Under 50 bytes on the wire whose stage between the two layers is 1000 bytes
+    # (or 1001): x's in a layer that keeps them as they are. httpx undoes both layers
+    # when it builds the reply in memory; the stage between counts all the same, as
+    # when streamed.
+    inner, outer = (coding.strip() for coding in encoding.split(","))
+    between = stored(b"x" * ((977 if inner == "gzip" else 989) + past), inner)
+    assert len(between) == 1000 + past
+    packed = encoded(between, outer)
+    assert len(packed) < 50
+
+    def reply(status: int) -> httpx.Response:
+        if shape == "built":
+            return httpx.Response(status, content=packed, headers={"content-encoding": encoding})
+        return streamed(packed, encoding, status)
+
+    shown = "(a body over 1000 bytes, not shown)" if past else "x" * 299 + "…"
+    await assert_refused_and_error_status(make, reply, refused=not past, shown=shown)
+
+
+@pytest.mark.parametrize("shape", ["built", "streamed"])
+@pytest.mark.parametrize("encoding", ["br, gzip", "zstd, gzip", "br, deflate"])
+@pytest.mark.parametrize("past", [False, True], ids=["at-the-cap", "one-byte-past"])
+async def test_a_built_reply_under_a_coding_not_undone_is_counted_on_the_wire_alone(
+    make: Any, encoding: str, shape: str, past: bool
+) -> None:
+    # A br (or zstd) stage of 1000 bytes (or 1001), gzipped or deflated to under 50
+    # on the wire. Under a coding rag-crucible does not undo, no layer is undone and
+    # only the bytes on the wire count: within the cap, built as streamed. httpx
+    # undid the outer layer when it built the reply; the stage it left does not count.
+    unknown, outer = (coding.strip() for coding in encoding.split(","))
+    packed = encoded(b"\x1b" + b"\0" * (999 + past), outer)
+    assert len(packed) < 50
+
+    def reply(status: int) -> httpx.Response:
+        if shape == "built":
+            return httpx.Response(status, content=packed, headers={"content-encoding": encoding})
+        return streamed(packed, encoding, status)
+
+    shown = (
+        f"(a body in Content-Encoding {unknown}, which rag-crucible does not decode "
+        "(it asks for identity, and undoes gzip and deflate), not shown)"
+    )
+    await assert_refused_and_error_status(make, reply, refused=True, shown=shown)
+
+
+class Once(httpx.AsyncByteStream):
+    """A body that can be read once: read again, it gives nothing."""
+
+    def __init__(self, body: bytes) -> None:
+        self.parts = iter([body])
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for part in self.parts:
+            yield part
+
+
+def read_by_its_transport(status: int, body: bytes, encoding: str, how: str) -> Handler:
+    """A handler whose reply it reads itself, from a stream that cannot be read
+    again: an async generator (read again, httpx raises StreamConsumed) or ``Once``."""
+
+    async def generator() -> AsyncIterator[bytes]:
+        yield body
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        coded = {"content-encoding": encoding}
+        if how == "generator":
+            reply = httpx.Response(status, content=generator(), headers=coded)
+        else:
+            reply = httpx.Response(status, stream=Once(body), headers=coded)
+        await reply.aread()
+        return reply
+
+    return handler
+
+
+@pytest.mark.parametrize("how", ["generator", "once"])
+@pytest.mark.parametrize("encoding", ["identity", "gzip", "x-gzip", "gzip, x-gzip"])
+async def test_a_reply_whose_stream_cannot_be_read_again_is_read_as_httpx_holds_it(
+    make: Any, how: str, encoding: str
+) -> None:
+    # A transport that read its reply itself leaves only what httpx decoded: every
+    # gzip and deflate layer undone, and one gzip layer per x-gzip left.
+    body = encoded(json.dumps(ANSWER).encode(), encoding)
+    assert await make(read_by_its_transport(200, body, encoding, how)).ask("q") == ANSWER
+
+
+@pytest.mark.parametrize("how", ["generator", "once"])
+@pytest.mark.parametrize(
+    ("encoding", "data", "past"),
+    [
+        # What httpx decoded counts: x-gzip, which httpx leaves, is undone here.
+        pytest.param("x-gzip", b"x" * 1000, False, id="x-gzip-decoded-at-the-cap"),
+        pytest.param("x-gzip", b"x" * 1001, True, id="x-gzip-decoded-one-byte-past"),
+        # And the bytes as sent: gzipped noise of 1000 or 1001 bytes decodes to fewer.
+        pytest.param("gzip", noise(977), False, id="gzip-sent-at-the-cap"),
+        pytest.param("gzip", noise(978), True, id="gzip-sent-one-byte-past"),
+        # br is not undone: only the bytes as sent count, never the stage httpx left
+        # once it undid the gzip over it (1001 bytes, from under 50 sent).
+        pytest.param("br", b"\x1b" + b"\0" * 999, False, id="br-sent-at-the-cap"),
+        pytest.param("br", b"\x1b" + b"\0" * 1000, True, id="br-sent-one-byte-past"),
+        pytest.param("br, gzip", b"\x1b" + b"\0" * 1000, False, id="br-under-gzip"),
+    ],
+)
+async def test_a_reply_whose_stream_cannot_be_read_again_is_held_to_the_cap(
+    make: Any, how: str, encoding: str, data: bytes, past: bool
+) -> None:
+    handler = read_by_its_transport(403, encoded(data, encoding), encoding, how)
+    answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)), max_response_bytes=1000)
+    if past:
+        with pytest.raises(HttpMalformedError) as raised:
+            await answerer.ask("q")
+        assert "answered HTTP 403 with a body over 1000 bytes" in str(raised.value)
+    else:
+        raw = await answerer.ask("q")
+        assert isinstance(raw, RefusedResponse)
+        assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
+
+
 async def test_a_declared_refusal_is_never_retried(make: Any) -> None:
     handler, seen = replying(httpx.Response(403), ok())
     answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)))
@@ -1545,6 +1699,34 @@ async def test_end_to_end_a_question_reaches_the_server_exactly(real: Any, serve
     assert (method, path, json.loads(body)) == ("POST", "/ask", {"question": TRICKY})
     get = real(HttpTarget(url=at(server, "/ask"), request=RequestTemplate.for_target(method="GET")))
     assert read_response(await get.ask("a&b c"), method="m").answer == "you asked: a&b c"
+
+
+class ReadingTransport(httpx.AsyncBaseTransport):
+    """The default transport, each reply read before it is handed on, as a
+    transport that records or caches replies may do."""
+
+    def __init__(self) -> None:
+        self.inner = httpx.AsyncHTTPTransport()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        response = await self.inner.handle_async_request(request)
+        await response.aread()
+        return response
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+async def test_end_to_end_a_reply_its_transport_read_is_not_read_again(
+    real: Any, server: _Server
+) -> None:
+    # Its stream is the connection, read already: read again, it would wait for
+    # bytes that never come, until timeout_s.
+    answerer = real(HttpTarget(url=at(server, "/ask"), timeout_s=5), transport=ReadingTransport())
+    for question in ("one", "two"):
+        assert read_response(await answerer.ask(question), method="m").answer == (
+            f"you asked: {question}"
+        )
 
 
 async def test_end_to_end_a_redirect_is_not_followed(real: Any, server: _Server) -> None:
