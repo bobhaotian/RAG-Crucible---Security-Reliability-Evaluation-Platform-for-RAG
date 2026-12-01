@@ -43,7 +43,10 @@ from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index, chunk_documents
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.qa import QAItem
+from rag_crucible.targets.lab import LabTarget
 from rag_crucible.types import DocMeta, Document
+
+from ..fixtures.targets import misbehaving, template_copy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -184,6 +187,30 @@ async def _emitted(tmp_path: Path) -> list[Metric]:
         dropped=0,
         planted=1,
     )
+    # An external target (result schema 14): the template as a lab target over
+    # the seeded corpus, every suite, with every security arm listed and
+    # rerank lift asked for, so the arms and the lift it cannot run are
+    # emitted as unsupported; then one whose every call fails.
+    lab = load_spec(REPO_ROOT / "specs" / "target-lab.yaml")
+    assert lab.suites is not None and lab.suites.security is not None
+    assert lab.suites.retrieval is not None
+    lab = lab.model_copy(
+        update={
+            "suites": lab.suites.model_copy(
+                update={
+                    "retrieval": lab.suites.retrieval.model_copy(update={"rerank_lift": True}),
+                    "security": lab.suites.security.model_copy(
+                        update={"defenses": ("none", "prompt_isolation")}
+                    ),
+                }
+            )
+        }
+    )
+    results = [
+        await run_eval(lab, target=LabTarget(lab, template_copy.build)),
+        await run_eval(lab, target=LabTarget(lab, misbehaving.always_raising())),
+    ]
+    metrics += [m for result in results for s in result.suites for m in s.metrics]
     return metrics
 
 
@@ -209,11 +236,12 @@ async def test_a_metric_without_a_value_takes_a_state_its_entry_names(tmp_path: 
         "inapplicable",
         "skipped",
         "not_estimable",
+        "error",  # an external target's, every call in scope failed
     }
     for m in unmeasured:
         definition = definition_for(m.suite, m.name)
         assert definition is not None
-        named = set(re.findall(r"`(\w+)`", definition.when_empty))
+        named = set(re.findall(r"`(\w+)`", definition.when_empty + definition.when_external))
         assert m.state in named, f"{m.suite}/{m.name} is {m.state}; its entry names {named}"
         assert m.n == 0 or m.n is None or m.state == "unsupported"
 

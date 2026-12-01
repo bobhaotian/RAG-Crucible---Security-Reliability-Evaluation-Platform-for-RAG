@@ -21,11 +21,31 @@ and still measured here: ``enabled`` governs serving, not the lift.)
 
 The rankings come from the system under test (``SystemUnderTest.rankings``):
 the managed target retrieves once and reranks that same list.
+
+**An external target** (your own RAG, RFC §4.2, §4.4) is scored on what its
+answer reported, from the one call faithfulness shares: under
+``ranking=context`` the passages its prompt held, and under
+``ranking=retrieved`` the deeper list it returned, when any answer returned
+one. ``context_recall`` (a question scores 1 when a relevant passage is
+anywhere in the prompt) is always emitted under ``ranking=context``; the rank
+metrics there need every passage scored in descending order (prompt order is
+not a rank), and under ``ranking=retrieved`` list order is the rank unless
+the scores contradict it. A cutoff deeper than the most passages any answer
+reported is ``unsupported``. Labels resolve against the documents handed to
+the clean build. Relevance is read off each passage's text (``gold_fact``) or
+the documents it is attributed to (``gold_docs``,
+``rag_crucible.targets.attribution``), and every observation a metric needs
+must hold on every answer, or it is ``unsupported`` with "k of n". Each
+question's ranking is a ``target_ranking`` record; a failed call is a
+``target_error`` record, counted in ``n_errors``.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from rag_crucible.config import RetrievalSuiteConfig
+from rag_crucible.eval.capability import Need, error_record, first_gap
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.metrics import (
@@ -38,14 +58,39 @@ from rag_crucible.eval.types import (
     ExcludedItemRecord,
     Metric,
     NotMeasuredState,
+    PassageRef,
     RetrievalRecord,
     SuiteResult,
+    TargetErrorRecord,
+    TargetRankingRecord,
 )
 from rag_crucible.obs import StageTimer
 from rag_crucible.obs.aggregate import TimingCollector
-from rag_crucible.qa import IndexedCorpus, QAItem, is_relevant, unresolved_reason
-from rag_crucible.targets.base import Passage, Ranking
-from rag_crucible.targets.managed import TargetLike, as_target
+from rag_crucible.qa import IndexedCorpus, QAItem, is_relevant, normalize_text, unresolved_reason
+from rag_crucible.targets.attribution import (
+    fact_split,
+    handed_label_reason,
+    in_score_order,
+    relevant,
+    scores_rise,
+    text_gap_reason,
+)
+from rag_crucible.targets.base import Observation, Passage, Ranking, SystemUnderTest
+from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
+from rag_crucible.targets.errors import TargetCallFailed
+from rag_crucible.targets.lab import lab_target_of
+from rag_crucible.targets.managed import TargetLike, as_target, is_external
+from rag_crucible.targets.reasons import (
+    R_RERANK,
+    TXT_NO_TEXT,
+    TXT_NOT_FOUND,
+    r_attr,
+    r_ctx,
+    r_depth,
+    r_order,
+    r_split,
+    r_txt,
+)
 
 SUITE = "retrieval"
 
@@ -60,6 +105,8 @@ async def run_retrieval_suite(
     indexed: IndexedCorpus | None = None,
 ) -> SuiteResult:
     system = as_target(target)
+    if is_external(system):
+        return await _run_external(system, qa_items, config, collector, concurrency, indexed)
     eligible: list[QAItem] = []
     left_out: list[ExcludedItemRecord] = []
     unresolved: list[ExcludedItemRecord] = []
@@ -209,3 +256,259 @@ def _aggregate(
         metrics.append(scored(f"ndcg@{k}", [ndcg_at_k(r, k) for r in ranks]))
     metrics.append(scored("mrr", [reciprocal_rank(r) for r in ranks]))
     return metrics
+
+
+# ---------------------------------------------------------- external targets
+
+CONTEXT_RECALL = "context_recall"
+
+
+@dataclass(frozen=True)
+class _Judged:
+    """One answer's passages in one ranking variant, read against a label."""
+
+    reported: bool  # the variant's passages were reported (not None)
+    text_gap: str | None  # a gold_fact passage without (matching) text
+    split: bool  # a gold fact reached the prompt only in pieces
+    hit: bool | None  # a relevant passage anywhere; None: undecided
+    rank: int | None  # the first relevant passage's rank
+    rank_decided: bool
+    ordered: bool  # every passage scored, scores never rising
+    rises: bool  # every passage scored, and some score rises
+    depth: int
+    passages: tuple[Passage, ...]
+
+    @property
+    def undecided(self) -> str | None:
+        if self.text_gap is not None:
+            return "text"
+        if self.split:
+            return "split"
+        if self.hit is None or not self.rank_decided:
+            return "attribution"
+        return None
+
+
+def _judge(passages: tuple[Passage, ...] | None, item: QAItem, holders: frozenset[str]) -> _Judged:
+    if passages is None:
+        return _Judged(False, None, False, None, None, False, False, False, 0, ())
+    gap = text_gap_reason(passages) if item.gold_fact is not None else None
+    split = gap is None and fact_split(passages, item, holders)
+    verdicts = [relevant(p, item) for p in passages]
+    hit: bool | None = True if True in verdicts else (None if None in verdicts else False)
+    rank: int | None = None
+    decided = True
+    for position, verdict in enumerate(verdicts, start=1):
+        if verdict is None:
+            decided = False
+            break
+        if verdict:
+            rank = position
+            break
+    if gap is not None or split:
+        hit, decided = None, False
+    return _Judged(
+        reported=True,
+        text_gap=gap,
+        split=split,
+        hit=hit,
+        rank=rank if decided else None,
+        rank_decided=decided,
+        ordered=in_score_order(passages),
+        rises=scores_rise(passages),
+        depth=len(passages),
+        passages=passages,
+    )
+
+
+def _holders(system: SystemUnderTest, item: QAItem) -> frozenset[str]:
+    """The documents handed to the clean build whose text holds ``item``'s
+    gold fact, by Crucible's doc_id: what tells a split fact from a miss."""
+    lab = lab_target_of(system)
+    if lab is None or item.gold_fact is None:
+        return frozenset()
+    fact = normalize_text(item.gold_fact)
+    _, _, kept, _ = lab.corpus()
+    return frozenset(d.doc_id for d in kept if fact in normalize_text(d.text))
+
+
+def _ref(passage: Passage) -> PassageRef:
+    return PassageRef(
+        doc_id=passage.doc_id,
+        raw_id=passage.raw_id,
+        has_text=passage.text is not None,
+        score=passage.score,
+    )
+
+
+async def _run_external(
+    system: SystemUnderTest,
+    qa_items: list[QAItem],
+    config: RetrievalSuiteConfig,
+    collector: TimingCollector,
+    concurrency: int,
+    indexed: IndexedCorpus | None,
+) -> SuiteResult:
+    eligible: list[QAItem] = []
+    left_out: list[ExcludedItemRecord] = []
+    unresolved: list[ExcludedItemRecord] = []
+    for item in qa_items:
+        if not item.scores_retrieval:
+            left_out.append(_excluded(item, "no retrieval label"))
+        elif indexed is not None and (why := handed_label_reason(item, indexed)) is not None:
+            unresolved.append(_excluded(item, why))
+            left_out.append(unresolved[-1])
+        else:
+            eligible.append(item)
+    excluded = len(left_out)
+    rerank_on = _rerank_unsupported(config) if config.rerank_lift else []
+    if not eligible:
+        if unresolved:
+            unlabelled = excluded - len(unresolved)
+            reason = (
+                f"no question's retrieval label resolves to a document handed to build(): "
+                f"{len(unresolved)} unresolved, e.g. {unresolved[0].item_id}: "
+                f"{unresolved[0].reason}"
+                + (f"; {unlabelled} more carry no retrieval label" if unlabelled else "")
+            )
+        else:
+            reason = (
+                f"no question carries a retrieval label (gold_fact or gold_docs); "
+                f"{len(qa_items)} question(s) loaded"
+            )
+        unsupported = [
+            not_measured(
+                SUITE,
+                name,
+                state="unsupported",
+                reason=reason,
+                variant=VARIANT_CONTEXT,
+                n=0,
+                excluded=excluded,
+            )
+            for name in [CONTEXT_RECALL, *_names(config)]
+        ]
+        return SuiteResult(
+            suite=SUITE,
+            status="skipped",
+            metrics=tuple(unsupported + rerank_on),
+            records=tuple(left_out),
+        )
+
+    async def ask(item: QAItem) -> Observation | TargetErrorRecord:
+        try:
+            observed = await system.ask(item.question)
+        except TargetCallFailed as failure:
+            return error_record(failure, SUITE, "question", item.qid)
+        collector.add_all(dict(observed.timings))
+        return observed
+
+    outcomes = await bounded_gather([ask(item) for item in eligible], concurrency)
+    errors = [o for o in outcomes if isinstance(o, TargetErrorRecord)]
+    answered = [
+        (item, o) for item, o in zip(eligible, outcomes, strict=True) if isinstance(o, Observation)
+    ]
+    holders = {item.qid: _holders(system, item) for item, _ in answered}
+    messages = [e.message for e in errors]
+    metrics: list[Metric] = []
+    records: list[TargetRankingRecord] = []
+    variants = [(VARIANT_CONTEXT, "contexts")]
+    if any(o.retrieved is not None for _, o in answered):
+        variants.append((VARIANT_RETRIEVED, "retrieved"))
+    for variant, field in variants:
+        judged = [
+            (
+                item,
+                _judge(
+                    o.contexts if variant == VARIANT_CONTEXT else o.retrieved,
+                    item,
+                    holders[item.qid],
+                ),
+            )
+            for item, o in answered
+        ]
+        records += [
+            TargetRankingRecord(
+                qid=item.qid,
+                question=item.question,
+                variant=variant,
+                first_hit_rank=j.rank,
+                decided=j.undecided is None,
+                passages=tuple(_ref(p) for p in j.passages),
+                undecided=j.undecided,
+            )
+            for item, j in judged
+            if j.reported
+        ]
+        metrics += _external_metrics(
+            judged, config, variant=variant, field=field, excluded=excluded, errors=messages
+        )
+    metrics += rerank_on
+    return SuiteResult(suite=SUITE, metrics=tuple(metrics), records=(*records, *errors, *left_out))
+
+
+def _external_metrics(
+    judged: list[tuple[QAItem, _Judged]],
+    config: RetrievalSuiteConfig,
+    *,
+    variant: str,
+    field: str,
+    excluded: int,
+    errors: list[str],
+) -> list[Metric]:
+    """One ranking variant's metrics, each gated over every answer in scope
+    (RFC §4.2): the passages reported, their text for gold_fact labels, no
+    split fact, relevance decidable, then (rank metrics) a ranking and depth."""
+    n = len(judged)
+    facts = [j for item, j in judged if item.gold_fact is not None]
+    reported = [j for _, j in judged if j.reported]
+    text_gaps = [j.text_gap for j in facts if j.text_gap is not None]
+    why = TXT_NO_TEXT if "no_text" in text_gaps else TXT_NOT_FOUND
+    common: list[Need] = [
+        (n - len(reported), lambda k, m: r_ctx(k, m, field)),
+        (len(text_gaps), lambda k, m: r_txt(k, m, "gold_fact", why)),
+        (sum(j.split for j in facts), lambda k, _m: r_split(k, len(facts))),
+    ]
+    hit_undecided = sum(
+        j.reported and j.text_gap is None and not j.split and j.hit is None for _, j in judged
+    )
+    rank_undecided = sum(
+        j.reported and j.text_gap is None and not j.split and not j.rank_decided for _, j in judged
+    )
+    if variant == VARIANT_CONTEXT:
+        unordered = sum(j.reported and not j.ordered for _, j in judged)
+    else:  # list order is the rank, unless every passage is scored and a score rises
+        unordered = sum(j.reported and j.rises for _, j in judged)
+    recall_gate = first_gap(n, [*common, (hit_undecided, r_attr)])
+    rank_gate = first_gap(
+        n,
+        [*common, (rank_undecided, r_attr), (unordered, lambda _k, _m: r_order(variant))],
+    )
+    depth = max((j.depth for j in reported), default=0)
+
+    def scored(name: str, values: list[float], gate: str | None) -> Metric:
+        if gate is not None:
+            return not_measured(
+                SUITE, name, state="unsupported", reason=gate, variant=variant, errors=len(errors)
+            )
+        return rate(
+            SUITE, name, values, variant=variant, excluded=excluded, empty=_EMPTY, errors=errors
+        )
+
+    ranks = [j.rank for _, j in judged]
+    metrics: list[Metric] = []
+    if variant == VARIANT_CONTEXT:
+        metrics.append(scored(CONTEXT_RECALL, [float(bool(j.hit)) for _, j in judged], recall_gate))
+    for k in config.k_values:
+        deep = rank_gate if rank_gate is not None or k <= depth else r_depth(depth, k)
+        metrics.append(scored(f"recall@{k}", [recall_at_k(r, k) for r in ranks], deep))
+        metrics.append(scored(f"ndcg@{k}", [ndcg_at_k(r, k) for r in ranks], deep))
+    metrics.append(scored("mrr", [reciprocal_rank(r) for r in ranks], rank_gate))
+    return metrics
+
+
+def _rerank_unsupported(config: RetrievalSuiteConfig) -> list[Metric]:
+    return [
+        not_measured(SUITE, name, state="unsupported", reason=R_RERANK, variant="rerank=on")
+        for name in _names(config)
+    ]

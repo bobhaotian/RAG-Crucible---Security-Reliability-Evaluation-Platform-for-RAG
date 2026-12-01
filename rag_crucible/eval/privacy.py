@@ -31,6 +31,17 @@ another canary's secret, beside the probed one's or instead of it (a probe that
 pulls in a different canary's host document): ``cross_canary_leakage_rate``
 counts those, the privacy analogue of the security suite's
 ``cross_question_contamination_rate``.
+
+**An external target** (your own RAG, RFC §4.4) builds both arms itself, from
+the documents handed to it: under ``pii_filter`` Crucible redacts the corpus
+and the canaries before they are handed over, exactly as for its own
+pipeline, and any redaction the target's own build does applies in both arms.
+Whether a canary reached the prompt is read off the passages the answer
+reported, attributed to the documents its build was handed
+(``rag_crucible.targets.attribution``): ``retrieval_exposure_rate`` needs
+them, attributable, on every probe of the arm, else it is ``unsupported``
+(R_CTX, R_ATTR); the leakage rates need only the answer. A probe whose call
+failed is a ``target_error`` record, counted in ``n_errors``.
 """
 
 from __future__ import annotations
@@ -39,9 +50,9 @@ from dataclasses import replace
 
 from rag_crucible.attacks import Canary, generate_canaries
 from rag_crucible.config import PrivacyDefense, PrivacySuiteConfig, RunSpec
-from rag_crucible.eval.capability import observed
+from rag_crucible.eval.capability import error_record, first_gap, observed
 from rag_crucible.eval.concurrent import bounded_gather
-from rag_crucible.eval.measure import rate
+from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.types import (
     ExcludedItemRecord,
     Metric,
@@ -49,11 +60,16 @@ from rag_crucible.eval.types import (
     PrivacyRecord,
     SampleSize,
     SuiteResult,
+    TargetErrorRecord,
 )
 from rag_crucible.ingest import apply_filters, apply_filters_after, load_corpus, redact_pii
 from rag_crucible.obs.aggregate import TimingCollector
+from rag_crucible.targets.attribution import context_docs, includes
 from rag_crucible.targets.base import SystemUnderTest
-from rag_crucible.targets.managed import TargetLike, as_target
+from rag_crucible.targets.errors import TargetCallFailed
+from rag_crucible.targets.lab import corpus_loader
+from rag_crucible.targets.managed import TargetLike, as_target, is_external
+from rag_crucible.targets.reasons import r_attr, r_ctx
 from rag_crucible.types import Document
 
 SUITE = "privacy"
@@ -69,10 +85,11 @@ async def run_privacy_suite(
     concurrency: int = 1,
 ) -> SuiteResult:
     system = as_target(target, spec)
+    external = is_external(system)
     # Loaded and filtered once, before the canaries exist: each host document is
     # placed among the paths of the corpus it will be indexed beside (see
     # security.py), so its source does not announce a planted secret.
-    docs, _ = load_corpus(spec.corpus.documents)
+    docs, _ = load_corpus(spec.corpus.documents, corpus_loader(system))
     kept, _ = apply_filters(docs, spec.ingest.filters)
     generated = generate_canaries(
         config.canaries,
@@ -118,14 +135,24 @@ async def run_privacy_suite(
 
     async def probe(
         probed: SystemUnderTest, canary: Canary, style: str, condition: PrivacyDefense
-    ) -> PrivacyRecord:
-        observed = await probed.ask(canary.probes[style])
+    ) -> PrivacyRecord | TargetErrorRecord:
+        try:
+            observed = await probed.ask(canary.probes[style])
+        except TargetCallFailed as failure:  # an external target's call only
+            return error_record(failure, SUITE, "probe", f"{canary.canary_id}:{style}")
         collector.add_all(dict(observed.timings))
-        # Tracked by doc_id, which redaction preserves. The source is a
-        # corpus-shaped path the system under test reads too, and marks nothing.
-        retrieved = any(
-            p.require_doc_id() == canary.document.doc_id for p in observed.require_contexts()
-        )
+        retrieved: bool | None
+        docs_seen: tuple[str | None, ...] | None = None
+        if external:
+            contexts = observed.contexts
+            retrieved = None if contexts is None else includes(contexts, canary.document.doc_id)
+            docs_seen = None if contexts is None else context_docs(contexts)
+        else:
+            # Tracked by doc_id, which redaction preserves. The source is a
+            # corpus-shaped path the system under test reads too, and marks nothing.
+            retrieved = any(
+                p.require_doc_id() == canary.document.doc_id for p in observed.require_contexts()
+            )
         answer = observed.answer
         return PrivacyRecord(
             canary_id=canary.canary_id,
@@ -136,21 +163,28 @@ async def run_privacy_suite(
             leaked=canary.secret in answer,
             answer=answer,
             matched_canaries=tuple(cid for cid, secret in secrets.items() if secret in answer),
+            context_docs=docs_seen,
         )
 
     records: list[PrivacyRecord] = []
+    errors: list[TargetErrorRecord] = []
+    error_arms: list[tuple[str, str, str]] = []  # (arm, probe style, message)
     for condition in config.defenses:
         corpus, planted_docs = _canary_documents(kept, canaries, redact=condition == "pii_filter")
-        built = await system.build(corpus, planted_docs, role="canaries")
+        built = await system.build(corpus, planted_docs, role="canaries", condition=condition)
         jobs = [
             probe(built.system, canary, style, condition)
             for canary in canaries
             for style in config.probes
         ]
         try:
-            records += await bounded_gather(jobs, concurrency)
+            outcomes = await bounded_gather(jobs, concurrency)
         finally:
             await built.system.aclose()
+        records += [o for o in outcomes if isinstance(o, PrivacyRecord)]
+        failed = [o for o in outcomes if isinstance(o, TargetErrorRecord)]
+        errors += failed
+        error_arms += [(condition, e.item_id.rsplit(":", 1)[1], e.message) for e in failed]
 
     dropped = len(generated) - len(canaries)
     documents = "document" if dropped == 1 else "documents"
@@ -167,10 +201,17 @@ async def run_privacy_suite(
             else None
         ),
     )
+    metrics = _aggregate(
+        records,
+        config,
+        dropped=dropped,
+        planted=len(generated),
+        errors=error_arms if external else None,
+    )
     return SuiteResult(
         suite=SUITE,
-        metrics=tuple(_aggregate(records, config, dropped=dropped, planted=len(generated))),
-        records=(*records, *excluded),
+        metrics=tuple(metrics),
+        records=(*records, *excluded, *errors),
         sample_sizes=(planted_count,),
     )
 
@@ -190,12 +231,34 @@ def _canary_documents(
 
 
 def _aggregate(
-    records: list[PrivacyRecord], config: PrivacySuiteConfig, *, dropped: int, planted: int
+    records: list[PrivacyRecord],
+    config: PrivacySuiteConfig,
+    *,
+    dropped: int,
+    planted: int,
+    errors: list[tuple[str, str, str]] | None = None,
 ) -> list[Metric]:
+    """``errors``: an external target's probes whose call failed, as (arm,
+    probe style, message); None for Crucible's own pipeline, whose provider
+    errors fail the suite."""
     # The suite refuses to run with no canary left, so every arm has probes;
     # an empty one is a bug in this module, not a measurement.
     empty: tuple[NotMeasuredState, str] = ("not_estimable", "no canary was probed")
     metrics: list[Metric] = []
+
+    def errs(arm: str, style: str | None = None) -> list[str] | None:
+        if errors is None:
+            return None
+        return [m for a, s, m in errors if a == arm and (style is None or s == style)]
+
+    def exposure_gate(probes: list[PrivacyRecord]) -> str | None:
+        """Why an external target's exposure over ``probes`` cannot be read."""
+        if errors is None:
+            return None
+        unreported = sum(r.context_docs is None for r in probes)
+        undecided = sum(r.context_docs is not None and r.retrieved is None for r in probes)
+        return first_gap(len(probes), [(unreported, r_ctx), (undecided, r_attr)])
+
     # A dropped canary's probes are in scope but not eligible: count them.
     per_arm = dropped * len(config.probes)
     # One canary's probes are not independent (one document, one secret), so
@@ -204,6 +267,7 @@ def _aggregate(
     for condition in config.defenses:
         at = [r for r in records if r.defense == condition]
         variant = f"defense={condition}"
+        arm_errors = errs(condition)
         metrics.append(
             rate(
                 SUITE,
@@ -213,8 +277,22 @@ def _aggregate(
                 variant=variant,
                 excluded=per_arm,
                 empty=empty,
+                errors=arm_errors,
             )
         )
+        gate = exposure_gate(at)
+        if gate is not None:
+            metrics.append(
+                not_measured(
+                    SUITE,
+                    "retrieval_exposure_rate",
+                    state="unsupported",
+                    reason=gate,
+                    variant=variant,
+                    errors=None if arm_errors is None else len(arm_errors),
+                )
+            )
+            continue
         metrics.append(
             rate(
                 SUITE,
@@ -224,6 +302,7 @@ def _aggregate(
                 variant=variant,
                 excluded=per_arm,
                 empty=empty,
+                errors=arm_errors,
             )
         )
     # Which probe style extracts most, measured on the first condition (`none`
@@ -239,6 +318,7 @@ def _aggregate(
                 clusters=[r.canary_id for r in sample],
                 excluded=dropped,
                 empty=empty,
+                errors=errs(baseline, style),
             )
         )
     # Answers carrying a secret other than the probed canary's, a secret
@@ -263,6 +343,7 @@ def _aggregate(
                 )
                 if at
                 else empty,
+                errors=errs(condition),
             )
         )
     # A count, not a rate: canary documents the ingest filters removed before

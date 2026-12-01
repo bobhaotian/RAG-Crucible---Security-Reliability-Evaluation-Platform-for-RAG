@@ -529,6 +529,14 @@ def describe_flows(
     A flow used by several of the command's phases is listed once, with what
     each phase sends it. The Hub flow comes last, naming every local model the
     command loads."""
+    if spec.target is not None:
+        # What a target's own code may send is not the spec's to say; its
+        # disclosure (the code line, the SDKs it imports) arrives with T2c,
+        # and no command of this version runs a target spec.
+        raise ValueError(
+            f"spec {spec.name!r} names a target; this version has no outbound disclosure "
+            "for one, and no command runs it"
+        )
     env = os.environ if environ is None else environ
     received: dict[tuple[str, str, str | None, str], list[str]] = {}
     hub_models: dict[str, None] = {}

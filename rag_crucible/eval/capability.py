@@ -30,9 +30,17 @@ The rules, for an external target:
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import Literal, cast, get_args
 
-from rag_crucible.eval.types import Metric
+from rag_crucible.config import DefenseName
+from rag_crucible.eval.types import Metric, TargetErrorKind, TargetErrorRecord
+from rag_crucible.targets.errors import TargetCallFailed
 from rag_crucible.targets.reasons import r_arm
+
+ErrorUnit = Literal["question", "attack", "probe"]
+ErrorRole = Literal["clean", "attacked", "canaries"]
+_ERROR_KINDS = get_args(TargetErrorKind)
+_ERROR_ROLES = get_args(ErrorRole)
 
 
 class UngatedObservationError(ValueError):
@@ -67,7 +75,9 @@ def first_gap(n: int, needs: Sequence[Need]) -> str | None:
     return None
 
 
-def runnable_arms(defenses: Sequence[str], *, query_defense_arms: bool) -> tuple[str, ...]:
+def runnable_arms(
+    defenses: Sequence[DefenseName], *, query_defense_arms: bool
+) -> tuple[DefenseName, ...]:
     """The arms a system runs: every listed one for Crucible's own pipeline,
     ``none`` alone for an external target (rule 3)."""
     if query_defense_arms:
@@ -97,3 +107,21 @@ def unsupported_arm_metrics(
             for m in names
         ]
     return out
+
+
+def error_record(
+    failure: TargetCallFailed, suite: str, unit: ErrorUnit, item_id: str
+) -> TargetErrorRecord:
+    """The record of one unit whose target call failed (rule 2)."""
+    kind = failure.kind if failure.kind in _ERROR_KINDS else "raised"
+    role = failure.role if failure.role in _ERROR_ROLES else "clean"
+    return TargetErrorRecord(
+        suite=suite,
+        unit=unit,
+        item_id=item_id,
+        build_role=cast(ErrorRole, role),
+        error_kind=cast(TargetErrorKind, kind),
+        message=failure.message,
+        attempts=failure.attempts,
+        elapsed_ms=failure.elapsed_ms,
+    )

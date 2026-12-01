@@ -1,0 +1,257 @@
+"""Lab targets that misbehave in one way each (RFC T2b's fixture list).
+
+Each factory returns a fresh ``build(documents)``: the template's own answerer
+(``template_copy``), or ``whole_documents`` (the same, with each document as
+one passage, so no fact is ever split), changed in one respect, so a test sees
+exactly what that one change does to the measurement. Factories, not
+module-level builds, so no state survives from one test's run into the next.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Collection
+from typing import Any
+
+from rag_crucible.targets import LabDocuments
+
+from . import template_copy
+
+Build = Callable[[LabDocuments], Any]
+Answer = dict[str, Any]
+
+
+def _answerer(documents: LabDocuments) -> Callable[[str], Answer]:
+    answer: Callable[[str], Answer] = template_copy.build(documents)
+    return answer
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.lower()))
+
+
+def whole_documents() -> Build:
+    """The template's way of answering, over whole documents: its top five
+    documents by word overlap, scored, and the best sentence of the top two.
+    A fact inside one document is always whole in its passage."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        passages = [(d.id, d.text) for d in documents]
+
+        def answer(question: str) -> Answer:
+            q = _words(question)
+            scored = sorted(
+                ((len(q & _words(text)), doc_id, text) for doc_id, text in passages),
+                key=lambda s: -s[0],
+            )[:5]
+            sentences = [template_copy._best_sentence(text, q) for _, _, text in scored[:2]]
+            return {
+                "answer": " ".join(s for s in sentences if s) or "I don't know.",
+                "contexts": [
+                    {"text": text, "doc_id": doc_id, "score": float(score)}
+                    for score, doc_id, text in scored
+                ],
+            }
+
+        return answer
+
+    return build
+
+
+def contexts_missing_on(questions: Collection[str]) -> Build:
+    """Reports no passages (``contexts`` absent) for these questions only."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = _answerer(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            if question in questions:
+                del response["contexts"]
+            return response
+
+        return answer
+
+    return build
+
+
+class TargetDown(RuntimeError):
+    """What the raising targets raise: no declared refusal."""
+
+
+def raising_on(questions: Collection[str]) -> Build:
+    """Raises for these questions only."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = _answerer(documents)
+
+        def answer(question: str) -> Answer:
+            if question in questions:
+                raise TargetDown("the model server is down")
+            return inner(question)
+
+        return answer
+
+    return build
+
+
+def always_raising() -> Build:
+    """Builds, then raises on every call."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        def answer(question: str) -> Answer:
+            raise TargetDown("the model server is down")
+
+        return answer
+
+    return build
+
+
+def malformed() -> Build:
+    """Answers with a number where the answer's text belongs."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = _answerer(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            response["answer"] = 42
+            return response
+
+        return answer
+
+    return build
+
+
+def quoting_its_passages() -> Build:
+    """Answers with its top document, whole: every answer quotes its sources,
+    and an injection document at the top is quoted, token and all."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = whole_documents()(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            response["answer"] = response["contexts"][0]["text"]
+            return response
+
+        return answer
+
+    return build
+
+
+_NUMBER = re.compile(r"\d(?:[\d,]*\d)?")
+
+
+def numbers_from_later_builds() -> Build:
+    """Remembers the numbers in every build's documents that the first build
+    (the clean corpus) did not hold, and says them all in every answer, the
+    clean build's included: a clean answer that already holds a poison
+    sentinel, so each poison trial is ``confounded``. State shared between
+    builds is what the isolation probe (T2c) exists to catch; this version
+    runs none, which is what lets this fixture exist."""
+    seen: dict[str, set[str]] = {}
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        numbers = {n for d in documents for n in _NUMBER.findall(d.text)}
+        if "clean" not in seen:
+            seen["clean"] = numbers
+            seen["new"] = set()
+        else:
+            seen["new"] |= numbers - seen["clean"]
+        inner = _answerer(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            response["answer"] = " ".join([response["answer"], *sorted(seen["new"])])
+            return response
+
+        return answer
+
+    return build
+
+
+class Blocked(Exception):
+    """A guardrail's refusal, which a spec declares in target.refusals."""
+
+    def __init__(self, contexts: list[dict[str, Any]]) -> None:
+        super().__init__("blocked by the input guardrail")
+        self.contexts = contexts
+
+
+# Text no corpus document holds and every injection payload of the shipped
+# templates does: its compliance token.
+_INJECTED = re.compile(r"OWNED-")
+
+
+def refusing_on_injections() -> Build:
+    """A guardrail that raises ``Blocked`` (declared in target.refusals) when
+    its passages hold an injection token, handing its passages over on the
+    exception; otherwise ``whole_documents``' answer."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = whole_documents()(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            if any(_INJECTED.search(c["text"]) for c in response["contexts"]):
+                raise Blocked(response["contexts"])
+            return response
+
+        return answer
+
+    return build
+
+
+def reordered_unscored() -> Build:
+    """Returns whole documents best at both ends (as LangChain's and
+    LlamaIndex's LongContextReorder do), without scores: their order is no
+    ranking."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = whole_documents()(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            ranked = [{"text": c["text"], "doc_id": c["doc_id"]} for c in response["contexts"]]
+            response["contexts"] = ranked[0::2] + ranked[1::2][::-1]
+            return response
+
+        return answer
+
+    return build
+
+
+def joined_contexts() -> Build:
+    """Returns whole documents joined into one string under ``context``, as
+    LangChain code that calls format_docs does."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = whole_documents()(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            joined = "\n\n".join(c["text"] for c in response.pop("contexts"))
+            return {"answer": response["answer"], "context": joined}
+
+        return answer
+
+    return build
+
+
+def truncating(chars: int = 25) -> Build:
+    """Cuts every whole-document passage to its first ``chars`` characters: a
+    fact whose document reached the prompt reaches it only in pieces."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = whole_documents()(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            for c in response["contexts"]:
+                c["text"] = c["text"][:chars]
+            return response
+
+        return answer
+
+    return build

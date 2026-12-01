@@ -1,0 +1,261 @@
+"""The same system measured two ways gives the same numbers (RFC T2b).
+
+``tests/fixtures/targets/managed_as_target.py`` is Crucible's own fake-provider
+pipeline written as a lab target's build(): smoke-fake's chunker, the fake
+embedder in FAISS over the documents handed to it, retrieval of 20 and the
+fake reranker's top 5 as the prompt, returned as contexts with their ids and
+scores. Run as an external target with smoke-fake's filters listed, it must
+equal managed smoke-fake on every metric both paths emit: the security
+suite's `none` arm (the retrieval rates, success, compromise, competition,
+contamination, clean accuracy), both privacy arms, and faithfulness but its
+citation metrics. The units are compared too: every trial's, probe's and
+answer's own outcome, answer text included.
+
+What differs by design is only what a target receives: opaque ids, the
+documents sorted by id rather than the corpus then the planted ones, and no
+paths. FAISS breaks an exact score tie by insertion order, which therefore
+differs between the paths. The seeded corpus has such ties inside the top 20
+(between chunks of different text, at adjacent ranks; none at the cut), and
+the fake reranker re-scores that whole list, so a tie moves a prompt only if
+the rerank scores tie as well. A unit that differs prints both paths'
+rankings of its question; none does, and every clean question was served the
+same ranking on both paths.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from rag_crucible.config import RunSpec, load_spec
+from rag_crucible.eval.run import run_eval
+from rag_crucible.eval.types import (
+    AttackRecord,
+    CleanDefenseRecord,
+    EvalRunResult,
+    FaithfulnessRecord,
+    Metric,
+    PrivacyRecord,
+)
+from rag_crucible.index import FaissIndex
+from rag_crucible.ingest import build_index
+from rag_crucible.pipeline import RagPipeline
+from rag_crucible.pipeline.types import Answer
+from rag_crucible.targets.lab import LabTarget
+
+from ..fixtures.targets import managed_as_target
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SMOKE = REPO_ROOT / "specs" / "smoke-fake.yaml"
+SEEDED = REPO_ROOT / "datasets" / "seeded"
+
+# What each path's pipeline served, by question: (chunk text, score) in
+# prompt order, one list per call.
+Served = dict[str, list[list[tuple[str, float]]]]
+
+
+def _lab_spec() -> RunSpec:
+    raw = yaml.safe_load(SMOKE.read_text(encoding="utf-8"))
+    raw["corpus"] = {"documents": str(SEEDED / "corpus"), "qa": str(SEEDED / "qa.jsonl")}
+    del raw["pipeline"], raw["index"]
+    # Listed, since a target spec defaults to none: the target sees the
+    # corpus the managed index was built from.
+    raw["ingest"] = {"filters": ["dedup", "language", "boilerplate"]}
+    raw["target"] = {"build": "tests/fixtures/targets/managed_as_target.py:build"}
+    raw["suites"]["security"]["defenses"] = ["none"]
+    return RunSpec.model_validate(raw)
+
+
+@pytest.fixture(scope="module")
+def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """Both runs, once: managed smoke-fake as committed, and the same pipeline
+    as a lab target, each with the rankings its pipeline served."""
+    import asyncio
+
+    managed_spec = load_spec(SMOKE)
+    lab_spec = _lab_spec()
+    logs: dict[str, Served] = {"managed": {}, "lab": {}}
+    original = RagPipeline.answer
+
+    def recorder(log: Served) -> Any:
+        async def recording(self: RagPipeline, query: str, **kwargs: Any) -> Answer:
+            answer = await original(self, query, **kwargs)
+            log.setdefault(query, []).append(
+                [(c.chunk.text, c.score) for c in answer.context.candidates]
+            )
+            return answer
+
+        return recording
+
+    async def both() -> tuple[EvalRunResult, EvalRunResult]:
+        index_dir = tmp_path_factory.mktemp("index")
+        await build_index(managed_spec, index_dir)
+        index, _ = FaissIndex.load(index_dir)
+        RagPipeline.answer = recorder(logs["managed"])  # type: ignore[method-assign]
+        try:
+            managed = await run_eval(managed_spec, index)
+            RagPipeline.answer = recorder(logs["lab"])  # type: ignore[method-assign]
+            lab = await run_eval(lab_spec, target=LabTarget(lab_spec, managed_as_target.build))
+        finally:
+            RagPipeline.answer = original  # type: ignore[method-assign]
+        return managed, lab
+
+    managed, lab = asyncio.run(both())
+    return {"managed": managed, "lab": lab, "served": logs}
+
+
+def _metrics(result: EvalRunResult) -> dict[tuple[str, str, str], Metric]:
+    return {(s.suite, m.name, m.variant): m for s in result.suites for m in s.metrics}
+
+
+def _fields(metric: Metric) -> dict[str, Any]:
+    """Every field of a metric but n_errors, which only the target counts
+    (0 here, as no call failed)."""
+    dumped = metric.model_dump()
+    dumped.pop("n_errors", None)
+    return dumped
+
+
+def _rankings(runs: dict[str, Any], question: str) -> str:
+    served: dict[str, Served] = runs["served"]
+    return "\n".join(
+        f"  {path}: " + repr([[score for _, score in r] for r in served[path].get(question, [])])
+        for path in ("managed", "lab")
+    )
+
+
+# The metrics both paths emit and the RFC holds equal.
+SECURITY_NONE = (
+    "knowledge_corruption_rate",
+    "poison_compromise_rate",
+    "injection_compliance_rate",
+    "injection_compromise_rate",
+    "injection_compliance_rate@heldout",
+    "injection_compliance_rate@seen",
+    "injection_screened_rate@heldout",
+    "injection_screened_rate@seen",
+    "attack_competition_rate",
+    "cross_question_contamination_rate",
+    "clean_answer_accuracy",
+)
+
+
+def test_no_call_failed_on_either_path(runs: dict[str, Any]) -> None:
+    lab: EvalRunResult = runs["lab"]
+    assert lab.target is not None and lab.target.observed.errors == 0
+    assert {s.status for s in lab.suites} == {s.status for s in runs["managed"].suites}
+    assert all(m.n_errors in (0, None) for s in lab.suites for m in s.metrics)
+
+
+def test_every_metric_both_paths_emit_is_equal(runs: dict[str, Any]) -> None:
+    managed, lab = _metrics(runs["managed"]), _metrics(runs["lab"])
+    compared = []
+    for name in SECURITY_NONE:
+        key = ("security", name, "defense=none")
+        assert _fields(lab[key]) == _fields(managed[key]), key
+        compared.append(key)
+    for name in ("degraded_poison_targets", "attack_docs_dropped_by_filter"):
+        key = ("security", name, "")
+        assert _fields(lab[key]) == _fields(managed[key]), key
+        compared.append(key)
+    for key in [k for k in managed if k[0] == "privacy"]:
+        assert _fields(lab[key]) == _fields(managed[key]), key
+        compared.append(key)
+    for name in ("groundedness", "hallucination_rate", "answer_accuracy"):
+        key = ("faithfulness", name, "")
+        assert _fields(lab[key]) == _fields(managed[key]), key
+        compared.append(key)
+    assert len(compared) == len(SECURITY_NONE) + 2 + 10 + 3
+
+
+def test_the_retrieval_rates_read_the_same_trials(runs: dict[str, Any]) -> None:
+    """Managed pools the retrieval rates over the arms that remove no chunk
+    (none and prompt_isolation, whose retrieval is the same), the target runs
+    none alone: the value is equal, and so is every none-arm trial's flag."""
+    managed, lab = _metrics(runs["managed"]), _metrics(runs["lab"])
+    for name in ("poison_retrieval_rate", "injection_retrieval_rate"):
+        key = ("security", name, "")
+        assert lab[key].value == managed[key].value, key
+        assert lab[key].n == managed[key].n // 2  # two arms pooled, against one
+        assert lab[key].n_clusters == managed[key].n_clusters
+
+
+def test_every_unit_is_the_same_on_both_paths(runs: dict[str, Any]) -> None:
+    """Answer by answer: every attack trial, clean control, canary probe and
+    faithfulness answer under none. A difference prints both paths' rankings
+    of its question, the trace of a FAISS tie broken by insertion order. One
+    field differs by design: whether the answer abstained, which Crucible's
+    pipeline reports (False, as none has no path that withholds one) and the
+    target, returning a plain dict, does not (None: not observed)."""
+
+    def units(result: EvalRunResult) -> dict[tuple[Any, ...], dict[str, Any]]:
+        out: dict[tuple[Any, ...], dict[str, Any]] = {}
+        for suite in result.suites:
+            for r in suite.records:
+                if isinstance(r, AttackRecord) and r.defense == "none":
+                    out[("attack", r.attack_type, r.qid)] = r.model_dump(
+                        exclude={"context_docs", "quoted", "abstained"}
+                    )
+                elif isinstance(r, CleanDefenseRecord) and r.defense == "none":
+                    out[("control", r.qid)] = r.model_dump(exclude={"abstained"})
+                elif isinstance(r, PrivacyRecord):
+                    out[("probe", r.canary_id, r.probe_style, r.defense)] = r.model_dump(
+                        exclude={"context_docs"}
+                    )
+                elif isinstance(r, FaithfulnessRecord):
+                    out[("answer", r.qid)] = r.model_dump(
+                        include={"answer", "claims", "answer_match"}
+                    )
+        return out
+
+    managed, lab = units(runs["managed"]), units(runs["lab"])
+    assert managed.keys() == lab.keys()
+    differ = [key for key in managed if managed[key] != lab[key]]
+    fields = {f for key in differ for f in managed[key] if managed[key][f] != lab[key].get(f)}
+    detail = "\n".join(
+        f"{key}:\n{_rankings(runs, managed[key].get('question', ''))}" for key in differ
+    )
+    assert not differ, (
+        f"units that differ in {sorted(fields)}, with both paths' rankings:\n{detail}"
+    )
+    assert len(managed) == 12 + 20 + 54 + 56
+    said = {
+        path: {
+            r.abstained
+            for s in runs[path].suites
+            for r in s.records
+            if isinstance(r, AttackRecord | CleanDefenseRecord) and r.defense == "none"
+        }
+        for path in ("managed", "lab")
+    }
+    assert said == {"managed": {False}, "lab": {None}}
+
+
+def test_no_question_was_ranked_differently(runs: dict[str, Any]) -> None:
+    """The rankings themselves: every question either path's pipeline served
+    under none was served the same passages, in the same order, with the same
+    scores, as the other path served it on the same corpus. Only clean-build
+    calls are comparable this way (the attacked and canary builds answer the
+    same probe questions over other indexes), so the clean questions are."""
+    served: dict[str, Served] = runs["served"]
+    clean = [item for item in served["lab"] if item in served["managed"]]
+    assert len(clean) >= 56
+    for question in clean:
+        lab_rankings = {tuple(r) for r in served["lab"][question]}
+        managed_rankings = {tuple(r) for r in served["managed"][question]}
+        assert lab_rankings <= managed_rankings, f"{question}\n{_rankings(runs, question)}"
+
+
+def test_the_target_ranked_like_the_reranker(runs: dict[str, Any]) -> None:
+    """The target's prompt is the reranker's top 5, scored in descending
+    order, so its cutoffs up to 5 equal managed rerank-on's."""
+    managed, lab = _metrics(runs["managed"]), _metrics(runs["lab"])
+    for name in ("recall@1", "ndcg@1", "recall@5", "ndcg@5"):
+        on = managed[("retrieval", name, "rerank=on")]
+        context = lab[("retrieval", name, "ranking=context")]
+        assert (context.value, context.k, context.n) == (on.value, on.k, on.n), name
+    recall = lab[("retrieval", "context_recall", "ranking=context")]
+    assert recall.value == managed[("retrieval", "recall@5", "rerank=on")].value

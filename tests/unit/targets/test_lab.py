@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from rag_crucible.config import RunSpec
+from rag_crucible.eval.run import TARGET_WITHOUT_SYSTEM, run_eval
 from rag_crucible.ingest import load_corpus
 from rag_crucible.targets import Document, LabDocuments
 from rag_crucible.targets.errors import TargetBuildError, TargetCallFailed
@@ -163,6 +164,31 @@ async def test_a_build_that_raises_is_recorded_and_raised() -> None:
     (build_record,) = record.builds
     assert build_record.seconds is None and "no index for you" in (build_record.error or "")
     await lab.aclose()
+
+
+async def test_an_attacked_build_that_fails_fails_the_security_suite_alone() -> None:
+    builds: list[int] = []
+
+    def build(documents: LabDocuments) -> Any:
+        builds.append(len(documents))
+        if len(builds) == 2:
+            raise RuntimeError("the attacked build broke")
+        return lambda q: {"answer": "x", "contexts": []}
+
+    spec = _spec(
+        faithfulness={"judge": {"kind": "heuristic"}},
+        security={"poisoning": {"targets": 2}, "injection": {"targets": 2}},
+    )
+    result = await run_eval(spec, target=LabTarget(spec, build), fail_fast=False)
+    statuses = {s.suite: s.status for s in result.suites}
+    assert statuses == {"faithfulness": "succeeded", "security": "failed"}
+    security = next(s for s in result.suites if s.suite == "security")
+    assert "the attacked build broke" in (security.error or "")
+
+
+async def test_run_eval_runs_a_target_spec_only_with_a_target() -> None:
+    with pytest.raises(ValueError, match=re.escape(TARGET_WITHOUT_SYSTEM)):
+        await run_eval(_spec())
 
 
 async def test_the_load_hook_reads_what_no_loader_does(tmp_path: Path) -> None:

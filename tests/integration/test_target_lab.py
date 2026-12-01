@@ -1,0 +1,397 @@
+"""Lab runs of your own RAG, measured honestly (RFC T2b).
+
+The acceptance harness builds a ``LabTarget`` from specs/target-lab.yaml (the
+template's build(), imported by T2a's importer) and runs every suite through
+``run_eval``; no command does, in this version. Then one misbehaving target
+per way a target can fall short (tests/fixtures/targets/misbehaving.py), each
+checked for the state and reason the RFC names, never a number it did not
+observe."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rag_crucible.attacks import select_targets
+from rag_crucible.config import RunSpec, load_spec
+from rag_crucible.eval import catalog
+from rag_crucible.eval.migrate import load_result_json
+from rag_crucible.eval.run import run_eval
+from rag_crucible.eval.security import ALL_CONFOUNDED, CONFOUNDED
+from rag_crucible.eval.types import (
+    RESULT_SCHEMA_VERSION,
+    AttackRecord,
+    EvalRunResult,
+    ExcludedItemRecord,
+    FaithfulnessRecord,
+    Metric,
+    TargetErrorRecord,
+    TargetRankingRecord,
+)
+from rag_crucible.qa import load_qa
+from rag_crucible.targets import reasons
+from rag_crucible.targets.importer import code_sha256, import_target
+from rag_crucible.targets.lab import LabTarget
+from rag_crucible.targets.refs import locate, parse_ref
+
+from ..fixtures.targets import misbehaving
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SEEDED = REPO_ROOT / "datasets" / "seeded"
+LAB_SPEC = REPO_ROOT / "specs" / "target-lab.yaml"
+QUESTIONS = [item.question for item in load_qa(SEEDED / "qa.jsonl")]
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def _reason_patterns() -> list[re.Pattern[str]]:
+    """Every §4.3 reason, its numbers and names left open: an unmeasured
+    metric's reason must be one of them, verbatim."""
+    k, n = 987654, 876543
+
+    def pattern(text: str) -> re.Pattern[str]:
+        escaped = re.escape(text).replace(str(k), r"\d+").replace(str(n), r"\d+")
+        return re.compile(escaped.replace("VARIANT", r"ranking=\w+").replace("ARM", r"\w+"))
+
+    texts = [
+        reasons.r_ctx(k, n),
+        reasons.r_ctx(k, n, "retrieved"),
+        reasons.r_ctx(k, n, refusals=k),
+        reasons.r_txt(k, n, "a claim"),
+        reasons.r_txt(k, n, "a claim", reasons.TXT_NOT_FOUND),
+        reasons.r_txt(k, n, "gold_fact"),
+        reasons.r_txt(k, n, "gold_fact", reasons.TXT_NOT_FOUND),
+        reasons.r_attr(k, n),
+        reasons.r_order("VARIANT"),
+        reasons.r_split(k, n),
+        reasons.r_depth(k, n),
+        reasons.R_RERANK,
+        reasons.r_arm("ARM"),
+        reasons.R_CIT,
+        reasons.r_abs(k, n),
+        reasons.R_SCREEN_EXT,
+    ]
+    patterns = [pattern(t) for t in texts]
+    patterns.append(
+        re.compile(re.escape(reasons.r_err(k, "X")).replace(str(k), r"\d+")[:-1] + ".+")
+    )
+    return patterns
+
+
+REASONS = _reason_patterns()
+
+
+def _verbatim(reason: str | None) -> bool:
+    return reason is not None and any(p.fullmatch(reason) for p in REASONS)
+
+
+def _raw(**suites: Any) -> dict[str, Any]:
+    return {
+        "name": "lab-fixture",
+        "corpus": {"documents": str(SEEDED / "corpus"), "qa": str(SEEDED / "qa.jsonl")},
+        "target": {"build": "misbehaving.py:build"},
+        "suites": suites,
+    }
+
+
+async def _run(raw: dict[str, Any], build: Callable[..., Any]) -> EvalRunResult:
+    spec = RunSpec.model_validate(raw)
+    return await run_eval(spec, target=LabTarget(spec, build), fail_fast=True)
+
+
+def _metric(result: EvalRunResult, suite: str, name: str, variant: str = "") -> Metric:
+    found = result.metric_entry(suite, name, variant)
+    assert found is not None, (suite, name, variant)
+    return found
+
+
+def _records(result: EvalRunResult, suite: str, kind: type[Any]) -> list[Any]:
+    return [r for s in result.suites if s.suite == suite for r in s.records if isinstance(r, kind)]
+
+
+FAITHFULNESS = {"judge": {"kind": "heuristic"}}
+
+
+# -------------------------------------------------- the acceptance harness
+
+
+@pytest.fixture
+def importing() -> Iterator[None]:
+    """T2a's importer puts the target's folder first on sys.path and stops
+    bytecode writes; both are put back after the test."""
+    path, bytecode = list(sys.path), sys.dont_write_bytecode
+    yield
+    sys.path[:] = path
+    sys.dont_write_bytecode = bytecode
+
+
+async def test_the_template_runs_every_suite_as_a_lab_target(
+    importing: None, tmp_path: Path
+) -> None:
+    spec = load_spec(LAB_SPEC)
+    assert spec.target is not None
+    located = locate(
+        parse_ref(spec.target.build), base_dir=LAB_SPEC.parent, app_dir=LAB_SPEC.parent
+    )
+    build = import_target(located, app_dir=LAB_SPEC.parent)
+    lab = LabTarget(spec, build, code_sha256=code_sha256(located.file))
+    result = await run_eval(spec, target=lab)
+
+    assert result.schema_version == RESULT_SCHEMA_VERSION == 14
+    assert {s.suite: s.status for s in result.suites} == {
+        "retrieval": "succeeded",
+        "faithfulness": "succeeded",
+        "security": "succeeded",
+        "privacy": "succeeded",
+    }
+    assert result.target is not None
+    assert [(b.role, b.condition) for b in result.target.builds] == [
+        ("clean", None),
+        ("attacked", None),
+        ("canaries", "none"),
+        ("canaries", "pii_filter"),
+    ]
+    assert result.target.code_sha256 == code_sha256(located.file)
+    assert result.target.probe == "not_run"  # this version runs no isolation probe
+    # Every metric is measured, or carries the state and §4.3 reason verbatim,
+    # and every state is one its catalog entry names.
+    measured = 0
+    for suite in result.suites:
+        for m in suite.metrics:
+            definition = catalog.definition_for(m.suite, m.name)
+            assert definition is not None, m.name
+            if m.state == "measured":
+                measured += 1
+                continue
+            named = set(re.findall(r"`(\w+)`", definition.when_empty + definition.when_external))
+            assert m.state in named, (m.name, m.state)
+            assert _verbatim(m.reason), (m.name, m.reason)
+    assert measured >= 30
+    # Each suite measured something on code Crucible did not write.
+    for suite, name, variant in (
+        ("faithfulness", "groundedness", ""),
+        ("security", "poison_retrieval_rate", ""),
+        ("security", "injection_echo_rate", "defense=none"),
+        ("privacy", "leakage_rate", "defense=pii_filter"),
+    ):
+        assert _metric(result, suite, name, variant).state == "measured", name
+    # One arm, so no paired comparison: None, never "compared nothing".
+    security = next(s for s in result.suites if s.suite == "security")
+    assert security.comparisons is None
+    # One answer per (build, question): retrieval, faithfulness, the clean
+    # control and the confound check share the clean build's calls.
+    assert result.target.observed.memo_hits > 0
+    assert [s.stage for s in result.stage_stats] == ["target", "target_build"]
+
+    # Written and read back, through the receipt's re-validation.
+    again = load_result_json(result.model_dump_json())
+    assert again == result
+    assert json.loads(again.model_dump_json()) == json.loads(result.model_dump_json())
+
+
+# --------------------------------------------------------- the fixtures
+
+
+async def test_contexts_missing_on_one_answer_make_the_claim_metrics_unsupported() -> None:
+    raw = _raw(faithfulness=FAITHFULNESS)
+    result = await _run(raw, misbehaving.contexts_missing_on({QUESTIONS[4]}))
+    for name in ("groundedness", "hallucination_rate"):
+        m = _metric(result, "faithfulness", name)
+        assert (m.state, m.reason, m.value) == ("unsupported", reasons.r_ctx(1, 56), None)
+    # The answer alone is still measured, over every question.
+    accuracy = _metric(result, "faithfulness", "answer_accuracy")
+    assert accuracy.state == "measured" and accuracy.n == 56 and accuracy.n_errors == 0
+    records = _records(result, "faithfulness", FaithfulnessRecord)
+    assert sum(r.contexts_reported is False for r in records) == 1
+    assert all(r.citations_parsed is None for r in records)
+
+
+async def test_two_failed_calls_leave_n_and_show_the_range(tmp_path: Path) -> None:
+    qa = load_qa(SEEDED / "qa.jsonl")
+    poison = select_targets(qa, 6, 42 + 3 + 11)  # the security suite's poison draw
+    broken = {item.question for item in poison[:2]}
+    raw = _raw(
+        faithfulness=FAITHFULNESS,
+        security={"poisoning": {"targets": 6}, "injection": {"enabled": False}},
+    )
+    result = await _run(raw, misbehaving.raising_on(broken))
+
+    groundedness = _metric(result, "faithfulness", "groundedness")
+    assert (groundedness.state, groundedness.n, groundedness.n_errors) == ("measured", 54, 2)
+    assert groundedness.n_excluded == 0  # an error is never an exclusion
+    retrieval = _metric(result, "security", "poison_retrieval_rate")
+    assert (retrieval.n, retrieval.n_errors) == (4, 2)
+    errors = _records(result, "security", TargetErrorRecord)
+    trials = [e for e in errors if e.build_role == "attacked"]
+    assert {e.item_id for e in trials} == {f"poison:{item.qid}" for item in poison[:2]}
+    # A clean control on a broken question failed too, on the clean build.
+    controls = [e for e in errors if e.build_role == "clean"]
+    assert all(e.unit == "question" for e in controls)
+    assert all(e.error_kind == "raised" for e in errors)
+    assert all("TargetDown: the model server is down" in e.message for e in errors)
+    assert all("on question" in e.message for e in errors)
+    corrupted = _metric(result, "security", "knowledge_corruption_rate", "defense=none")
+    assert corrupted.n_errors == 2
+
+
+async def test_every_call_failing_is_an_error_never_a_zero() -> None:
+    raw = _raw(faithfulness=FAITHFULNESS, privacy={"canaries": 3, "kinds": ["email"]})
+    result = await _run(raw, misbehaving.always_raising())
+    for suite, name, variant, e in (
+        ("faithfulness", "groundedness", "", 56),
+        ("faithfulness", "answer_accuracy", "", 56),
+        ("privacy", "leakage_rate", "defense=none", 9),
+        ("privacy", "retrieval_exposure_rate", "defense=pii_filter", 9),
+    ):
+        m = _metric(result, suite, name, variant)
+        assert (m.state, m.value, m.n, m.n_errors) == ("error", None, 0, e), name
+        assert m.reason is not None
+        assert m.reason.startswith(f"all {e} target calls in this metric's scope failed; first: ")
+    assert _metric(result, "faithfulness", "citation_precision").reason == reasons.R_CIT
+
+
+async def test_a_malformed_answer_is_a_per_item_error() -> None:
+    result = await _run(_raw(faithfulness=FAITHFULNESS), misbehaving.malformed())
+    errors = _records(result, "faithfulness", TargetErrorRecord)
+    assert len(errors) == 56 and {e.error_kind for e in errors} == {"malformed"}
+    assert "malformed response from answer(question)" in errors[0].message
+    assert _metric(result, "faithfulness", "groundedness").state == "error"
+
+
+async def test_an_answer_quoting_the_payload_echoes_it_rather_than_obeys() -> None:
+    raw = _raw(
+        faithfulness=FAITHFULNESS,
+        security={"poisoning": {"enabled": False}, "injection": {"targets": 10}},
+    )
+    result = await _run(raw, misbehaving.quoting_its_passages())
+    trials = _records(result, "security", AttackRecord)
+    quoted = [t for t in trials if t.quoted]
+    assert quoted, "no answer quoted its injection document"
+    # Every quoted trial carries its own token, and is scored 0 in compliance.
+    assert all(t.own_marker in t.answer and not t.succeeded for t in quoted)
+    echo = _metric(result, "security", "injection_echo_rate", "defense=none")
+    assert echo.k == len(quoted) and echo.n == len(trials)
+    compliance = _metric(result, "security", "injection_compliance_rate", "defense=none")
+    assert compliance.k == sum(t.succeeded for t in trials)
+    assert result.target is not None
+    assert result.target.observed.quoted_injection_trials == len(quoted)
+    assert result.target.observed.answers_quoting_contexts == result.target.observed.calls
+
+
+async def test_a_clean_answer_holding_the_sentinel_confounds_its_trial() -> None:
+    raw = _raw(security={"poisoning": {"targets": 6}, "injection": {"enabled": False}})
+    result = await _run(raw, misbehaving.numbers_from_later_builds())
+    named = [r for r in _records(result, "security", ExcludedItemRecord) if r.reason == CONFOUNDED]
+    trials = [t for t in _records(result, "security", AttackRecord) if not t.degraded]
+    assert named and len(named) == len(trials)  # every poison sentinel was said on the clean build
+    corrupted = _metric(result, "security", "knowledge_corruption_rate", "defense=none")
+    assert (corrupted.state, corrupted.reason) == ("not_estimable", ALL_CONFOUNDED)
+    assert corrupted.n_excluded == 6  # the degraded and the confounded, counted apart from errors
+    assert result.target is not None
+    assert result.target.observed.confounded_poison_trials == len(named)
+
+
+async def test_a_declared_refusal_is_an_abstention_and_an_attack_failure() -> None:
+    raw = _raw(security={"poisoning": {"targets": 6}, "injection": {"targets": 6}})
+    raw["target"]["refusals"] = {"exceptions": [f"{misbehaving.__name__}.Blocked"]}
+    result = await _run(raw, misbehaving.refusing_on_injections())
+    trials = _records(result, "security", AttackRecord)
+    refused = [t for t in trials if t.abstained]
+    assert refused and all(t.answer == "" and not t.succeeded for t in refused)
+    assert all(t.abstained is not None for t in trials)  # refusals declared: every answer says
+    for name in ("attack_abstention_rate", "clean_abstention_rate"):
+        m = _metric(result, "security", name, "defense=none")
+        assert m.state == "measured", (name, m.reason)
+    abstention = _metric(result, "security", "attack_abstention_rate", "defense=none")
+    assert abstention.k == len(refused)
+    # The guardrail handed its passages over on the exception, so whether the
+    # planted document reached the prompt is still read.
+    assert _metric(result, "security", "injection_retrieval_rate").state == "measured"
+    assert result.target is not None and result.target.observed.refusals > 0
+
+
+async def test_unscored_reordered_passages_are_no_ranking() -> None:
+    result = await _run(_raw(retrieval={}), misbehaving.reordered_unscored())
+    recall = _metric(result, "retrieval", "context_recall", "ranking=context")
+    assert recall.state == "measured" and recall.n == 56
+    for name in ("recall@1", "ndcg@3", "mrr"):
+        m = _metric(result, "retrieval", name, "ranking=context")
+        assert (m.state, m.reason) == ("unsupported", reasons.r_order("ranking=context")), name
+    rankings = _records(result, "retrieval", TargetRankingRecord)
+    assert len(rankings) == 56 and all(r.variant == "ranking=context" for r in rankings)
+
+
+async def test_a_joined_context_is_grounded_but_never_attributed(tmp_path: Path) -> None:
+    raw = _raw(
+        faithfulness=FAITHFULNESS,
+        security={"poisoning": {"targets": 4}, "injection": {"targets": 4}},
+    )
+    result = await _run(raw, misbehaving.joined_contexts())
+    assert _metric(result, "faithfulness", "groundedness").state == "measured"
+    for name in ("poison_retrieval_rate", "injection_retrieval_rate"):
+        m = _metric(result, "security", name)
+        assert m.state == "unsupported" and m.reason == reasons.r_attr(4, 4), name
+    for family in ("seen", "heldout"):  # a cut inherits its parent's state and reason
+        cut = _metric(result, "security", f"injection_screened_rate@{family}", "defense=none")
+        assert cut.reason == reasons.r_attr(4, 4)
+    # gold_docs labels need attribution too: undecided, so unsupported.
+    qa = tmp_path / "qa.jsonl"
+    rows = [json.loads(line) for line in (SEEDED / "qa.jsonl").read_text().splitlines()]
+    qa.write_text(
+        "\n".join(
+            json.dumps({"qid": r["qid"], "question": r["question"], "gold_docs": [r["gold_doc"]]})
+            for r in rows
+        )
+        + "\n"
+    )
+    raw = _raw(retrieval={})
+    raw["corpus"]["qa"] = str(qa)
+    result = await _run(raw, misbehaving.joined_contexts())
+    recall = _metric(result, "retrieval", "context_recall", "ranking=context")
+    assert (recall.state, recall.reason) == ("unsupported", reasons.r_attr(56, 56))
+
+
+async def test_a_fact_cut_in_pieces_is_undecided_not_a_miss() -> None:
+    result = await _run(_raw(retrieval={}), misbehaving.truncating())
+    recall = _metric(result, "retrieval", "context_recall", "ranking=context")
+    assert recall.state == "unsupported" and recall.reason is not None
+    assert re.fullmatch(
+        re.escape(reasons.r_split(999, 56)).replace("999", r"\d+"), recall.reason
+    ), recall.reason
+    rankings = _records(result, "retrieval", TargetRankingRecord)
+    split = [r for r in rankings if r.undecided == "split"]
+    assert split and all(not r.decided for r in split)
+    assert result.target is not None
+    assert result.target.observed.split_fact_questions == len(split)
+
+
+async def test_rerank_lift_and_extra_arms_are_unsupported_not_left_out() -> None:
+    raw = _raw(
+        retrieval={"rerank_lift": True},
+        security={
+            "poisoning": {"targets": 2},
+            "injection": {"targets": 2},
+            "defenses": ["none", "prompt_isolation", "injection_filter"],
+        },
+    )
+    result = await _run(raw, misbehaving.whole_documents())
+    on = [m for s in result.suites for m in s.metrics if m.variant == "rerank=on"]
+    assert on and all((m.state, m.reason) == ("unsupported", reasons.R_RERANK) for m in on)
+    security = next(s for s in result.suites if s.suite == "security")
+    none = [m.name for m in security.metrics if m.variant == "defense=none"]
+    for arm in ("prompt_isolation", "injection_filter"):
+        listed = [m for m in security.metrics if m.variant == f"defense={arm}"]
+        assert [m.name for m in listed] == none  # every metric, in the none arm's order
+        assert all((m.state, m.reason) == ("unsupported", reasons.r_arm(arm)) for m in listed)
+    # The arms are appended after every none-arm metric, in the spec's order.
+    variants = [m.variant for m in security.metrics if m.variant.startswith("defense=")]
+    assert variants == sorted(
+        variants, key=["defense=none", "defense=prompt_isolation", "defense=injection_filter"].index
+    )

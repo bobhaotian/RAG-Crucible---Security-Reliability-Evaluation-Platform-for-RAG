@@ -595,7 +595,13 @@ def test_assume_yes_from_env(value: str, yes: bool) -> None:
     assert assume_yes_from_env({}) is False
 
 
-REPO_SPECS = sorted((Path(__file__).resolve().parents[2] / "specs").glob("*.yaml"))
+# A spec with a target (specs/target-lab.yaml) has no disclosure of its own
+# yet: describe_flows refuses it, and no command runs it (T2c discloses it).
+REPO_SPECS = sorted(
+    p
+    for p in (Path(__file__).resolve().parents[2] / "specs").glob("*.yaml")
+    if "target" not in yaml.safe_load(p.read_text(encoding="utf-8"))
+)
 COMMANDS = ("ingest", "query", "eval", "submit", "worker", "serve")
 # The committed specs that send run content to a hosted provider when evaluated.
 HOSTED_SPECS = {"cohere.yaml", "hosted-openai.yaml"}
