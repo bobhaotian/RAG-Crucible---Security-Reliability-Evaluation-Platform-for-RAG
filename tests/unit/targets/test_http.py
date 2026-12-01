@@ -931,6 +931,61 @@ async def test_a_declared_refusal_streamed_past_a_small_cap_is_malformed_whateve
     assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
 
 
+GZIP_HEADER = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"  # no name, no time
+
+
+@pytest.mark.parametrize("past", [False, True], ids=["at-the-cap", "one-byte-past"])
+async def test_gzip_that_stops_decoding_at_exactly_the_cap_is_still_counted_past_it(
+    make: Any, past: bool
+) -> None:
+    # A first chunk of exactly 1000 bytes on the wire: a gzip header and an empty
+    # stored block, then bytes that do not inflate. Decoding fails on it at the cap,
+    # and the rest is counted on the wire: one more byte passes the cap.
+    head = GZIP_HEADER + EMPTY_STORED_BLOCK
+    stream = Chunks(1001 if past else 1000, prefix=head, size=1000 - len(head))
+    with pytest.raises(zlib.error, match="invalid stored block lengths"):
+        zlib.decompressobj(zlib.MAX_WBITS | 16).decompress(head + b"x" * (1000 - len(head)))
+    target = HttpTarget(url=URL, refusal_status=(403,))
+    reply = httpx.Response(403, stream=stream, headers={"content-encoding": "gzip"})
+    handler, _ = replying(reply)
+    answerer = make(handler, target, max_response_bytes=1000)
+    if past:
+        with pytest.raises(HttpMalformedError) as raised:
+            await answerer.ask("q")
+        assert "answered HTTP 403 with a body over 1000 bytes" in str(raised.value)
+        assert (raised.value.kind, raised.value.status) == ("malformed", 403)
+        assert stream.yielded == 2
+    else:
+        raw = await answerer.ask("q")
+        assert isinstance(raw, RefusedResponse)
+        assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
+        assert stream.yielded == 1
+
+
+@pytest.mark.parametrize("encoding", ["identity", "gzip", "br", "zstd"])
+async def test_a_declared_length_of_exactly_the_cap_is_read_and_one_byte_more_is_not(
+    make: Any, encoding: str
+) -> None:
+    # A Content-Length of the cap is read: as a declared refusal, its body (not JSON,
+    # or not decoded) reports no contexts. One byte more is not read at all.
+    target = HttpTarget(url=URL, refusal_status=(403,))
+    stream = Chunks(1000, size=500)
+    headers = {"content-encoding": encoding, "content-length": "1000"}
+    handler, _ = replying(httpx.Response(403, stream=stream, headers=headers))
+    raw = await make(handler, target, max_response_bytes=1000).ask("q")
+    assert isinstance(raw, RefusedResponse)
+    assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
+    assert stream.yielded == 2
+    stream = Chunks(1001, size=500)
+    headers = {"content-encoding": encoding, "content-length": "1001"}
+    handler, _ = replying(httpx.Response(403, stream=stream, headers=headers))
+    with pytest.raises(HttpMalformedError) as raised:
+        await make(handler, target, max_response_bytes=1000).ask("q")
+    assert "answered HTTP 403 with a body over 1000 bytes" in str(raised.value)
+    assert (raised.value.kind, raised.value.status) == ("malformed", 403)
+    assert stream.yielded == 0
+
+
 async def test_a_declared_refusal_is_never_retried(make: Any) -> None:
     handler, seen = replying(httpx.Response(403), ok())
     answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)))
