@@ -107,6 +107,7 @@ def _target() -> TargetRecord:
         id_prefix=None,
         depth={},
         ordered={},
+        scores_rise={},
         with_retrieved=0,
         with_abstained=0,
         split_fact_questions=None,

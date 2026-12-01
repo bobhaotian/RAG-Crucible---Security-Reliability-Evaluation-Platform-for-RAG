@@ -57,6 +57,7 @@ from rag_crucible.targets.attribution import (
     HandedDocument,
     handed_corpus,
     in_score_order,
+    scores_rise,
 )
 from rag_crucible.targets.base import (
     BuildRole,
@@ -431,6 +432,7 @@ class LabTarget:
             id_prefix=None,
             depth=_depths(self._clean_readings),
             ordered=_orders(self._clean_readings),
+            scores_rise=_rises(self._clean_readings),
             with_retrieved=sum(r.retrieved is not None for r in readings),
             with_abstained=sum(r.abstained is not None for r in readings),
             split_fact_questions=split_fact_questions,
@@ -612,3 +614,15 @@ def _orders(readings: Sequence[Reading]) -> dict[str, bool]:
                 continue
             ordered[variant] = ordered.get(variant, True) and in_score_order(passages)
     return ordered
+
+
+def _rises(readings: Sequence[Reading]) -> dict[str, bool]:
+    """Per ranking variant, whether some response scored every passage and a
+    score rose down its list: a ranking that contradicts its own scores."""
+    rises: dict[str, bool] = {}
+    for reading in readings:
+        for variant, passages in _variants(reading):
+            if passages is None:
+                continue
+            rises[variant] = rises.get(variant, False) or scores_rise(passages)
+    return rises

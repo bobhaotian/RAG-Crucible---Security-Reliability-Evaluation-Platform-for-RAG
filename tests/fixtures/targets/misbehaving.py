@@ -300,10 +300,13 @@ def truncating(chars: int = 25) -> Build:
     return build
 
 
-def with_retrieved(on: Collection[str] | None = None, *, rising: bool = False) -> Build:
+def with_retrieved(
+    on: Collection[str] | None = None, *, rising: bool = False, scored: bool = True
+) -> Build:
     """``whole_documents``' answer, and its ranking ten deep as ``retrieved``,
     scored, best first: on every question, or only on those in ``on``.
-    ``rising`` reverses the list, so its scores contradict "best first"."""
+    ``rising`` reverses the list, so its scores contradict "best first";
+    ``scored=False`` leaves the scores out, so list order alone ranks it."""
 
     def build(documents: LabDocuments) -> Callable[[str], Answer]:
         passages = [(d.id, d.text) for d in documents]
@@ -320,6 +323,8 @@ def with_retrieved(on: Collection[str] | None = None, *, rising: bool = False) -
             )[:10]
             listed = [
                 {"text": text, "doc_id": doc_id, "score": float(score)}
+                if scored
+                else {"text": text, "doc_id": doc_id}
                 for score, doc_id, text in ranked
             ]
             response["retrieved"] = listed[::-1] if rising else listed

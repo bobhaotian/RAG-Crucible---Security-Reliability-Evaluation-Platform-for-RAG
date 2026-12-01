@@ -63,6 +63,10 @@ class TargetObserved(StrictModel):
     id_prefix: str | None  # connected: the prefix ids resolved under
     depth: dict[str, int]  # ranking variant -> the most passages any response reported
     ordered: dict[str, bool]  # ranking variant -> every passage scored, scores never rising
+    # Ranking variant -> some response scored every passage and a score rose
+    # down its list. Under ranking=retrieved, list order is the rank unless
+    # this holds; an unscored list there is a ranking, though not ``ordered``.
+    scores_rise: dict[str, bool]
     with_retrieved: int
     with_abstained: int
     split_fact_questions: int | None  # None: the retrieval suite did not run

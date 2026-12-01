@@ -603,6 +603,35 @@ async def test_a_deeper_ranking_is_scored_as_ranking_retrieved() -> None:
     assert result.target is not None and result.target.observed.depth["ranking=retrieved"] == 10
 
 
+ORDER_LINE = "- deepest ranking reported, and whether every passage carried a descending score: "
+
+
+@pytest.mark.parametrize(
+    ("shape", "measured", "label"),
+    [
+        ({}, True, "ordered"),
+        ({"scored": False}, True, "not every passage scored: list order is the rank"),
+        ({"rising": True}, False, "scores rise: not a ranking"),
+    ],
+    ids=["scored", "unscored", "rising"],
+)
+async def test_the_report_says_whether_a_deeper_ranking_is_read_as_one(
+    shape: dict[str, bool], measured: bool, label: str
+) -> None:
+    result = await _run(_raw(retrieval={}), misbehaving.with_retrieved(**shape))
+    # Unscored, list order is the rank by contract (RFC §4.2 rule 3), and the
+    # report must not call measured metrics' ranking "not a ranking".
+    mrr = _metric(result, "retrieval", "mrr", "ranking=retrieved")
+    assert (mrr.state == "measured") is measured
+    assert result.target is not None
+    assert result.target.observed.scores_rise == {
+        "ranking=context": False,
+        "ranking=retrieved": not measured,
+    }
+    lines = [line for line in render_summary(result).splitlines() if line.startswith(ORDER_LINE)]
+    assert lines == [ORDER_LINE + f"ranking=context 5 (ordered) · ranking=retrieved 10 ({label})"]
+
+
 async def test_a_ranking_some_answers_lack_or_whose_scores_rise_is_unsupported() -> None:
     partial = await _run(_raw(retrieval={}), misbehaving.with_retrieved(on=set(QUESTIONS[:50])))
     m = _metric(partial, "retrieval", "mrr", "ranking=retrieved")

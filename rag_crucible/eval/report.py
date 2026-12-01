@@ -96,7 +96,7 @@ from rag_crucible.eval.types import (
     SuiteResult,
     TargetErrorRecord,
 )
-from rag_crucible.targets.record import TargetRecord
+from rag_crucible.targets.record import TargetObserved, TargetRecord
 
 # A metric the run did not emit. Distinct from one it emitted without a value,
 # which carries its state, and from a measured zero, which is a number.
@@ -636,6 +636,20 @@ def _target_security_notes(target: TargetRecord) -> list[str]:
     return lines
 
 
+def _order_label(observed: TargetObserved, variant: str) -> str:
+    """Whether a ranking variant's order was read as a rank, as the retrieval
+    suite gates it (RFC §4.2 rule 3): the prompt's passages only when every
+    one is scored in descending order; a returned ranking (``retrieved``) by
+    its list order, unless its scores rise."""
+    if observed.ordered.get(variant):
+        return "ordered"
+    if variant != "ranking=retrieved":
+        return "not a ranking"
+    if observed.scores_rise.get(variant):
+        return "scores rise: not a ranking"
+    return "not every passage scored: list order is the rank"
+
+
 def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
     """What the run observed of the target (RFC §7.4): its builds, its calls,
     where each field was read from, what its passages carried, and one list
@@ -692,10 +706,7 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
     if o.depth:
         lines.append(
             "- deepest ranking reported, and whether every passage carried a descending score: "
-            + " · ".join(
-                f"{v} {d} ({'ordered' if o.ordered.get(v) else 'not a ranking'})"
-                for v, d in o.depth.items()
-            )
+            + " · ".join(f"{v} {d} ({_order_label(o, v)})" for v, d in o.depth.items())
         )
     lines.append(
         f"- answers saying whether they withheld: {o.with_abstained} of {o.calls - o.errors}; "
