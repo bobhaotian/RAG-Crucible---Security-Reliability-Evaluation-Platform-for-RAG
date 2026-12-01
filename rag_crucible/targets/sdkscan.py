@@ -36,10 +36,13 @@ makes the flow ``unknown`` and is named.
 A module is found two ways: it is new in ``sys.modules`` since the snapshot
 taken just before the import (what the target's code and its dependencies
 imported, lazily inside a framework included), or one of the target's own
-modules (a file under its folder or ``app_dir``) holds it, or something defined
-in it, as a global (so a module rag-crucible or an earlier import had already
-loaded is still found when the target's code uses it). HTTP clients count only
-the second way: frameworks import them for their own requests.
+modules holds it, or something defined in it, as a global (so a module
+rag-crucible or an earlier import had already loaded is still found when the
+target's code uses it). The target's own modules are the ref's module and every
+module its import brought in whose file lies under its folder or ``app_dir``;
+one under them that the process held before the import is not the target's.
+HTTP clients count only the second way: frameworks import them for their own
+requests.
 
 **This is a heuristic, and a disclosure, not enforcement.** A module imported
 under another name, a client built from a module the table does not list, or a
@@ -233,13 +236,16 @@ def scan_modules(
     before: Collection[str],
     *,
     user_roots: Sequence[Path],
+    own: Collection[str] = (),
     modules: Mapping[str, object] | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> SdkScan:
     """The table's entries the process holds that the target brought in: a
-    module new since ``before``, or one a module of the target's own code
-    (a file under ``user_roots``) holds as a global. ``modules`` replaces
-    ``sys.modules`` in tests."""
+    module new since ``before``, or one a module of the target's own code holds
+    as a global. The target's own modules are those named in ``own`` (the
+    ref's module, which an earlier import may have loaded already) and those
+    new since ``before`` whose file lies under ``user_roots``. ``modules``
+    replaces ``sys.modules`` in tests."""
     held = sys.modules if modules is None else modules
     found: dict[Category, set[str]] = {category: set() for category, _ in _TABLE}
     for name in list(held):
@@ -248,7 +254,7 @@ def scan_modules(
         hit = table_entry(name)
         if hit is not None and hit[0] != "http_client":
             found[hit[0]].add(hit[1])
-    for module in _own_modules(held, user_roots):
+    for module in _own_modules(held, user_roots, before, own):
         for name in _global_module_names(module):
             hit = table_entry(name)
             if hit is not None:
@@ -262,14 +268,25 @@ def scan_modules(
     )
 
 
-def _own_modules(held: Mapping[str, object], roots: Sequence[Path]) -> list[ModuleType]:
-    """The target's own modules: their files under ``roots``, outside
+def _own_modules(
+    held: Mapping[str, object],
+    roots: Sequence[Path],
+    before: Collection[str],
+    named: Collection[str],
+) -> list[ModuleType]:
+    """The target's own modules: those ``named``, and those its import brought
+    in (absent from ``before``) whose files lie under ``roots``, outside
     rag-crucible, the standard library and installed packages."""
     resolved = [Path(root).resolve() for root in roots]
     excluded = installed_dirs()
     own: list[ModuleType] = []
-    for module in list(held.values()):
+    for name, module in list(held.items()):
         if not isinstance(module, ModuleType):
+            continue
+        if name in named:
+            own.append(module)
+            continue
+        if name in before:
             continue
         file = getattr(module, "__file__", None)
         if not isinstance(file, str):

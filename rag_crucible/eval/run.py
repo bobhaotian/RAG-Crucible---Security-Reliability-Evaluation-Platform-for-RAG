@@ -472,7 +472,8 @@ async def open_target(
             [located.file.parent, app_dir, *([load.file.parent] if load is not None else [])]
         )
     )
-    scan = scan_modules(before, user_roots=user_roots, environ=env)
+    own = (located.module_name, *([load.module_name] if load is not None else []))
+    scan = scan_modules(before, user_roots=user_roots, own=own, environ=env)
     acknowledged = _acknowledge_scan(spec, acks, scan, env, acknowledged, after="the import")
 
     lab = LabTarget(
@@ -491,7 +492,7 @@ async def open_target(
         acks.say(RULES_LINE)
         probe = await run_probe(lab, qa_items, stores=scan.stores)
         acks.say(f"probe: {probe.summary}")
-        later = scan_modules(before, user_roots=user_roots, environ=env)
+        later = scan_modules(before, user_roots=user_roots, own=own, environ=env)
         if later.added_since(scan) != SdkScan():
             scan = scan.merged(later)
             lab.scan = scan

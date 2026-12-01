@@ -112,6 +112,24 @@ def test_an_sdk_already_loaded_is_found_through_the_targets_own_globals(tmp_path
     assert scan.sdks == ("openai", "requests", "langchain_community.vectorstores.pgvector")
 
 
+def test_a_module_under_the_roots_loaded_before_the_import_is_not_the_targets(
+    tmp_path: Path,
+) -> None:
+    """A broad app_dir (a project root) holds modules the process had loaded
+    before the target's import, a test suite's for one: they are not the
+    target's code, and what they import is not its. The ref's own module is,
+    even when an earlier import had loaded it."""
+    (tmp_path / "earlier.py").touch()
+    (tmp_path / "rag.py").touch()
+    earlier = _module("earlier", tmp_path / "earlier.py", qdrant_client=_module("qdrant_client"))
+    rag = _module("rag", tmp_path / "rag.py", openai=_module("openai"))
+    held = {"earlier": earlier, "rag": rag, "qdrant_client": _module("qdrant_client")}
+    before = set(held)  # everything was loaded before this import
+    assert scan_modules(before, user_roots=[tmp_path], modules=held, environ={}) == SdkScan()
+    scan = scan_modules(before, user_roots=[tmp_path], own={"rag"}, modules=held, environ={})
+    assert scan == SdkScan(model_apis=("openai",))
+
+
 def test_snapshot_names_what_the_process_holds() -> None:
     assert "sys" in snapshot()
     assert snapshot({"a": object()}) == frozenset({"a"})
