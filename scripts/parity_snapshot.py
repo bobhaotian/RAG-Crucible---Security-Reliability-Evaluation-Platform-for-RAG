@@ -26,7 +26,10 @@ version and platform, stage latencies, the ingest duration, the spec hash
 it) and the temporary directory, which every absolute path is rewritten under
 as ``<root>``. Every managed result is also checked to hold no key a result
 of schema 13 could not hold (``keys_new_since_13``): the keys schema 14 adds
-are written only when recorded, and a managed run records none.
+are written only when recorded, and a managed run records none. In the
+qdrant run, the in-memory client ranks hits whose scores are within 1e-6 of
+each other in the order they were added, not as its own sort and the platform's
+BLAS leave them (``_TiesInAddedOrder`` says why).
 
     uv run python scripts/parity_snapshot.py --out DIR [RUN ...]
         write each run's snapshot to DIR/<run>.json (to diff two checkouts)
@@ -54,6 +57,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -398,6 +402,40 @@ def _qdrant(raw: dict[str, Any]) -> None:
     raw["index"]["store"] = "qdrant"
 
 
+# Scores the in-memory Qdrant client puts within this of each other are equal.
+QDRANT_TIE = 1e-6
+
+
+class _TiesInAddedOrder:
+    """numpy as qdrant-client's in-memory collection sees it in the qdrant run:
+    unchanged but for ``argsort``, which takes scores within ``QDRANT_TIE`` of
+    each other as equal and ranks equal ones in the order they were added.
+
+    The collection ranks hits with numpy's default ``argsort``, which is not
+    stable, and its scores are not the same on every build. numpy's x86-64
+    wheels run ``argsort`` on AVX2 and AVX-512 kernels on a CPU that has them,
+    and its arm64 wheels have none, so equal scores come out in a different
+    order: on Linux CI, two chunks that score alike for q004 swapped ranks 8
+    and 9 against macOS arm64. And the
+    collection normalises each vector with a BLAS dot product and stores it as
+    float32, so a score moves by up to about 1e-7 between BLAS libraries
+    (5.2e-8 measured between Accelerate and OpenBLAS), and a pair that ties
+    under one is a float64 ulp apart under another. In this run, on every
+    build measured, adjacent scores are within 2.1e-8 of each other or at
+    least 4.9e-6 apart."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(np, name)
+
+    @staticmethod
+    def argsort(scores: Any) -> Any:
+        order = np.argsort(scores, kind="stable")
+        tie = np.concatenate(([0], np.cumsum(np.diff(scores[order]) >= QDRANT_TIE)))
+        # Ascending, the last added first among equals: the collection reverses
+        # this for a similarity, so equal scores rank first added first.
+        return order[np.lexsort((-order, tie))]
+
+
 def _llm_judge(cache: Path, mode: str) -> Callable[[dict[str, Any]], None]:
     def edit(raw: dict[str, Any]) -> None:
         raw["suites"]["faithfulness"]["judge"] = {
@@ -425,6 +463,7 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
     record: dict[str, Any] = {"run": run}
     with _env(workspace.env()), ExitStack() as stack:
         if run == "qdrant":
+            import qdrant_client.local.local_collection as local_collection
             from qdrant_client import QdrantClient
 
             import rag_crucible.index.factory as factory
@@ -434,6 +473,8 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
             client = QdrantClient(location=":memory:")
             stack.callback(setattr, factory, "connect_qdrant", factory.connect_qdrant)
             setattr(factory, "connect_qdrant", lambda _location: client)  # noqa: B010
+            stack.callback(setattr, local_collection, "np", local_collection.np)
+            setattr(local_collection, "np", _TiesInAddedOrder())  # noqa: B010
         if run == "llm-judge-cached":
             cache = root / "judge-cache.jsonl"
             if judge_cache is None:
