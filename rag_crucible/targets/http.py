@@ -473,29 +473,37 @@ class HttpAnswerer:
         not read, and one in a coding not undone, or that stops decoding, is still
         counted on the wire up to it. Raises ``_Undecodable`` only within the cap."""
         limit = self.max_response_bytes
+        raws: AsyncIterator[bytes]
         if response.is_stream_consumed:
             # Its transport built it in memory and httpx read and decoded it then
-            # (httpx.MockTransport's replies): nothing is left to stream.
+            # (httpx.MockTransport's replies): nothing is left to stream. httpx undid
+            # every gzip and deflate layer then, but no x-gzip one, a name it does not
+            # know: one gzip layer is left per x-gzip listed (the two share a format,
+            # so which layer httpx took off does not matter), undone here in the
+            # same bounded steps as a streamed body.
             body = response.content
             try:
-                _codings(response.headers)
+                left = ["x-gzip"] * _codings(response.headers).count("x-gzip")
             except _Undecodable:
                 if len(body) > limit:
                     return b"", True  # still coded: none of it is shown
                 raise
-            if len(body) > limit:
-                return body[:_EXCERPT_BYTES], True
-            return body, False
-        declared = response.headers.get("content-length", "").strip()
-        if declared.isdigit() and int(declared) > limit:
-            return b"", True
-        raws = response.aiter_raw()
-        try:
-            decoding = _Decoding(_codings(response.headers), limit)
-        except _Undecodable:
-            if await _past_on_the_wire(raws, limit, 0):
+            if not left:
+                if len(body) > limit:
+                    return body[:_EXCERPT_BYTES], True
+                return body, False
+            raws, decoding = _once(body), _Decoding(left, limit)
+        else:
+            declared = response.headers.get("content-length", "").strip()
+            if declared.isdigit() and int(declared) > limit:
                 return b"", True
-            raise
+            raws = response.aiter_raw()
+            try:
+                decoding = _Decoding(_codings(response.headers), limit)
+            except _Undecodable:
+                if await _past_on_the_wire(raws, limit, 0):
+                    return b"", True
+                raise
         chunks: list[bytes] = []
         total = 0
         try:
@@ -812,6 +820,11 @@ class _Decoding:
             if layer.produced > self.limit:
                 raise _OverCap
             yield from self._through(index + 1, out)
+
+
+async def _once(body: bytes) -> AsyncIterator[bytes]:
+    """A body already held, given as a stream of one chunk."""
+    yield body
 
 
 async def _past_on_the_wire(raws: AsyncIterator[bytes], limit: int, counted: int) -> bool:

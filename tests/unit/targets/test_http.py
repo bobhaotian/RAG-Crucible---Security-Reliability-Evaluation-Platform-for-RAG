@@ -1010,6 +1010,60 @@ async def test_a_built_reply_in_a_coding_not_undone_of_exactly_the_cap_is_within
     assert (raised.value.kind, raised.value.status) == ("malformed", 403)
 
 
+def x_gzip(status: int, data: bytes, encoding: str = "x-gzip") -> httpx.Response:
+    """A reply built in memory: httpx undoes its gzip layers then, but no x-gzip one."""
+    return httpx.Response(
+        status, content=encoded(data, encoding), headers={"content-encoding": encoding}
+    )
+
+
+@pytest.mark.parametrize("encoding", ["x-gzip", "gzip, x-gzip", "x-gzip, gzip", "x-gzip, x-gzip"])
+async def test_a_built_reply_in_x_gzip_is_decoded_as_a_streamed_one_is(
+    make: Any, encoding: str
+) -> None:
+    handler, _ = replying(x_gzip(200, json.dumps(ANSWER).encode(), encoding))
+    assert await make(handler).ask("q") == ANSWER
+
+
+@pytest.mark.parametrize("past", [False, True], ids=["at-the-cap", "one-byte-past"])
+async def test_a_built_reply_in_x_gzip_is_held_to_the_cap_once_decoded(
+    make: Any, past: bool
+) -> None:
+    # Its gzip bytes are far under the cap; what they decode to is what counts.
+    head, tail = b'{"contexts": ["', b'"]}'
+    padding = b"x" * (1000 - len(head) - len(tail) + (1 if past else 0))
+    reply = x_gzip(403, head + padding + tail)
+    assert len(reply.content) < 100
+    handler, _ = replying(reply)
+    answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)), max_response_bytes=1000)
+    if past:
+        with pytest.raises(HttpMalformedError) as raised:
+            await answerer.ask("q")
+        assert "answered HTTP 403 with a body over 1000 bytes" in str(raised.value)
+        assert (raised.value.kind, raised.value.status) == ("malformed", 403)
+    else:
+        raw = await answerer.ask("q")
+        assert isinstance(raw, RefusedResponse)
+        assert (raw.abstained, raw.contexts, raw.status) == (True, [padding.decode()], 403)
+
+
+async def test_an_error_status_built_in_x_gzip_shows_its_decoded_body(make: Any) -> None:
+    handler, _ = replying(x_gzip(500, b"upstream exploded"))
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask("q")
+    assert str(raised.value) == f"POST {URL} answered HTTP 500: upstream exploded"
+
+
+async def test_a_built_reply_in_x_gzip_that_does_not_decode_names_why(make: Any) -> None:
+    built = httpx.Response(200, content=b"not gzip at all", headers={"content-encoding": "x-gzip"})
+    handler, _ = replying(built)
+    with pytest.raises(HttpMalformedError) as raised:
+        await make(handler).ask("q")
+    assert str(raised.value).startswith(
+        f"POST {URL} answered HTTP 200 with a body that could not be decoded (x-gzip: Error -3"
+    )
+
+
 async def test_a_declared_refusal_is_never_retried(make: Any) -> None:
     handler, seen = replying(httpx.Response(403), ok())
     answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)))
