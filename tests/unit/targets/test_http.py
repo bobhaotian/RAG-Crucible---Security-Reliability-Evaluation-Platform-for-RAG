@@ -1019,6 +1019,39 @@ async def test_a_content_length_not_in_ascii_digits_declares_nothing(
     assert "answered HTTP 200 with a body over 1000 bytes" in str(raised.value)
 
 
+@pytest.mark.parametrize("shape", ["built", "streamed"])
+@pytest.mark.parametrize(
+    ("length", "over"),
+    [
+        pytest.param("9" * 4301, True, id="4301-nines"),
+        pytest.param("0" * 4300 + "1001", True, id="zeros-then-one-byte-past"),
+        pytest.param("0" * 4300 + "1000", False, id="zeros-then-the-cap"),
+        pytest.param("0" * 4300 + str(len(json.dumps(ANSWER))), False, id="zeros-then-its-own"),
+    ],
+)
+async def test_a_content_length_of_more_digits_than_int_reads_is_compared_all_the_same(
+    make: Any, shape: str, length: str, over: bool
+) -> None:
+    # int() refuses a string of more than 4300 digits, so the digits are counted
+    # first: 4301 nines are over the cap, and the body is not read. Leading zeros
+    # count for nothing: what they pad is compared to the cap as it is.
+    body = json.dumps(ANSWER).encode()
+    headers = {"content-length": length}
+    if shape == "built":
+        reply = httpx.Response(200, content=body, headers=headers)
+    else:
+        reply = httpx.Response(200, stream=httpx.ByteStream(body), headers=headers)
+    handler, _ = replying(reply)
+    answerer = make(handler, max_response_bytes=1000)
+    if over:
+        with pytest.raises(HttpMalformedError) as raised:
+            await answerer.ask("q")
+        assert "answered HTTP 200 with a body over 1000 bytes" in str(raised.value)
+        assert (raised.value.kind, raised.value.status) == ("malformed", 200)
+    else:
+        assert await answerer.ask("q") == ANSWER
+
+
 @pytest.mark.parametrize("encoding", ["br", "zstd", "x-unknown"])
 async def test_a_built_reply_in_a_coding_not_undone_of_exactly_the_cap_is_within_it(
     make: Any, encoding: str

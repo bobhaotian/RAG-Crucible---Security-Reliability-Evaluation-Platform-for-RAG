@@ -479,8 +479,14 @@ class HttpAnswerer:
         raws: AsyncIterator[bytes]
         declared = response.headers.get("content-length", "").strip()
         # ASCII digits only: str.isdigit() also takes "²", which int() refuses, and
-        # "٣", which int() reads. Any other value declares no length.
-        if declared.isascii() and declared.isdigit() and int(declared) > limit:
+        # "٣", which int() reads. Any other value declares no length. Its digits are
+        # counted before int() reads them: int() refuses more than 4300.
+        digits = declared.lstrip("0")
+        if (
+            declared.isascii()
+            and declared.isdigit()
+            and (len(digits) > len(str(limit)) or int(digits or "0") > limit)
+        ):
             return b"", True
         if response.is_stream_consumed:
             # Its transport read it itself, from a stream that is not an
