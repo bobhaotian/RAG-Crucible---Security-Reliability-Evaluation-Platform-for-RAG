@@ -6,8 +6,11 @@
 string leaves, in one pass, never by substituting text into JSON. So quotes in a
 question cannot change the request's shape, and a question that holds
 ``${OPENAI_API_KEY}`` or ``{call_id}`` is sent as written, never expanded. Header
-values take ``${NAME}`` only. ``${NAME}`` is read from the environment at call
-time and never stored: the template is what a spec, a result or a log keeps.
+values take ``${NAME}`` only, and must be RFC 9110 header values in ASCII, as
+written and as resolved: visible characters, with spaces and tabs only between
+them (a resolved value that is not one is refused naming the variable, never
+the value). ``${NAME}`` is read from the environment at call time and never
+stored: the template is what a spec, a result or a log keeps.
 
 - With no ``body`` and no ``{question}`` in ``params``, the request is the default:
   ``{"question": "{question}"}``, its key renamed by ``input_key``, as the JSON body
@@ -180,8 +183,8 @@ class RequestTemplate(StrictModel):
             where = f"target.headers.{name}"
             if not _HEADER_NAME.fullmatch(name):
                 raise TemplateError(f"{where}: not a valid header name")
-            if any(ch in value for ch in "\r\n\x00"):
-                raise TemplateError(f"{where}: a header value holds no line break or NUL")
+            if not _HEADER_VALUE.fullmatch(value):
+                raise TemplateError(f"{where}: {_HEADER_VALUE_RULE}")
             if QUESTION in value or CALL_ID in value:
                 raise TemplateError(
                     f"{where}: {QUESTION} and {CALL_ID} are substituted in target.body and "
@@ -259,6 +262,8 @@ class RequestTemplate(StrictModel):
             sent = substitute(value, where, placeholders=False)
             if not _HEADER_VALUE.fullmatch(sent):
                 refs = ", ".join(dict.fromkeys(ENV_REFERENCE.findall(value)))
+                if not refs:  # validation refuses this; a template built without it
+                    raise TemplateError(f"{where}: {_HEADER_VALUE_RULE}")
                 raise TemplateError(
                     f"{where}: the value of {refs} is not a valid header value; "
                     f"{_HEADER_VALUE_RULE}"

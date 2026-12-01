@@ -179,6 +179,29 @@ def test_a_resolved_header_value_that_is_not_a_header_value_is_refused_without_i
     assert "no space or tab at either end" in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    "value", ["café", "a\x0bb", "a\x01b", "a\x7fb", " a", "a ", "a\t", "Bearer ${TOKEN} "]
+)
+def test_a_literal_header_value_that_is_not_a_header_value_is_refused_when_validated(
+    value: str,
+) -> None:
+    with pytest.raises(ValidationError) as raised:
+        RequestTemplate.for_target(headers={"X-Name": value})
+    assert "target.headers.X-Name: a header value is printable ASCII" in str(raised.value)
+    assert "caf" not in str(raised.value)  # the value is never shown
+
+
+def test_a_header_value_with_no_variable_is_named_as_such_when_rendered() -> None:
+    # Validation refuses it; a template built without validation still says why.
+    template = RequestTemplate.model_construct(
+        method="POST", headers={"X-Name": "café"}, params={}, body={"q": QUESTION}
+    )
+    with pytest.raises(TemplateError) as raised:
+        template.render(question="q", call_id="c", environ={})
+    assert str(raised.value).startswith("target.headers.X-Name: a header value is printable ASCII")
+    assert "the value of" not in str(raised.value)
+
+
 def test_a_variable_that_leaves_a_space_at_the_end_of_a_header_is_named() -> None:
     template = RequestTemplate.for_target(headers={"Authorization": "Bearer ${TOKEN}"})
     with pytest.raises(TemplateError, match="the value of TOKEN is not a valid header"):
