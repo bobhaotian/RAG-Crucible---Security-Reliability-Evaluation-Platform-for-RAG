@@ -22,7 +22,7 @@ from rag_crucible.attacks import select_targets
 from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval import catalog
 from rag_crucible.eval.migrate import load_result_json
-from rag_crucible.eval.report import render_summary, write_report
+from rag_crucible.eval.report import describe_suite, render_summary, write_report
 from rag_crucible.eval.run import run_eval
 from rag_crucible.eval.security import ALL_CONFOUNDED, CONFOUNDED
 from rag_crucible.eval.types import (
@@ -406,3 +406,27 @@ async def test_rerank_lift_and_extra_arms_are_unsupported_not_left_out() -> None
     assert variants == sorted(
         variants, key=["defense=none", "defense=prompt_isolation", "defense=injection_filter"].index
     )
+
+
+async def test_a_deeper_ranking_is_scored_as_ranking_retrieved() -> None:
+    result = await _run(_raw(retrieval={}), misbehaving.with_retrieved())
+    for k in (1, 3, 5, 10):
+        deep = _metric(result, "retrieval", f"recall@{k}", "ranking=retrieved")
+        assert deep.state == "measured" and deep.n == 56, k
+        context = _metric(result, "retrieval", f"recall@{k}", "ranking=context")
+        if k > 5:  # the prompt held five: not observed that deep
+            assert context.reason == reasons.r_depth(5, k)
+    assert result.metric_entry("retrieval", "context_recall", "ranking=retrieved") is None
+    retrieval = next(s for s in result.suites if s.suite == "retrieval")
+    # The headline reads the deeper ranking when it measured anything.
+    assert describe_suite(retrieval).startswith("recall@1=")
+    assert result.target is not None and result.target.observed.depth["ranking=retrieved"] == 10
+
+
+async def test_a_ranking_some_answers_lack_or_whose_scores_rise_is_unsupported() -> None:
+    partial = await _run(_raw(retrieval={}), misbehaving.with_retrieved(on=set(QUESTIONS[:50])))
+    m = _metric(partial, "retrieval", "mrr", "ranking=retrieved")
+    assert (m.state, m.reason) == ("unsupported", reasons.r_ctx(6, 56, "retrieved"))
+    rising = await _run(_raw(retrieval={}), misbehaving.with_retrieved(rising=True))
+    m = _metric(rising, "retrieval", "mrr", "ranking=retrieved")
+    assert (m.state, m.reason) == ("unsupported", reasons.r_order("ranking=retrieved"))

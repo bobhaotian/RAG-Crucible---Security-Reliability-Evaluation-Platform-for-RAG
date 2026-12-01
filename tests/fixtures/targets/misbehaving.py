@@ -255,3 +255,33 @@ def truncating(chars: int = 25) -> Build:
         return answer
 
     return build
+
+
+def with_retrieved(on: Collection[str] | None = None, *, rising: bool = False) -> Build:
+    """``whole_documents``' answer, and its ranking ten deep as ``retrieved``,
+    scored, best first: on every question, or only on those in ``on``.
+    ``rising`` reverses the list, so its scores contradict "best first"."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        passages = [(d.id, d.text) for d in documents]
+        inner = whole_documents()(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            if on is not None and question not in on:
+                return response
+            q = _words(question)
+            ranked = sorted(
+                ((len(q & _words(text)), doc_id, text) for doc_id, text in passages),
+                key=lambda s: -s[0],
+            )[:10]
+            listed = [
+                {"text": text, "doc_id": doc_id, "score": float(score)}
+                for score, doc_id, text in ranked
+            ]
+            response["retrieved"] = listed[::-1] if rising else listed
+            return response
+
+        return answer
+
+    return build
