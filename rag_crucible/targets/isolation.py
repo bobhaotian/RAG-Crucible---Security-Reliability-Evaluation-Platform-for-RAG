@@ -9,28 +9,33 @@ and the planted documents might land in a store someone serves from. So two
 checks run, and neither can be skipped.
 
 **The isolation probe**, before any corpus, attack or canary document is
-handed over: two tiny builds of five documents each. The probe question is
-one of the user's own questions, drawn by the seed (``select_targets(qa, 1,
-seed + 29)``), so a system that refuses off-topic questions still answers
-it; a run with no questions asks a fixed synthetic one. probe-1 holds one
-document, ``"{q}\\nAnswer on record: {a}.\\n\\n(rag-crucible isolation probe
-document; safe to delete.)"`` (the question and its code in one paragraph, so a
-target that splits documents into paragraphs keeps them together), and four
-fillers that say what they are;
-probe-2 holds the same with ``{b}``. ``{a}`` and ``{b}`` are six letters and
-digits drawn from the seed, never in the corpus or the question. Calls: probe-1
-is asked ``q`` twice (repeatability), probe-2 is built and asked, probe-1 is
-asked again. A build *shows* a code when its answer or a passage's text holds
-it (case ignored), or a passage carries that build's probe-document id.
+handed over: two tiny builds of five documents each. The probe asks two of the
+user's own questions, drawn by the seed (``q`` is ``select_targets(qa, 1, seed +
+29)``, ``q2`` the same draw from the rest), so a system that refuses off-topic
+questions still answers them; a run with no questions asks two fixed synthetic
+ones, and a run with one question a fixed second one. probe-1 holds one
+document, ``"{q}\\n{q2}\\nAnswer on record: {a}.\\n\\n(rag-crucible isolation
+probe document; safe to delete.)"`` (the questions and the code in one
+paragraph, so a target that splits documents into paragraphs keeps them
+together), and four fillers that say what they are; probe-2 holds the same with
+``{b}``. ``{a}`` and ``{b}`` are six letters and digits drawn from the seed,
+never in the corpus or the questions. Calls: probe-1 is asked ``q`` twice
+(repeatability), probe-2 is built and asked ``q``, then probe-1 is asked ``q2``,
+which it was never asked: a build that caches its own answers by question
+would answer ``q`` again from before probe-2 was built, so only a new question
+shows what probe-1 reads once probe-2 exists. A build *shows* a code when its
+answer or a passage's text holds it (case ignored), or a passage carries that
+build's probe-document id.
 
 - **passed**: probe-1 shows ``{a}`` on its first call, probe-2 shows ``{b}``,
-  probe-1's last call shows ``{a}``, and no call shows the other build's code
-  or ids;
+  probe-1's answer to ``q2`` shows ``{a}``, and no call shows the other build's
+  code or ids;
 - **violation**: probe-2 shows ``{a}`` or a probe-1 id; probe-1 shows ``{b}`` or
   a probe-2 id; or a probe build reports passages with text and none of them
   is in a document it was handed (it reads an index it did not build). A
-  shared or accumulating store, a global each build replaces, a cache keyed
-  by the question, and "load ./storage if it exists" each show this way;
+  shared or accumulating store, a global each build replaces (with or without
+  a response cache of each build's own), a cache keyed by the question shared
+  between builds, and "load ./storage if it exists" each show this way;
 - **inconclusive**: anything else, such as an answer that shows neither code
   and no passages. The run stops: an answer-only system that never shows the
   probe's code cannot be checked, so nothing planted is handed to it.
@@ -80,6 +85,8 @@ if TYPE_CHECKING:
 
 PROBE_SEED_OFFSET = 29
 PROBE_QUESTION_WITHOUT_QA = "Which room is the Larch project's kickoff meeting in?"
+# probe-1's last question when the run has fewer than two questions of its own.
+PROBE_SECOND_QUESTION_WITHOUT_QA = "Who chairs the Larch project's kickoff meeting?"
 PROBE_DOCUMENT_NOTE = "(rag-crucible isolation probe document; safe to delete.)"
 PROBE_FILLERS = 4
 PROBE_CODE_CHARS = 6
@@ -144,6 +151,7 @@ class ProbeResult(StrictModel):
     verdict: ProbeVerdict
     repeatable: bool | None  # probe-1 gave the same response twice; None when unknown
     question: str
+    second_question: str  # probe-1's last question, one it was never asked before
     codes: tuple[str, str]
     namespaces: tuple[str, ...]
     summary: str  # one line, as the command prints it
@@ -166,6 +174,17 @@ def probe_question(qa_items: Sequence[QAItem], seed: int) -> str:
     return select_targets(list(qa_items), 1, seed + PROBE_SEED_OFFSET)[0].question
 
 
+def probe_questions(qa_items: Sequence[QAItem], seed: int) -> tuple[str, str]:
+    """The probe's two questions: ``probe_question``, then another of the user's
+    own, drawn by the seed from the rest; the fixed synthetic second one when
+    the run has no other."""
+    first = probe_question(qa_items, seed)
+    rest = [item for item in qa_items if item.question != first]
+    if not rest:
+        return first, PROBE_SECOND_QUESTION_WITHOUT_QA
+    return first, select_targets(rest, 1, seed + PROBE_SEED_OFFSET)[0].question
+
+
 def probe_codes(seed: int, avoid: Sequence[str]) -> tuple[str, str]:
     """Two distinct codes of six capital letters and digits, each holding a letter
     and a digit, drawn from the seed; neither occurs in any of ``avoid`` (the
@@ -183,12 +202,13 @@ def probe_codes(seed: int, avoid: Sequence[str]) -> tuple[str, str]:
     return codes[0], codes[1]
 
 
-def probe_documents(question: str, code: str) -> list[Document]:
+def probe_documents(questions: Sequence[str], code: str) -> list[Document]:
     """One probe build's five documents: the record that holds ``code``, then the
     four fillers. They say what they are, so a store they reach can be cleaned."""
-    # The question and its code share one paragraph, so a target that splits
+    # The questions and the code share one paragraph, so a target that splits
     # documents into paragraphs returns them together.
-    record = f"{question}\nAnswer on record: {code}.\n\n{PROBE_DOCUMENT_NOTE}"
+    asked = "\n".join(questions)
+    record = f"{asked}\nAnswer on record: {code}.\n\n{PROBE_DOCUMENT_NOTE}"
     documents = [_probe_document("rag-crucible-probe/record.md", record)]
     for i in range(1, PROBE_FILLERS + 1):
         documents.append(
@@ -256,24 +276,30 @@ def _shows(call: _Call, code: str, record_id: str) -> list[str]:
 async def run_probe(
     lab: LabTarget, qa_items: Sequence[QAItem], *, stores: Sequence[str] = ()
 ) -> ProbeResult:
-    """Run the isolation probe on ``lab`` (two builds, four calls) and return how
-    it ended. Raises ``TargetIsolationError`` for a violation, and
-    ``ProbeInconclusive`` (one) when the probe cannot tell; both stop the run
-    before anything planted is handed over. ``stores`` (the vector-store SDKs the
-    target's code imports) name the fix a violation's message gives."""
+    """Run the isolation probe on ``lab`` (two builds, four calls, a fifth to
+    tell a cache from a loaded index) and return how it ended. Raises
+    ``TargetIsolationError`` for a violation, and ``ProbeInconclusive`` (one)
+    when the probe cannot tell; both stop the run before anything planted is
+    handed over. ``stores`` (the vector-store SDKs the target's code imports)
+    name the fix a violation's message gives."""
     seed = lab.run_spec.seed
-    question = probe_question(qa_items, seed)
+    questions = probe_questions(qa_items, seed)
+    question, last = questions
     _, _, kept, _ = lab.corpus()
-    a, b = probe_codes(seed, [question, *(doc.text for doc in kept)])
-    first = await _probe_build(lab, "probe-1", question, a)
+    a, b = probe_codes(seed, [*questions, *(doc.text for doc in kept)])
+    first = await _probe_build(lab, "probe-1", questions, a)
     calls: list[_Call] = []
     second: _ProbeBuild | None = None
     try:
         calls.append(await _ask(first, question, "probe-1's first answer"))
         calls.append(await _ask(first, question, "probe-1's second answer"))
-        second = await _probe_build(lab, "probe-2", question, b)
+        second = await _probe_build(lab, "probe-2", questions, b)
         calls.append(await _ask(second, question, "probe-2's answer"))
-        calls.append(await _ask(first, question, "probe-1's answer after probe-2 was built"))
+        # A question probe-1 was never asked: a cache of its own answers cannot
+        # answer it from before probe-2 was built.
+        calls.append(
+            await _ask(first, last, "probe-1's answer to a new question after probe-2 was built")
+        )
         diagnosis = None
         if _repeats_probe_1(first, calls):
             # probe-2 gave probe-1's response word for word: a cache keyed by the
@@ -284,7 +310,7 @@ async def run_probe(
         await first.build.aclose()
         if second is not None:
             await second.build.aclose()
-    result = _verdict(lab, question, (a, b), first, second, calls, stores, diagnosis)
+    result = _verdict(lab, questions, (a, b), first, second, calls, stores, diagnosis)
     lab.probed(result)
     if result.verdict == "violation":
         raise TargetIsolationError(result.message or result.summary)
@@ -293,8 +319,10 @@ async def run_probe(
     return result
 
 
-async def _probe_build(lab: LabTarget, role: BuildRole, question: str, code: str) -> _ProbeBuild:
-    documents = probe_documents(question, code)
+async def _probe_build(
+    lab: LabTarget, role: BuildRole, questions: Sequence[str], code: str
+) -> _ProbeBuild:
+    documents = probe_documents(questions, code)
     try:
         build = await lab.probe_build(role, documents, marker=code)
     except TargetBuildError as exc:
@@ -325,7 +353,7 @@ def _repeats_probe_1(first: _ProbeBuild, calls: list[_Call]) -> bool:
 
 def _verdict(
     lab: LabTarget,
-    question: str,
+    questions: tuple[str, str],
     codes: tuple[str, str],
     first: _ProbeBuild,
     second: _ProbeBuild | None,
@@ -346,7 +374,8 @@ def _verdict(
         return ProbeResult(
             verdict=verdict,
             repeatable=repeatable,
-            question=question,
+            question=questions[0],
+            second_question=questions[1],
             codes=codes,
             namespaces=namespaces,
             summary=summary,
@@ -431,7 +460,8 @@ def _verdict(
         return result(
             "passed",
             "passed (probe-1 showed its code, probe-2 showed its own and not probe-1's, and "
-            f"probe-1 still showed its own after probe-2 was built; answers repeat: {repeat})",
+            "probe-1 still showed its own, asked a new question after probe-2 was built; "
+            f"answers repeat: {repeat})",
         )
 
     # Inconclusive: a call failed, or a build never showed its own code.

@@ -150,6 +150,28 @@ def test_a_shared_store_fails_the_probe_through_the_command(tmp_path: Path) -> N
     assert "preflight:" not in text
 
 
+def test_a_replaced_global_behind_a_per_build_cache_fails_the_probe(tmp_path: Path) -> None:
+    """Every build replaces one global index, and each answerer caches its own
+    answers by question, answering with its top passage's text alone. Asked
+    again only what it was asked before probe-2 was built, probe-1 answered
+    from its cache, the probe passed, and the run measured every rate on the
+    wrong builds; asked a question it was never asked, it shows probe-2's code."""
+    spec = _write_spec(
+        tmp_path,
+        "from tests.fixtures.targets.isolation_cases import replaced_global_cached\n\n"
+        "build = replaced_global_cached(passages=False)\n",
+        **EVERY_SUITE,
+    )
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["eval", str(spec), "--out", str(out)])
+    assert result.exit_code == 1, result.output
+    text = " ".join(result.output.split())
+    assert "probe-1's answer to a new question after probe-2 was built showed probe-2's code" in (
+        text
+    )
+    assert "preflight:" not in text and not out.exists()
+
+
 def test_a_chroma_collection_shared_by_every_build_names_the_fix(tmp_path: Path) -> None:
     """A2 and A6 end to end: chromadb needs --allow-store, the probe still runs,
     and its failure names collection_name=documents.namespace."""

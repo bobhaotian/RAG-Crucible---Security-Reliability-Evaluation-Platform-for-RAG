@@ -77,6 +77,29 @@ def replaced_global() -> Build:
     return build
 
 
+def replaced_global_cached(*, passages: bool = True) -> Build:
+    """``replaced_global``, each answerer keeping its own response cache keyed by
+    the question: a question it was asked before the next build replaced the
+    global is answered from that cache, from its own documents, and any other
+    from the latest build's. Without ``passages``, the answer is the top
+    passage's text and nothing else (an answer-only system)."""
+    current: dict[str, Passages] = {"index": []}
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer | str]:
+        current["index"] = paragraphs(documents)
+        cache: dict[str, Answer | str] = {}
+
+        def answer(question: str) -> Answer | str:
+            if question not in cache:
+                response = answer_over(current["index"], question)
+                cache[question] = response if passages else response["contexts"][0]["text"]
+            return cache[question]
+
+        return answer
+
+    return build
+
+
 def question_cache() -> Build:
     """A response cache keyed by the question, shared by every build (an LLM or
     chain cache left on)."""

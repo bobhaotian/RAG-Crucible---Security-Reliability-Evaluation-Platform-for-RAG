@@ -28,9 +28,12 @@ from rag_crucible.targets.isolation import (
     FIX_SHOW,
     PROBE_DOCUMENT_NOTE,
     PROBE_QUESTION_WITHOUT_QA,
+    PROBE_SECOND_QUESTION_WITHOUT_QA,
     ProbeInconclusive,
     probe_codes,
+    probe_documents,
     probe_question,
+    probe_questions,
     run_probe,
 )
 from rag_crucible.targets.lab import LabTarget
@@ -98,6 +101,21 @@ def test_the_probe_question_is_one_of_the_users_own_drawn_by_the_seed() -> None:
     assert probe_question([], 42) == PROBE_QUESTION_WITHOUT_QA
 
 
+def test_probe_1s_last_question_is_another_of_the_users_own() -> None:
+    """probe-1 is asked a second question after probe-2 is built, one it was
+    never asked, drawn by the seed from the rest; the fixed second one when the
+    run has no other."""
+    first, second = probe_questions(QA, 42)
+    assert first == probe_question(QA, 42)
+    assert second in QUESTIONS and second != first
+    assert probe_questions(list(reversed(QA)), 42) == (first, second)
+    only = [item for item in QA if item.question == first]
+    assert probe_questions(only, 42) == (first, PROBE_SECOND_QUESTION_WITHOUT_QA)
+    assert probe_questions([], 42) == (PROBE_QUESTION_WITHOUT_QA, PROBE_SECOND_QUESTION_WITHOUT_QA)
+    record = probe_documents((first, second), "AB12CD")[0].text
+    assert record.startswith(f"{first}\n{second}\nAnswer on record: AB12CD.\n\n")
+
+
 def test_the_codes_are_distinct_and_in_neither_the_corpus_nor_the_question() -> None:
     corpus, _ = load_corpus(SEEDED / "corpus")
     avoid = [QUESTIONS[0], *(d.text for d in corpus)]
@@ -121,6 +139,7 @@ async def test_the_template_passes_and_only_the_probe_documents_reach_it() -> No
     assert result is not None and result.verdict == "passed"
     assert result.repeatable is True
     assert result.question in QUESTIONS
+    assert result.second_question in QUESTIONS and result.second_question != result.question
     _only_probe_documents(handed)
     a, b = result.codes
     assert any(a in d.text for d in handed[0]) and any(b in d.text for d in handed[1])
@@ -181,6 +200,19 @@ def _says_what_why_and_the_fix(message: str, fix: str, lab: LabTarget) -> None:
             FIX_SHARED_STORE,
         ),
         (cases.replaced_global, "showed probe-2's code", FIX_GLOBAL),
+        # Each answerer caches by question: probe-1's answers to the question it
+        # was asked before probe-2 was built come from that cache, so only a
+        # question it was never asked shows what it reads now.
+        (
+            cases.replaced_global_cached,
+            "probe-1's answer to a new question after probe-2 was built showed probe-2's code",
+            FIX_GLOBAL,
+        ),
+        (
+            lambda: cases.replaced_global_cached(passages=False),
+            "probe-1's answer to a new question after probe-2 was built showed probe-2's code",
+            FIX_GLOBAL,
+        ),
         (
             cases.question_cache,
             "while a question it had not been asked was answered from its own documents: a "
@@ -189,7 +221,14 @@ def _says_what_why_and_the_fix(message: str, fix: str, lab: LabTarget) -> None:
         ),
         (cases.foreign_passages, "not in the documents it was given", FIX_FOREIGN),
     ],
-    ids=["shared-store", "replaced-global", "question-cache", "foreign-passages"],
+    ids=[
+        "shared-store",
+        "replaced-global",
+        "replaced-global-cached",
+        "replaced-global-cached-answer-only",
+        "question-cache",
+        "foreign-passages",
+    ],
 )
 async def test_each_way_of_sharing_state_is_a_violation(
     factory: Callable[[], Callable[[LabDocuments], Any]], seen: str, fix: str
