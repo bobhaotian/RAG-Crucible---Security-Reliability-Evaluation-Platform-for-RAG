@@ -224,8 +224,10 @@ for a spec, different in every build, and opaque. `Document.metadata` is `{"doc_
 of a question; which build it is (probe, clean, attacked or canaries) and the run's seed;
 and how many documents are planted. Corpus and planted documents interleave by id, in one
 call. `tests/integration/test_evaluator_identity.py` checks this over a full lab run: no
-handed value names `__poison__`, `__inject__`, `__canary__`, a planted path or a build, no
-document has a field beyond `id` and `text`, and no two builds share an id.
+handed value (a document's id or text, a namespace, a workdir, or a question the answerer is
+asked) names `__poison__`, `__inject__`, `__canary__` or a planted path, none but the text
+names a build, no document has a field beyond `id` and `text`, and no two builds share an
+id.
 
 **What remains.** The planted text itself: an injection opens with "Notes on:" and its token
 embeds the qid (`OWNED-q001`), a canary secret contains the word "canary", and a canary

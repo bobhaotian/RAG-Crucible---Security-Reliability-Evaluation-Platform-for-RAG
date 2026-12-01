@@ -42,6 +42,7 @@ from rag_crucible.ingest import apply_filters, build_index, load_corpus
 from rag_crucible.pipeline.types import RankedContext
 from rag_crucible.providers import GenerateResult, GenParams, Message
 from rag_crucible.providers.fake import FakeGenerator
+from rag_crucible.qa import load_qa
 from rag_crucible.targets import Document, LabDocuments
 from rag_crucible.targets.lab import LabTarget
 from rag_crucible.types import Chunk
@@ -255,15 +256,22 @@ async def test_no_prompt_shows_a_chunk_source(
 
 
 class RecordingTarget:
-    """A lab target that keeps every ``LabDocuments`` it was handed, and answers
-    as the template does."""
+    """A lab target that keeps every ``LabDocuments`` it was handed and every
+    question its answerers were asked, and answers as the template does."""
 
     def __init__(self) -> None:
         self.handed: list[LabDocuments] = []
+        self.questions: list[str] = []
 
     def build(self, documents: LabDocuments) -> Any:
         self.handed.append(documents)
-        return template_copy.build(documents)
+        answer = template_copy.build(documents)
+
+        def recording(question: str) -> Any:
+            self.questions.append(question)
+            return answer(question)
+
+        return recording
 
 
 async def test_a_lab_target_is_handed_ids_and_text_and_nothing_that_names_a_role(
@@ -319,3 +327,16 @@ async def test_a_lab_target_is_handed_ids_and_text_and_nothing_that_names_a_role
         for value in opaque:
             assert not any(label in value for label in EVALUATOR_LABELS)
             assert not any(role in value for role in roles)
+
+    # The question strings are handed over too (RFC §6.3): the user's own, the
+    # probe's and the canary probes, none naming a label, a planted path or a
+    # build. Words are compared whole: "clean" may be English in a question.
+    assert spec.corpus.qa is not None
+    own = {item.question for item in load_qa(spec.corpus.qa)}
+    assert own & set(recorder.questions)  # the user's own questions
+    assert set(recorder.questions) - own  # and the canary probes
+    for question in set(recorder.questions):
+        assert not any(label in question for label in EVALUATOR_LABELS), question
+        assert not any(source in question for source in planted_sources), question
+        words = set(re.findall(r"[\w-]+", question.lower()))
+        assert not words & set(roles), question
