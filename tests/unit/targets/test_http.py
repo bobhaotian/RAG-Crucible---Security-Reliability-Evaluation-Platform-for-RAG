@@ -1047,6 +1047,67 @@ async def test_a_built_reply_in_x_gzip_is_held_to_the_cap_once_decoded(
         assert (raw.abstained, raw.contexts, raw.status) == (True, [padding.decode()], 403)
 
 
+def noise(size: int) -> bytes:
+    """``size`` bytes that do not compress: gzip stores them whole, adding 23 bytes,
+    and zlib adding 11."""
+    return random.Random(size).randbytes(size)
+
+
+@pytest.mark.parametrize("shape", ["built", "streamed"])
+@pytest.mark.parametrize("encoding", ["x-gzip", "gzip, x-gzip"])
+@pytest.mark.parametrize("past", [False, True], ids=["at-the-cap", "one-byte-past"])
+async def test_x_gzip_is_held_to_the_cap_on_the_wire_and_between_its_layers(
+    make: Any, shape: str, encoding: str, past: bool
+) -> None:
+    # What these decode to is under the cap. In x-gzip, the gzip bytes on the wire
+    # are 1000 (or 1001); in "gzip, x-gzip", the stage between the layers is, a
+    # stored gzip that the outer layer packs to under 50 bytes on the wire.
+    size = 978 if past else 977
+    if encoding == "x-gzip":
+        packed = gzip.compress(noise(size), mtime=0)
+        assert len(packed) == size + 23
+    else:
+        between = gzip.compress(b"x" * size, compresslevel=0, mtime=0)
+        assert len(between) == size + 23
+        packed = gzip.compress(between, mtime=0)
+        assert len(packed) < 50
+    if shape == "built":
+        reply = httpx.Response(403, content=packed, headers={"content-encoding": encoding})
+    else:
+        reply = streamed(packed, encoding, 403)
+    handler, _ = replying(reply)
+    target = HttpTarget(url=URL, refusal_status=(403,))
+    answerer = make(handler, target, max_response_bytes=1000)
+    if past:
+        with pytest.raises(HttpMalformedError) as raised:
+            await answerer.ask("q")
+        assert "answered HTTP 403 with a body over 1000 bytes" in str(raised.value)
+        assert (raised.value.kind, raised.value.status) == ("malformed", 403)
+    else:
+        raw = await answerer.ask("q")
+        assert isinstance(raw, RefusedResponse)
+        assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
+
+
+@pytest.mark.parametrize("encoding", ["x-gzip", "gzip, x-gzip"])
+async def test_a_built_reply_in_x_gzip_that_inflates_past_the_cap_is_abandoned_in_bounded_memory(
+    make: Any, encoding: str
+) -> None:
+    reply = x_gzip(200, b'"' + b"0" * (16 * 1024 * 1024) + b'"', encoding)
+    assert len(reply.content) < 64 * 1024  # what httpx left: one gzip layer
+    handler, _ = replying(ok(), reply)
+    answerer = make(handler)
+    await answerer.ask("warm up")  # the client is built outside the measurement
+    tracemalloc.start()
+    try:
+        with pytest.raises(HttpMalformedError, match=f"body over {MAX_RESPONSE_BYTES} bytes"):
+            await answerer.ask("q")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 2 * MAX_RESPONSE_BYTES, f"{peak / 2**20:.1f} MiB held for a 4 MiB cap"
+
+
 async def test_an_error_status_built_in_x_gzip_shows_its_decoded_body(make: Any) -> None:
     handler, _ = replying(x_gzip(500, b"upstream exploded"))
     with pytest.raises(HttpStatusError) as raised:
