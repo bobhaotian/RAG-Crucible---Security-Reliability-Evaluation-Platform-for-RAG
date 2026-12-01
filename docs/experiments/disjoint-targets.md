@@ -41,7 +41,7 @@ except that it runs the security suite only and sets `security.disjoint_targets:
 which partitions the QA pool so poison picks first and injection draws from the
 remainder. Same seed, same corpus, same models, same three defenses, 10 + 10 targets.
 `specs/demo.yaml` has since changed (it deals three placements per attack, and asks for
-100 targets per attack and 30 canaries after commit `314acb0`); `specs/demo-disjoint.yaml`
+100 targets per attack and 30 canaries after commit `80befa0`); `specs/demo-disjoint.yaml`
 has not.
 
 ## Result
@@ -162,7 +162,7 @@ rag-crucible submit specs/demo-disjoint.yaml  # partitioned pool
 ```
 
 `specs/demo.yaml` asks for these runs' 10 + 10 targets only at or before commit
-`314acb0`; after it, it asks for 100 per attack, so on newer code the first command no
+`80befa0`; after it, it asks for 100 per attack, so on newer code the first command no
 longer runs this ablation's overlapping arm.
 
 **These runs reproduce on code at or before commit `477ef0c`.** Attack-target sampling

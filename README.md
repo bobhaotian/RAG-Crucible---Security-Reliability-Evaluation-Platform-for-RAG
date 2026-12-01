@@ -307,7 +307,7 @@ generator/judge). Re-run them with `make demo`, which writes a fresh run to
 `artifacts/results/demo/` and leaves the committed one read-only, and the
 [SciFact](datasets/README.md) steps; every metric is backed by per-item records in
 `results/*/results.json`. `results/demo` was measured with 10 poison and 10 injection
-targets and 9 canaries, which `specs/demo.yaml` asks for at or before commit `314acb0`.
+targets and 9 canaries, which `specs/demo.yaml` asks for at or before commit `80befa0`.
 It now asks for 100 targets per attack and 30 canaries (the 56-question set gives 56
 poison targets and, once the language filter drops 7 held-out injection documents, 49
 injection targets), so `make demo` on newer code runs a larger measurement than the one
