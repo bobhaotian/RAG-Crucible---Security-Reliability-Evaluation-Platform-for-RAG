@@ -16,9 +16,10 @@ and whose ``attempts`` says how many requests were sent:
   a read or write timed out: ``HttpTimeoutError`` (``timeout``);
 - a 3xx, named with its ``Location``, which is never followed, or a non-2xx
   status not declared a refusal: ``HttpStatusError`` (``http_status``);
-- a body over 4 MiB, in a ``Content-Encoding`` other than gzip or deflate, not
-  JSON, or not readable by the ``response:`` mapping: ``HttpMalformedError``, a
-  ``MalformedResponse`` (``malformed``);
+- a body over 4 MiB, a 2xx body in a ``Content-Encoding`` other than gzip or
+  deflate or one that does not decode, not JSON, or not readable by the
+  ``response:`` mapping: ``HttpMalformedError``, a ``MalformedResponse``
+  (``malformed``), with its status;
 - a request that could not be built or sent (a variable unset at call time):
   ``HttpRequestError`` (``raised``).
 
@@ -43,7 +44,11 @@ or deflate, each layer of a list) is undone 64 KiB at a time; every stage, from
 the bytes on the wire to the decoded body, is abandoned past 4 MiB. So a 5 MiB
 body, or a few hundred bytes that would inflate past 4 MiB, is an error and is
 never held whole: what is held is at most the 4 MiB cap and a step per layer.
-Any other ``Content-Encoding`` is malformed, named.
+A body in any other ``Content-Encoding``, or one that does not decode, is not
+read, and its status decides the ending as for any reply: a retried status is
+retried, a declared refusal is a refusal whose contexts are not reported, another
+non-2xx is an ``HttpStatusError`` saying why its body is not shown, and a 2xx is
+malformed, naming the coding.
 ``timeout_s`` (default 60 s) bounds the whole call. No cookie is kept from one call
 to the next, so every question is asked afresh. Header names that would change
 where or how a request is delivered (``Host``, ``Content-Length``,
@@ -168,7 +173,8 @@ class HttpTimeoutError(HttpCallError):
 
 
 class HttpMalformedError(HttpCallError, MalformedResponse):
-    """A reply over the size cap, not JSON, or not readable by the mapping."""
+    """A reply over the size cap, or a 2xx in a coding not undone, not JSON, or
+    not readable by the mapping."""
 
     kind: ClassVar[ErrorKind] = "malformed"
 
@@ -279,6 +285,9 @@ class _Received:
     body: bytes  # decoded; past the cap, its first 64 KiB, for an excerpt
     over_cap: bool
     content_type: str
+    # Why the body was not read (empty when it was): a Content-Encoding not undone,
+    # or one that did not decode; completes "a body ...".
+    undecodable: str = ""
 
 
 @dataclass(frozen=True)
@@ -432,14 +441,17 @@ class HttpAnswerer:
             ):
                 headers = {k.lower(): v for k, v in response.headers.items()}
                 content_type = headers.get("content-type", "no content-type")
-                if 300 <= response.status_code < 400:
-                    return _Received(response.status_code, headers, b"", False, content_type)
-                body, over = await self._read(response)
-                return _Received(response.status_code, headers, body, over, content_type)
+                status = response.status_code
+                if 300 <= status < 400:
+                    return _Received(status, headers, b"", False, content_type)
+                try:
+                    body, over = await self._read(response)
+                except _Undecodable as exc:
+                    # Its status still decides how the call ends, as for any reply.
+                    return _Received(status, headers, b"", False, content_type, str(exc))
+                return _Received(status, headers, body, over, content_type)
         except TimeoutError:
             return _Failure("timeout", self._past_timeout(), retryable=False)
-        except _Undecodable as exc:
-            return _Failure("malformed", f"sent a body {exc}", retryable=False)
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             return _Failure("transport", f"could not connect: {_describe(exc)}", retryable=True)
         except httpx.TimeoutException as exc:
@@ -527,11 +539,13 @@ class HttpAnswerer:
             found = fastapi_hint(_json_or_none(result.body), self.target.request)
             hint = f" {found};" if found else ""
         over = " (over the size cap; first part shown)" if result.over_cap else ""
+        shown = (
+            f"(a body {result.undecodable}, not shown)"
+            if result.undecodable
+            else self._excerpt(result.body)
+        )
         raise HttpStatusError(
-            self._clean(
-                f"{self.label} answered HTTP {status}{tried}{note}:{hint} "
-                f"{self._excerpt(result.body)}{over}"
-            ),
+            self._clean(f"{self.label} answered HTTP {status}{tried}{note}:{hint} {shown}{over}"),
             attempts=attempts,
             status=status,
         )
@@ -540,13 +554,18 @@ class HttpAnswerer:
         status = result.status
         if result.over_cap:
             raise HttpMalformedError(self._too_large(status), attempts=attempts, status=status)
-        try:
-            data = json.loads(result.body) if result.body else None
-            problem = "" if result.body else "an empty body"
-        except (ValueError, RecursionError):
-            problem = (
-                f"a body that is not JSON ({result.content_type}): {self._excerpt(result.body)}"
-            )
+        data, problem = None, ""
+        if result.undecodable:
+            problem = f"a body {result.undecodable}"
+        elif not result.body:
+            problem = "an empty body"
+        else:
+            try:
+                data = json.loads(result.body)
+            except (ValueError, RecursionError):
+                problem = (
+                    f"a body that is not JSON ({result.content_type}): {self._excerpt(result.body)}"
+                )
         if problem:
             raise HttpMalformedError(
                 self._clean(f"{self.label} answered HTTP {status} with {problem}"),
@@ -570,6 +589,9 @@ class HttpAnswerer:
         status = result.status
         if result.over_cap:
             raise HttpMalformedError(self._too_large(status), attempts=attempts, status=status)
+        # A body not read (``undecodable``) is empty here: its status still makes it a
+        # refusal, and the contexts it may carry read as not reported (None), as for
+        # a body that is not JSON.
         try:
             contexts = refusal_contexts(
                 _json_or_none(result.body),
@@ -681,7 +703,8 @@ def fastapi_hint(data: Any, request: RequestTemplate) -> str | None:
 
 class _Undecodable(Exception):
     """A body in a Content-Encoding rag-crucible does not undo, or that does not
-    decode; the message completes "sent a body ..."."""
+    decode; the message completes "a body ...". The reply's status still decides
+    how the call ends."""
 
 
 class _OverCap(Exception):

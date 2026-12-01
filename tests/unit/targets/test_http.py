@@ -302,11 +302,14 @@ def raw_deflate(data: bytes) -> bytes:
     return packer.compress(data) + packer.flush()
 
 
-def streamed(packed: bytes, encoding: str, status: int = 200) -> httpx.Response:
+def streamed(
+    packed: bytes, encoding: str, status: int = 200, headers: dict[str, str] | None = None
+) -> httpx.Response:
     """A reply whose body is sent as it would come off the wire: not yet read.
     (``httpx.Response(content=...)`` reads and decodes its body when it is built.)"""
     stream = httpx.ByteStream(packed)
-    return httpx.Response(status, stream=stream, headers={"content-encoding": encoding})
+    sent = {"content-encoding": encoding, **(headers or {})}
+    return httpx.Response(status, stream=stream, headers=sent)
 
 
 def encoded(data: bytes, encoding: str) -> bytes:
@@ -373,9 +376,9 @@ async def test_every_stage_of_decoding_stops_at_the_cap_not_only_the_last(
 @pytest.mark.parametrize(
     ("encoding", "content", "message"),
     [
-        ("br", b'{"answer": "a"}', "sent a body in Content-Encoding br, which rag-crucible does"),
-        ("gzip, zstd", b"{}", "sent a body in Content-Encoding zstd, which rag-crucible does"),
-        ("gzip", b"not gzip at all", "sent a body that could not be decoded (gzip: Error -3"),
+        ("br", b'{"answer": "a"}', "with a body in Content-Encoding br, which rag-crucible does"),
+        ("gzip, zstd", b"{}", "with a body in Content-Encoding zstd, which rag-crucible does"),
+        ("gzip", b"not gzip at all", "with a body that could not be decoded (gzip: Error -3"),
     ],
 )
 async def test_a_body_that_cannot_be_decoded_is_malformed_naming_why(
@@ -384,7 +387,81 @@ async def test_a_body_that_cannot_be_decoded_is_malformed_naming_why(
     handler, seen = replying(streamed(content, encoding))
     with pytest.raises(HttpMalformedError, match=re.escape(message)) as raised:
         await make(handler).ask("q")
-    assert (raised.value.kind, raised.value.attempts, len(seen)) == ("malformed", 1, 1)
+    assert str(raised.value).startswith(f"POST {URL} answered HTTP 200 with a body ")
+    assert (raised.value.kind, raised.value.status) == ("malformed", 200)
+    assert (raised.value.attempts, len(seen)) == (1, 1)
+
+
+# A body in a coding rag-crucible does not undo, and one that does not decode: the
+# status still decides how the call ends, as it does for any other reply.
+UNDECODABLE = [
+    pytest.param(
+        "br", b"\x1b\x00garbage", "in Content-Encoding br, which rag-crucible does not", id="br"
+    ),
+    pytest.param(
+        "zstd", b"\x28\xb5\x2f\xfdgarbage", "in Content-Encoding zstd, which rag-", id="zstd"
+    ),
+    pytest.param(
+        "gzip", b"not gzip at all", "that could not be decoded (gzip: Error -3", id="bad-gzip"
+    ),
+]
+
+
+@pytest.mark.parametrize(("encoding", "content", "why"), UNDECODABLE)
+@pytest.mark.parametrize(
+    ("status", "headers", "waits"),
+    [
+        pytest.param(503, {}, None, id="503"),
+        pytest.param(429, {"retry-after": "2"}, [2.0], id="429-retry-after"),
+    ],
+)
+async def test_a_retried_status_is_retried_whatever_its_body_is_coded_in(
+    make: Any,
+    encoding: str,
+    content: bytes,
+    why: str,
+    status: int,
+    headers: dict[str, str],
+    waits: list[float] | None,
+) -> None:
+    handler, seen = replying(streamed(content, encoding, status, headers), ok())
+    sleeper = Sleeper()
+    answerer = make(handler, sleep=sleeper)
+    assert await answerer.ask("q") == ANSWER
+    assert (len(seen), answerer.retried) == (2, 1)
+    assert waits is None or sleeper.waits == waits
+    exhausted = [streamed(content, encoding, status, headers) for _ in range(3)]
+    handler, seen = replying(*exhausted)
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask("q")
+    assert (raised.value.status, raised.value.attempts, len(seen)) == (status, 3, 3)
+
+
+@pytest.mark.parametrize(("encoding", "content", "why"), UNDECODABLE)
+async def test_a_declared_refusal_is_a_refusal_whatever_its_body_is_coded_in(
+    make: Any, encoding: str, content: bytes, why: str
+) -> None:
+    handler, seen = replying(streamed(content, encoding, 403), ok())
+    raw = await make(handler, HttpTarget(url=URL, refusal_status=(403,))).ask("q")
+    assert isinstance(raw, RefusedResponse)
+    # Its body is not read, so the contexts it may carry are not reported, never [].
+    assert (raw.answer, raw.abstained, raw.contexts, raw.status) == ("", True, None, 403)
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize(("encoding", "content", "why"), UNDECODABLE)
+async def test_an_error_status_is_that_status_whatever_its_body_is_coded_in(
+    make: Any, encoding: str, content: bytes, why: str
+) -> None:
+    handler, seen = replying(streamed(content, encoding, 500))
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask("q")
+    assert (raised.value.kind, raised.value.status) == ("http_status", 500)
+    assert (raised.value.attempts, len(seen)) == (1, 1)
+    message = str(raised.value)
+    assert message.startswith(f"POST {URL} answered HTTP 500: (a body {why}"), message
+    assert message.endswith(", not shown)"), message
+    assert "garbage" not in message and "not gzip at all" not in message
 
 
 async def test_a_reply_its_transport_already_read_is_held_to_the_same_rules(make: Any) -> None:
