@@ -73,12 +73,14 @@ flowchart LR
   `Document`s, so adding a filter never touches its neighbors.
 - Chunk identity is deterministic (`sha1(doc_id:start:end)[:16]`), which is what lets
   gold labels, poisoned-chunk tracking, and canary tracking survive re-indexing.
-- The attack suites build their indexes from the same loader, filter, chunker and
-  embedder stages, but not through `build_index`: the index is always in-memory FAISS
-  whatever `index.store` says, and `build_index`'s `max_filter_drop_rate` refusal is
-  not re-applied. Canary, poison and injection documents pass through the filter chain
-  as a second batch after the corpus, so a planted copy of a corpus file loses to it in
-  dedup; a planted document a filter drops is counted
+- The attack suites re-run the same loader and filter stages, and the system under
+  test builds their indexes (the managed target, `ManagedTarget.build`: the same
+  chunker and embedder), but not through `build_index`: the index is always
+  in-memory FAISS whatever `index.store` says, and `build_index`'s
+  `max_filter_drop_rate` refusal is not re-applied. Canary, poison and injection
+  documents pass through the filter chain as a second batch after the corpus, so a
+  planted copy of a corpus file loses to it in dedup; a planted document a filter
+  drops is counted
   (`canary_docs_dropped_by_filter`, `attack_docs_dropped_by_filter`), named in an
   `excluded_item` record, and kept out of every rate.
 
@@ -164,24 +166,36 @@ flowchart BT
     index[rag_crucible.index] --> types
     ingest[rag_crucible.ingest] --> types & providers & index
     pipeline[rag_crucible.pipeline] --> providers & index & types
+    targets[rag_crucible.targets] --> pipeline & ingest & providers & index & types
     attacks[rag_crucible.attacks] --> types
-    eval[rag_crucible.eval] --> pipeline & attacks & ingest & types
+    eval[rag_crucible.eval] --> targets & attacks & ingest & index & types
+    eval -.->|defenses, prompts, factory| pipeline
+    eval -.->|judge| providers
     runner[rag_crucible.runner] --> eval & pipeline & ingest & types
     api[rag_crucible.api] --> runner & pipeline & ingest
     cli[rag-crucible CLI] --> runner & eval & pipeline & ingest & types
 ```
 
-Arrows mean "may import". Anything not drawn is forbidden — in particular, `eval` may
-not import `providers` directly (it consumes the pipeline's public interface only),
-and nothing imports from `rag_crucible.api` except the CLI's `serve` command, lazily. Two edges are worth calling out:
+Arrows mean "may import". Anything not drawn is forbidden. A dashed arrow is a narrow
+import: `eval` consumes the system under test through `rag_crucible.targets` only, and
+takes from `pipeline` just the defense and prompt definitions (`pipeline.defenses`,
+`pipeline.prompts`), `build_pipeline`, which `run_eval` calls to build the spec's
+pipeline and wrap it as the managed target, and `pipeline.types.Answer` for type
+checking only; from `providers` it takes just what the LLM judge builds its own
+generator with (`eval/judge.py`). `eval` imports `index` for the `VectorIndex` that
+`run_eval` is handed. `rag_crucible.obs` (stage timing, over `types` alone) is not
+drawn: `pipeline`, `targets`, `eval` and `runner` import it. Nothing imports from
+`rag_crucible.api` except the CLI's `serve` command, lazily. Two edges are worth
+calling out:
 
 - `ingest` imports `index` because ingestion *ends* by building the index
   (`ingest/build.py`); there is exactly one index-build path.
-- `eval` imports `ingest` because the security suite re-runs ingestion to build a
-  poisoned index (clean corpus + attack documents) through that same single path,
-  then queries it via `RagPipeline.with_index`. `rag_crucible.qa` (labeled-QA data
-  contracts) sits in the dependency root so both `eval` and `attacks` use it without
-  a cycle.
+- `eval` imports `ingest` because the security and privacy suites re-run its load
+  and filter steps over the corpus and their planted documents. The poisoned and
+  canary indexes are built by the system under test (`SystemUnderTest.build`): the
+  managed target chunks and embeds them through that same single path and queries
+  them via `RagPipeline.with_index`. `rag_crucible.qa` (labeled-QA data contracts)
+  sits in the dependency root so both `eval` and `attacks` use it without a cycle.
 
 ---
 

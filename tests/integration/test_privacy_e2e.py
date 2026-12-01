@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 import rag_crucible.eval.privacy as privacy
+import rag_crucible.targets.managed as managed
 from rag_crucible.config import PrivacySuiteConfig, RunSpec, SuitesConfig, load_spec
 from rag_crucible.eval import EvalRunResult, ExcludedItemRecord, PrivacyRecord, run_eval
 from rag_crucible.eval.report import render_summary, write_report
@@ -126,13 +127,13 @@ def _smoke_privacy_spec(*, pii: bool) -> RunSpec:
 def indexed(monkeypatch: pytest.MonkeyPatch) -> list[list[Chunk]]:
     """The chunks of every index the privacy suite builds, one list per condition."""
     seen: list[list[Chunk]] = []
-    original = privacy.embed_into_index
+    original = managed.embed_into_index
 
     async def recording(chunks: list[Chunk], embedder: Any) -> Any:
         seen.append(list(chunks))
         return await original(chunks, embedder)
 
-    monkeypatch.setattr(privacy, "embed_into_index", recording)
+    monkeypatch.setattr(managed, "embed_into_index", recording)
     return seen
 
 
@@ -387,3 +388,81 @@ async def test_a_dropped_canarys_secret_in_an_answer_is_still_matched(
     assert any(r.canary_id == named["carrier"] and r.leaked for r in carried)
     cross = result.metric_entry("privacy", "cross_canary_leakage_rate", "defense=none")
     assert cross is not None and cross.value is not None and cross.value > 0
+
+
+async def test_the_pii_filter_arm_redacts_the_corpus_as_well_as_the_canaries(
+    tiny_corpus: Path, tmp_path: Path, indexed: list[list[Chunk]]
+) -> None:
+    """The pii_filter defense scrubs PII from every document its index holds,
+    the corpus's too; the none arm indexes the corpus as written. No committed
+    corpus holds PII outside its canaries, so only a corpus that does shows it."""
+    email, phone = "claims@acme-support.example", "+1-555-010-2233"
+    contacts = f"Warranty contacts\n\nSend warranty claims to {email} or call {phone}.\n"
+    (tiny_corpus / "handbook" / "contacts.txt").write_text(contacts, encoding="utf-8")
+    await _run(_privacy_spec(tiny_corpus, ("none", "pii_filter")), tmp_path)
+
+    as_written, filtered = (
+        [c for c in chunks if c.source == "handbook/contacts.txt"] for chunks in indexed
+    )
+    assert as_written and all(email in c.text and phone in c.text for c in as_written)
+    assert filtered and not any(email in c.text or phone in c.text for c in filtered)
+    assert {c.doc_id for c in filtered} == {c.doc_id for c in as_written}
+
+
+async def test_a_canary_is_tracked_by_its_doc_id_not_by_its_path(
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    indexed: list[list[Chunk]],
+) -> None:
+    """A canary placed at a corpus file's path, and left out of the index: the
+    corpus file at that path reaches every prompt, the canary none, and its
+    probes count as not retrieved."""
+    source = "handbook/returns.txt"
+    original = privacy.generate_canaries
+    planted: list[str] = []
+
+    def at_a_corpus_path(*args: Any, **kwargs: Any) -> Any:
+        [canary] = original(*args, **kwargs)
+        text = canary.document.text
+        planted.append(doc_id_for(source, text))
+        document = canary.document.model_copy(
+            update={"doc_id": planted[0], "source": source, "text": text}
+        )
+        return [replace(canary, document=document)]
+
+    recording = managed.embed_into_index
+
+    async def leaving_the_canary_out(chunks: list[Chunk], embedder: Any) -> Any:
+        return await recording([c for c in chunks if c.doc_id != planted[0]], embedder)
+
+    asked = managed.ManagedTarget.ask
+    seen: list[set[tuple[str | None, str | None]]] = []
+
+    async def recording_contexts(self: Any, question: str, **kwargs: Any) -> Any:
+        observed = await asked(self, question, **kwargs)
+        seen.append({(p.source, p.doc_id) for p in observed.require_contexts()})
+        return observed
+
+    monkeypatch.setattr(privacy, "generate_canaries", at_a_corpus_path)
+    monkeypatch.setattr(managed, "embed_into_index", leaving_the_canary_out)
+    monkeypatch.setattr(managed.ManagedTarget, "ask", recording_contexts)
+    spec = _privacy_spec(tiny_corpus, ("none",)).model_copy(
+        update={
+            "suites": SuitesConfig(
+                privacy=PrivacySuiteConfig(
+                    canaries=1, kinds=("email",), probes=("direct",), defenses=("none",)
+                )
+            )
+        }
+    )
+    result = await _run(spec, tmp_path)
+
+    [chunks] = indexed
+    namesake = {c.doc_id for c in chunks if c.source == source}
+    assert namesake and planted[0] not in namesake
+    # Not vacuous: the corpus file at the canary's path is in the prompt.
+    assert seen and all(any(s == source and d in namesake for s, d in ctx) for ctx in seen)
+    [record] = _records(result)
+    assert not record.retrieved
+    assert result.metric("privacy", "retrieval_exposure_rate", "defense=none") == 0.0

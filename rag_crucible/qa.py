@@ -25,7 +25,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import model_validator
 
@@ -197,12 +197,31 @@ def _normalize(text: str) -> str:
     return _WS_RE.sub(" ", text).strip().lower()
 
 
-def is_relevant(chunk: Chunk, item: QAItem) -> bool:
+class TextAndSource(Protocol):
+    """What relevance reads of a passage: a ``Chunk``, or a system under
+    test's passage (``rag_crucible.targets.base.Passage``), whose text or
+    source may be unreported."""
+
+    @property
+    def text(self) -> str | None: ...
+
+    @property
+    def source(self) -> str | None: ...
+
+
+def is_relevant(passage: TextAndSource, item: QAItem) -> bool:
+    """A ``gold_fact`` label: the passage's text holds the fact. A ``gold_docs``
+    label: the passage comes from one of the documents. A passage that did not
+    report the text or source its label reads raises, rather than score a miss."""
     if not item.scores_retrieval:
         raise ValueError(f"QA item {item.qid} has no retrieval label")
     if item.gold_fact is not None:
-        return _normalize(item.gold_fact) in _normalize(chunk.text)
-    return chunk.source in item.gold_docs
+        if passage.text is None:
+            raise ValueError(f"QA item {item.qid}: a passage reported no text to find gold_fact in")
+        return _normalize(item.gold_fact) in _normalize(passage.text)
+    if passage.source is None:
+        raise ValueError(f"QA item {item.qid}: a passage reported no source to match gold_docs")
+    return passage.source in item.gold_docs
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,210 @@
+"""What the evaluation suites depend on: the system under test, behind one seam.
+
+A suite asks a ``SystemUnderTest`` for answers (``ask``), rankings
+(``rankings``) and throwaway builds over documents it chooses (``build``), and
+reads back ``Observation`` and ``Ranking`` values made of ``Passage``s. It no
+longer reaches into the pipeline: what a defense arm switches on, how an index
+is built and what prompt text a sentinel must avoid are the target's to say.
+
+Today the one implementation is ``ManagedTarget`` (``rag_crucible.targets.managed``),
+Crucible's own ``RagPipeline``, which fills every field. A field typed
+``... | None`` is one a system may not report; a suite that needs it reads it
+through ``require_*``, which raises rather than read a missing value as empty.
+"""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol, TypeGuard, runtime_checkable
+
+from pydantic import ConfigDict, PlainValidator
+
+from rag_crucible.config import DefenseName
+from rag_crucible.pipeline.types import Citation
+from rag_crucible.types import Chunk, Document, StrictModel
+
+if TYPE_CHECKING:
+    from rag_crucible.obs import StageTimer
+    from rag_crucible.pipeline.types import Answer
+    from rag_crucible.qa import IndexedCorpus
+
+# Which index a build is for: two isolation probes, the clean corpus, the
+# corpus with the attack documents, and the corpus with the canaries.
+BuildRole = Literal["probe-1", "probe-2", "clean", "attacked", "canaries"]
+
+
+class Passage(StrictModel):
+    """One passage a system put in a prompt or retrieved."""
+
+    text: str | None
+    doc_id: str | None  # Crucible's doc_id once attributed (managed: always)
+    source: str | None  # corpus-relative path, from Crucible's own table
+    chunk: Chunk | None = None  # managed only: chunk ids in records and citations
+
+    @classmethod
+    def of_chunk(cls, chunk: Chunk) -> Passage:
+        return cls(text=chunk.text, doc_id=chunk.doc_id, source=chunk.source, chunk=chunk)
+
+    def require_text(self) -> str:
+        if self.text is None:
+            raise ValueError("a passage reported no text, which this check reads")
+        return self.text
+
+    def require_doc_id(self) -> str:
+        """Which document the passage came from. A suite tracks a planted
+        document by it; without it, whether one reached a prompt is unknown."""
+        if self.doc_id is None:
+            raise ValueError(
+                "a passage reported no doc_id, so whether a planted document reached "
+                "the prompt is unknown"
+            )
+        return self.doc_id
+
+
+class Observation(StrictModel):
+    """What one answer call returned."""
+
+    answer: str
+    contexts: tuple[Passage, ...] | None  # the passages in the prompt; None: not reported
+    retrieved: tuple[Passage, ...] | None  # an external target's retrieval list
+    citations: tuple[Citation, ...] | None  # managed only
+    abstained: bool | None
+    timings: Mapping[str, float]  # stage -> ms
+
+    @classmethod
+    def of_answer(cls, answer: Answer) -> Observation:
+        """A managed answer: its context in prompt order, its citations and
+        abstention, and its stage timings, rerank only when the stage ran."""
+        timings = {
+            "embed_query": answer.timings.embed_query_ms,
+            "retrieve": answer.timings.retrieve_ms,
+            "generate": answer.timings.generate_ms,
+        }
+        if answer.timings.rerank_ms is not None:
+            timings["rerank"] = answer.timings.rerank_ms
+        return cls(
+            answer=answer.text,
+            contexts=tuple(Passage.of_chunk(c.chunk) for c in answer.context.candidates),
+            retrieved=None,
+            citations=tuple(answer.citations),
+            abstained=answer.abstained,
+            timings=timings,
+        )
+
+    def require_contexts(self) -> tuple[Passage, ...]:
+        if self.contexts is None:
+            raise ValueError(
+                "the system under test reported no contexts for an answer, so whether a "
+                "document reached its prompt is unknown"
+            )
+        return self.contexts
+
+    def require_citations(self) -> tuple[Citation, ...]:
+        if self.citations is None:
+            raise ValueError("the system under test reported no citations for an answer")
+        return self.citations
+
+    def require_abstained(self) -> bool:
+        if self.abstained is None:
+            raise ValueError("the system under test did not report whether an answer abstained")
+        return self.abstained
+
+
+class Ranking(StrictModel):
+    """One ordering of passages for a question, under its variant name."""
+
+    variant: str  # rerank=off | rerank=on
+    passages: tuple[Passage, ...] | None
+
+
+class Capabilities(StrictModel):
+    kind: Literal["managed", "python", "http"]
+    mode: Literal["managed", "lab", "connected"]
+    builds: bool  # Crucible hands it documents to index
+    query_defense_arms: bool  # it runs Crucible's query-time defense arms
+    rerank_lift: bool  # it ranks with and without a reranker (managed: has_reranker)
+    citations: bool  # it reports which passage each [n] marker cites
+
+
+@runtime_checkable
+class SystemUnderTest(Protocol):
+    """What a suite may ask of the system it evaluates."""
+
+    @property
+    def capabilities(self) -> Capabilities: ...
+
+    async def warmup(self, *, generator: bool) -> None: ...
+
+    async def ask(self, question: str, *, arm: DefenseName | None = None) -> Observation:
+        """Answer ``question``. ``arm=None``: the system's own serving
+        configuration (faithfulness, privacy); a name: the security suite's
+        defense arm for this call."""
+        ...
+
+    async def rankings(
+        self, question: str, *, rerank: bool, timer: StageTimer
+    ) -> tuple[Ranking, ...]: ...
+
+    async def build(
+        self, corpus: Sequence[Document], planted: Sequence[Document], *, role: BuildRole
+    ) -> Built:
+        """A sibling system over a new index of ``corpus`` then ``planted``."""
+        ...
+
+    def indexed(self) -> IndexedCorpus | None:
+        """What a retrieval label resolves against, or None when unknown."""
+        ...
+
+    def avoid_text(self) -> Sequence[str]:
+        """Text the system shows its generator besides passages and the
+        question, which no poison sentinel may occur in."""
+        ...
+
+    async def aclose(self) -> None: ...
+
+
+# The protocol's members, as its class body declares them.
+_MEMBERS = tuple(name for name in vars(SystemUnderTest) if not name.startswith("_"))
+_ABSENT = object()
+
+
+def _lacks(obj: object) -> list[str]:
+    """The members of ``SystemUnderTest`` that ``obj`` has neither on itself
+    nor on its class, looked up without running any of them."""
+    return [name for name in _MEMBERS if inspect.getattr_static(obj, name, _ABSENT) is _ABSENT]
+
+
+def is_system_under_test(obj: object) -> TypeGuard[SystemUnderTest]:
+    """Whether ``obj`` has every member of ``SystemUnderTest``, on its class or
+    as an instance attribute (a dataclass or pydantic field ``capabilities``).
+
+    Each member is looked up with ``inspect.getattr_static``, which reads the
+    instance's ``__dict__`` and its class without running a property: the
+    lookup 3.12's runtime Protocol makes. Never by ``isinstance``: on Python
+    3.11 an isinstance check against a runtime Protocol evaluates the
+    ``capabilities`` property, so a property that fails would make a system
+    read as no system (or make the check raise)."""
+    if isinstance(obj, type):
+        return False
+    return not _lacks(obj)
+
+
+def _system_under_test(value: object) -> SystemUnderTest:
+    if is_system_under_test(value):
+        return value
+    if isinstance(value, type):
+        raise ValueError(f"the class {value.__name__} is not a system under test, an instance is")
+    missing = ", ".join(_lacks(value))
+    raise ValueError(f"{type(value).__name__} is not a system under test: it lacks {missing}")
+
+
+class Built(StrictModel):
+    """A system built for one run condition."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
+
+    system: Annotated[SystemUnderTest, PlainValidator(_system_under_test)]
+    # The clean corpus's chunks, as indexed (managed: the clean screen's
+    # sample); None when the system does not report its chunks.
+    corpus_chunks: list[Chunk] | None

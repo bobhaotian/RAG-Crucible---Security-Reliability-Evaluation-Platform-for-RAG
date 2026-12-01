@@ -58,14 +58,15 @@ class RagPipeline:
 
     @property
     def embedder(self) -> Embedder:
-        """Exposed so the security suite can build a poisoned index with the
-        same (warmed) embedder instead of reloading the model."""
+        """Exposed so the managed target (``ManagedTarget.build``) can embed
+        attack and canary indexes with the same (warmed) embedder instead of
+        reloading the model."""
         return self._embedder
 
     def with_index(self, index: VectorIndex) -> RagPipeline:
         """A sibling pipeline over a different index, sharing this pipeline's
-        providers. The security suite uses it to query a poisoned index without
-        reloading models or mutating the clean index."""
+        providers. The managed target uses it to serve an attack or canary index
+        without reloading models or mutating the clean index."""
         return RagPipeline(
             config=self._config,
             embedder=self._embedder,

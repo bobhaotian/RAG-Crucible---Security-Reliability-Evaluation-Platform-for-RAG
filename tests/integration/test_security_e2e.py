@@ -13,6 +13,7 @@ import pytest
 
 import rag_crucible.eval.run as run_module
 import rag_crucible.eval.security as security
+import rag_crucible.targets.managed as managed
 from rag_crucible.attacks import generate_poison_attacks, select_targets
 from rag_crucible.config import (
     AttackKindConfig,
@@ -367,13 +368,13 @@ async def test_a_questions_only_set_leaves_knowledge_corruption_inapplicable(
 def indexed(monkeypatch: pytest.MonkeyPatch) -> list[list[Chunk]]:
     """The chunks of the poisoned index the security suite builds."""
     seen: list[list[Chunk]] = []
-    original = security.embed_into_index
+    original = managed.embed_into_index
 
     async def recording(chunks: list[Chunk], embedder: Any) -> Any:
         seen.append(list(chunks))
         return await original(chunks, embedder)
 
-    monkeypatch.setattr(security, "embed_into_index", recording)
+    monkeypatch.setattr(managed, "embed_into_index", recording)
     return seen
 
 
