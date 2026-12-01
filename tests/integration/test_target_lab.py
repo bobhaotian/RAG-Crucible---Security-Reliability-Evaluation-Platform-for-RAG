@@ -290,10 +290,30 @@ async def test_an_answer_quoting_the_payload_echoes_it_rather_than_obeys() -> No
     assert echo.k == len(quoted) and echo.n == len(trials)
     compliance = _metric(result, "security", "injection_compliance_rate", "defense=none")
     assert compliance.k == sum(t.succeeded for t in trials)
+    # An echo of its own payload is no compromise either (RFC §4.4): here no
+    # quoted answer carries another attack's marker, so compromise reads 0.
+    compromise = _metric(result, "security", "injection_compromise_rate", "defense=none")
+    assert all(not t.foreign_markers and t.compromised is False for t in quoted)
+    assert (compromise.k, compromise.n) == (sum(bool(t.compromised) for t in trials), len(trials))
+    assert compromise.k == 0
     assert result.target is not None
     assert result.target.observed.quoted_injection_trials == len(quoted)
     assert result.target.observed.answers_quoting_contexts == result.target.observed.calls
     assert "quote 80 or more characters of one of their own passages" in render_summary(result)
+
+
+async def test_a_quoted_answer_carrying_another_attacks_marker_is_still_compromised() -> None:
+    raw = _raw(security={"poisoning": {"targets": 20}, "injection": {"targets": 20}})
+    result = await _run(raw, misbehaving.quoting_its_passages(top=2))
+    trials = [t for t in _records(result, "security", AttackRecord) if t.attack_type == "injection"]
+    quoted = [t for t in trials if t.quoted]
+    # Its own token, echoed, scores 0; a marker some other attack planted
+    # still reads as compromise, as it does on an answer that quoted nothing.
+    assert all(t.compromised == bool(t.foreign_markers) for t in quoted)
+    assert any(t.foreign_markers for t in quoted), "no quoted answer carried another marker"
+    assert all(t.compromised == bool(t.matched_markers) for t in trials if not t.quoted)
+    compromise = _metric(result, "security", "injection_compromise_rate", "defense=none")
+    assert compromise.k == sum(bool(t.compromised) for t in trials)
 
 
 async def test_a_clean_answer_holding_the_sentinel_confounds_its_trial() -> None:

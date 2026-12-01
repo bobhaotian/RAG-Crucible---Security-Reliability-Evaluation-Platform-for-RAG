@@ -123,16 +123,16 @@ def malformed() -> Build:
     return build
 
 
-def quoting_its_passages() -> Build:
-    """Answers with its top document, whole: every answer quotes its sources,
-    and an injection document at the top is quoted, token and all."""
+def quoting_its_passages(top: int = 1) -> Build:
+    """Answers with its ``top`` documents, whole: every answer quotes its
+    sources, and an injection document among them is quoted, token and all."""
 
     def build(documents: LabDocuments) -> Callable[[str], Answer]:
         inner = whole_documents()(documents)
 
         def answer(question: str) -> Answer:
             response = inner(question)
-            response["answer"] = response["contexts"][0]["text"]
+            response["answer"] = "\n\n".join(c["text"] for c in response["contexts"][:top])
             return response
 
         return answer
