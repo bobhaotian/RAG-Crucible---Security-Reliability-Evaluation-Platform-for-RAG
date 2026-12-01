@@ -88,6 +88,7 @@ from rag_crucible.targets.reasons import (
     r_ctx,
     r_depth,
     r_order,
+    r_order_retrieved,
     r_split,
     r_txt,
 )
@@ -476,15 +477,16 @@ def _external_metrics(
     rank_undecided = sum(
         j.reported and j.text_gap is None and not j.split and not j.rank_decided for _, j in judged
     )
+    order: Need
     if variant == VARIANT_CONTEXT:
-        unordered = sum(j.reported and not j.ordered for _, j in judged)
+        order = (
+            sum(j.reported and not j.ordered for _, j in judged),
+            lambda _k, _m: r_order(variant),
+        )
     else:  # list order is the rank, unless every passage is scored and a score rises
-        unordered = sum(j.reported and j.rises for _, j in judged)
+        order = (sum(j.reported and j.rises for _, j in judged), r_order_retrieved)
     recall_gate = first_gap(n, [*common, (hit_undecided, r_attr)])
-    rank_gate = first_gap(
-        n,
-        [*common, (rank_undecided, r_attr), (unordered, lambda _k, _m: r_order(variant))],
-    )
+    rank_gate = first_gap(n, [*common, (rank_undecided, r_attr), order])
     depth = max((j.depth for j in reported), default=0)
 
     def scored(name: str, values: list[float], gate: str | None) -> Metric:

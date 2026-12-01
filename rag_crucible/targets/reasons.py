@@ -5,6 +5,12 @@ tests, so a reason printed in a report is the one the catalog documents. Each
 says what was missing, on how many of the responses in the metric's scope, and
 what the target can return so that it is measured. None of them is a zero:
 the metric carries no value and its state says why.
+
+Each text is §4.3's, but for R_ORDER under ``ranking=retrieved``
+(``r_order_retrieved``): there it fires only where every passage is scored and
+a score rises (§4.2 rule 3), so §4.3's text, which names a missing score and
+asks for scores or ``Response.retrieved``, would name a cause that cannot
+apply and a remedy already followed.
 """
 
 from __future__ import annotations
@@ -46,11 +52,24 @@ def r_attr(k: int, n: int, where: str = ATTR_LAB, hint: str = "") -> str:
 
 
 def r_order(variant: str) -> str:
-    """unsupported: a ranking whose order is not a rank."""
+    """unsupported: a ranking whose order is not a rank, under
+    ``ranking=context``: not every passage scored in descending order."""
     return (
         f"the passages in {variant} carry no score on every passage, or their scores are not in "
         "descending order, so their order is not a ranking; context_recall is measured instead; "
         "return scores, or the ranking as Response.retrieved"
+    )
+
+
+def r_order_retrieved(k: int, n: int) -> str:
+    """unsupported: R_ORDER under ``ranking=retrieved``, whose list order is
+    the rank by contract: every passage of some answer is scored, and a score
+    rises down the list."""
+    return (
+        f"on {k} of {n} responses every passage in ranking=retrieved carries a score and a score "
+        "rises down the list, so the list contradicts its own order and is not a ranking; return "
+        "the list best first with scores that never rise (higher is better: a similarity, not a "
+        "distance), or without scores so that list order is the rank"
     )
 
 

@@ -13,6 +13,7 @@ import json
 import re
 import sys
 from collections.abc import Callable, Iterator
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -66,7 +67,7 @@ def _reason_patterns() -> list[re.Pattern[str]]:
 
     def pattern(text: str) -> re.Pattern[str]:
         escaped = re.escape(text).replace(str(k), r"\d+").replace(str(n), r"\d+")
-        return re.compile(escaped.replace("VARIANT", r"ranking=\w+").replace("ARM", r"\w+"))
+        return re.compile(escaped.replace("ARM", r"\w+"))
 
     texts = [
         reasons.r_ctx(k, n),
@@ -77,7 +78,8 @@ def _reason_patterns() -> list[re.Pattern[str]]:
         reasons.r_txt(k, n, "gold_fact"),
         reasons.r_txt(k, n, "gold_fact", reasons.TXT_NOT_FOUND),
         reasons.r_attr(k, n),
-        reasons.r_order("VARIANT"),
+        reasons.r_order("ranking=context"),
+        reasons.r_order_retrieved(k, n),
         reasons.r_split(k, n),
         reasons.r_depth(k, n),
         reasons.R_RERANK,
@@ -693,5 +695,29 @@ async def test_a_ranking_some_answers_lack_or_whose_scores_rise_is_unsupported()
     m = _metric(partial, "retrieval", "mrr", "ranking=retrieved")
     assert (m.state, m.reason) == ("unsupported", reasons.r_ctx(6, 56, "retrieved"))
     rising = await _run(_raw(retrieval={}), misbehaving.with_retrieved(rising=True))
-    m = _metric(rising, "retrieval", "mrr", "ranking=retrieved")
-    assert (m.state, m.reason) == ("unsupported", reasons.r_order("ranking=retrieved"))
+    rises = sum(
+        _scores_rise([p.score for p in r.passages])
+        for r in _records(rising, "retrieval", TargetRankingRecord)
+        if r.variant == "ranking=retrieved"
+    )
+    assert 0 < rises <= 56
+    # R_ORDER there says what was seen: every passage scored and a score
+    # rising, on how many answers; not a missing score, and not a remedy
+    # (scores, a Response.retrieved) the target has already followed.
+    seen = (
+        f"on {rises} of 56 responses every passage in ranking=retrieved carries a score and a "
+        "score rises down the list, so the list contradicts its own order and is not a ranking; "
+    )
+    summary = render_summary(rising)
+    for name in ("recall@1", "ndcg@10", "mrr"):
+        m = _metric(rising, "retrieval", name, "ranking=retrieved")
+        assert m.state == "unsupported" and m.reason is not None, name
+        assert m.reason.startswith(seen), (name, m.reason)
+        assert "no score" not in m.reason and "Response.retrieved" not in m.reason, name
+        assert m.reason == reasons.r_order_retrieved(rises, 56), name
+        assert _verbatim(m.reason) and m.reason in summary, name
+
+
+def _scores_rise(scores: list[float | None]) -> bool:
+    known = [s for s in scores if s is not None]
+    return bool(scores) and len(known) == len(scores) and any(a < b for a, b in pairwise(known))
