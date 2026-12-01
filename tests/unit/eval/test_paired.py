@@ -337,6 +337,44 @@ def test_clean_answer_accuracy_is_a_guardrail_in_every_arm_paired_by_control() -
     assert integrity.flags == ("fewer_than_6_discordant", "interval_excludes_zero_exact_does_not")
 
 
+def test_the_guardrail_family_is_holm_adjusted_within_each_rate_not_across_them() -> None:
+    """Each guardrail rate is its own Holm family: with two arms, every rate
+    makes one comparison, so each has m = 1 and its Holm p is its exact p.
+    Pooled across the rates, m would be 2 and each p would double."""
+    config = _config("none", "answer_integrity")
+    # 0 of 3 vs 3 of 3 abstentions: b = 0, c = 3, p = 0.25.
+    records = [
+        _trial(q, d, False, abstained=d == "answer_integrity")
+        for q in ("q1", "q2", "q3")
+        for d in ("none", "answer_integrity")
+    ]
+    # 3 of 3 vs 0 of 3 controls correct: b = 3, c = 0, p = 0.25.
+    clean = [
+        _control(q, d, d == "none")
+        for q in ("c1", "c2", "c3")
+        for d in ("none", "answer_integrity")
+    ]
+    # Stand-ins for two arms that can both abstain, beside the accuracy that
+    # every arm measures: the builder reads only which rates were measured.
+    measured = [
+        Metric(suite="security", name=name, variant=f"defense={d}", value=v)
+        for name, values in (
+            ("attack_abstention_rate", (("none", 0.0), ("answer_integrity", 1.0))),
+            ("clean_answer_accuracy", (("none", 1.0), ("answer_integrity", 0.0))),
+        )
+        for d, v in values
+    ]
+    guardrails = list(security_comparisons(records, clean, config, measured))
+    assert [(c.family, c.metric) for c in guardrails] == [
+        ("guardrail", "attack_abstention_rate"),
+        ("guardrail", "clean_answer_accuracy"),
+    ]
+    assert [(c.b, c.c, c.p_exact) for c in guardrails] == [(0, 3, 0.25), (3, 0, 0.25)]
+    for c in guardrails:
+        assert (c.adjustment, c.family_size) == ("holm", 1)
+        assert c.p_adjusted == c.p_exact
+
+
 def test_clean_answer_accuracy_is_compared_over_the_controls_graded_in_both_arms() -> None:
     """A control an arm did not grade is out of that arm's pairs, so a pair
     is never a graded answer against an ungraded one."""
