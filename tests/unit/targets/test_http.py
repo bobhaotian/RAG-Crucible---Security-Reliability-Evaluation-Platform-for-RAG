@@ -990,6 +990,26 @@ async def test_a_declared_length_of_exactly_the_cap_is_read_and_one_byte_more_is
     assert stream.yielded == 0
 
 
+@pytest.mark.parametrize("encoding", ["br", "zstd", "x-unknown"])
+async def test_a_built_reply_in_a_coding_not_undone_of_exactly_the_cap_is_within_it(
+    make: Any, encoding: str
+) -> None:
+    # Built in memory, the body is still coded (httpx undoes none of these): one of
+    # exactly the cap is within it, a refusal that reports no contexts; one byte
+    # more is past it.
+    target = HttpTarget(url=URL, refusal_status=(403,))
+    coded = {"content-encoding": encoding}
+    handler, _ = replying(httpx.Response(403, content=b"\x1b\xdf" + b"x" * 998, headers=coded))
+    raw = await make(handler, target, max_response_bytes=1000).ask("q")
+    assert isinstance(raw, RefusedResponse)
+    assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
+    handler, _ = replying(httpx.Response(403, content=b"\x1b\xdf" + b"x" * 999, headers=coded))
+    with pytest.raises(HttpMalformedError) as raised:
+        await make(handler, target, max_response_bytes=1000).ask("q")
+    assert "answered HTTP 403 with a body over 1000 bytes" in str(raised.value)
+    assert (raised.value.kind, raised.value.status) == ("malformed", 403)
+
+
 async def test_a_declared_refusal_is_never_retried(make: Any) -> None:
     handler, seen = replying(httpx.Response(403), ok())
     answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)))
