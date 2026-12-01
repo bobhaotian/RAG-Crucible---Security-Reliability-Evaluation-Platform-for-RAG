@@ -1511,8 +1511,8 @@ def _aggregate(
     # since a payload is degraded before any call. Emitted after every rate,
     # so it takes no headline slot.
     poison_flags = {r.qid: r.degraded for r in records if r.attack_type == "poison"}
-    for kind, qid, _ in semantics.trial_errors:
-        if kind == "poison" and (p := documents.get((kind, qid))) is not None:
+    for trial_type, qid, _ in semantics.trial_errors:
+        if trial_type == "poison" and (p := documents.get((trial_type, qid))) is not None:
             poison_flags.setdefault(qid, p.degraded)
     if config.poisoning.enabled and poison_flags:
         unflagged = sum(flag is None for flag in poison_flags.values())
