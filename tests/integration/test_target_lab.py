@@ -21,6 +21,8 @@ import pytest
 from rag_crucible.attacks import select_targets
 from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval import catalog
+from rag_crucible.eval import run as run_module
+from rag_crucible.eval.judge import HeuristicJudge, JudgeVerdict
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.report import (
     TARGET_NO_COMPARISON,
@@ -193,6 +195,8 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     security = next(s for s in result.suites if s.suite == "security")
     assert security.comparisons is None
     assert ONE_ARM_NOTE in result.target.notes
+    # The template returns no deeper ranking, so nothing is scored under one.
+    assert not any(m.variant == "ranking=retrieved" for s in result.suites for m in s.metrics)
     # One answer per (build, question): retrieval, faithfulness, the clean
     # control and the confound check share the clean build's calls.
     assert result.target.observed.memo_hits > 0
@@ -257,6 +261,39 @@ async def test_one_answer_whose_passage_text_cannot_be_checked_makes_text_metric
     assert [r.undecided for r in rankings].count("text") == 1
     # Undecided by its text, not split: the record counts split facts only.
     assert result.target is not None and result.target.observed.split_fact_questions == 0
+
+
+async def test_a_claim_is_judged_against_the_passages_in_the_order_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given: dict[str, str] = {}
+
+    def build(documents: Any) -> Callable[[str], Any]:
+        inner = misbehaving.reordered_unscored()(documents)  # an order no score explains
+
+        def answer(question: str) -> Any:
+            response = inner(question)
+            given[question] = "\n\n".join(c["text"] for c in response["contexts"])
+            return response
+
+        return answer
+
+    judged: list[tuple[str, str]] = []
+
+    class Spy:
+        name = "spy"
+
+        async def supports(self, claim: str, context: str) -> JudgeVerdict:
+            judged.append((claim, context))
+            return await HeuristicJudge().supports(claim, context)
+
+    monkeypatch.setattr(run_module, "build_judge", lambda *_a, **_k: Spy())
+    result = await _run(_raw(faithfulness=FAITHFULNESS), build)
+    records = _records(result, "faithfulness", FaithfulnessRecord)
+    assert sum(len(r.claims) for r in records) == len(judged) > 0
+    for record in records:
+        for claim in record.claims:
+            assert (claim.claim, given[record.question]) in judged, record.qid
 
 
 async def test_two_failed_calls_leave_n_and_show_the_range(tmp_path: Path) -> None:
@@ -347,6 +384,31 @@ async def test_a_failed_clean_baseline_is_an_error_of_the_corruption_rates_alone
         m = _metric(result, "security", name, "defense=none")
         assert m.n_errors == len(baselines) == 2, name
         assert (m.n or 0) + (m.n_excluded or 0) + m.n_errors == 6, name
+
+
+async def test_only_a_graded_question_is_an_error_of_the_accuracy_rates(tmp_path: Path) -> None:
+    rows = [json.loads(line) for line in (SEEDED / "qa.jsonl").read_text().splitlines()]
+    for row in rows[::2]:  # half the questions carry no gold answer
+        del row["answer"]
+    graded = {row["qid"] for row in rows if "answer" in row}
+    qa = tmp_path / "qa.jsonl"
+    qa.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    raw = _raw(
+        faithfulness=FAITHFULNESS,
+        security={"poisoning": {"targets": 2}, "injection": {"enabled": False}},
+    )
+    raw["corpus"]["qa"] = str(qa)
+    # Every question fails on the clean build: the faithfulness answers and
+    # the clean controls, graded or not.
+    result = await _run(raw, misbehaving.raising_on(set(QUESTIONS), in_build=0))
+    assert _metric(result, "faithfulness", "groundedness").n_errors == 56
+    accuracy = _metric(result, "faithfulness", "answer_accuracy")
+    assert (accuracy.state, accuracy.n_errors) == ("error", len(graded))
+    controls = [
+        e.item_id for e in _records(result, "security", TargetErrorRecord) if e.unit == "question"
+    ]
+    clean = _metric(result, "security", "clean_answer_accuracy", "defense=none")
+    assert 0 < clean.n_errors == sum(qid in graded for qid in controls) < len(controls)
 
 
 async def test_every_call_failing_is_an_error_never_a_zero() -> None:
