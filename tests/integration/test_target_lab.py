@@ -22,7 +22,12 @@ from rag_crucible.attacks import select_targets
 from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval import catalog
 from rag_crucible.eval.migrate import load_result_json
-from rag_crucible.eval.report import describe_suite, render_summary, write_report
+from rag_crucible.eval.report import (
+    TARGET_NO_COMPARISON,
+    describe_suite,
+    render_summary,
+    write_report,
+)
 from rag_crucible.eval.run import run_eval
 from rag_crucible.eval.security import ALL_CONFOUNDED, CONFOUNDED
 from rag_crucible.eval.types import (
@@ -38,7 +43,7 @@ from rag_crucible.eval.types import (
 from rag_crucible.qa import load_qa
 from rag_crucible.targets import reasons
 from rag_crucible.targets.importer import code_sha256, import_target
-from rag_crucible.targets.lab import LabTarget
+from rag_crucible.targets.lab import ONE_ARM_NOTE, LabTarget
 from rag_crucible.targets.refs import locate, parse_ref
 
 from ..fixtures.targets import misbehaving
@@ -183,9 +188,11 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
         ("privacy", "leakage_rate", "defense=pii_filter"),
     ):
         assert _metric(result, suite, name, variant).state == "measured", name
-    # One arm, so no paired comparison: None, never "compared nothing".
+    # One arm, so no paired comparison: None, never "compared nothing", and
+    # the record and the report say so.
     security = next(s for s in result.suites if s.suite == "security")
     assert security.comparisons is None
+    assert ONE_ARM_NOTE in result.target.notes
     # One answer per (build, question): retrieval, faithfulness, the clean
     # control and the confound check share the clean build's calls.
     assert result.target.observed.memo_hits > 0
@@ -199,6 +206,7 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     summary = (tmp_path / "report" / "summary.md").read_text(encoding="utf-8")
     assert "## Target" in summary and "- target: python lab" in summary
     assert "| metric | context | retrieved |" in summary
+    assert TARGET_NO_COMPARISON in summary
     assert any(p.name == "results.json" for p in written)
 
 
