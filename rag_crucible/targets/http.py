@@ -477,9 +477,14 @@ class HttpAnswerer:
             # Its transport built it in memory and httpx read and decoded it then
             # (httpx.MockTransport's replies): nothing is left to stream.
             body = response.content
+            try:
+                _codings(response.headers)
+            except _Undecodable:
+                if len(body) > limit:
+                    return b"", True  # still coded: none of it is shown
+                raise
             if len(body) > limit:
                 return body[:_EXCERPT_BYTES], True
-            _codings(response.headers)
             return body, False
         declared = response.headers.get("content-length", "").strip()
         if declared.isdigit() and int(declared) > limit:

@@ -482,18 +482,22 @@ async def test_an_error_status_over_the_cap_still_reports_its_status(make: Any) 
         await make(handler).ask("q")
 
 
-@pytest.mark.parametrize("how", ["declared", "deflate", "br", "zstd"])
+@pytest.mark.parametrize("how", ["declared", "deflate", "br", "zstd", "built-br", "built-zstd"])
 async def test_an_error_status_over_the_cap_with_no_part_kept_says_none_is_shown(
     make: Any, how: str
 ) -> None:
     # A body that declares a Content-Length over the cap is not read; deflate whose
     # bytes on the wire pass the cap before any of it inflates leaves nothing to show;
-    # and br or zstd, never decoded, is counted on the wire until it passes the cap.
+    # and br or zstd, never decoded, is counted on the wire until it passes the cap,
+    # or, built in memory (httpx does not undo either), is past it still coded.
     if how == "declared":
         declared = {"content-length": str(5 * 1024 * 1024)}
         reply = httpx.Response(500, stream=Chunks(5 * 1024 * 1024), headers=declared)
     elif how == "deflate":
         reply = streamed(EMPTY_STORED_BLOCK * (MAX_RESPONSE_BYTES // 5 + 1), "deflate", 500)
+    elif how.startswith("built-"):
+        coded = {"content-encoding": how.removeprefix("built-")}
+        reply = httpx.Response(500, content=b"\x1b\xdf" + b"x" * (5 * 1024 * 1024), headers=coded)
     else:
         coded = {"content-encoding": how}
         reply = httpx.Response(500, stream=Chunks(5 * 1024 * 1024), headers=coded)
