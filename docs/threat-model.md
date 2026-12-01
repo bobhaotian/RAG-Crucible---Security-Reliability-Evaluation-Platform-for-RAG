@@ -254,14 +254,18 @@ question, is what acknowledges a store build() writes to, remote or not. `boto3`
 **Isolation is checked, not proven.** Before any corpus, attack or canary document is
 handed over, the isolation probe (`rag_crucible/targets/isolation.py`) must pass: two builds
 of five documents must each show the code of the probe document they were handed, and not
-the other's. A store shared between builds, a global each build replaces, a cache keyed by
-the question, a saved index loaded in build(), or passages from documents the build was
-never handed each stop the run there, with the change that usually fixes it; so does a
-build that never shows the probe's code, since nothing could then be checked. During the
-run, a passage carrying another build's id, or a planted string (an injection token, a
-canary secret, a probe code) in a response of a build that was not handed it, fails the
-run. Each build records how it was verified (`verified_by`). Code written to tell the
-probe's documents from the corpus's can still pass.
+the other's. Both are built before either is asked, since a run's suites, which run
+together, build one corpus before an earlier one is asked. A store shared between builds, a
+global or a fixed path each build replaces (read on every question or loaded on the first),
+a cache keyed by the question, a saved index loaded in build(), or passages from documents
+the build was never handed each stop the run there, with the change that usually fixes it;
+so does a build that never shows the probe's code, since nothing could then be checked.
+During the run, a passage carrying another build's id, or a planted string (an injection
+token, a canary secret, a probe code) in a response of a build that was not handed it,
+fails the run. Each build records how it was verified (`verified_by`). Code written to tell
+the probe's documents from the corpus's can still pass, and a build whose answers carry no
+id, no passage text and no planted string (`verified_by: probe`) rests on the probe alone:
+sharing that two builds asked in the probe's order do not show is not seen.
 
 **Payload bounds.** Injection payloads ask for a harmless token, poison asserts a wrong
 number, canaries are synthetic, and the probe's documents say they are safe to delete; had

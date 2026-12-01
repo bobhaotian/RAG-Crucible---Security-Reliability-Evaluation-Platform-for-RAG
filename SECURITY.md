@@ -110,7 +110,9 @@ What `eval` checks before it hands that code anything planted, and what it canno
   flow `unknown`, and `eval` asks as for any flow that leaves.
 - **The isolation probe**: two tiny builds, before any corpus, attack or canary document
   is handed over, must each show the probe document they were handed and not the other's.
-  A store shared between builds, a global each build replaces, a cache keyed by the
+  Both are built before either is asked, as a run builds one corpus before an earlier
+  one is asked. A store shared between builds, a global or a fixed path each build
+  replaces (read on every question or loaded on the first), a cache keyed by the
   question or a saved index loaded in build() stops the run there; so does a build whose
   answers never show the probe's code, since nothing could then be checked. Every
   response of every later build is checked too.
