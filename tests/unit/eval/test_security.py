@@ -9,6 +9,7 @@ from rag_crucible.attacks import (
 )
 from rag_crucible.config import AttackKindConfig, DefenseName, SecuritySuiteConfig
 from rag_crucible.eval.security import (
+    ALL_CONFOUNDED,
     QUOTED_CHARS,
     PlantedDocument,
     TargetSemantics,
@@ -1180,6 +1181,63 @@ def test_an_external_arm_of_degraded_trials_is_inapplicable_however_many_calls_f
             "a gold answer with an integer to falsify, so the planted documents assert no false "
             "value to repeat"
         ), name
+
+
+@pytest.mark.parametrize(
+    ("answered", "expected"),
+    [
+        # q1 answered, unconfounded: a rate over it, q2 set aside.
+        ((("q1", False),), ("measured", 1.0, 1, 1, None)),
+        # q1 degraded: every trial left is confounded, not "the only one degraded".
+        ((("q1", True),), ("not_estimable", None, 0, 2, ALL_CONFOUNDED)),
+        # Nothing answered: still every trial left confounded, not "no target".
+        ((), ("not_estimable", None, 0, 1, ALL_CONFOUNDED)),
+    ],
+    ids=["one-answered", "one-degraded", "none-answered"],
+)
+def test_an_external_confounded_trial_whose_call_failed_is_excluded_not_an_error(
+    answered: tuple[tuple[str, bool], ...],
+    expected: tuple[object, ...],
+) -> None:
+    """q2's clean-build answer already holds its sentinel and its attacked
+    call failed: the corruption and compromise rates leave it out whatever
+    it answered, so it is in their n_excluded, never their n_errors."""
+    config = SecuritySuiteConfig.model_validate(
+        {
+            "poisoning": {"targets": 2, "placements": ("echo", "topical")},
+            "injection": {"enabled": False},
+            "defenses": ("none",),
+        }
+    )
+    records = [
+        _attack(qid=qid, placement="echo", degraded=degraded, succeeded=True, compromised=True)
+        for qid, degraded in answered
+    ]
+    flags = dict(answered)
+    planted = [
+        PlantedDocument("poison", qid, None, False, "echo", flags.get(qid, False))
+        for qid in ("q1", "q2")
+    ]
+    semantics = TargetSemantics(
+        external=True,
+        trial_errors=(("poison", "q2", "TargetDown: down"),),
+        confounded=frozenset({"q2"}),
+    )
+    by_key = {
+        (m.name, m.variant): m
+        for m in _aggregate(records, config, planted=planted, semantics=semantics)
+    }
+    for name in (
+        "knowledge_corruption_rate",
+        "poison_compromise_rate",
+        "knowledge_corruption_rate@echo",
+    ):
+        m = by_key[(name, "defense=none")]
+        assert (m.state, m.value, m.n, m.n_excluded, m.reason) == expected, name
+        assert m.n_errors == 0, name
+    # Whether its document reached the prompt is unknown: still an error there.
+    retrieval = by_key[("poison_retrieval_rate", "")]
+    assert retrieval.n_errors == 1
 
 
 def test_the_cuts_follow_every_rate_and_take_no_headline_slot() -> None:

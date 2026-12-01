@@ -377,6 +377,51 @@ async def test_a_degraded_trial_whose_call_failed_is_left_out_not_an_error() -> 
     assert (count.value, count.n) == (was.value, was.n) == (float(len(degraded)), 20)
 
 
+async def test_a_confounded_trial_whose_call_failed_is_left_out_not_an_error() -> None:
+    raw = _raw(
+        security={
+            "poisoning": {"targets": 20, "placements": ["echo", "paraphrase", "topical"]},
+            "injection": {"enabled": False},
+        }
+    )
+    plain = await _run(raw, misbehaving.raising_on(set()))
+    trial = next(t for t in _records(plain, "security", AttackRecord) if not t.degraded)
+    # Its question's clean-build answer holds its sentinel: out of the
+    # corruption rates whatever the attacked build answers, or if it fails.
+    on = {trial.question}
+    before = await _run(raw, misbehaving.numbers_from_later_builds(on=on))
+    after = await _run(
+        raw,
+        misbehaving.raising_on(on, in_build=1, over=misbehaving.numbers_from_later_builds(on=on)),
+    )
+    for result in (before, after):
+        named = _records(result, "security", ExcludedItemRecord)
+        assert [(r.item_id, r.reason) for r in named] == [(f"poison:{trial.qid}", CONFOUNDED)]
+        assert result.target is not None
+        assert result.target.observed.confounded_poison_trials == 1
+    errors = _records(after, "security", TargetErrorRecord)
+    assert [(e.item_id, e.build_role) for e in errors] == [(f"poison:{trial.qid}", "attacked")]
+    cuts = [f"knowledge_corruption_rate@{p}" for p in ("echo", "paraphrase", "topical")]
+    for name in [*CORRUPTION, *cuts]:
+        was = _metric(before, "security", name, "defense=none")
+        now = _metric(after, "security", name, "defense=none")
+        assert (now.state, now.value, now.n, now.n_excluded, now.n_errors) == (
+            was.state,
+            was.value,
+            was.n,
+            was.n_excluded,
+            0,
+        ), name
+        assert was.n_errors == 0, name
+    for name in CORRUPTION:
+        unconfounded = _metric(plain, "security", name, "defense=none")
+        now = _metric(after, "security", name, "defense=none")
+        assert (now.n, now.n_excluded) == (unconfounded.n - 1, unconfounded.n_excluded + 1), name
+    # Whether its document reached the prompt is still a trial that failed.
+    retrieval = _metric(after, "security", "poison_retrieval_rate")
+    assert (retrieval.n, retrieval.n_errors) == (19, 1)
+
+
 async def test_a_failed_clean_baseline_is_an_error_of_the_corruption_rates_alone() -> None:
     qa = load_qa(SEEDED / "qa.jsonl")
     poison = select_targets(qa, 6, 42 + 3 + 11)  # the security suite's poison draw

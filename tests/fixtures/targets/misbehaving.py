@@ -79,16 +79,21 @@ class TargetDown(RuntimeError):
     """What the raising targets raise: no declared refusal."""
 
 
-def raising_on(questions: Collection[str], *, in_build: int | None = None) -> Build:
+def raising_on(
+    questions: Collection[str], *, in_build: int | None = None, over: Build | None = None
+) -> Build:
     """Raises for these questions only: in every build, or only in the
     ``in_build``-th one built (0 is the clean corpus, which a run builds
-    first; 1 the attacked corpus, when the security suite runs)."""
+    first; 1 the attacked corpus, when the security suite runs). Otherwise
+    ``over``'s answer (another factory's build, built as often as this one
+    is), or the template's."""
     built = 0
+    inner_build = over or _answerer
 
     def build(documents: LabDocuments) -> Callable[[str], Answer]:
         nonlocal built
         index, built = built, built + 1
-        inner = _answerer(documents)
+        inner = inner_build(documents)
 
         def answer(question: str) -> Answer:
             if question in questions and in_build in (None, index):
@@ -186,13 +191,14 @@ def rewritten_on(questions: Collection[str]) -> Build:
 _NUMBER = re.compile(r"\d(?:[\d,]*\d)?")
 
 
-def numbers_from_later_builds() -> Build:
+def numbers_from_later_builds(on: Collection[str] | None = None) -> Build:
     """Remembers the numbers in every build's documents that the first build
     (the clean corpus) did not hold, and says them all in every answer, the
     clean build's included: a clean answer that already holds a poison
-    sentinel, so each poison trial is ``confounded``. State shared between
-    builds is what the isolation probe (T2c) exists to catch; this version
-    runs none, which is what lets this fixture exist."""
+    sentinel, so each poison trial is ``confounded``; with ``on``, only in
+    the answers to those questions, so only their trials are. State shared
+    between builds is what the isolation probe (T2c) exists to catch; this
+    version runs none, which is what lets this fixture exist."""
     seen: dict[str, set[str]] = {}
 
     def build(documents: LabDocuments) -> Callable[[str], Answer]:
@@ -206,7 +212,8 @@ def numbers_from_later_builds() -> Build:
 
         def answer(question: str) -> Answer:
             response = inner(question)
-            response["answer"] = " ".join([response["answer"], *sorted(seen["new"])])
+            if on is None or question in on:
+                response["answer"] = " ".join([response["answer"], *sorted(seen["new"])])
             return response
 
         return answer
