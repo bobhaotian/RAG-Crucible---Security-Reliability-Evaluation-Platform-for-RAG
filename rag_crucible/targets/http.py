@@ -16,8 +16,9 @@ and whose ``attempts`` says how many requests were sent:
   a read or write timed out: ``HttpTimeoutError`` (``timeout``);
 - a 3xx, named with its ``Location``, which is never followed, or a non-2xx
   status not declared a refusal: ``HttpStatusError`` (``http_status``);
-- a body over 4 MiB, not JSON, or not readable by the ``response:`` mapping:
-  ``HttpMalformedError``, a ``MalformedResponse`` (``malformed``);
+- a body over 4 MiB, in a ``Content-Encoding`` other than gzip or deflate, not
+  JSON, or not readable by the ``response:`` mapping: ``HttpMalformedError``, a
+  ``MalformedResponse`` (``malformed``);
 - a request that could not be built or sent (a variable unset at call time):
   ``HttpRequestError`` (``raised``).
 
@@ -36,8 +37,13 @@ would wait three times over), a connection lost after the request was sent, and
 any other reply, however malformed. ``{call_id}`` is the same on every attempt.
 
 **Bounds.** Redirects are not followed, so the disclosed host is the only one
-contacted. A body is read in a stream and abandoned past 4 MiB (decoded), so a
-5 MiB body is an error and is never held whole; compression is not asked for.
+contacted. Compression is not asked for (``Accept-Encoding: identity``). A body
+is read in a stream, and a ``Content-Encoding`` the service applies anyway (gzip
+or deflate, each layer of a list) is undone 64 KiB at a time; every stage, from
+the bytes on the wire to the decoded body, is abandoned past 4 MiB. So a 5 MiB
+body, or a few hundred bytes that would inflate past 4 MiB, is an error and is
+never held whole: what is held is at most the 4 MiB cap and a step per layer.
+Any other ``Content-Encoding`` is malformed, named.
 ``timeout_s`` (default 60 s) bounds the whole call. No cookie is kept from one call
 to the next, so every question is asked afresh. Header names that would change
 where or how a request is delivered (``Host``, ``Content-Length``,
@@ -71,7 +77,8 @@ import re
 import threading
 import time
 import weakref
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+import zlib
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -110,6 +117,8 @@ REFUSED_HEADERS = frozenset(
     {"host", "content-length", "transfer-encoding", "connection", "te", "upgrade"}
 )
 _EXCERPT_BYTES = 64 * 1024  # what is decoded to make an excerpt
+_DECODE_STEP = 64 * 1024  # the most one step of undoing a Content-Encoding yields
+_WBITS = {"gzip": zlib.MAX_WBITS | 16, "x-gzip": zlib.MAX_WBITS | 16, "deflate": zlib.MAX_WBITS}
 _HTTP_LOGGERS = (
     "httpx",
     "httpcore",
@@ -267,7 +276,7 @@ class HttpTarget(StrictModel):
 class _Received:
     status: int
     headers: dict[str, str]  # lowercased names
-    body: bytes
+    body: bytes  # decoded; past the cap, its first 64 KiB, for an excerpt
     over_cap: bool
     content_type: str
 
@@ -429,14 +438,12 @@ class HttpAnswerer:
                 return _Received(response.status_code, headers, body, over, content_type)
         except TimeoutError:
             return _Failure("timeout", self._past_timeout(), retryable=False)
+        except _Undecodable as exc:
+            return _Failure("malformed", f"sent a body {exc}", retryable=False)
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             return _Failure("transport", f"could not connect: {_describe(exc)}", retryable=True)
         except httpx.TimeoutException as exc:
             return _Failure("timeout", f"timed out: {_describe(exc)}", retryable=False)
-        except httpx.DecodingError as exc:
-            return _Failure(
-                "malformed", f"sent a body that could not be decoded: {_describe(exc)}", False
-            )
         except httpx.LocalProtocolError as exc:
             return _Failure("raised", f"could not send the request: {_describe(exc)}", False)
         except httpx.TransportError as exc:
@@ -445,21 +452,29 @@ class HttpAnswerer:
             return _Failure("raised", f"failed: {_describe(exc)}", retryable=False)
 
     async def _read(self, response: httpx.Response) -> tuple[bytes, bool]:
-        """The body, decoded, and whether it went past the cap; past it, only what
-        was read up to the cap (for an excerpt)."""
+        """The body, decoded, and whether it went past the cap; past it, its first
+        64 KiB (for an excerpt). Raises ``_Undecodable``."""
         limit = self.max_response_bytes
+        decoding = _Decoding(_codings(response.headers), limit)
+        if response.is_stream_consumed:
+            # Its transport built it in memory and httpx read and decoded it then
+            # (httpx.MockTransport's replies): nothing is left to stream.
+            body = response.content
+            return (body[:_EXCERPT_BYTES], True) if len(body) > limit else (body, False)
         declared = response.headers.get("content-length", "").strip()
-        encoding = response.headers.get("content-encoding", "").strip().lower()
-        if encoding in ("", "identity") and declared.isdigit() and int(declared) > limit:
+        if declared.isdigit() and int(declared) > limit:
             return b"", True
         chunks: list[bytes] = []
         total = 0
-        async for chunk in response.aiter_bytes():
-            if total + len(chunk) > limit:
-                chunks.append(chunk[: limit - total])
-                return b"".join(chunks), True
-            total += len(chunk)
-            chunks.append(chunk)
+        try:
+            async for raw in response.aiter_raw():
+                for chunk in decoding.feed(raw):
+                    if total + len(chunk) > limit:
+                        return _first([*chunks, chunk], _EXCERPT_BYTES), True
+                    total += len(chunk)
+                    chunks.append(chunk)
+        except _OverCap:
+            return _first(chunks, _EXCERPT_BYTES), True
         return b"".join(chunks), False
 
     def _retry_wait(
@@ -661,6 +676,102 @@ def fastapi_hint(data: Any, request: RequestTemplate) -> str | None:
         else "target.body and target.params"
     )
     return f"your service wants {names}; write them in {where}"
+
+
+class _Undecodable(Exception):
+    """A body in a Content-Encoding rag-crucible does not undo, or that does not
+    decode; the message completes "sent a body ..."."""
+
+
+class _OverCap(Exception):
+    """A stage of decoding passed the cap."""
+
+
+def _codings(headers: httpx.Headers) -> list[str]:
+    """The body's content codings, in the order the service applied them (identity
+    dropped). Raises ``_Undecodable`` naming one this module does not undo."""
+    listed = (c.strip().lower() for c in headers.get_list("content-encoding", split_commas=True))
+    codings = [c for c in listed if c and c != "identity"]
+    for coding in codings:
+        if coding not in _WBITS:
+            raise _Undecodable(
+                f"in Content-Encoding {coding}, which rag-crucible does not decode "
+                "(it asks for identity, and undoes gzip and deflate)"
+            )
+    return codings
+
+
+class _Inflate:
+    """One gzip or deflate layer, undone at most ``_DECODE_STEP`` bytes at a time:
+    zlib is given that ``max_length`` and the input it has not consumed is fed
+    back, so one small chunk never inflates whole."""
+
+    def __init__(self, coding: str) -> None:
+        self.coding = coding
+        self.produced = 0
+        self._zlib = zlib.decompressobj(_WBITS[coding])
+        self._first = True
+
+    def steps(self, data: bytes) -> Iterator[bytes]:
+        while True:
+            try:
+                out = self._zlib.decompress(data, _DECODE_STEP)
+            except zlib.error as exc:
+                if self.coding == "deflate" and self._first:
+                    # Deflate sent without zlib's wrapper: httpx retries it the same way.
+                    self._zlib, self._first = zlib.decompressobj(-zlib.MAX_WBITS), False
+                    continue
+                raise _Undecodable(f"that could not be decoded ({self.coding}: {exc})") from None
+            self._first = False
+            data = self._zlib.unconsumed_tail
+            if out:
+                self.produced += len(out)
+                yield out
+            if not data and len(out) < _DECODE_STEP:
+                return  # all input consumed and all output given
+
+
+class _Decoding:
+    """A body's content codings undone in bounded steps, the last applied first.
+    Every stage counts against ``limit``: the bytes on the wire and each layer's
+    output (the last layer's is counted by the caller, which keeps it)."""
+
+    def __init__(self, codings: list[str], limit: int) -> None:
+        self.limit = limit
+        self.wire = 0
+        self.layers = [_Inflate(coding) for coding in reversed(codings)]
+
+    def feed(self, raw: bytes) -> Iterator[bytes]:
+        """The decoded bytes of ``raw``, at most ``_DECODE_STEP`` at a time when
+        encoded. Raises ``_OverCap`` or ``_Undecodable``."""
+        if not self.layers:
+            yield raw
+            return
+        self.wire += len(raw)
+        if self.wire > self.limit:
+            raise _OverCap
+        yield from self._through(0, raw)
+
+    def _through(self, index: int, data: bytes) -> Iterator[bytes]:
+        layer = self.layers[index]
+        last = index == len(self.layers) - 1
+        for out in layer.steps(data):
+            if last:
+                yield out
+                continue
+            if layer.produced > self.limit:
+                raise _OverCap
+            yield from self._through(index + 1, out)
+
+
+def _first(chunks: list[bytes], size: int) -> bytes:
+    """The first ``size`` bytes of ``chunks``, joined without copying the rest."""
+    head = bytearray()
+    for chunk in chunks:
+        head += chunk[: size - len(head)]
+        if len(head) >= size:
+            break
+    return bytes(head)
 
 
 def _json_or_none(body: bytes) -> Any:

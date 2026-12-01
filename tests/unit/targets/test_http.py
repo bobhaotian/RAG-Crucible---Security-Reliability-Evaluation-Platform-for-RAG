@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import email.utils
+import functools
 import gzip
 import http.server
 import json
@@ -20,6 +21,8 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
+import zlib
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -292,6 +295,107 @@ async def test_a_compressed_body_counts_decoded(make: Any) -> None:
     handler, _ = replying(response)
     with pytest.raises(HttpMalformedError, match="body over"):
         await make(handler).ask("q")
+
+
+def raw_deflate(data: bytes) -> bytes:
+    packer = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    return packer.compress(data) + packer.flush()
+
+
+def streamed(packed: bytes, encoding: str, status: int = 200) -> httpx.Response:
+    """A reply whose body is sent as it would come off the wire: not yet read.
+    (``httpx.Response(content=...)`` reads and decodes its body when it is built.)"""
+    stream = httpx.ByteStream(packed)
+    return httpx.Response(status, stream=stream, headers={"content-encoding": encoding})
+
+
+def encoded(data: bytes, encoding: str) -> bytes:
+    """``data`` with each coding of ``encoding`` applied in the order listed."""
+    for coding in (c.strip() for c in encoding.split(",")):
+        if coding in ("gzip", "x-gzip"):
+            data = gzip.compress(data)
+        elif coding == "deflate":
+            data = zlib.compress(data)
+        elif coding == "raw-deflate":
+            data = raw_deflate(data)
+    return data
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "x-gzip", "deflate", "gzip, gzip", "identity, gzip"])
+async def test_a_compressed_body_under_the_cap_is_decoded(make: Any, encoding: str) -> None:
+    handler, _ = replying(streamed(encoded(json.dumps(ANSWER).encode(), encoding), encoding))
+    assert await make(handler).ask("q") == ANSWER
+
+
+async def test_deflate_without_its_zlib_wrapper_is_decoded_as_httpx_does(make: Any) -> None:
+    handler, _ = replying(streamed(raw_deflate(json.dumps(ANSWER).encode()), "deflate"))
+    assert await make(handler).ask("q") == ANSWER
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", "gzip, gzip", "deflate, gzip, gzip"])
+async def test_a_body_that_inflates_past_the_cap_is_abandoned_in_bounded_memory(
+    make: Any, encoding: str
+) -> None:
+    packed = encoded(b'"' + b"0" * (16 * 1024 * 1024) + b'"', encoding)
+    assert len(packed) < 64 * 1024
+    handler, _ = replying(ok(), streamed(packed, encoding))
+    answerer = make(handler)
+    await answerer.ask("warm up")  # the client is built outside the measurement
+    tracemalloc.start()
+    try:
+        with pytest.raises(HttpMalformedError, match=f"body over {MAX_RESPONSE_BYTES} bytes"):
+            await answerer.ask("q")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 2 * MAX_RESPONSE_BYTES, f"{peak / 2**20:.1f} MiB held for a 4 MiB cap"
+
+
+EMPTY_STORED_BLOCK = b"\x00\x00\x00\xff\xff"  # a deflate block that inflates to nothing
+
+
+@pytest.mark.parametrize("encoding", ["deflate", "deflate, gzip"])
+async def test_every_stage_of_decoding_stops_at_the_cap_not_only_the_last(
+    make: Any, encoding: str
+) -> None:
+    # Over 4 MiB of deflate that inflates to a 15-byte body: sent as it is, the
+    # bytes on the wire pass the cap; gzipped, the stage between does.
+    stream = EMPTY_STORED_BLOCK * (MAX_RESPONSE_BYTES // 5 + 1) + raw_deflate(b'{"answer": "a"}')
+    packed = gzip.compress(stream) if encoding.endswith("gzip") else stream
+    handler, _ = replying(streamed(packed, encoding))
+    with pytest.raises(HttpMalformedError, match="body over"):
+        await make(handler).ask("q")
+    small = EMPTY_STORED_BLOCK * 1000 + raw_deflate(b'{"answer": "a"}')
+    handler, _ = replying(streamed(small, "deflate"))
+    assert await make(handler).ask("q") == {"answer": "a"}
+
+
+@pytest.mark.parametrize(
+    ("encoding", "content", "message"),
+    [
+        ("br", b'{"answer": "a"}', "sent a body in Content-Encoding br, which rag-crucible does"),
+        ("gzip, zstd", b"{}", "sent a body in Content-Encoding zstd, which rag-crucible does"),
+        ("gzip", b"not gzip at all", "sent a body that could not be decoded (gzip: Error -3"),
+    ],
+)
+async def test_a_body_that_cannot_be_decoded_is_malformed_naming_why(
+    make: Any, encoding: str, content: bytes, message: str
+) -> None:
+    handler, seen = replying(streamed(content, encoding))
+    with pytest.raises(HttpMalformedError, match=re.escape(message)) as raised:
+        await make(handler).ask("q")
+    assert (raised.value.kind, raised.value.attempts, len(seen)) == ("malformed", 1, 1)
+
+
+async def test_a_reply_its_transport_already_read_is_held_to_the_same_rules(make: Any) -> None:
+    # httpx.MockTransport's replies are read (and decoded by httpx) when built.
+    built = httpx.Response(200, content=b'{"answer": "a"}', headers={"content-encoding": "br"})
+    handler, _ = replying(built)
+    with pytest.raises(HttpMalformedError, match="Content-Encoding br, which rag-crucible"):
+        await make(handler).ask("q")
+    handler, _ = replying(ok())
+    answerer = make(handler)
+    assert [await answerer.ask("one"), await answerer.ask("two")] == [ANSWER, ANSWER]
 
 
 async def test_an_error_status_over_the_cap_still_reports_its_status(make: Any) -> None:
@@ -789,6 +893,12 @@ async def test_the_runtime_breaker_counts_its_transport_failures_and_not_statuse
 # ---------------------------------------------------- a real server on 127.0.0.1
 
 
+@functools.cache
+def double_gzip_bomb() -> bytes:
+    """gzip(gzip(64 MiB)): a few hundred bytes on the wire."""
+    return gzip.compress(gzip.compress(b'"' + b"x" * (64 * 1024 * 1024) + b'"', 9), 9)
+
+
 class _Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     seen: list[tuple[str, str, dict[str, str], bytes]]
@@ -833,6 +943,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             for _ in range(80):  # 5 MiB, close-delimited
                 self.wfile.write(b"x" * 65536)
+        elif parts.path == "/bomb" and json.loads(body)["question"] == "warm up":
+            self._json(200, {"answer": "warm"})
+        elif parts.path == "/bomb":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Encoding", "gzip, gzip")
+            self.send_header("Content-Length", str(len(double_gzip_bomb())))
+            self.end_headers()
+            self.wfile.write(double_gzip_bomb())
         elif parts.path == "/slow":
             time.sleep(1.0)
             self._json(200, {"answer": "late"})
@@ -908,6 +1027,22 @@ async def test_end_to_end_a_redirect_is_not_followed(real: Any, server: _Server)
 async def test_end_to_end_a_five_mib_body_is_abandoned(real: Any, server: _Server) -> None:
     with pytest.raises(HttpMalformedError, match="body over 4194304 bytes"):
         await real(HttpTarget.from_url(at(server, "/big"))).ask("q")
+
+
+async def test_end_to_end_a_double_gzip_bomb_is_abandoned_in_bounded_memory(
+    real: Any, server: _Server
+) -> None:
+    assert len(double_gzip_bomb()) < 4096
+    answerer = real(HttpTarget.from_url(at(server, "/bomb")))
+    assert await answerer.ask("warm up") == {"answer": "warm"}  # builds the client unmeasured
+    tracemalloc.start()
+    try:
+        with pytest.raises(HttpMalformedError, match="body over 4194304 bytes"):
+            await answerer.ask("q")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 2 * MAX_RESPONSE_BYTES, f"{peak / 2**20:.1f} MiB held for a 4 MiB cap"
 
 
 async def test_end_to_end_a_slow_reply_times_out(real: Any, server: _Server) -> None:
