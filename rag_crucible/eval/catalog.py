@@ -175,14 +175,16 @@ _EXT_ARM = (
 )
 _EXT_RANK_NEEDS = (
     "CTX (RET under `ranking=retrieved`), TXT for `gold_fact` labels, ATTR for `gold_docs` "
-    "labels, ORD"
+    "labels, ORD under `ranking=context` (under `ranking=retrieved`, only that no score rises "
+    "where every passage is scored)"
 )
 _EXT_RANK_GAPS = (
     "`unsupported` when an answer in scope did not report its passages (R_CTX), one lacks "
     "text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact "
     "reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), a passage "
-    "cannot be attributed to a document (R_ATTR), or the passages are not in descending score "
-    "order (R_ORDER)"
+    "cannot be attributed to a document (R_ATTR), or the passages under `ranking=context` are "
+    "not all scored in descending order, or every passage under `ranking=retrieved` is scored "
+    "and a score rises (R_ORDER)"
 )
 _EXT_RECALL = (
     "`unsupported` when an answer in scope did not report its passages (R_CTX), one lacks "

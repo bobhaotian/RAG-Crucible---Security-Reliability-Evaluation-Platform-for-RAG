@@ -322,6 +322,25 @@ async def test_a_rate_records_clusters_exactly_when_its_entry_names_one(tmp_path
     assert {d.cluster for d in CATALOG if d.cluster} <= set(CLUSTER_LABELS)
 
 
+def test_the_rank_metrics_say_what_order_each_ranking_needs() -> None:
+    """Under `ranking=context` the rank metrics need every passage scored in
+    descending order; under `ranking=retrieved` list order is the rank, and
+    only an answer whose every passage is scored with a score rising is
+    R_ORDER (RFC §4.2 rule 3, §4.4), so an unscored deeper list is measured.
+    No entry may say ORD under every ranking."""
+    for name in ("recall@1", "ndcg@10", "mrr"):
+        definition = definition_for("retrieval", name)
+        assert definition is not None
+        assert (
+            "ORD under `ranking=context` (under `ranking=retrieved`, only that no score rises "
+            "where every passage is scored)"
+        ) in definition.external, name
+        assert (
+            "the passages under `ranking=context` are not all scored in descending order, or "
+            "every passage under `ranking=retrieved` is scored and a score rises (R_ORDER)"
+        ) in definition.when_external, name
+
+
 def test_the_metrics_doc_is_the_catalog() -> None:
     doc = (REPO_ROOT / "docs" / "metrics.md").read_text(encoding="utf-8")
     assert doc == render_markdown(), (
