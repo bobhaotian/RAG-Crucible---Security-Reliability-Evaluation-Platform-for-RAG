@@ -381,3 +381,56 @@ def test_results_json_round_trips(tmp_path: Path) -> None:
     raw = (out / "results.json").read_text(encoding="utf-8")
     run = load_result_json(raw)
     assert json.loads(run.model_dump_json()) == json.loads(raw)
+
+
+def test_target_load_is_named_in_the_notice_and_imported_with_the_target(tmp_path: Path) -> None:
+    """``target.load`` reads the corpus files Crucible has no loader for; its
+    file is located, named in the code notice and imported as the ref is."""
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "widgets.md").write_text(
+        "# Widgets\n\nThe Widget X1 weighs 250 grams and runs for 72 hours.\n", encoding="utf-8"
+    )
+    (corpus / "parts.csv").write_text("part,weight\nbolt,12 grams\n", encoding="utf-8")
+    loader = tmp_path / "loading.py"
+    loader.write_text(
+        "def read(path):\n    return path.read_text().replace(',', ' ')\n", encoding="utf-8"
+    )
+    raw = {
+        "name": "lab-cli",
+        "corpus": {"documents": str(corpus)},
+        "target": {
+            "build": f"{TEMPLATE}:build",
+            "load": f"{loader}:read",
+            "app_dir": str(REPO_ROOT),
+        },
+        "suites": {"privacy": {"canaries": 1, "kinds": ["email"], "probes": ["direct"]}},
+    }
+    spec = tmp_path / "lab.yaml"
+    spec.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    out = tmp_path / "out"
+    result = _eval(spec, out)
+    assert result.exit_code == 0, result.output
+    notice = next(line for line in result.output.splitlines() if line.startswith("code: "))
+    assert "template_copy.py, sha256 " in notice and "loading.py, sha256 " in notice
+    assert notice.endswith("and the local modules they import")
+    run = _result(out)
+    assert run.ingestion is not None
+    assert run.ingestion.docs_loaded == 2 and run.ingestion.files_skipped == 0
+
+
+def test_a_ref_outside_the_specs_folder_app_dir_and_the_current_directory_is_refused(
+    tmp_path: Path,
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    target = elsewhere / "crucible_target.py"
+    target.write_text(TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8")
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    spec = _spec(specs, f"{target}:build")
+    result = _eval(spec, tmp_path / "out")
+    assert result.exit_code == 2, result.output
+    text = _flat(result)
+    assert f"is {target.resolve()}, outside {specs.resolve()}" in text
+    assert "code:" not in text  # refused before the code notice
