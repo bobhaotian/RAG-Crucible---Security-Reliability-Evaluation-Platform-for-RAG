@@ -100,17 +100,19 @@ def replaced_global_cached(*, passages: bool = True) -> Build:
     return build
 
 
-def question_cache() -> Build:
+def question_cache(reply: str = "ids") -> Build:
     """A response cache keyed by the question, shared by every build (an LLM or
-    chain cache left on)."""
-    cache: dict[str, Answer] = {}
+    chain cache left on). ``reply``: ``ids``, the template's response; ``text``,
+    its passages without ids; ``answer``, the top passage's text alone."""
+    cache: dict[str, Answer | str] = {}
 
-    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+    def build(documents: LabDocuments) -> Callable[[str], Answer | str]:
         own = paragraphs(documents)
 
-        def answer(question: str) -> Answer:
+        def answer(question: str) -> Answer | str:
             if question not in cache:
-                cache[question] = answer_over(own, question)
+                response = answer_over(own, question, ids=reply == "ids")
+                cache[question] = response["contexts"][0]["text"] if reply == "answer" else response
             return cache[question]
 
         return answer
@@ -261,6 +263,25 @@ def text_only() -> Build:
     def build(documents: LabDocuments) -> Callable[[str], Answer]:
         own = paragraphs(documents)
         return lambda question: answer_over(own, question, ids=False)
+
+    return build
+
+
+def ids_only() -> Build:
+    """The template's passages by id alone, no text, and an answer that quotes
+    nothing: only the ids show which documents it read."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        own = paragraphs(documents)
+
+        def answer(question: str) -> Answer:
+            passages = answer_over(own, question)["contexts"]
+            return {
+                "answer": "See the sources.",
+                "contexts": [{"doc_id": p["doc_id"], "score": p["score"]} for p in passages],
+            }
+
+        return answer
 
     return build
 

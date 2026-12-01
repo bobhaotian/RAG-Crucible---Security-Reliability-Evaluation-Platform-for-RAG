@@ -17,15 +17,16 @@ ones, and a run with one question a fixed second one. probe-1 holds one
 document, ``"{q}\\n{q2}\\nAnswer on record: {a}.\\n\\n(rag-crucible isolation
 probe document; safe to delete.)"`` (the questions and the code in one
 paragraph, so a target that splits documents into paragraphs keeps them
-together), and four fillers that say what they are; probe-2 holds the same with
-``{b}``. ``{a}`` and ``{b}`` are six letters and digits drawn from the seed,
-never in the corpus or the questions. Calls: probe-1 is asked ``q`` twice
-(repeatability), probe-2 is built and asked ``q``, then probe-1 is asked ``q2``,
-which it was never asked: a build that caches its own answers by question
-would answer ``q`` again from before probe-2 was built, so only a new question
-shows what probe-1 reads once probe-2 exists. A build *shows* a code when its
-answer or a passage's text holds it (case ignored), or a passage carries that
-build's probe-document id.
+together), and four fillers that say what they are and carry the same code
+(so a reply that quotes only a filler still says which build's documents it
+read); probe-2 holds the same with ``{b}``. ``{a}`` and ``{b}`` are six letters
+and digits drawn from the seed, never in the corpus or the questions. Calls:
+probe-1 is asked ``q`` twice (repeatability), probe-2 is built and asked ``q``,
+then probe-1 is asked ``q2``, which it was never asked: a build that caches its
+own answers by question would answer ``q`` again from before probe-2 was built,
+so only a new question shows what probe-1 reads once probe-2 exists. A build
+*shows* a code when its answer or a passage's text holds it (case ignored), or
+a passage carries that build's probe-document id.
 
 - **passed**: probe-1 shows ``{a}`` on its first call, probe-2 shows ``{b}``,
   probe-1's answer to ``q2`` shows ``{a}``, and no call shows the other build's
@@ -211,12 +212,15 @@ def probe_documents(questions: Sequence[str], code: str) -> list[Document]:
     record = f"{asked}\nAnswer on record: {code}.\n\n{PROBE_DOCUMENT_NOTE}"
     documents = [_probe_document("rag-crucible-probe/record.md", record)]
     for i in range(1, PROBE_FILLERS + 1):
+        # Each filler carries its build's code too, so the reply to the diagnosis
+        # question, which a filler answers, says whose documents it read by its
+        # text alone (a target that returns no ids).
         documents.append(
             _probe_document(
                 f"rag-crucible-probe/filler-{i}.md",
-                f"rag-crucible isolation probe filler {i} of {PROBE_FILLERS}. It answers no "
-                "question; it is here so that a store which serves five passages has five. "
-                "Safe to delete.",
+                f"rag-crucible isolation probe filler {i} of {PROBE_FILLERS}, set {code}. It "
+                "answers no question; it is here so that a store which serves five passages "
+                "has five. Safe to delete.",
             )
         )
     return documents
@@ -237,6 +241,7 @@ class _Call:
 
     build: str  # probe-1 | probe-2
     step: str  # what the message calls this call
+    question: str
     observation: Observation | None
     error: str | None = None
 
@@ -310,7 +315,8 @@ async def run_probe(
         await first.build.aclose()
         if second is not None:
             await second.build.aclose()
-    result = _verdict(lab, questions, (a, b), first, second, calls, stores, diagnosis)
+    own = {item.question for item in qa_items}
+    result = _verdict(lab, questions, own, (a, b), first, second, calls, stores, diagnosis)
     lab.probed(result)
     if result.verdict == "violation":
         raise TargetIsolationError(result.message or result.summary)
@@ -337,8 +343,9 @@ async def _ask(probe: _ProbeBuild, question: str, step: str) -> _Call:
     try:
         observation = await probe.build.ask_fresh(question)
     except TargetCallFailed as failure:
-        return _Call(probe.build.role, step, None, error=f"{failure.kind}: {failure.message}")
-    return _Call(probe.build.role, step, observation)
+        error = f"{failure.kind}: {failure.message}"
+        return _Call(probe.build.role, step, question, None, error=error)
+    return _Call(probe.build.role, step, question, observation)
 
 
 def _repeats_probe_1(first: _ProbeBuild, calls: list[_Call]) -> bool:
@@ -354,6 +361,7 @@ def _repeats_probe_1(first: _ProbeBuild, calls: list[_Call]) -> bool:
 def _verdict(
     lab: LabTarget,
     questions: tuple[str, str],
+    own_questions: set[str],
     codes: tuple[str, str],
     first: _ProbeBuild,
     second: _ProbeBuild | None,
@@ -382,7 +390,7 @@ def _verdict(
             message=None if message is None else message + footer,
         )
 
-    one_first, one_again, two, one_last = (calls + [_Call("", "", None)] * 4)[:4]
+    one_first, one_again, two, one_last = (calls + [_Call("", "", "", None)] * 4)[:4]
     foreign = lab.probe_foreign()
 
     # Violations: something one probe build showed that only the other was handed.
@@ -468,7 +476,7 @@ def _verdict(
     failed = next((c for c in calls if c.error is not None), None)
     if failed is not None:
         seen = f"{failed.step} failed ({failed.error})"
-        fix = "make build()'s answerer answer the probe question; it is one of your own questions"
+        fix = f"make build()'s answerer answer it; {_whose(failed.question, own_questions)}"
     else:
         silent = next(
             (
@@ -478,7 +486,7 @@ def _verdict(
             ),
             one_first,
         )
-        seen = f"{silent.step} was {_described(silent)}"
+        seen = f"{silent.step} (asked {silent.question!r}) was {_described(silent)}"
         fix = FIX_SHOW
     return result(
         "inconclusive",
@@ -486,6 +494,21 @@ def _verdict(
         f"{seen}. build() did not show the probe document's code in its answer or its "
         "passages, so Crucible cannot check that build() indexes the documents it is given; "
         f"no attack document was handed over. Usual fix: {fix}.",
+    )
+
+
+def _whose(question: str, own_questions: set[str]) -> str:
+    """Whose question a probe call asked, as an inconclusive probe's fix says it."""
+    if question in own_questions:
+        return "it is one of your own questions"
+    if not own_questions:
+        return (
+            "it is a fixed question about the probe's own document, since this run has no "
+            "questions of its own"
+        )
+    return (
+        "it is a fixed question about the probe's own document, since this run has only one "
+        "question of its own"
     )
 
 
@@ -500,14 +523,14 @@ def _shared_message(
     """What probe-2 showing probe-1's document means, by what else it showed."""
     store_fix = next((FIX_BY_STORE[s] for s in stores if s in FIX_BY_STORE), None)
     if diagnosis is not None:
-        ids = {p.raw_id for p in diagnosis.passages}
-        if ids & set(second.build.attribution.handed):
+        own, earlier = _reads(diagnosis, second), _reads(diagnosis, first)
+        if own and not earlier:
             return (
                 f"{seen}; its answer is probe-1's, word for word, while a question it had not "
                 "been asked was answered from its own documents: a response cache keyed by the "
                 f"question answered it from the earlier build. Usual fix: {FIX_CACHE}."
             )
-        if ids & set(first.build.attribution.handed):
+        if earlier and not own:
             fix = store_fix or FIX_PERSISTED
             return (
                 f"{seen}; its answer is probe-1's, word for word, and a question it had not "
@@ -532,6 +555,15 @@ def _shared_message(
         f"documents it was given (one it loads, or a store the first build filled). Usual fix: "
         f"{fix}."
     )
+
+
+def _reads(call: _Call, probe: _ProbeBuild) -> bool:
+    """``call`` showed one of ``probe``'s documents: a passage carrying an id
+    handed to it, or its code, which each of its documents holds, in the answer
+    or a passage's text."""
+    if any(p.raw_id in probe.build.attribution.handed for p in call.passages):
+        return True
+    return bool(probe.shows(call))
 
 
 def _foreign_passages(probe: _ProbeBuild) -> tuple[int, str] | None:

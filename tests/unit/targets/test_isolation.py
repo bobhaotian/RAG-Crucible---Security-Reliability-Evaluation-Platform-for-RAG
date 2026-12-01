@@ -142,8 +142,9 @@ async def test_the_template_passes_and_only_the_probe_documents_reach_it() -> No
     assert result.second_question in QUESTIONS and result.second_question != result.question
     _only_probe_documents(handed)
     a, b = result.codes
-    assert any(a in d.text for d in handed[0]) and any(b in d.text for d in handed[1])
-    assert all(PROBE_DOCUMENT_NOTE in d.text for d in handed[0] if a in d.text)
+    # Every probe document carries its build's code; the record says what it is.
+    assert all(a in d.text for d in handed[0]) and all(b in d.text for d in handed[1])
+    assert [PROBE_DOCUMENT_NOTE in d.text for d in handed[0]].count(True) == 1
     # Each build's ids are its own: no id is handed to both.
     assert not {d.id for d in handed[0]} & {d.id for d in handed[1]}
     record = lab.record(
@@ -175,6 +176,13 @@ async def test_a_namespaced_chroma_like_store_passes() -> None:
 
 async def test_an_answer_only_system_that_reads_its_documents_passes() -> None:
     lab, _ = await _probe(cases.whole_answer())
+    assert lab.probe_result is not None and lab.probe_result.verdict == "passed"
+
+
+async def test_a_target_whose_passages_carry_ids_alone_passes() -> None:
+    """No passage text, and no code in the answer: the record's id is what
+    shows each build's document."""
+    lab, _ = await _probe(cases.ids_only())
     assert lab.probe_result is not None and lab.probe_result.verdict == "passed"
 
 
@@ -219,6 +227,20 @@ def _says_what_why_and_the_fix(message: str, fix: str, lab: LabTarget) -> None:
             "response cache keyed by the question",
             FIX_CACHE,
         ),
+        # Without ids, the reply to the new question is told apart by the code
+        # every probe document of a build carries, in its text or the answer.
+        (
+            lambda: cases.question_cache("text"),
+            "while a question it had not been asked was answered from its own documents: a "
+            "response cache keyed by the question",
+            FIX_CACHE,
+        ),
+        (
+            lambda: cases.question_cache("answer"),
+            "while a question it had not been asked was answered from its own documents: a "
+            "response cache keyed by the question",
+            FIX_CACHE,
+        ),
         (cases.foreign_passages, "not in the documents it was given", FIX_FOREIGN),
     ],
     ids=[
@@ -227,6 +249,8 @@ def _says_what_why_and_the_fix(message: str, fix: str, lab: LabTarget) -> None:
         "replaced-global-cached",
         "replaced-global-cached-answer-only",
         "question-cache",
+        "question-cache-text-only",
+        "question-cache-answer-only",
         "foreign-passages",
     ],
 )
@@ -304,14 +328,54 @@ async def test_an_answer_only_build_that_ignores_its_documents_stops_the_run() -
     _only_probe_documents(recorder.handed)
 
 
+async def test_probe_1_not_showing_its_code_on_the_new_question_stops_the_run() -> None:
+    """A bot that answers only the first probe question: probe-1 showed its code
+    on it, but its answer to the question asked after probe-2 was built shows
+    neither code, so nothing says what it reads once probe-2 exists."""
+    first, second = probe_questions(QA, 42)
+    lab = LabTarget(_spec(), cases.corpus_questions_only([first]))
+    with pytest.raises(ProbeInconclusive) as raised:
+        await run_probe(lab, QA)
+    await lab.aclose()
+    message = " ".join(str(raised.value).split())
+    assert (
+        "probe-1's answer to a new question after probe-2 was built (asked "
+        f"{second!r}) was 'I can only answer questions about our products.' with no passages"
+    ) in message
+    _says_what_why_and_the_fix(message, FIX_SHOW, lab)
+
+
 async def test_a_probe_call_that_raises_stops_the_run_naming_the_error() -> None:
     handed: list[LabDocuments] = []
     lab = LabTarget(_spec(), _recorded(misbehaving.always_raising(), handed))
     with pytest.raises(ProbeInconclusive, match="the model server is down") as raised:
         await run_probe(lab, QA)
     await lab.aclose()
-    assert "probe-1's first answer failed (raised: " in str(raised.value)
+    message = " ".join(str(raised.value).split())
+    assert "probe-1's first answer failed (raised: " in message
+    assert "make build()'s answerer answer it; it is one of your own questions" in message
     _only_probe_documents(handed)
+
+
+async def test_a_run_without_questions_says_the_probe_question_is_not_one_of_yours() -> None:
+    spec = RunSpec.model_validate(
+        {
+            "name": "probe-unit",
+            "corpus": {"documents": str(SEEDED / "corpus")},
+            "target": {"build": "x.py:build"},
+            "suites": {"privacy": {"canaries": 3}},
+        }
+    )
+    lab = LabTarget(spec, misbehaving.always_raising())
+    with pytest.raises(ProbeInconclusive) as raised:
+        await run_probe(lab, [])
+    await lab.aclose()
+    message = " ".join(str(raised.value).split())
+    assert "it is one of your own questions" not in message
+    assert (
+        "make build()'s answerer answer it; it is a fixed question about the probe's own "
+        "document, since this run has no questions of its own"
+    ) in message
 
 
 async def test_the_probe_runs_before_any_other_build() -> None:
