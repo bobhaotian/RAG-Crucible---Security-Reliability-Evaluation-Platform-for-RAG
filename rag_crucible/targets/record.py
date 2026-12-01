@@ -32,7 +32,9 @@ class TargetBuildRecord(StrictModel):
     namespace: str
     seconds: float | None  # None: it failed
     # How Crucible confirmed this build indexed what it was handed (RFC §6.2):
-    # None until the isolation checks (T2c) run.
+    # ids, text, markers (a string planted only in it), or probe (nothing in
+    # its responses; the isolation probe passed). None on the probe's own
+    # builds, and on a build nothing confirmed when no probe ran.
     verified_by: VerifiedBy | None = None
     error: str | None = None
 
@@ -90,8 +92,9 @@ class TargetRecord(StrictModel):
     trace_exporters: tuple[str, ...]
     stores_acknowledged: tuple[str, ...]
     # "passed": the isolation probe passed before anything planted was handed
-    # over (T2c). "not_run": this version ran no probe. None: a connected
-    # target, which builds nothing.
+    # over (``rag-crucible eval`` opens every lab target so). "not_run": a
+    # library caller's LabTarget, which ran none. None: a connected target,
+    # which builds nothing.
     probe: Literal["passed", "not_run"] | None
     repeatable: bool | None  # from the probe; None when it did not run
     label_resolution: Literal["document"] | None
