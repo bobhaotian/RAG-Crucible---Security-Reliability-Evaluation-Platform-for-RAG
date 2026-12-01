@@ -79,14 +79,19 @@ class TargetDown(RuntimeError):
     """What the raising targets raise: no declared refusal."""
 
 
-def raising_on(questions: Collection[str]) -> Build:
-    """Raises for these questions only."""
+def raising_on(questions: Collection[str], *, in_build: int | None = None) -> Build:
+    """Raises for these questions only: in every build, or only in the
+    ``in_build``-th one built (0 is the clean corpus, which a run builds
+    first; 1 the attacked corpus, when the security suite runs)."""
+    built = 0
 
     def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        nonlocal built
+        index, built = built, built + 1
         inner = _answerer(documents)
 
         def answer(question: str) -> Answer:
-            if question in questions:
+            if question in questions and in_build in (None, index):
                 raise TargetDown("the model server is down")
             return inner(question)
 

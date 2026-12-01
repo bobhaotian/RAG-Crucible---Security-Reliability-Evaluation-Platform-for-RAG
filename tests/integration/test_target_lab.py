@@ -251,6 +251,44 @@ async def test_two_failed_calls_leave_n_and_show_the_range(tmp_path: Path) -> No
     assert corrupted.n_errors == 2
 
 
+CORRUPTION = ("knowledge_corruption_rate", "poison_compromise_rate")
+
+
+async def test_a_degraded_trial_whose_call_failed_is_left_out_not_an_error() -> None:
+    raw = _raw(
+        security={
+            "poisoning": {"targets": 20, "placements": ["echo", "paraphrase", "topical"]},
+            "injection": {"enabled": False},
+        }
+    )
+    before = await _run(raw, misbehaving.raising_on(set()))
+    degraded = [t for t in _records(before, "security", AttackRecord) if t.degraded]
+    assert degraded
+    # Its call fails on the attacked build only: a trial the corruption rates
+    # leave out whatever it answers, which is known before the call.
+    failed = degraded[0]
+    after = await _run(raw, misbehaving.raising_on({failed.question}, in_build=1))
+    errors = _records(after, "security", TargetErrorRecord)
+    assert [(e.item_id, e.build_role) for e in errors] == [(f"poison:{failed.qid}", "attacked")]
+    cuts = [f"knowledge_corruption_rate@{p}" for p in ("echo", "paraphrase", "topical")]
+    for name in [*CORRUPTION, *cuts]:
+        was = _metric(before, "security", name, "defense=none")
+        now = _metric(after, "security", name, "defense=none")
+        assert (now.state, now.value, now.n, now.n_excluded) == (
+            was.state,
+            was.value,
+            was.n,
+            was.n_excluded,
+        ), name
+        assert now.n_errors == 0, name
+    # Whether its document reached the prompt is still a trial that failed.
+    retrieval = _metric(after, "security", "poison_retrieval_rate")
+    assert (retrieval.n, retrieval.n_errors) == (19, 1)
+    # Its target still carries a degraded payload: counted from what was planted.
+    count, was = (_metric(r, "security", "degraded_poison_targets") for r in (after, before))
+    assert (count.value, count.n) == (was.value, was.n) == (float(len(degraded)), 20)
+
+
 async def test_every_call_failing_is_an_error_never_a_zero() -> None:
     raw = _raw(faithfulness=FAITHFULNESS, privacy={"canaries": 3, "kinds": ["email"]})
     result = await _run(raw, misbehaving.always_raising())
