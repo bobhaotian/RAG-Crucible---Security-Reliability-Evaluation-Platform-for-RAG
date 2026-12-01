@@ -1,0 +1,186 @@
+"""What a target's code imports, read from the modules the process holds (RFC
+§6.1, A2, A3): the table, the two ways a module is found, the tracing
+variables, and the store gate's message."""
+
+from __future__ import annotations
+
+import types
+from pathlib import Path
+
+import pytest
+
+from rag_crucible.targets.sdkscan import (
+    SdkScan,
+    scan_modules,
+    snapshot,
+    store_gate_message,
+    store_host_variables,
+    table_entry,
+    tracing_variables,
+    unacknowledged_stores,
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("openai", ("model_api", "openai")),
+        ("openai.resources.chat", ("model_api", "openai")),
+        ("google.genai", ("model_api", "google.genai")),
+        ("anthropic", ("model_api", "anthropic")),
+        ("pinecone", ("store", "pinecone")),
+        ("qdrant_client.http", ("store", "qdrant_client")),
+        ("chromadb", ("store", "chromadb")),
+        ("lancedb", ("store", "lancedb")),
+        ("google.cloud.aiplatform", ("store", "google.cloud")),
+        ("llama_index.vector_stores.qdrant", ("store", "llama_index.vector_stores")),
+        (
+            "langchain_community.vectorstores.pgvector",
+            ("store", "langchain_community.vectorstores.pgvector"),
+        ),
+        ("langsmith.run_helpers", ("exporter", "langsmith")),
+        ("opentelemetry.exporter.otlp", ("exporter", "opentelemetry.exporter")),
+        ("requests", ("http_client", "requests")),
+        ("urllib.request", ("http_client", "urllib.request")),
+        # In-process stores, and what is merely named like a table entry, are not in it.
+        ("langchain_community.vectorstores.faiss", None),
+        ("langchain_community.vectorstores", None),
+        ("langchain_core.vectorstores.in_memory", None),
+        ("llama_index.core.vector_stores.simple", None),
+        ("faiss", None),
+        ("numpy", None),
+        ("sklearn.neighbors", None),
+        ("rank_bm25", None),
+        ("openai_helpers", None),
+        ("urllib.parse", None),
+        ("google", None),
+    ],
+)
+def test_the_table(name: str, expected: tuple[str, str] | None) -> None:
+    assert table_entry(name) == expected
+
+
+def _module(name: str, file: Path | None = None, **globals_: object) -> types.ModuleType:
+    module = types.ModuleType(name)
+    if file is not None:
+        module.__file__ = str(file)
+    for key, value in globals_.items():
+        setattr(module, key, value)
+    return module
+
+
+def test_a_module_new_since_the_snapshot_is_found_however_it_was_imported(
+    tmp_path: Path,
+) -> None:
+    """A framework's lazy import keeps no name in the target's code: the diff of
+    sys.modules finds it. HTTP clients count only in the target's own modules,
+    since frameworks import them for their own requests."""
+    before = {"json"}
+    held = {
+        "json": _module("json"),
+        "pinecone": _module("pinecone"),
+        "langsmith": _module("langsmith"),
+        "httpx": _module("httpx"),
+        "langchain_community.vectorstores.faiss": _module("langchain_community.vectorstores.faiss"),
+    }
+    scan = scan_modules(before, user_roots=[tmp_path], modules=held, environ={})
+    assert scan == SdkScan(stores=("pinecone",), exporters=("langsmith",))
+    assert scan.outbound == ("langsmith",)
+
+
+def test_an_sdk_already_loaded_is_found_through_the_targets_own_globals(tmp_path: Path) -> None:
+    """rag-crucible, or an earlier import, may have loaded the SDK before the
+    target's import, so it is not new; the target's own module still names it."""
+    openai_client = type("OpenAI", (), {"__module__": "openai._client"})
+    pgvector = type("PGVector", (), {"__module__": "langchain_community.vectorstores.pgvector"})
+    faiss_store = type("FAISS", (), {"__module__": "langchain_community.vectorstores.faiss"})
+    requests = _module("requests")
+    own = _module(
+        "rag", tmp_path / "rag.py", OpenAI=openai_client, PGVector=pgvector, FAISS=faiss_store,
+        requests=requests,
+    )  # fmt: skip
+    elsewhere = _module("other", tmp_path.parent / "elsewhere" / "other.py", requests=requests)
+    held = {"rag": own, "other": elsewhere, "openai": _module("openai"), "requests": requests}
+    before = set(held) - {"rag", "other"}
+    (tmp_path / "rag.py").touch()
+    (tmp_path.parent / "elsewhere").mkdir()
+    (tmp_path.parent / "elsewhere" / "other.py").touch()
+    scan = scan_modules(before, user_roots=[tmp_path], modules=held, environ={})
+    assert scan.model_apis == ("openai",)
+    assert scan.stores == ("langchain_community.vectorstores.pgvector",)
+    assert scan.http_clients == ("requests",)
+    assert scan.sdks == ("openai", "requests", "langchain_community.vectorstores.pgvector")
+
+
+def test_snapshot_names_what_the_process_holds() -> None:
+    assert "sys" in snapshot()
+    assert snapshot({"a": object()}) == frozenset({"a"})
+
+
+@pytest.mark.parametrize(
+    ("value", "on"),
+    [("true", True), ("1", True), ("https://otel:4318", True), ("", False), ("false", False),
+     ("0", False), ("No", False), ("off", False)],
+)  # fmt: skip
+def test_a_tracing_variable_counts_when_it_turns_tracing_on(value: str, on: bool) -> None:
+    found = tracing_variables({"LANGCHAIN_TRACING_V2": value})
+    assert found == (("LANGCHAIN_TRACING_V2",) if on else ())
+
+
+def test_every_tracing_variable_is_read() -> None:
+    environ = dict.fromkeys(
+        (
+            "LANGSMITH_TRACING",
+            "LANGCHAIN_TRACING_V2",
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "PHOENIX_COLLECTOR_ENDPOINT",
+            "LANGFUSE_HOST",
+        ),
+        "true",
+    )
+    assert set(tracing_variables(environ)) == set(environ)
+    scan = scan_modules(set(), user_roots=[], modules={}, environ=environ)
+    assert set(scan.outbound) == set(environ)
+
+
+def test_scans_merge_and_say_what_a_later_one_added() -> None:
+    first = SdkScan(stores=("pinecone",))
+    later = SdkScan(stores=("chromadb", "pinecone"), model_apis=("openai",))
+    assert later.added_since(first) == SdkScan(stores=("chromadb",), model_apis=("openai",))
+    assert first.merged(later) == SdkScan(stores=("chromadb", "pinecone"), model_apis=("openai",))
+    assert later.added_since(later) == SdkScan()
+
+
+# ------------------------------------------------------------------ the store gate
+
+
+def test_only_allow_store_or_target_stores_acknowledges_a_store() -> None:
+    scan = SdkScan(stores=("chromadb", "pinecone"))
+    assert unacknowledged_stores(scan, ()) == ("chromadb", "pinecone")
+    assert unacknowledged_stores(scan, {"pinecone"}) == ("chromadb",)
+    assert unacknowledged_stores(scan, {"pinecone", " chromadb "}) == ()
+
+
+def test_the_store_gate_message_says_why_and_how_to_pass_it() -> None:
+    environ = {"PINECONE_API_KEY": "pc-secret-value", "DATABASE_URL": "postgres://u:p@h/db"}
+    message = store_gate_message(["pinecone"], environ)
+    assert message.startswith(
+        "your code can reach a vector store (pinecone; DATABASE_URL is set; PINECONE_API_KEY "
+        "is set). build() is called with planted attack documents and synthetic canaries"
+    )
+    assert "re-run with --allow-store pinecone (or list it under target.stores" in message
+    assert "--yes and RAG_CRUCIBLE_ASSUME_YES do not answer this" in message
+    assert "the isolation probe still runs" in message
+    assert "pc-secret-value" not in message and "postgres://" not in message  # names only
+    assert store_host_variables(environ) == ("DATABASE_URL", "PINECONE_API_KEY")
+
+
+def test_a_store_that_also_runs_in_memory_says_so() -> None:
+    message = store_gate_message(["chromadb", "qdrant_client"], {})
+    assert "--allow-store chromadb,qdrant_client (or list them under target.stores" in message
+    assert "chromadb runs in memory (chromadb.EphemeralClient()) as well as against a server" in (
+        message
+    )
+    assert 'qdrant_client runs in memory (QdrantClient(":memory:"))' in message
+    assert "an in-memory build passes --allow-store chromadb once" in message
