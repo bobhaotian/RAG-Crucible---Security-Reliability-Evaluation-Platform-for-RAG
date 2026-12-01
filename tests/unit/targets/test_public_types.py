@@ -136,3 +136,46 @@ def test_importing_the_targets_package_loads_no_index_model_or_numpy(module: str
         [sys.executable, "-c", probe], capture_output=True, text=True, timeout=120, check=True
     )
     assert json.loads(out.stdout) == []
+
+
+# What a target's own file imports is the package alone. Nothing it loads may be an
+# index, a vector store's client, a model library or a RAG framework (RFC §2.2), and
+# so not the internal seam either: ``base`` and ``managed`` reach the pipeline, which
+# loads faiss and numpy.
+_HEAVY = (
+    "faiss",
+    "numpy",
+    "torch",
+    "scipy",
+    "sklearn",
+    "sentence_transformers",
+    "transformers",
+    "tokenizers",
+    "huggingface_hub",
+    "qdrant_client",
+    "chromadb",
+    "langchain",
+    "langchain_core",
+    "langgraph",
+    "llama_index",
+    "haystack",
+)
+_SEAM = ("rag_crucible.targets.base", "rag_crucible.targets.managed")
+_PACKAGE_PROBE = f"""\
+import json, sys
+import rag_crucible.targets
+heavy = sorted({{m.split(".")[0] for m in sys.modules}} & set({_HEAVY!r}))
+seam = sorted(m for m in {_SEAM!r} if m in sys.modules)
+print(json.dumps({{"heavy": heavy, "seam": seam}}))
+"""
+
+
+def test_importing_the_package_alone_loads_no_index_model_framework_or_internal_seam() -> None:
+    out = subprocess.run(
+        [sys.executable, "-c", _PACKAGE_PROBE],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    assert json.loads(out.stdout) == {"heavy": [], "seam": []}
