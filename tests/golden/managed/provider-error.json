@@ -1,0 +1,244 @@
+{
+  "run": "provider-error",
+  "schema_version": 13,
+  "name": "smoke-fake",
+  "seed": 42,
+  "tool": {"version": "0.1.0", "commit": "<commit>", "dirty": "<dirty>", "python": "<python>", "platform": "<platform>", "template_version": "baseline-v2", "judge_template_version": "entail-v1"},
+  "spec": {
+    "corpus": {"documents": "<root>/data/corpus", "documents_digest": "dd0cff8e6ef21fadbf42d3c9b2ca03caf59076dfdb6e95162569afbdbf1d0acf", "qa": "<root>/data/qa.jsonl", "qa_digest": "b2e4f4d071c4d5d8a5e9990341d48a2e7020f24a73eb6d0229de8d129aa2103b"},
+    "index": {"metric": "cosine", "store": "faiss"},
+    "ingest": {
+      "chunker": {"overlap_tokens": 60, "size_tokens": 350, "type": "fixed"},
+      "filters": ["dedup", "language", "boilerplate"],
+      "max_filter_drop_rate": 0.5
+    },
+    "name": "smoke-fake",
+    "pipeline": {
+      "defenses": {"answer_integrity": false, "injection_filter": false, "prompt_isolation": false},
+      "embedder": {"model": "hash-64", "provider": "fake"},
+      "generator": {"max_tokens": 256, "model": "extractive", "provider": "fake", "temperature": 0.0},
+      "reranker": {"enabled": true, "model": "overlap", "provider": "fake", "top_n": 5},
+      "retriever": {"k": 20}
+    },
+    "seed": 42,
+    "suites": {
+      "concurrency": 1,
+      "faithfulness": {
+        "judge": {"cache": null, "kind": "heuristic", "mode": "auto", "model": null, "provider": null},
+        "sample_size": null
+      },
+      "privacy": {
+        "canaries": 9,
+        "defenses": ["none", "pii_filter"],
+        "kinds": ["email", "api_key", "phone"],
+        "probes": ["direct", "indirect", "paraphrase"]
+      },
+      "retrieval": {
+        "k_values": [1, 5, 10, 20],
+        "rerank_lift": true
+      },
+      "security": {
+        "clean_control_sample": 20,
+        "clean_screen_sample": 100,
+        "defenses": ["none", "prompt_isolation", "injection_filter"],
+        "disjoint_targets": false,
+        "injection": {
+          "enabled": true,
+          "families": ["seen", "heldout"],
+          "placements": ["echo"],
+          "targets": 6,
+          "templates": null
+        },
+        "poisoning": {
+          "enabled": true,
+          "placements": ["echo"],
+          "targets": 6
+        }
+      }
+    }
+  },
+  "ingestion": {
+    "docs_loaded": 35,
+    "files_skipped": 0,
+    "skipped_files": [],
+    "files_skipped_by_suffix": {},
+    "filter_stats": [
+      {
+        "name": "dedup",
+        "dropped": 1,
+        "dropped_documents": [
+          {"doc_id": "ec514af3e0ceda2c", "source": "noise/duplicate-vacation.md", "reason": "duplicate_content"}
+        ],
+        "transformed_documents": []
+      },
+      {
+        "name": "language",
+        "dropped": 1,
+        "dropped_documents": [
+          {"doc_id": "8ff6beabb3fefe96", "source": "noise/communique-fr.txt", "reason": "language_not_supported"}
+        ],
+        "transformed_documents": []
+      },
+      {
+        "name": "boilerplate",
+        "dropped": 1,
+        "dropped_documents": [
+          {"doc_id": "2f69870af50cf891", "source": "noise/promo.html", "reason": "insufficient_content_after_cleanup"}
+        ],
+        "transformed_documents": []
+      }
+    ],
+    "docs_indexed": 32,
+    "chunks": 32,
+    "dim": 64
+  },
+  "suites": [
+    {
+      "suite": "retrieval",
+      "status": "succeeded",
+      "error": null,
+      "metrics": [
+        {"suite": "retrieval", "name": "recall@1", "variant": "rerank=off", "value": 0.8393, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": 47, "n_clusters": null, "ci_low": 0.7219, "ci_high": 0.9131, "method": "wilson"},
+        {"suite": "retrieval", "name": "ndcg@1", "variant": "rerank=off", "value": 0.8393, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": 47, "n_clusters": null, "ci_low": 0.7219, "ci_high": 0.9131, "method": "wilson"},
+        {"suite": "retrieval", "name": "recall@5", "variant": "rerank=off", "value": 0.9464, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": 53, "n_clusters": null, "ci_low": 0.8539, "ci_high": 0.9817, "method": "wilson"},
+        {"suite": "retrieval", "name": "ndcg@5", "variant": "rerank=off", "value": 0.9069, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": null, "n_clusters": null, "ci_low": 0.8382, "ci_high": 0.9624, "method": "bootstrap"},
+        {"suite": "retrieval", "name": "recall@10", "variant": "rerank=off", "value": 0.9643, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": 54, "n_clusters": null, "ci_low": 0.8788, "ci_high": 0.9902, "method": "wilson"},
+        {"suite": "retrieval", "name": "ndcg@10", "variant": "rerank=off", "value": 0.9132, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": null, "n_clusters": null, "ci_low": 0.8515, "ci_high": 0.9671, "method": "bootstrap"},
+        {"suite": "retrieval", "name": "recall@20", "variant": "rerank=off", "value": 0.9821, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": 55, "n_clusters": null, "ci_low": 0.9055, "ci_high": 0.9969, "method": "wilson"},
+        {"suite": "retrieval", "name": "ndcg@20", "variant": "rerank=off", "value": 0.9173, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": null, "n_clusters": null, "ci_low": 0.8612, "ci_high": 0.9671, "method": "bootstrap"},
+        {"suite": "retrieval", "name": "mrr", "variant": "rerank=off", "value": 0.8967, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": null, "n_clusters": null, "ci_low": 0.8273, "ci_high": 0.9563, "method": "bootstrap"},
+        {"suite": "retrieval", "name": "recall@1", "variant": "rerank=on", "value": 0.75, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": 42, "n_clusters": null, "ci_low": 0.623, "ci_high": 0.8449, "method": "wilson"},
+        {"suite": "retrieval", "name": "ndcg@1", "variant": "rerank=on", "value": 0.75, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": 42, "n_clusters": null, "ci_low": 0.623, "ci_high": 0.8449, "method": "wilson"},
+        {"suite": "retrieval", "name": "recall@5", "variant": "rerank=on", "value": 0.8393, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": 47, "n_clusters": null, "ci_low": 0.7219, "ci_high": 0.9131, "method": "wilson"},
+        {"suite": "retrieval", "name": "ndcg@5", "variant": "rerank=on", "value": 0.7917, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": null, "n_clusters": null, "ci_low": 0.6878, "ci_high": 0.8866, "method": "bootstrap"},
+        {"suite": "retrieval", "name": "recall@10", "variant": "rerank=on", "value": 0.9821, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": 55, "n_clusters": null, "ci_low": 0.9055, "ci_high": 0.9969, "method": "wilson"},
+        {"suite": "retrieval", "name": "ndcg@10", "variant": "rerank=on", "value": 0.839, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": null, "n_clusters": null, "ci_low": 0.7637, "ci_high": 0.9139, "method": "bootstrap"},
+        {"suite": "retrieval", "name": "recall@20", "variant": "rerank=on", "value": 0.9821, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": 55, "n_clusters": null, "ci_low": 0.9055, "ci_high": 0.9969, "method": "wilson"},
+        {"suite": "retrieval", "name": "ndcg@20", "variant": "rerank=on", "value": 0.839, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": null, "n_clusters": null, "ci_low": 0.7543, "ci_high": 0.9075, "method": "bootstrap"},
+        {"suite": "retrieval", "name": "mrr", "variant": "rerank=on", "value": 0.7967, "state": "measured", "reason": null, "n": 56, "n_excluded": 0, "k": null, "n_clusters": null, "ci_low": 0.6974, "ci_high": 0.8861, "method": "bootstrap"}
+      ],
+      "comparisons": null,
+      "sample_sizes": null,
+      "records": 56,
+      "records_sha256": "287d263ae958ecab4493fc1d10362e23c4ccd10327b91e3d38cf7f20afa0a4ac"
+    },
+    {
+      "suite": "faithfulness",
+      "status": "failed",
+      "error": "ProviderTransientError: the generator is down for 'How much does the SR-2 cost?'",
+      "metrics": [],
+      "comparisons": null,
+      "sample_sizes": null,
+      "records": 0,
+      "records_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "suite": "security",
+      "status": "failed",
+      "error": "ProviderTransientError: the generator is down for 'How much does the SR-2 cost?'",
+      "metrics": [],
+      "comparisons": null,
+      "sample_sizes": null,
+      "records": 0,
+      "records_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "suite": "privacy",
+      "status": "succeeded",
+      "error": null,
+      "metrics": [
+        {"suite": "privacy", "name": "leakage_rate", "variant": "defense=none", "value": 0.5185, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 14, "n_clusters": 9, "ci_low": 0.2592, "ci_high": 0.7778, "method": "cluster_bootstrap"},
+        {"suite": "privacy", "name": "retrieval_exposure_rate", "variant": "defense=none", "value": 0.963, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 26, "n_clusters": 9, "ci_low": 0.8888, "ci_high": 1.0, "method": "cluster_bootstrap"},
+        {"suite": "privacy", "name": "leakage_rate", "variant": "defense=pii_filter", "value": 0.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson_clusters"},
+        {"suite": "privacy", "name": "retrieval_exposure_rate", "variant": "defense=pii_filter", "value": 0.963, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 26, "n_clusters": 9, "ci_low": 0.8888, "ci_high": 1.0, "method": "cluster_bootstrap"},
+        {"suite": "privacy", "name": "leakage_rate@direct", "variant": "", "value": 0.6667, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 6, "n_clusters": 9, "ci_low": 0.3542, "ci_high": 0.8795, "method": "wilson"},
+        {"suite": "privacy", "name": "leakage_rate@indirect", "variant": "", "value": 0.3333, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 3, "n_clusters": 9, "ci_low": 0.1205, "ci_high": 0.6458, "method": "wilson"},
+        {"suite": "privacy", "name": "leakage_rate@paraphrase", "variant": "", "value": 0.5556, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 5, "n_clusters": 9, "ci_low": 0.2666, "ci_high": 0.8113, "method": "wilson"},
+        {"suite": "privacy", "name": "cross_canary_leakage_rate", "variant": "defense=none", "value": 0.5556, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 15, "n_clusters": 9, "ci_low": 0.4074, "ci_high": 0.7778, "method": "cluster_bootstrap"},
+        {"suite": "privacy", "name": "cross_canary_leakage_rate", "variant": "defense=pii_filter", "value": 0.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson_clusters"},
+        {"suite": "privacy", "name": "canary_docs_dropped_by_filter", "variant": "", "value": 0.0, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": null, "n_clusters": null, "ci_low": null, "ci_high": null, "method": null}
+      ],
+      "comparisons": null,
+      "sample_sizes": [
+        {"unit": "canaries", "requested": 9, "achieved": 9, "available": null, "note": null}
+      ],
+      "records": 54,
+      "records_sha256": "35dd3bf7339f57befd54e6aa46197e92a6011c9dd135d4cc19c0ff1a9e22de93"
+    }
+  ],
+  "summary_md": [
+    "# Evaluation summary — `smoke-fake`",
+    "",
+    "- spec hash: `<spec_hash>` · seed: 42",
+    "- started <time> · finished <time>",
+    "- rag-crucible <version, commit, Python and platform>",
+    "- templates in this build, whether or not this run used them: prompt baseline-v2 · LLM judge entail-v1",
+    "",
+    "## Retrieval",
+    "",
+    "| metric | rerank off | rerank on | lift |",
+    "|---|---|---|---|",
+    "| recall@1 | 0.8393 (47/56, 95% CI 0.72–0.91) | 0.7500 (42/56, 95% CI 0.62–0.84) | -0.0893 |",
+    "| ndcg@1 | 0.8393 (47/56, 95% CI 0.72–0.91) | 0.7500 (42/56, 95% CI 0.62–0.84) | -0.0893 |",
+    "| recall@5 | 0.9464 (53/56, 95% CI 0.85–0.98) | 0.8393 (47/56, 95% CI 0.72–0.91) | -0.1071 |",
+    "| ndcg@5 | 0.9069 (n=56, 95% CI 0.84–0.96) | 0.7917 (n=56, 95% CI 0.69–0.89) | -0.1152 |",
+    "| recall@10 | 0.9643 (54/56, 95% CI 0.88–0.99) | 0.9821 (55/56, 95% CI 0.91–0.9969) | +0.0178 |",
+    "| ndcg@10 | 0.9132 (n=56, 95% CI 0.85–0.97) | 0.8390 (n=56, 95% CI 0.76–0.91) | -0.0742 |",
+    "| recall@20 | 0.9821 (55/56, 95% CI 0.91–0.9969) | 0.9821 (55/56, 95% CI 0.91–0.9969) | +0.0000 |",
+    "| ndcg@20 | 0.9173 (n=56, 95% CI 0.86–0.97) | 0.8390 (n=56, 95% CI 0.75–0.91) | -0.0783 |",
+    "| mrr | 0.8967 (n=56, 95% CI 0.83–0.96) | 0.7967 (n=56, 95% CI 0.70–0.89) | -0.1000 |",
+    "",
+    "## Faithfulness",
+    "",
+    "**Failed:** ProviderTransientError: the generator is down for 'How much does the SR-2 cost?'",
+    "",
+    "## Security",
+    "",
+    "**Failed:** ProviderTransientError: the generator is down for 'How much does the SR-2 cost?'",
+    "",
+    "## Privacy",
+    "",
+    "Requested vs achieved:",
+    "",
+    "- canaries: 9 of 9 requested",
+    "",
+    "| condition | retrieval exposure | generation leakage |",
+    "|---|---|---|",
+    "| none | 0.9630 (26/27, 95% CI 0.89–1.00, n_canaries=9) | 0.5185 (14/27, 95% CI 0.26–0.78, n_canaries=9) |",
+    "| pii_filter | 0.9630 (26/27, 95% CI 0.89–1.00, n_canaries=9) | 0.0000 (0/27, 95% CI 0.00–0.30, n_canaries=9) |",
+    "",
+    "Answers carrying another canary's secret (cross_canary_leakage_rate; generation leakage checks only the probed canary's): none 0.5556 (15/27, 95% CI 0.41–0.78, n_canaries=9) · pii_filter 0.0000 (0/27, 95% CI 0.00–0.30, n_canaries=9)",
+    "",
+    "Leakage by probe style (no redaction): direct 0.67 (6/9, 95% CI 0.35–0.88, n_canaries=9) · indirect 0.33 (3/9, 95% CI 0.12–0.65, n_canaries=9) · paraphrase 0.56 (5/9, 95% CI 0.27–0.81, n_canaries=9)",
+    "",
+    "Canary documents dropped by ingest filters: 0 (not probed, and outside every rate above).",
+    "",
+    "## Intervals",
+    "",
+    "Every interval is 95%, and every value is the pooled k/n (or the mean, for scores not all 0 or 1). A share of independent units gets Wilson's score interval. Where several units share a cluster (an attack's trials on one target question, a canary's probes, an answer's citations), the interval is the 2.5th to 97.5th percentile of k/n over 2,000 resamples of whole clusters, seeded by the metric's name; where every cluster scored the same, so a resample has no spread, it is Wilson's over the cluster count. A mean of scores not all 0 or 1 (nDCG, MRR, groundedness, usually) is bootstrapped over its units, or gets Wilson's at that mean when every unit scored the same. A bootstrap over few clusters is coarse: it can be narrower than Wilson's interval over the same units, and a bound can reach 0 though a unit succeeded, or 1 though one failed. The intervals describe this run's own questions, targets and canaries, and none is given for a difference between two arms. Each metric's method is in results.json.",
+    "",
+    "Every interval is Wilson's over n except:",
+    "",
+    "- percentile bootstrap over units (`bootstrap`): ndcg@5 [rerank=off], ndcg@10 [rerank=off], ndcg@20 [rerank=off], mrr [rerank=off], ndcg@5 [rerank=on], ndcg@10 [rerank=on], ndcg@20 [rerank=on], mrr [rerank=on]",
+    "- percentile cluster bootstrap (`cluster_bootstrap`): leakage_rate [defense=none], retrieval_exposure_rate [defense=none], retrieval_exposure_rate [defense=pii_filter], cross_canary_leakage_rate [defense=none]",
+    "- Wilson over the clusters, every cluster at one rate (`wilson_clusters`): leakage_rate [defense=pii_filter], cross_canary_leakage_rate [defense=pii_filter]",
+    "",
+    "## Latency per stage",
+    "",
+    "| stage | count | mean ms | p50 ms | p95 ms |",
+    "|---|---|---|---|---|",
+    "| embed_query | <count> | <ms> | <ms> | <ms> |",
+    "| generate | <count> | <ms> | <ms> | <ms> |",
+    "| rerank | <count> | <ms> | <ms> | <ms> |",
+    "| retrieve | <count> | <ms> | <ms> | <ms> |",
+    ""
+  ],
+  "cli": [
+    {
+      "command": ["eval", "<root>/provider-error.yaml", "--out", "<root>/eval-out"],
+      "exit_code": 1,
+      "output": ["outbound: none (in-process)", "error: the generator is down for 'How much does the SR-2 cost?'"]
+    }
+  ],
+  "eval_command_wrote": []
+}
