@@ -105,8 +105,9 @@ What `eval` checks before it hands that code anything planted, and what it canno
   needs `--allow-store NAME` or `target.stores: [NAME]`, which `--yes` and
   `RAG_CRUCIBLE_ASSUME_YES=1` do not answer: build() is handed planted attack documents
   and canaries, and must write them only to a new in-memory or namespaced index. A model
-  API, an HTTP client in your own modules, a trace exporter or a tracing variable that is
-  set makes the target's flow `unknown`, and `eval` asks as for any flow that leaves.
+  API (`boto3` and `google.cloud` among them, which are stores too), an HTTP client in
+  your own modules, a trace exporter or a tracing variable that is set makes the target's
+  flow `unknown`, and `eval` asks as for any flow that leaves.
 - **The isolation probe**: two tiny builds, before any corpus, attack or canary document
   is handed over, must each show the probe document they were handed and not the other's.
   A store shared between builds, a global each build replaces, a cache keyed by the

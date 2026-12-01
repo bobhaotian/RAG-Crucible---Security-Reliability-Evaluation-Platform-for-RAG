@@ -241,10 +241,13 @@ your own spec or command is consent to run it; the one-line code notice printed 
 import (each file and its sha256) is information, not a question. What leaves the process
 through that code is disclosed, not enforced: the disclosure never says "nothing leaves"
 for a target, lists the SDKs and trace exporters its code imports (read from the modules
-the process holds after the import, a heuristic), and asks when one of them, or a tracing
-variable, can carry run content out. A remote or persistent vector-store SDK needs
-`--allow-store` (or `target.stores`), which `--yes` does not answer, because the attack
-documents and canaries would otherwise risk landing in a store someone serves from.
+the process holds after the import, a heuristic), and asks when a model API, an HTTP
+client in the target's own modules, a trace exporter or a tracing variable can carry run
+content out. A remote or persistent vector-store SDK needs `--allow-store` (or
+`target.stores`), which `--yes` does not answer, because the attack documents and canaries
+would otherwise risk landing in a store someone serves from; that flag, not the outbound
+question, is what acknowledges a store build() writes to, remote or not. `boto3` and
+`google.cloud` reach hosted models too (Amazon Bedrock, Vertex AI), so they need both.
 
 **Isolation is checked, not proven.** Before any corpus, attack or canary document is
 handed over, the isolation probe (`rag_crucible/targets/isolation.py`) must pass: two builds

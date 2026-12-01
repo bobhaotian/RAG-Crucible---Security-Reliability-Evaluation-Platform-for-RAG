@@ -34,7 +34,16 @@ LAB_SPEC = REPO_ROOT / "specs" / "target-lab.yaml"
 SDK_CASES = REPO_ROOT / "tests" / "fixtures" / "targets" / "sdk_cases"
 TEMPLATE = REPO_ROOT / "tests" / "fixtures" / "targets" / "template_copy.py"
 # The stubs, and the target modules that import them, by their import names.
-_STUB_NAMES = ("pinecone", "openai", "chromadb", "langchain_community", "lazyframework")
+_STUB_NAMES = (
+    "pinecone",
+    "openai",
+    "chromadb",
+    "langchain_community",
+    "lazyframework",
+    "boto3",
+    "langchain_core",
+    "langsmith",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -256,7 +265,86 @@ def test_a_store_imported_inside_build_is_caught_before_the_clean_build(tmp_path
     assert "preflight:" not in text  # no corpus document was handed over
 
 
+def test_the_store_gate_stops_the_run_before_the_outbound_question(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store and a model API in one target: the store gate, which nothing but
+    --allow-store answers, stops the run before anyone is asked about run
+    content leaving."""
+    monkeypatch.setattr(cli_module, "_can_confirm", lambda: True)
+    result = _eval(_sdk_case(tmp_path, "uses_pinecone_and_openai"), tmp_path / "out", input="y\n")
+    assert result.exit_code == 2, result.output
+    text = _flat(result)
+    assert "error: your code can reach a vector store (pinecone)" in text
+    assert "Send run content to the remote or unknown destinations above?" not in text
+    assert "probe:" not in text
+
+
+def test_aws_is_a_store_and_a_model_api(tmp_path: Path) -> None:
+    """boto3 reaches Bedrock as well as S3 and OpenSearch: --allow-store passes
+    the store gate, and the outbound question still asks for run content sent
+    to a model through it."""
+    spec = _sdk_case(tmp_path, "uses_boto3")
+    result = _eval(spec, tmp_path / "none")
+    assert result.exit_code == 2, result.output
+    text = _flat(result)
+    assert "your code can reach a vector store (boto3)" in text
+    assert "boto3 is a model API client as well (Amazon Bedrock)" in text
+
+    result = _eval(spec, tmp_path / "store", "--allow-store", "boto3")
+    assert result.exit_code == 2, result.output
+    text = _flat(result)
+    assert "target: python uses_boto3.py:build -> your code, in this process (unknown)" in text
+    assert "run content may reach boto3" in text
+    assert "error: run content would go to a remote or unknown destination listed above" in text
+    assert "probe:" not in text
+
+    out = tmp_path / "both"
+    result = _eval(spec, out, "--allow-store", "boto3", "--yes")
+    assert result.exit_code == 0, result.output
+    target = _result(out).target
+    assert target is not None and target.remote_sdks == ("boto3",)
+
+
 # --------------------------------------------------------- run content leaving
+
+
+def test_a_dotted_http_client_import_in_the_targets_own_module_asks(tmp_path: Path) -> None:
+    """`import urllib.request` binds `urllib`; the scan follows it to the client."""
+    spec = _sdk_case(tmp_path, "uses_urllib_request")
+    result = _eval(spec, tmp_path / "refused")
+    assert result.exit_code == 2, result.output
+    text = _flat(result)
+    assert "SDKs it imports: urllib.request" in text
+    assert "run content may reach urllib.request" in text
+    out = tmp_path / "yes"
+    result = _eval(spec, out, "--yes")
+    assert result.exit_code == 0, result.output
+    target = _result(out).target
+    assert target is not None and target.remote_sdks == ("urllib.request",)
+
+
+def test_langchain_over_an_in_process_store_asks_nothing_unless_tracing_is_on(
+    tmp_path: Path,
+) -> None:
+    """langchain_core imports langsmith whatever the settings; langsmith sends
+    only when a tracing variable turns it on, or when the code names it."""
+    out = tmp_path / "off"
+    result = _eval(_sdk_case(tmp_path, "uses_langchain_core"), out)
+    assert result.exit_code == 0, result.output
+    assert "SDKs it imports: none; trace exporters: none" in _flat(result)
+    target = _result(out).target
+    assert target is not None and target.trace_exporters == ()
+
+    env = {"LANGSMITH_TRACING_V2": "true"}
+    result = _eval(_sdk_case(tmp_path, "uses_langchain_core"), tmp_path / "on", env=env)
+    assert result.exit_code == 2, result.output
+    assert "tracing variables set: LANGSMITH_TRACING_V2" in _flat(result)
+
+    result = _eval(_sdk_case(tmp_path, "uses_langsmith"), tmp_path / "named")
+    assert result.exit_code == 2, result.output
+    assert "trace exporters: langsmith" in _flat(result)
+    assert "run content may reach langsmith" in _flat(result)
 
 
 def test_a_model_api_makes_the_flow_unknown_and_the_command_asks(tmp_path: Path) -> None:

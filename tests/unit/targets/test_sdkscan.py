@@ -15,7 +15,7 @@ from rag_crucible.targets.sdkscan import (
     snapshot,
     store_gate_message,
     store_host_variables,
-    table_entry,
+    table_entries,
     tracing_variables,
     unacknowledged_stores,
 )
@@ -24,40 +24,42 @@ from rag_crucible.targets.sdkscan import (
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        ("openai", ("model_api", "openai")),
-        ("openai.resources.chat", ("model_api", "openai")),
-        ("google.genai", ("model_api", "google.genai")),
-        ("anthropic", ("model_api", "anthropic")),
-        ("pinecone", ("store", "pinecone")),
-        ("qdrant_client.http", ("store", "qdrant_client")),
-        ("chromadb", ("store", "chromadb")),
-        ("lancedb", ("store", "lancedb")),
-        ("google.cloud.aiplatform", ("store", "google.cloud")),
-        ("llama_index.vector_stores.qdrant", ("store", "llama_index.vector_stores")),
+        ("openai", [("model_api", "openai")]),
+        ("openai.resources.chat", [("model_api", "openai")]),
+        ("google.genai", [("model_api", "google.genai")]),
+        ("anthropic", [("model_api", "anthropic")]),
+        ("pinecone", [("store", "pinecone")]),
+        ("qdrant_client.http", [("store", "qdrant_client")]),
+        ("chromadb", [("store", "chromadb")]),
+        ("lancedb", [("store", "lancedb")]),
+        # AWS's and Google Cloud's SDKs reach stores and hosted models alike.
+        ("boto3", [("model_api", "boto3"), ("store", "boto3")]),
+        ("google.cloud.aiplatform", [("model_api", "google.cloud"), ("store", "google.cloud")]),
+        ("llama_index.vector_stores.qdrant", [("store", "llama_index.vector_stores")]),
         (
             "langchain_community.vectorstores.pgvector",
-            ("store", "langchain_community.vectorstores.pgvector"),
+            [("store", "langchain_community.vectorstores.pgvector")],
         ),
-        ("langsmith.run_helpers", ("exporter", "langsmith")),
-        ("opentelemetry.exporter.otlp", ("exporter", "opentelemetry.exporter")),
-        ("requests", ("http_client", "requests")),
-        ("urllib.request", ("http_client", "urllib.request")),
+        ("langsmith.run_helpers", [("exporter", "langsmith")]),
+        ("opentelemetry.exporter.otlp", [("exporter", "opentelemetry.exporter")]),
+        ("requests", [("http_client", "requests")]),
+        ("urllib.request", [("http_client", "urllib.request")]),
         # In-process stores, and what is merely named like a table entry, are not in it.
-        ("langchain_community.vectorstores.faiss", None),
-        ("langchain_community.vectorstores", None),
-        ("langchain_core.vectorstores.in_memory", None),
-        ("llama_index.core.vector_stores.simple", None),
-        ("faiss", None),
-        ("numpy", None),
-        ("sklearn.neighbors", None),
-        ("rank_bm25", None),
-        ("openai_helpers", None),
-        ("urllib.parse", None),
-        ("google", None),
+        ("langchain_community.vectorstores.faiss", []),
+        ("langchain_community.vectorstores", []),
+        ("langchain_core.vectorstores.in_memory", []),
+        ("llama_index.core.vector_stores.simple", []),
+        ("faiss", []),
+        ("numpy", []),
+        ("sklearn.neighbors", []),
+        ("rank_bm25", []),
+        ("openai_helpers", []),
+        ("urllib.parse", []),
+        ("google", []),
     ],
 )
-def test_the_table(name: str, expected: tuple[str, str] | None) -> None:
-    assert table_entry(name) == expected
+def test_the_table(name: str, expected: list[tuple[str, str]]) -> None:
+    assert table_entries(name) == expected
 
 
 def _module(name: str, file: Path | None = None, **globals_: object) -> types.ModuleType:
@@ -79,13 +81,80 @@ def test_a_module_new_since_the_snapshot_is_found_however_it_was_imported(
     held = {
         "json": _module("json"),
         "pinecone": _module("pinecone"),
-        "langsmith": _module("langsmith"),
+        "langfuse": _module("langfuse"),
         "httpx": _module("httpx"),
         "langchain_community.vectorstores.faiss": _module("langchain_community.vectorstores.faiss"),
     }
     scan = scan_modules(before, user_roots=[tmp_path], modules=held, environ={})
-    assert scan == SdkScan(stores=("pinecone",), exporters=("langsmith",))
-    assert scan.outbound == ("langsmith",)
+    assert scan == SdkScan(stores=("pinecone",), exporters=("langfuse",))
+    assert scan.outbound == ("langfuse",)
+
+
+@pytest.mark.parametrize(
+    "variable",
+    ["LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"],
+)
+def test_langsmith_a_framework_imports_counts_only_with_tracing_on(
+    tmp_path: Path, variable: str
+) -> None:
+    """langchain_core imports langsmith whatever the settings, and langsmith
+    sends nothing unless a tracing variable turns it on (or code names it): a
+    LangChain target over InMemoryVectorStore stays in this process."""
+    held = {
+        "langchain_core": _module("langchain_core"),
+        "langchain_core.vectorstores": _module("langchain_core.vectorstores"),
+        "langsmith": _module("langsmith"),
+    }
+    assert scan_modules(set(), user_roots=[tmp_path], modules=held, environ={}) == SdkScan()
+    off = {variable: "false"}
+    assert scan_modules(set(), user_roots=[tmp_path], modules=held, environ=off) == SdkScan()
+    on = scan_modules(set(), user_roots=[tmp_path], modules=held, environ={variable: "true"})
+    assert on == SdkScan(exporters=("langsmith",), tracing=(variable,))
+    # The target's own code naming it counts, tracing variable or not.
+    traceable = type("traceable", (), {"__module__": "langsmith.run_helpers"})
+    (tmp_path / "rag.py").touch()
+    held["rag"] = _module("rag", tmp_path / "rag.py", traceable=traceable)
+    named = scan_modules(set(), user_roots=[tmp_path], modules=held, environ={})
+    assert named == SdkScan(exporters=("langsmith",))
+    # An SDK vendored under the target's folder is not its code: langsmith's own
+    # names there do not count it.
+    del held["rag"]
+    (tmp_path / "langsmith").mkdir()
+    (tmp_path / "langsmith" / "__init__.py").touch()
+    held["langsmith"] = _module("langsmith", tmp_path / "langsmith" / "__init__.py")
+    held["langsmith"].traceable = traceable
+    assert scan_modules(set(), user_roots=[tmp_path], modules=held, environ={}) == SdkScan()
+
+
+def test_a_dotted_import_in_the_targets_own_module_is_found(tmp_path: Path) -> None:
+    """`import urllib.request` binds the name urllib, whose module is not in the
+    table; the submodule it reaches is. `import urllib.parse` reaches none."""
+    request = _module("urllib.request")
+    urllib = _module("urllib", request=request)
+    (tmp_path / "rag.py").touch()
+    held = {
+        "urllib": urllib,
+        "urllib.request": request,
+        "rag": _module("rag", tmp_path / "rag.py", urllib=urllib),
+    }
+    before = {"urllib", "urllib.request"}  # loaded before the target's import
+    scan = scan_modules(before, user_roots=[tmp_path], modules=held, environ={})
+    assert scan == SdkScan(http_clients=("urllib.request",))
+    parse = _module("urllib.parse")
+    held["urllib"] = _module("urllib", parse=parse)
+    held["rag"] = _module("rag", tmp_path / "rag.py", urllib=held["urllib"])
+    assert scan_modules(before, user_roots=[tmp_path], modules=held, environ={}) == SdkScan()
+
+
+def test_aws_and_google_cloud_are_a_store_and_a_model_api(tmp_path: Path) -> None:
+    held = {
+        "boto3": _module("boto3"),
+        "google.cloud.aiplatform": _module("google.cloud.aiplatform"),
+    }
+    scan = scan_modules(set(), user_roots=[tmp_path], modules=held, environ={})
+    assert scan.model_apis == ("boto3", "google.cloud") == scan.stores
+    assert scan.sdks == ("boto3", "google.cloud")  # each named once
+    assert scan.outbound == ("boto3", "google.cloud")
 
 
 def test_an_sdk_already_loaded_is_found_through_the_targets_own_globals(tmp_path: Path) -> None:
@@ -149,6 +218,8 @@ def test_every_tracing_variable_is_read() -> None:
     environ = dict.fromkeys(
         (
             "LANGSMITH_TRACING",
+            "LANGSMITH_TRACING_V2",
+            "LANGCHAIN_TRACING",
             "LANGCHAIN_TRACING_V2",
             "OTEL_EXPORTER_OTLP_ENDPOINT",
             "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
@@ -192,6 +263,16 @@ def test_the_store_gate_message_says_why_and_how_to_pass_it() -> None:
     assert "the isolation probe still runs" in message
     assert "pc-secret-value" not in message and "postgres://" not in message  # names only
     assert store_host_variables(environ) == ("DATABASE_URL", "PINECONE_API_KEY")
+
+
+def test_a_store_that_is_a_model_api_too_says_allow_store_does_not_answer_for_it() -> None:
+    message = store_gate_message(["boto3"], {})
+    assert message.startswith("your code can reach a vector store (boto3).")
+    assert (
+        "boto3 is a model API client as well (Amazon Bedrock): run content sent to a model "
+        "through it is asked about as any that leaves (--yes); --allow-store boto3 does not "
+        "answer for it"
+    ) in message
 
 
 def test_a_store_that_also_runs_in_memory_says_so() -> None:
