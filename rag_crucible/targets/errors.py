@@ -60,3 +60,27 @@ def exception_text(exc: BaseException) -> str:
     except Exception:
         detail = "(its message could not be read)"
     return f"{name}: {detail}" if detail else name
+
+
+class TargetCallFailed(Exception):
+    """One answer call of a target failed: it raised, exceeded ``timeout_s`` or
+    returned a malformed response. A per-item outcome, which a suite records
+    as a ``target_error`` record and counts in its metrics' ``n_errors``; not a
+    ``TargetError``, so a suite that did not catch it fails rather than being
+    mistaken for a provider's failure."""
+
+    def __init__(
+        self,
+        kind: str,
+        message: str,
+        *,
+        attempts: int,
+        elapsed_ms: float | None,
+        role: str,
+    ) -> None:
+        self.kind = kind
+        self.message = message
+        self.attempts = attempts
+        self.elapsed_ms = elapsed_ms
+        self.role = role
+        super().__init__(message)

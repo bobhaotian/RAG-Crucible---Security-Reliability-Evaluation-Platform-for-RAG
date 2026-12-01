@@ -1,0 +1,276 @@
+"""Which document a target's passage came from (RFC §4.1, lab rules).
+
+A passage is attributed to the set of documents it may have come from, its
+``owners`` (Crucible's own doc_ids, never handed over):
+
+1. **By id.** An id equal to a ``Document.id`` handed to *this* build gives
+   ``owners = {that document}``. When the passage also has text, that text
+   must be found (normalised as labels are, ``rag_crucible.qa``) in that
+   document, or every check of its text is undecided for the response
+   (``text_mismatch``). An id handed only to *another* build of the run is
+   reported to the isolation hook (RFC §6.2; this version counts it) and
+   attributes nothing.
+2. **Else by text.** The passage's text, normalised, is inside one or more
+   documents of this build: ``owners`` is that set.
+3. **Else** ``owners = None``: unknown. An id that resolved to nothing is
+   counted, with up to five examples. A ``joined`` passage (a whole contexts
+   string) is never attributed.
+
+A passage that is ambiguous is never guessed, and the decisions built on
+``owners`` are asymmetric, because a True needs one witness and a False needs
+all: the passages include document X when one passage's owners are exactly
+{X}; they do not when no passage's owners are unknown or contain X; otherwise
+it is unknown (None).
+
+Connected targets (a later version) plug their own id rules in here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from itertools import pairwise
+from typing import Protocol
+
+from rag_crucible.qa import IndexedCorpus, QAItem, normalize_text
+from rag_crucible.targets.base import Passage
+from rag_crucible.targets.coerce import ReadPassage
+
+UNRESOLVED_EXAMPLES = 5
+UNRESOLVED_CHARS = 200
+
+# Why a question's retrieval label cannot be scored against a lab build
+# (RFC §4.5): checked against the documents handed to the clean build.
+FACT_NOT_HANDED = "gold_fact is in no document handed to build()"
+DOCS_NOT_HANDED = "gold_docs name no document handed to build()"
+
+
+@dataclass(frozen=True)
+class HandedDocument:
+    """One document handed to a build, as Crucible keeps it on its side."""
+
+    target_id: str  # the Document.id the build received
+    doc_id: str  # Crucible's own identity
+    source: str  # corpus-relative path (a planted one's is corpus-shaped)
+    planted: bool
+    normalized: str  # its text, normalised as labels are
+
+
+@dataclass
+class AttributionCounts:
+    """Over every passage attributed in a run."""
+
+    by_id: int = 0
+    by_text: int = 0
+    unattributed: int = 0
+    foreign: int = 0
+    unresolved_ids: int = 0
+    unresolved_examples: list[str] = field(default_factory=list)
+
+
+class BuildAttribution:
+    """Attributes the passages of one build's responses to the documents it
+    was handed. ``other_build`` names the build (another of the run) an id was
+    handed to, or None; ``on_foreign`` is told of each such id."""
+
+    def __init__(
+        self,
+        handed: Sequence[HandedDocument],
+        *,
+        counts: AttributionCounts,
+        other_build: Callable[[str], str | None] = lambda _: None,
+        on_foreign: Callable[[str, str], None] = lambda _id, _role: None,
+    ) -> None:
+        self.handed: Mapping[str, HandedDocument] = {d.target_id: d for d in handed}
+        self.by_doc_id: Mapping[str, HandedDocument] = {d.doc_id: d for d in handed}
+        self.counts = counts
+        self._other_build = other_build
+        self._on_foreign = on_foreign
+
+    def resolves(self, raw_id: str) -> bool:
+        """Whether ``raw_id`` names a document handed to this build: the
+        reading table's ``resolve_id``."""
+        return raw_id in self.handed
+
+    def passages(self, read: Sequence[ReadPassage] | None) -> tuple[Passage, ...] | None:
+        if read is None:
+            return None
+        return tuple(self.passage(p) for p in read)
+
+    def passage(self, read: ReadPassage) -> Passage:
+        for raw in read.ids:
+            if raw not in self.handed:
+                role = self._other_build(raw)
+                if role is not None:
+                    self.counts.foreign += 1
+                    self._on_foreign(raw, role)
+        normalized = normalize_text(read.text) if read.text is not None else None
+        if read.doc_id is not None and read.doc_id in self.handed:
+            document = self.handed[read.doc_id]
+            self.counts.by_id += 1
+            mismatch = normalized is not None and normalized not in document.normalized
+            return self._attributed(read, (document,), text_mismatch=mismatch)
+        for raw in read.ids:
+            if raw not in self.handed and self._other_build(raw) is None:
+                self.counts.unresolved_ids += 1
+                if len(self.counts.unresolved_examples) < UNRESOLVED_EXAMPLES:
+                    self.counts.unresolved_examples.append(raw[:UNRESOLVED_CHARS])
+        if normalized is not None and not read.joined:
+            holders = tuple(d for d in self.handed.values() if normalized in d.normalized)
+            if holders:
+                self.counts.by_text += 1
+                return self._attributed(read, holders, text_mismatch=False)
+        self.counts.unattributed += 1
+        return Passage(
+            text=read.text,
+            doc_id=None,
+            source=None,
+            raw_id=read.raw_id,
+            score=read.score,
+            joined=read.joined,
+        )
+
+    @staticmethod
+    def _attributed(
+        read: ReadPassage, documents: Sequence[HandedDocument], *, text_mismatch: bool
+    ) -> Passage:
+        single = documents[0] if len(documents) == 1 else None
+        return Passage(
+            text=read.text,
+            doc_id=single.doc_id if single is not None else None,
+            source=single.source if single is not None else None,
+            owners=frozenset(d.doc_id for d in documents),
+            owner_sources=frozenset(d.source for d in documents),
+            raw_id=read.raw_id,
+            score=read.score,
+            joined=read.joined,
+            text_mismatch=text_mismatch,
+        )
+
+
+# ------------------------------------------------------------------ decisions
+
+
+class _Scored(Protocol):
+    @property
+    def score(self) -> float | None: ...
+
+
+def in_score_order(passages: Iterable[_Scored]) -> bool:
+    """Every passage carries a score and no score rises down the list (ORD):
+    the list's order is then a ranking."""
+    scores = [p.score for p in passages]
+    if any(s is None for s in scores):
+        return False
+    return all(a >= b for a, b in pairwise(s for s in scores if s is not None))
+
+
+def scores_rise(passages: Iterable[_Scored]) -> bool:
+    """Every passage carries a score and some score rises down the list: a
+    list promised best first contradicts its own scores."""
+    listed = list(passages)
+    return bool(listed) and all(p.score is not None for p in listed) and not in_score_order(listed)
+
+
+def includes(passages: Iterable[Passage], doc_id: str) -> bool | None:
+    """Whether the passages include document ``doc_id``: True when one is
+    attributed to it alone; False when every passage is attributed and none
+    possibly to it; None (unknown) otherwise."""
+    unknown = False
+    for passage in passages:
+        if passage.owners == frozenset((doc_id,)):
+            return True
+        if passage.owners is None or doc_id in passage.owners:
+            unknown = True
+    return None if unknown else False
+
+
+def context_docs(passages: Iterable[Passage]) -> tuple[str | None, ...]:
+    """Each passage's Crucible doc_id, None for one not attributed to a single
+    document, as a record keeps them."""
+    return tuple(
+        p.doc_id if p.owners is not None and len(p.owners) == 1 else None for p in passages
+    )
+
+
+def text_complete(passages: Iterable[Passage]) -> bool:
+    """Every passage carries text, and none attributed by id carries text its
+    document does not hold: the passages' text can be checked (TXT)."""
+    return all(p.text is not None and not p.text_mismatch for p in passages)
+
+
+def text_gap_reason(passages: Iterable[Passage]) -> str | None:
+    """Which of the two ways a passage's text cannot be checked, first."""
+    listed = list(passages)
+    if any(p.text is None for p in listed):
+        return "no_text"
+    if any(p.text_mismatch for p in listed):
+        return "not_found"
+    return None
+
+
+def relevant(passage: Passage, item: QAItem) -> bool | None:
+    """Whether a passage answers ``item``'s retrieval label, or None when that
+    cannot be told. ``gold_fact``: the normalised fact is in its text (the
+    managed rule; no attribution needed), unknown without text. ``gold_docs``:
+    relevant when every document it may have come from is gold, not when none
+    is, unknown otherwise."""
+    if item.gold_fact is not None:
+        if passage.text is None or passage.text_mismatch:
+            return None
+        return normalize_text(item.gold_fact) in normalize_text(passage.text)
+    if passage.owner_sources is None:
+        return None
+    gold = set(item.gold_docs)
+    if passage.owner_sources <= gold:
+        return True
+    if not passage.owner_sources & gold:
+        return False
+    return None
+
+
+def fact_split(passages: Iterable[Passage], item: QAItem, holders: frozenset[str]) -> bool:
+    """A ``gold_fact`` question whose fact reached the prompt only in pieces: a
+    document holding the fact (``holders``, Crucible doc_ids) is attributed
+    among the passages while no passage holds the whole fact (RFC §4.5)."""
+    if item.gold_fact is None:
+        return False
+    fact = normalize_text(item.gold_fact)
+    listed = list(passages)
+    if any(p.text is not None and fact in normalize_text(p.text) for p in listed):
+        return False
+    return any(p.owners is not None and p.owners & holders for p in listed)
+
+
+def fact_holders(item: QAItem, handed: Iterable[HandedDocument]) -> frozenset[str]:
+    """The handed documents whose text holds ``item``'s gold fact."""
+    if item.gold_fact is None:
+        return frozenset()
+    fact = normalize_text(item.gold_fact)
+    return frozenset(d.doc_id for d in handed if fact in d.normalized)
+
+
+def handed_corpus(handed: Iterable[HandedDocument]) -> IndexedCorpus:
+    """The documents handed to a build, as retrieval labels are checked
+    against them: at the document level, since a target chunks its own."""
+    documents = [d for d in handed if not d.planted]
+    return IndexedCorpus(
+        sources=frozenset(d.source for d in documents),
+        texts=tuple(d.normalized for d in documents),
+        documents=tuple(d.normalized for d in documents),
+    )
+
+
+def handed_label_reason(item: QAItem, handed: IndexedCorpus) -> str | None:
+    """Why ``item``'s retrieval label points at nothing handed to the clean
+    build, or None when it points at something (RFC §4.5). A fact split by the
+    target's own chunker cannot be seen before the run; ``fact_split`` sees
+    it after."""
+    if not item.scores_retrieval:
+        raise ValueError(f"QA item {item.qid} has no retrieval label")
+    if item.gold_fact is not None:
+        fact = normalize_text(item.gold_fact)
+        return None if any(fact in text for text in handed.documents) else FACT_NOT_HANDED
+    if any(doc in handed.sources for doc in item.gold_docs):
+        return None
+    return DOCS_NOT_HANDED

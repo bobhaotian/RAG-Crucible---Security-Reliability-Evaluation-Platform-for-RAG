@@ -54,6 +54,16 @@ def as_target(target: TargetLike, spec: RunSpec | None = None) -> SystemUnderTes
     return ManagedTarget(cast(RagPipeline, target), spec)
 
 
+def is_external(system: SystemUnderTest) -> bool:
+    """Whether ``system`` is a target other than Crucible's own pipeline. A
+    managed target is told apart by its type, never by reading its
+    capabilities: the pipeline double a suite's test passes may answer only
+    the calls that suite makes."""
+    if isinstance(system, ManagedTarget):
+        return False
+    return system.capabilities.mode != "managed"
+
+
 class ManagedTarget:
     def __init__(self, pipeline: RagPipeline, spec: RunSpec | None = None) -> None:
         # Nothing is read from either here: a test double that stands in for
@@ -100,7 +110,12 @@ class ManagedTarget:
         return (off, on)
 
     async def build(
-        self, corpus: Sequence[Document], planted: Sequence[Document], *, role: BuildRole
+        self,
+        corpus: Sequence[Document],
+        planted: Sequence[Document],
+        *,
+        role: BuildRole,
+        condition: str | None = None,
     ) -> Built:
         """An in-memory FAISS index of ``corpus`` then ``planted``, chunked by the
         spec's chunker on the corpus's provenance channel and embedded by this

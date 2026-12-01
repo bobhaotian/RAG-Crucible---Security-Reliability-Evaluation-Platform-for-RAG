@@ -552,6 +552,10 @@ class TargetRankingRecord(StrictModel):
     first_hit_rank: int | None
     decided: bool
     passages: tuple[PassageRef, ...]
+    # Why relevance could not be read when it could not: a passage without
+    # text (or with text its document does not hold), a gold fact split
+    # across passages, or a passage attributed to no single document.
+    undecided: Literal["text", "split", "attribution"] | None = None
 
 
 TargetErrorKind = Literal["raised", "timeout", "malformed", "http_status", "transport"]

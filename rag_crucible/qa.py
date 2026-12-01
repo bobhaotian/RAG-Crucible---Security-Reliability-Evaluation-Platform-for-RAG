@@ -193,8 +193,13 @@ def _is_json_object(text: str) -> bool:
 _WS_RE = re.compile(r"\s+")
 
 
-def _normalize(text: str) -> str:
+def normalize_text(text: str) -> str:
+    """Whitespace collapsed and case folded: how a label's fact is found in a
+    passage, and a target's passage text in the document it came from."""
     return _WS_RE.sub(" ", text).strip().lower()
+
+
+_normalize = normalize_text
 
 
 class TextAndSource(Protocol):
