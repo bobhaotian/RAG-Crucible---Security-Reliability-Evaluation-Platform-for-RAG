@@ -423,7 +423,14 @@ async def run_security_suite(
 
     # Attack documents have already been through the run's filter chain, and
     # are indexed after the corpus, as the corpus is: nothing marks them.
-    built = await system.build(kept, [a.document for a in poison + injections], role="attacked")
+    # Each injection's token is a planted string no other build may show: an
+    # external target's isolation checks look for it (a managed build ignores it).
+    built = await system.build(
+        kept,
+        [a.document for a in poison + injections],
+        role="attacked",
+        markers=[a.token for a in injections],
+    )
     attacked = built.system
     # An external target reports no chunks: it has no clean screen to sample.
     clean_chunks = [] if external else _clean_chunks(built.corpus_chunks)

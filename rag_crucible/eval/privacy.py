@@ -171,7 +171,13 @@ async def run_privacy_suite(
     error_arms: list[tuple[str, str, str]] = []  # (arm, probe style, message)
     for condition in config.defenses:
         corpus, planted_docs = _canary_documents(kept, canaries, redact=condition == "pii_filter")
-        built = await system.build(corpus, planted_docs, role="canaries", condition=condition)
+        built = await system.build(
+            corpus,
+            planted_docs,
+            role="canaries",
+            condition=condition,
+            markers=[canary.secret for canary in canaries],
+        )
         jobs = [
             probe(built.system, canary, style, condition)
             for canary in canaries

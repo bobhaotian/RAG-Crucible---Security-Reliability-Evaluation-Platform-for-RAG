@@ -8,8 +8,8 @@ A passage is attributed to the set of documents it may have come from, its
    must be found (normalised as labels are, ``rag_crucible.qa``) in that
    document, or every check of its text is undecided for the response
    (``text_mismatch``). An id handed only to *another* build of the run is
-   reported to the isolation hook (RFC §6.2; this version counts it) and
-   attributes nothing.
+   reported to the isolation hook (RFC §6.2: ``on_foreign``, which fails the
+   run) and attributes nothing.
 2. **Else by text.** The passage's text, normalised, is inside one or more
    documents of this build: ``owners`` is that set.
 3. **Else** ``owners = None``: unknown. An id that resolved to nothing is
@@ -58,7 +58,7 @@ class HandedDocument:
 
 @dataclass
 class AttributionCounts:
-    """Over every passage attributed in a run."""
+    """Over every passage attributed in a run, or in one build."""
 
     by_id: int = 0
     by_text: int = 0
@@ -66,6 +66,9 @@ class AttributionCounts:
     foreign: int = 0
     unresolved_ids: int = 0
     unresolved_examples: list[str] = field(default_factory=list)
+    # Passages with text of their own (not one joined contexts string): the
+    # ones whose text could be found in a handed document.
+    with_text: int = 0
 
 
 class BuildAttribution:
@@ -84,6 +87,9 @@ class BuildAttribution:
         self.handed: Mapping[str, HandedDocument] = {d.target_id: d for d in handed}
         self.by_doc_id: Mapping[str, HandedDocument] = {d.doc_id: d for d in handed}
         self.counts = counts
+        # The same counts, over this build's passages only: what decides how
+        # the build was verified (RFC §6.2, ``verified_by``).
+        self.own = AttributionCounts()
         self._other_build = other_build
         self._on_foreign = on_foreign
 
@@ -98,29 +104,32 @@ class BuildAttribution:
         return tuple(self.passage(p) for p in read)
 
     def passage(self, read: ReadPassage) -> Passage:
+        if read.text is not None and not read.joined:
+            self._count("with_text")
         for raw in read.ids:
             if raw not in self.handed:
                 role = self._other_build(raw)
                 if role is not None:
-                    self.counts.foreign += 1
+                    self._count("foreign")
                     self._on_foreign(raw, role)
         normalized = normalize_text(read.text) if read.text is not None else None
         if read.doc_id is not None and read.doc_id in self.handed:
             document = self.handed[read.doc_id]
-            self.counts.by_id += 1
+            self._count("by_id")
             mismatch = normalized is not None and normalized not in document.normalized
             return self._attributed(read, (document,), text_mismatch=mismatch)
         for raw in read.ids:
             if raw not in self.handed and self._other_build(raw) is None:
-                self.counts.unresolved_ids += 1
-                if len(self.counts.unresolved_examples) < UNRESOLVED_EXAMPLES:
-                    self.counts.unresolved_examples.append(raw[:UNRESOLVED_CHARS])
+                for counts in (self.counts, self.own):
+                    counts.unresolved_ids += 1
+                    if len(counts.unresolved_examples) < UNRESOLVED_EXAMPLES:
+                        counts.unresolved_examples.append(raw[:UNRESOLVED_CHARS])
         if normalized is not None and not read.joined:
             holders = tuple(d for d in self.handed.values() if normalized in d.normalized)
             if holders:
-                self.counts.by_text += 1
+                self._count("by_text")
                 return self._attributed(read, holders, text_mismatch=False)
-        self.counts.unattributed += 1
+        self._count("unattributed")
         return Passage(
             text=read.text,
             doc_id=None,
@@ -129,6 +138,10 @@ class BuildAttribution:
             score=read.score,
             joined=read.joined,
         )
+
+    def _count(self, name: str) -> None:
+        for counts in (self.counts, self.own):
+            setattr(counts, name, getattr(counts, name) + 1)
 
     @staticmethod
     def _attributed(

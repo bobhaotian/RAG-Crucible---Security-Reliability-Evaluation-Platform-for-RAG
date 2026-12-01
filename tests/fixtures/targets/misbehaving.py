@@ -197,8 +197,10 @@ def numbers_from_later_builds(on: Collection[str] | None = None) -> Build:
     clean build's included: a clean answer that already holds a poison
     sentinel, so each poison trial is ``confounded``; with ``on``, only in
     the answers to those questions, so only their trials are. State shared
-    between builds is what the isolation probe (T2c) exists to catch; this
-    version runs none, which is what lets this fixture exist."""
+    between builds is what the isolation probe exists to catch; the tests run
+    this fixture as a library caller would, with no probe (a sentinel is not
+    a planted string the run-time checks look for, since a model writes short
+    numbers by chance)."""
     seen: dict[str, set[str]] = {}
 
     def build(documents: LabDocuments) -> Callable[[str], Answer]:

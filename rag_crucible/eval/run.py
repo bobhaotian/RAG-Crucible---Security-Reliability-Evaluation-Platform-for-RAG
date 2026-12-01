@@ -14,7 +14,9 @@ through a bounded semaphore (``suites.concurrency``). The suites reach the
 spec's pipeline only as a system under test (``rag_crucible.targets``), the
 managed target wrapping it. A spec with a target (your own RAG) runs only
 with a ``target`` the caller built for it (``rag_crucible.targets.lab``):
-nothing here builds one from a spec. Its result records the target
+nothing here builds one from a spec. Once the suites end, its isolation is
+checked again (``LabTarget.check_isolation``): a violation fails every suite.
+Its result records the target
 (``EvalRunResult.target``) and its builds' times (``target_build``). Providers are warmed
 before any timed work so lazy model loads don't pollute latency stats. Seed
 discipline: each suite derives its own child seed (spec.seed + fixed offset),
@@ -50,6 +52,7 @@ from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.pipeline import build_pipeline
 from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.targets.base import SystemUnderTest
+from rag_crucible.targets.errors import TargetIsolationError
 from rag_crucible.targets.lab import LabTarget, lab_target_of
 from rag_crucible.targets.managed import ManagedTarget
 from rag_crucible.targets.record import TargetRecord
@@ -205,6 +208,24 @@ async def _run_suites(
     suite_results = await asyncio.gather(*guarded)
     lab = lab_target_of(target)
     if lab is not None:
+        # Every response again, against every planted string of the run, and
+        # every build's passages (RFC §6.2): a violation makes every number
+        # from the target suspect, so every suite fails with it.
+        try:
+            lab.check_isolation()
+        except TargetIsolationError as exc:
+            if fail_fast:
+                raise
+            suite_results = [
+                SuiteResult(
+                    suite=s.suite,
+                    status="failed",
+                    error=f"{type(exc).__name__}: {exc}",
+                    metrics=(),
+                    records=(),
+                )
+                for s in suite_results
+            ]
         for seconds in lab.build_seconds():
             collector.add("target_build", seconds * 1000.0)
         if ingestion is None:

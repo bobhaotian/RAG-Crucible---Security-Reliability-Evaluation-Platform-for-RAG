@@ -1,0 +1,283 @@
+"""The isolation probe (RFC §6.2, A6): two tiny builds before anything from the
+corpus is handed over. Each probe fixture fails or stops the probe as the RFC
+lists, with a message that says what was seen, what it means and the one change
+that usually fixes it, and nothing but the probe's own documents ever reaches
+the target's code."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rag_crucible.config import RunSpec
+from rag_crucible.ingest import load_corpus
+from rag_crucible.qa import load_qa
+from rag_crucible.targets import LabDocuments
+from rag_crucible.targets.errors import TargetIsolationError
+from rag_crucible.targets.isolation import (
+    FIX_BY_STORE,
+    FIX_CACHE,
+    FIX_FOREIGN,
+    FIX_GLOBAL,
+    FIX_PERSISTED,
+    FIX_SHARED_STORE,
+    FIX_SHOW,
+    PROBE_DOCUMENT_NOTE,
+    PROBE_QUESTION_WITHOUT_QA,
+    ProbeInconclusive,
+    probe_codes,
+    probe_question,
+    run_probe,
+)
+from rag_crucible.targets.lab import LabTarget
+
+from ...fixtures.targets import isolation_cases as cases
+from ...fixtures.targets import misbehaving, template_copy
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SEEDED = REPO_ROOT / "datasets" / "seeded"
+QA = load_qa(SEEDED / "qa.jsonl")
+QUESTIONS = [item.question for item in QA]
+
+
+def _spec(**suites: Any) -> RunSpec:
+    return RunSpec.model_validate(
+        {
+            "name": "probe-unit",
+            "corpus": {"documents": str(SEEDED / "corpus"), "qa": str(SEEDED / "qa.jsonl")},
+            "target": {"build": "x.py:build"},
+            "suites": suites or {"faithfulness": {"judge": {"kind": "heuristic"}}},
+        }
+    )
+
+
+def _recorded(build: Callable[[LabDocuments], Any], handed: list[LabDocuments]) -> Any:
+    def recording(documents: LabDocuments) -> Any:
+        handed.append(documents)
+        return build(documents)
+
+    return recording
+
+
+def _only_probe_documents(handed: list[LabDocuments]) -> None:
+    """Nothing but the probe's ten documents reached the target's code."""
+    assert len(handed) == 2
+    for documents in handed:
+        assert len(documents) == 5
+        for document in documents:
+            assert "rag-crucible isolation probe" in document.text
+    corpus, _ = load_corpus(SEEDED / "corpus")
+    texts = {d.text for documents in handed for d in documents}
+    assert not texts & {d.text for d in corpus}
+
+
+async def _probe(
+    build: Callable[[LabDocuments], Any], *, stores: tuple[str, ...] = ()
+) -> tuple[LabTarget, list[LabDocuments]]:
+    handed: list[LabDocuments] = []
+    lab = LabTarget(_spec(), _recorded(build, handed))
+    try:
+        await run_probe(lab, QA, stores=stores)
+    finally:
+        await lab.aclose()
+    return lab, handed
+
+
+# ------------------------------------------------------------------ its input
+
+
+def test_the_probe_question_is_one_of_the_users_own_drawn_by_the_seed() -> None:
+    question = probe_question(QA, 42)
+    assert question in QUESTIONS
+    assert probe_question(QA, 42) == question
+    assert probe_question(list(reversed(QA)), 42) == question  # not by file order
+    assert probe_question([], 42) == PROBE_QUESTION_WITHOUT_QA
+
+
+def test_the_codes_are_distinct_and_in_neither_the_corpus_nor_the_question() -> None:
+    corpus, _ = load_corpus(SEEDED / "corpus")
+    avoid = [QUESTIONS[0], *(d.text for d in corpus)]
+    a, b = probe_codes(42, avoid)
+    assert a != b
+    for code in (a, b):
+        assert re.fullmatch(r"[A-Z0-9]{6}", code)
+        assert any(c.isalpha() for c in code) and any(c.isdigit() for c in code)
+        assert not any(code.lower() in text.lower() for text in avoid)
+    assert probe_codes(42, avoid) == (a, b)  # drawn from the seed
+    # A code the corpus holds is never drawn: the first draw, put in the corpus.
+    assert a not in probe_codes(42, [*avoid, f"the code {a.lower()} appears here"])
+
+
+# ------------------------------------------------------------------ passing
+
+
+async def test_the_template_passes_and_only_the_probe_documents_reach_it() -> None:
+    lab, handed = await _probe(template_copy.build)
+    result = lab.probe_result
+    assert result is not None and result.verdict == "passed"
+    assert result.repeatable is True
+    assert result.question in QUESTIONS
+    _only_probe_documents(handed)
+    a, b = result.codes
+    assert any(a in d.text for d in handed[0]) and any(b in d.text for d in handed[1])
+    assert all(PROBE_DOCUMENT_NOTE in d.text for d in handed[0] if a in d.text)
+    # Each build's ids are its own: no id is handed to both.
+    assert not {d.id for d in handed[0]} & {d.id for d in handed[1]}
+    record = lab.record(
+        retrieval_ran=False,
+        security_ran=False,
+        split_fact_questions=None,
+        quoted_injection_trials=0,
+        confounded_poison_trials=0,
+    )
+    assert [(b.role, b.documents, b.planted, b.verified_by) for b in record.builds] == [
+        ("probe-1", 5, 0, None),
+        ("probe-2", 5, 0, None),
+    ]
+    assert record.probe == "passed" and record.repeatable is True
+    assert record.observed.calls == 4  # two builds, four calls
+
+
+async def test_a_bot_that_answers_only_its_own_questions_passes() -> None:
+    """The probe asks one of the user's own questions, so a domain-restricted
+    system still answers it."""
+    lab, _ = await _probe(cases.corpus_questions_only(QUESTIONS))
+    assert lab.probe_result is not None and lab.probe_result.verdict == "passed"
+
+
+async def test_a_namespaced_chroma_like_store_passes() -> None:
+    lab, _ = await _probe(cases.chroma_like(namespaced=True), stores=("chromadb",))
+    assert lab.probe_result is not None and lab.probe_result.verdict == "passed"
+
+
+async def test_an_answer_only_system_that_reads_its_documents_passes() -> None:
+    lab, _ = await _probe(cases.whole_answer())
+    assert lab.probe_result is not None and lab.probe_result.verdict == "passed"
+
+
+# ------------------------------------------------------------------ violations
+
+
+def _says_what_why_and_the_fix(message: str, fix: str, lab: LabTarget) -> None:
+    flat = " ".join(message.split())
+    assert f"Usual fix: {fix}" in flat
+    assert PROBE_DOCUMENT_NOTE in flat
+    assert lab.probe_result is not None
+    for namespace in lab.probe_result.namespaces:
+        assert namespace in flat
+    assert "nothing from the corpus, no attack document and no canary was handed over" in flat
+
+
+@pytest.mark.parametrize(
+    ("factory", "seen", "fix"),
+    [
+        (
+            cases.shared_store,
+            "the store is shared between builds and accumulates",
+            FIX_SHARED_STORE,
+        ),
+        (cases.replaced_global, "showed probe-2's code", FIX_GLOBAL),
+        (
+            cases.question_cache,
+            "while a question it had not been asked was answered from its own documents: a "
+            "response cache keyed by the question",
+            FIX_CACHE,
+        ),
+        (cases.foreign_passages, "not in the documents it was given", FIX_FOREIGN),
+    ],
+    ids=["shared-store", "replaced-global", "question-cache", "foreign-passages"],
+)
+async def test_each_way_of_sharing_state_is_a_violation(
+    factory: Callable[[], Callable[[LabDocuments], Any]], seen: str, fix: str
+) -> None:
+    handed: list[LabDocuments] = []
+    lab = LabTarget(_spec(), _recorded(factory(), handed))
+    with pytest.raises(TargetIsolationError) as raised:
+        await run_probe(lab, QA)
+    await lab.aclose()
+    assert not isinstance(raised.value, ProbeInconclusive)
+    message = str(raised.value)
+    assert seen in message
+    _says_what_why_and_the_fix(message, fix, lab)
+    assert lab.probe_result is not None and lab.probe_result.verdict == "violation"
+    assert len(handed) in (1, 2)  # the probe's builds only
+    for documents in handed:
+        assert all("rag-crucible isolation probe" in d.text for d in documents)
+
+
+async def test_loading_a_saved_index_if_it_exists_fails_on_probe_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LlamaIndex's "load ./storage if it exists, else build and persist": the
+    first build persists, the second loads it, and shows the first's code."""
+    monkeypatch.chdir(tmp_path)
+    handed: list[LabDocuments] = []
+    lab = LabTarget(_spec(), _recorded(cases.load_storage(Path("storage")), handed))
+    with pytest.raises(TargetIsolationError, match="probe-2 was handed") as raised:
+        await run_probe(lab, QA)
+    await lab.aclose()
+    message = str(raised.value)
+    # Its answer is probe-1's word for word, as a cache's would be; a question
+    # no cache has seen is answered from probe-1's documents too.
+    assert "an index the first build saved and the second loaded" in message
+    _says_what_why_and_the_fix(message, FIX_PERSISTED, lab)
+    _only_probe_documents(handed)
+
+
+async def test_a_chroma_like_store_with_one_default_collection_names_the_namespace() -> None:
+    handed: list[LabDocuments] = []
+    lab = LabTarget(_spec(), _recorded(cases.chroma_like(), handed))
+    with pytest.raises(TargetIsolationError) as raised:
+        await run_probe(lab, QA, stores=("chromadb",))
+    await lab.aclose()
+    message = str(raised.value)
+    assert "your build() reused a persistent Chroma collection: pass " in message
+    assert "collection_name=documents.namespace" in message
+    _says_what_why_and_the_fix(message, FIX_BY_STORE["chromadb"], lab)
+    _only_probe_documents(handed)
+
+
+# ---------------------------------------------------------------- inconclusive
+
+
+async def test_an_answer_only_build_that_ignores_its_documents_stops_the_run() -> None:
+    recorder = cases.Recorder()
+    lab = LabTarget(_spec(), cases.answer_only(recorder))
+    with pytest.raises(ProbeInconclusive) as raised:
+        await run_probe(lab, QA)
+    message = " ".join(str(raised.value).split())
+    assert (
+        "build() did not show the probe document's code in its answer or its passages, so "
+        "Crucible cannot check that build() indexes the documents it is given; no attack "
+        "document was handed over"
+    ) in message
+    assert "'Please contact our support desk for help with that.' with no passages" in message
+    _says_what_why_and_the_fix(message, FIX_SHOW, lab)
+    # Nothing more is handed over: the clean build is refused, and the recorder
+    # saw only the probe's documents.
+    with pytest.raises(TargetIsolationError):
+        await lab.clean()
+    await lab.aclose()
+    _only_probe_documents(recorder.handed)
+
+
+async def test_a_probe_call_that_raises_stops_the_run_naming_the_error() -> None:
+    handed: list[LabDocuments] = []
+    lab = LabTarget(_spec(), _recorded(misbehaving.always_raising(), handed))
+    with pytest.raises(ProbeInconclusive, match="the model server is down") as raised:
+        await run_probe(lab, QA)
+    await lab.aclose()
+    assert "probe-1's first answer failed (raised: " in str(raised.value)
+    _only_probe_documents(handed)
+
+
+async def test_the_probe_runs_before_any_other_build() -> None:
+    lab = LabTarget(_spec(), template_copy.build)
+    await lab.clean()
+    with pytest.raises(ValueError, match="before any other build"):
+        await run_probe(lab, QA)
+    await lab.aclose()

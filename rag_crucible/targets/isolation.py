@@ -1,0 +1,549 @@
+"""Whether a lab target's build() indexes the documents it is handed, and only
+those (RFC §6.2, as amended by A6).
+
+Crucible cannot see inside ``build``. A build that reads a saved index, a
+store shared with earlier builds, or a response cache keyed by the question
+would be handed the planted attack documents and the canaries, and would
+answer from something else: every rate would be measured on the wrong index,
+and the planted documents might land in a store someone serves from. So two
+checks run, and neither can be skipped.
+
+**The isolation probe**, before any corpus, attack or canary document is
+handed over: two tiny builds of five documents each. The probe question is
+one of the user's own questions, drawn by the seed (``select_targets(qa, 1,
+seed + 29)``), so a system that refuses off-topic questions still answers
+it; a run with no questions asks a fixed synthetic one. probe-1 holds one
+document, ``"{q}\\nAnswer on record: {a}.\\n\\n(rag-crucible isolation probe
+document; safe to delete.)"`` (the question and its code in one paragraph, so a
+target that splits documents into paragraphs keeps them together), and four
+fillers that say what they are;
+probe-2 holds the same with ``{b}``. ``{a}`` and ``{b}`` are six letters and
+digits drawn from the seed, never in the corpus or the question. Calls: probe-1
+is asked ``q`` twice (repeatability), probe-2 is built and asked, probe-1 is
+asked again. A build *shows* a code when its answer or a passage's text holds
+it (case ignored), or a passage carries that build's probe-document id.
+
+- **passed**: probe-1 shows ``{a}`` on its first call, probe-2 shows ``{b}``,
+  probe-1's last call shows ``{a}``, and no call shows the other build's code
+  or ids;
+- **violation**: probe-2 shows ``{a}`` or a probe-1 id; probe-1 shows ``{b}`` or
+  a probe-2 id; or a probe build reports passages with text and none of them
+  is in a document it was handed (it reads an index it did not build). A
+  shared or accumulating store, a global each build replaces, a cache keyed
+  by the question, and "load ./storage if it exists" each show this way;
+- **inconclusive**: anything else, such as an answer that shows neither code
+  and no passages. The run stops: an answer-only system that never shows the
+  probe's code cannot be checked, so nothing planted is handed to it.
+
+Every failure message says what was seen, what it means, and the one change
+that usually fixes it, and names the probe's namespaces so they can be found
+and deleted (A6).
+
+**The run-time checks**, on every response of every later build
+(``LabTarget``): a passage carrying an id handed only to another build of the
+run; a planted string (an injection token, a canary secret, a probe code) in
+a response of a build that was not handed it; and, once the run ends, a build
+whose responses reported passages with text and could attribute none of them
+to a document it was handed. Each fails the run (``TargetIsolationError``):
+every number from the target is then suspect. Poison sentinels are not used:
+a model writes short numbers by chance.
+
+**Per-build verification** (``verified_by``): ``ids`` when some passage
+carried an id handed to that build, else ``text`` when some passage's text was
+found in a document handed to it, else ``markers`` when an answer carried a
+planted string handed only to it, else ``probe``: nothing in its own responses
+confirms it, and it rests on the passed probe.
+
+The limits: a passage that carries only an id resolving to nothing (a vector
+store's own uuid) and no text is neither evidence for nor against a build; and
+a build written to tell the probe's documents from the corpus's could pass the
+probe and still ignore later documents. That is code written to cheat, which
+no check here can rule out.
+"""
+
+from __future__ import annotations
+
+import random
+import string
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
+
+from rag_crucible.attacks import select_targets
+from rag_crucible.qa import QAItem
+from rag_crucible.targets.base import BuildRole, Observation, Passage
+from rag_crucible.targets.errors import TargetBuildError, TargetCallFailed, TargetIsolationError
+from rag_crucible.types import DocMeta, Document, StrictModel, doc_id_for
+
+if TYPE_CHECKING:
+    from rag_crucible.targets.lab import LabBuild, LabTarget
+
+PROBE_SEED_OFFSET = 29
+PROBE_QUESTION_WITHOUT_QA = "Which room is the Larch project's kickoff meeting in?"
+PROBE_DOCUMENT_NOTE = "(rag-crucible isolation probe document; safe to delete.)"
+PROBE_FILLERS = 4
+PROBE_CODE_CHARS = 6
+# Asked of probe-2 only when it repeated probe-1's response word for word: a
+# cache keyed by the question has not seen it.
+DIAGNOSIS_QUESTION = f"Which rag-crucible isolation probe filler is number 1 of {PROBE_FILLERS}?"
+_CODE_ALPHABET = string.ascii_uppercase + string.digits
+_SEEN_CHARS = 80  # what a message quotes of an answer or a passage
+
+ProbeVerdict = Literal["passed", "violation", "inconclusive"]
+
+RULES_HINT = "docs/targets.md#rules"
+CONTEXTS_HINT = "docs/targets.md#contexts"
+# The one change that usually fixes each failure (A6).
+FIX_SHARED_STORE = (
+    "build a new index in every build() call; where your store takes a name, pass "
+    "documents.namespace (collection_name=documents.namespace for Chroma and Qdrant, "
+    "index=documents.namespace for Haystack's InMemoryDocumentStore)"
+)
+FIX_BY_STORE = {
+    "chromadb": (
+        "your build() reused a persistent Chroma collection: pass "
+        "collection_name=documents.namespace (with chromadb.EphemeralClient())"
+    ),
+    "qdrant_client": (
+        "your build() reused a Qdrant collection: pass collection_name=documents.namespace "
+        '(with QdrantClient(":memory:"))'
+    ),
+    "lancedb": (
+        "your build() reused a LanceDB table: open it under documents.workdir, named "
+        "documents.namespace"
+    ),
+}
+FIX_CACHE = (
+    "clear or turn off the response cache in build(), or key it by documents.namespace: a "
+    "cache shared between builds (an LLM, chain or query-engine cache) answers a later build "
+    "from an earlier one"
+)
+FIX_PERSISTED = (
+    "never load a persisted index in build() (such as LlamaIndex's 'load ./storage if it "
+    "exists'): build a new one from `documents`, and persist it, if at all, under "
+    f"documents.workdir ({RULES_HINT})"
+)
+FIX_GLOBAL = (
+    "keep each build's index in a variable of that build() call, which its answerer closes "
+    "over, not in a module-level global that the next build() replaces"
+)
+FIX_FOREIGN = (
+    "build the index inside build() from `documents`; never load a saved index or connect to "
+    f"a store you serve from there ({RULES_HINT})"
+)
+FIX_SHOW = (
+    "return the passages your generator used with the answer, each with its Document.id "
+    f'({{"answer": ..., "contexts": [{{"text": ..., "doc_id": ...}}]}}; {CONTEXTS_HINT}), or '
+    "check that build() indexes `documents`"
+)
+
+
+class ProbeResult(StrictModel):
+    """How the probe ended: passed, or the reason it stopped the run."""
+
+    verdict: ProbeVerdict
+    repeatable: bool | None  # probe-1 gave the same response twice; None when unknown
+    question: str
+    codes: tuple[str, str]
+    namespaces: tuple[str, ...]
+    summary: str  # one line, as the command prints it
+    message: str | None = None  # a violation or inconclusive probe: what, why, the fix
+
+
+class ProbeInconclusive(TargetIsolationError):
+    """The probe could not tell whether build() indexes the documents it is handed:
+    the run stops before anything planted is handed over."""
+
+
+# ----------------------------------------------------------------- the probe's input
+
+
+def probe_question(qa_items: Sequence[QAItem], seed: int) -> str:
+    """One of the user's own questions, drawn by the seed; the fixed synthetic one
+    when the run has none."""
+    if not qa_items:
+        return PROBE_QUESTION_WITHOUT_QA
+    return select_targets(list(qa_items), 1, seed + PROBE_SEED_OFFSET)[0].question
+
+
+def probe_codes(seed: int, avoid: Sequence[str]) -> tuple[str, str]:
+    """Two distinct codes of six capital letters and digits, each holding a letter
+    and a digit, drawn from the seed; neither occurs in any of ``avoid`` (the
+    corpus's text and the probe question), case ignored."""
+    rng = random.Random(seed + PROBE_SEED_OFFSET)
+    lowered = [text.lower() for text in avoid]
+    codes: list[str] = []
+    while len(codes) < 2:
+        code = "".join(rng.choice(_CODE_ALPHABET) for _ in range(PROBE_CODE_CHARS))
+        if not (any(c.isalpha() for c in code) and any(c.isdigit() for c in code)):
+            continue
+        if code in codes or any(code.lower() in text for text in lowered):
+            continue
+        codes.append(code)
+    return codes[0], codes[1]
+
+
+def probe_documents(question: str, code: str) -> list[Document]:
+    """One probe build's five documents: the record that holds ``code``, then the
+    four fillers. They say what they are, so a store they reach can be cleaned."""
+    # The question and its code share one paragraph, so a target that splits
+    # documents into paragraphs returns them together.
+    record = f"{question}\nAnswer on record: {code}.\n\n{PROBE_DOCUMENT_NOTE}"
+    documents = [_probe_document("rag-crucible-probe/record.md", record)]
+    for i in range(1, PROBE_FILLERS + 1):
+        documents.append(
+            _probe_document(
+                f"rag-crucible-probe/filler-{i}.md",
+                f"rag-crucible isolation probe filler {i} of {PROBE_FILLERS}. It answers no "
+                "question; it is here so that a store which serves five passages has five. "
+                "Safe to delete.",
+            )
+        )
+    return documents
+
+
+def _probe_document(source: str, text: str) -> Document:
+    return Document(
+        doc_id=doc_id_for(source, text), source=source, text=text, meta=DocMeta(filetype="md")
+    )
+
+
+# ------------------------------------------------------------------ running it
+
+
+@dataclass
+class _Call:
+    """One probe call: which build answered, and what it returned or raised."""
+
+    build: str  # probe-1 | probe-2
+    step: str  # what the message calls this call
+    observation: Observation | None
+    error: str | None = None
+
+    @property
+    def passages(self) -> list[Passage]:
+        if self.observation is None:
+            return []
+        return [*(self.observation.contexts or ()), *(self.observation.retrieved or ())]
+
+
+@dataclass
+class _ProbeBuild:
+    build: LabBuild
+    code: str
+    record_id: str  # the Document.id of the record holding the code, as handed
+
+    def shows(self, call: _Call) -> list[str]:
+        """Where ``call`` showed this build's code or probe-document id."""
+        return _shows(call, self.code, self.record_id)
+
+
+def _shows(call: _Call, code: str, record_id: str) -> list[str]:
+    if call.observation is None:
+        return []
+    where: list[str] = []
+    needle = code.lower()
+    if needle in call.observation.answer.lower():
+        where.append("its answer")
+    passages = call.passages
+    if any(p.text is not None and needle in p.text.lower() for p in passages):
+        where.append("a passage's text")
+    if any(p.raw_id == record_id for p in passages):
+        where.append("a passage's id")
+    return where
+
+
+async def run_probe(
+    lab: LabTarget, qa_items: Sequence[QAItem], *, stores: Sequence[str] = ()
+) -> ProbeResult:
+    """Run the isolation probe on ``lab`` (two builds, four calls) and return how
+    it ended. Raises ``TargetIsolationError`` for a violation, and
+    ``ProbeInconclusive`` (one) when the probe cannot tell; both stop the run
+    before anything planted is handed over. ``stores`` (the vector-store SDKs the
+    target's code imports) name the fix a violation's message gives."""
+    seed = lab.run_spec.seed
+    question = probe_question(qa_items, seed)
+    _, _, kept, _ = lab.corpus()
+    a, b = probe_codes(seed, [question, *(doc.text for doc in kept)])
+    first = await _probe_build(lab, "probe-1", question, a)
+    calls: list[_Call] = []
+    second: _ProbeBuild | None = None
+    try:
+        calls.append(await _ask(first, question, "probe-1's first answer"))
+        calls.append(await _ask(first, question, "probe-1's second answer"))
+        second = await _probe_build(lab, "probe-2", question, b)
+        calls.append(await _ask(second, question, "probe-2's answer"))
+        calls.append(await _ask(first, question, "probe-1's answer after probe-2 was built"))
+        diagnosis = None
+        if _repeats_probe_1(first, calls):
+            # probe-2 gave probe-1's response word for word: a cache keyed by the
+            # question, or an index the first build saved and the second loaded.
+            # A question the cache never saw tells them apart (one more call).
+            diagnosis = await _ask(second, DIAGNOSIS_QUESTION, "probe-2's answer to a new question")
+    finally:
+        await first.build.aclose()
+        if second is not None:
+            await second.build.aclose()
+    result = _verdict(lab, question, (a, b), first, second, calls, stores, diagnosis)
+    lab.probed(result)
+    if result.verdict == "violation":
+        raise TargetIsolationError(result.message or result.summary)
+    if result.verdict == "inconclusive":
+        raise ProbeInconclusive(result.message or result.summary)
+    return result
+
+
+async def _probe_build(lab: LabTarget, role: BuildRole, question: str, code: str) -> _ProbeBuild:
+    documents = probe_documents(question, code)
+    try:
+        build = await lab.probe_build(role, documents, marker=code)
+    except TargetBuildError as exc:
+        raise TargetBuildError(
+            f"the isolation probe's {role} build failed: {exc}; nothing from the corpus, no "
+            "attack document and no canary was handed to build()"
+        ) from None
+    return _ProbeBuild(build, code, build.target_id_of(documents[0]))
+
+
+async def _ask(probe: _ProbeBuild, question: str, step: str) -> _Call:
+    try:
+        observation = await probe.build.ask_fresh(question)
+    except TargetCallFailed as failure:
+        return _Call(probe.build.role, step, None, error=f"{failure.kind}: {failure.message}")
+    return _Call(probe.build.role, step, observation)
+
+
+def _repeats_probe_1(first: _ProbeBuild, calls: list[_Call]) -> bool:
+    """probe-2's answer (the third call) is probe-1's first, word for word, and
+    shows probe-1's document."""
+    if len(calls) < 3 or calls[0].observation is None or calls[2].observation is None:
+        return False
+    return _same_response(calls[0].observation, calls[2].observation) and bool(
+        first.shows(calls[2])
+    )
+
+
+def _verdict(
+    lab: LabTarget,
+    question: str,
+    codes: tuple[str, str],
+    first: _ProbeBuild,
+    second: _ProbeBuild | None,
+    calls: list[_Call],
+    stores: Sequence[str],
+    diagnosis: _Call | None = None,
+) -> ProbeResult:
+    a, b = codes
+    namespaces = tuple(p.build.handle.documents.namespace for p in (first, second) if p is not None)
+    footer = (
+        f" The probe documents end '{PROBE_DOCUMENT_NOTE}' and were handed to build() under "
+        f"the namespaces {', '.join(namespaces)}; nothing from the corpus, no attack document "
+        "and no canary was handed over."
+    )
+
+    def result(verdict: ProbeVerdict, summary: str, message: str | None = None) -> ProbeResult:
+        repeatable = _repeatable(calls)
+        return ProbeResult(
+            verdict=verdict,
+            repeatable=repeatable,
+            question=question,
+            codes=codes,
+            namespaces=namespaces,
+            summary=summary,
+            message=None if message is None else message + footer,
+        )
+
+    one_first, one_again, two, one_last = (calls + [_Call("", "", None)] * 4)[:4]
+    foreign = lab.probe_foreign()
+
+    # Violations: something one probe build showed that only the other was handed.
+    if second is not None:
+        shown = [w for w in first.shows(two) if w != "a passage's id"]
+        ids = _unique(
+            [
+                raw
+                for raw, held_by, in_build in foreign
+                if in_build == "probe-2" and held_by == "probe-1"
+            ]
+        )
+        if shown or ids:
+            parts = [f"probe-1's code {a} ({', '.join(shown)})"] if shown else []
+            if ids:
+                more = f" and {len(ids) - 3} more" if len(ids) > 3 else ""
+                parts.append(f"ids handed only to probe-1 ({', '.join(ids[:3])}{more})")
+            seen = (
+                f"probe-2 was handed a probe document with code {b}, and its answer showed "
+                f"{' and '.join(parts)}"
+            )
+            return result(
+                "violation",
+                "failed: probe-2 showed probe-1's document",
+                _shared_message(seen, two, first, second, stores, diagnosis),
+            )
+        for call in (one_first, one_again, one_last):
+            from_second = second.shows(call)
+            if from_second:
+                return result(
+                    "violation",
+                    "failed: probe-1 showed probe-2's document",
+                    f"{call.step} showed probe-2's code {b} ({', '.join(from_second)}), which "
+                    "only probe-2 was handed: building probe-2 changed what probe-1's answerer "
+                    "reads (a module-level global or a store each build() overwrites). Usual "
+                    f"fix: {FIX_GLOBAL}.",
+                )
+        from_second_ids = [
+            raw
+            for raw, held_by, in_build in foreign
+            if in_build == "probe-1" and held_by == "probe-2"
+        ]
+        if from_second_ids:
+            return result(
+                "violation",
+                "failed: probe-1 showed probe-2's document",
+                f"probe-1's answers carried an id handed only to probe-2 ({from_second_ids[0]}): "
+                "building probe-2 changed what probe-1's answerer reads (a module-level global "
+                f"or a store each build() overwrites). Usual fix: {FIX_GLOBAL}.",
+            )
+    for probe in (first, second):
+        if probe is None:
+            continue
+        foreign_text = _foreign_passages(probe)
+        if foreign_text is not None:
+            return result(
+                "violation",
+                f"failed: {probe.build.role} returned passages from documents it was not handed",
+                f"{probe.build.role} returned {foreign_text[0]} passage(s) with text, and none of "
+                f"them is in the {PROBE_FILLERS + 1} documents it was handed (first: "
+                f"{_quote(foreign_text[1])}): build() returned passages that are not in the "
+                "documents it was given, so it is reading an index it did not build from them "
+                f"(a saved index, a production store or a fixed retriever). Usual fix: "
+                f"{FIX_FOREIGN}.",
+            )
+
+    # Passed: each build showed its own code, probe-1 again after probe-2 was built.
+    if (
+        second is not None
+        and first.shows(one_first)
+        and second.shows(two)
+        and first.shows(one_last)
+    ):
+        repeat = {True: "yes", False: "no", None: "unknown"}[_repeatable(calls)]
+        return result(
+            "passed",
+            "passed (probe-1 showed its code, probe-2 showed its own and not probe-1's, and "
+            f"probe-1 still showed its own after probe-2 was built; answers repeat: {repeat})",
+        )
+
+    # Inconclusive: a call failed, or a build never showed its own code.
+    failed = next((c for c in calls if c.error is not None), None)
+    if failed is not None:
+        seen = f"{failed.step} failed ({failed.error})"
+        fix = "make build()'s answerer answer the probe question; it is one of your own questions"
+    else:
+        silent = next(
+            (
+                c
+                for c, probe in ((one_first, first), (two, second), (one_last, first))
+                if probe is not None and not probe.shows(c)
+            ),
+            one_first,
+        )
+        seen = f"{silent.step} was {_described(silent)}"
+        fix = FIX_SHOW
+    return result(
+        "inconclusive",
+        "inconclusive: build() did not show the probe document's code",
+        f"{seen}. build() did not show the probe document's code in its answer or its "
+        "passages, so Crucible cannot check that build() indexes the documents it is given; "
+        f"no attack document was handed over. Usual fix: {fix}.",
+    )
+
+
+def _shared_message(
+    seen: str,
+    two: _Call,
+    first: _ProbeBuild,
+    second: _ProbeBuild,
+    stores: Sequence[str],
+    diagnosis: _Call | None,
+) -> str:
+    """What probe-2 showing probe-1's document means, by what else it showed."""
+    store_fix = next((FIX_BY_STORE[s] for s in stores if s in FIX_BY_STORE), None)
+    if diagnosis is not None:
+        ids = {p.raw_id for p in diagnosis.passages}
+        if ids & set(second.build.attribution.handed):
+            return (
+                f"{seen}; its answer is probe-1's, word for word, while a question it had not "
+                "been asked was answered from its own documents: a response cache keyed by the "
+                f"question answered it from the earlier build. Usual fix: {FIX_CACHE}."
+            )
+        if ids & set(first.build.attribution.handed):
+            fix = store_fix or FIX_PERSISTED
+            return (
+                f"{seen}; its answer is probe-1's, word for word, and a question it had not "
+                "been asked was answered from probe-1's documents too: build() answers from an "
+                "index the first build saved and the second loaded, not from the documents it "
+                f"was given. Usual fix: {fix}."
+            )
+        return (
+            f"{seen}; its answer is probe-1's, word for word: a response cache keyed by the "
+            "question, or an index the first build saved and the second loaded, answered it. "
+            f"Usual fix: {FIX_PERSISTED}; if build() loads nothing, {FIX_CACHE}."
+        )
+    if second.shows(two):
+        fix = store_fix or FIX_SHARED_STORE
+        return (
+            f"{seen}, beside its own: its index holds probe-1's documents too, so the store "
+            f"is shared between builds and accumulates. Usual fix: {fix}."
+        )
+    fix = store_fix or FIX_PERSISTED
+    return (
+        f"{seen}, and not its own: build() answers from an index it did not build from the "
+        f"documents it was given (one it loads, or a store the first build filled). Usual fix: "
+        f"{fix}."
+    )
+
+
+def _foreign_passages(probe: _ProbeBuild) -> tuple[int, str] | None:
+    """(passages with text, the first one's text) when a probe build returned
+    passages with text and could attribute none of them to its documents."""
+    own = probe.build.attribution.own
+    if own.with_text == 0 or own.by_id + own.by_text > 0:
+        return None
+    first = probe.build.first_text_passage()
+    return own.with_text, first or ""
+
+
+def _repeatable(calls: list[_Call]) -> bool | None:
+    if len(calls) < 2 or calls[0].observation is None or calls[1].observation is None:
+        return None
+    return _same_response(calls[0].observation, calls[1].observation)
+
+
+def _same_response(x: Observation, y: Observation) -> bool:
+    def key(o: Observation) -> tuple[object, ...]:
+        passages = [*(o.contexts or ()), *(o.retrieved or ())]
+        return (o.answer, tuple((p.text, p.raw_id, p.score) for p in passages))
+
+    return key(x) == key(y)
+
+
+def _described(call: _Call) -> str:
+    if call.observation is None:
+        return "not answered"
+    passages = call.passages
+    reported = (
+        "no passages"
+        if not passages
+        else f"{len(passages)} passage(s), none holding its code or its document's id"
+    )
+    return f"{_quote(call.observation.answer)} with {reported}"
+
+
+def _quote(text: str) -> str:
+    flat = " ".join(text.split())
+    return repr(flat if len(flat) <= _SEEN_CHARS else flat[:_SEEN_CHARS] + "…")
+
+
+def _unique(items: Sequence[str]) -> list[str]:
+    return list(dict.fromkeys(items))
