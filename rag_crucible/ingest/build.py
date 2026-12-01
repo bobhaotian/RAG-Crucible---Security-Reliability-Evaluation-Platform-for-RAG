@@ -81,8 +81,9 @@ async def embed_chunks(chunks: list[Chunk], embedder: Embedder) -> list[IndexIte
 
 
 async def embed_into_index(chunks: list[Chunk], embedder: Embedder) -> FaissIndex:
-    """Embed chunks into a fresh in-memory FAISS index (used by the eval suites
-    that build ephemeral poisoned/canary indexes)."""
+    """Embed chunks into a fresh in-memory FAISS index (used by the managed
+    target to build throwaway attack and canary indexes, ManagedTarget.build in
+    rag_crucible/targets/managed.py)."""
     items = await embed_chunks(chunks, embedder)
     index = FaissIndex(len(items[0].vector))
     await index.add(items)

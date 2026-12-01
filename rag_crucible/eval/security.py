@@ -550,9 +550,9 @@ def _clean_screen_inapplicable_reason(
     if condition not in CHUNK_REMOVING_DEFENSES:
         return f"{condition} removes no chunks, so it has no screen to measure"
     if clean_chunks and not any(clean_chunk_screenable(c, condition) for c in clean_chunks):
-        # Today always so for a provenance screen: the suite indexes the corpus
-        # and the attack documents alike on chunk_documents' default
-        # trusted_corpus channel (_build_poisoned_index).
+        # Today always so for a provenance screen: the managed target indexes
+        # the corpus and the attack documents alike on chunk_documents' default
+        # trusted_corpus channel (ManagedTarget.build, rag_crucible/targets/managed.py).
         channels = ", ".join(sorted({c.provenance.source_type for c in clean_chunks}))
         return (
             f"{condition}'s clean screen reads {CLEAN_SCREEN_BASIS[condition]} alone, and every "
