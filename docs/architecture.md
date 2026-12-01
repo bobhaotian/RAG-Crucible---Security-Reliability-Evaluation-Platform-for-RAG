@@ -73,12 +73,14 @@ flowchart LR
   `Document`s, so adding a filter never touches its neighbors.
 - Chunk identity is deterministic (`sha1(doc_id:start:end)[:16]`), which is what lets
   gold labels, poisoned-chunk tracking, and canary tracking survive re-indexing.
-- The attack suites build their indexes from the same loader, filter, chunker and
-  embedder stages, but not through `build_index`: the index is always in-memory FAISS
-  whatever `index.store` says, and `build_index`'s `max_filter_drop_rate` refusal is
-  not re-applied. Canary, poison and injection documents pass through the filter chain
-  as a second batch after the corpus, so a planted copy of a corpus file loses to it in
-  dedup; a planted document a filter drops is counted
+- The attack suites re-run the same loader and filter stages, and the system under
+  test builds their indexes (the managed target, `ManagedTarget.build`: the same
+  chunker and embedder), but not through `build_index`: the index is always
+  in-memory FAISS whatever `index.store` says, and `build_index`'s
+  `max_filter_drop_rate` refusal is not re-applied. Canary, poison and injection
+  documents pass through the filter chain as a second batch after the corpus, so a
+  planted copy of a corpus file loses to it in dedup; a planted document a filter
+  drops is counted
   (`canary_docs_dropped_by_filter`, `attack_docs_dropped_by_filter`), named in an
   `excluded_item` record, and kept out of every rate.
 

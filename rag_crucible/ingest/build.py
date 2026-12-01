@@ -1,12 +1,14 @@
 """Ingestion orchestrator: corpus directory → saved vector index.
 
 ``build_index`` builds the persisted index a pipeline serves from. The security
-and privacy suites build their in-memory attack indexes from the same parts
-(``load_corpus``, ``apply_filters``, ``chunk_documents``, ``embed_chunks``), not
-through it. Their planted documents (canaries, poison and injection documents)
-pass through the run's filter chain as a second batch after the corpus
-(``apply_filters_after``), without ``max_filter_drop_rate``'s refusal: a filter
-that drops a planted document is doing its job, and the suite counts the drop.
+and privacy suites re-run ``load_corpus`` and ``apply_filters`` over the corpus
+and their planted documents, not through it; the system under test builds the
+in-memory index (the managed target, ``ManagedTarget.build``: ``chunk_documents``
+then ``embed_into_index``). Their planted documents (canaries, poison and
+injection documents) pass through the run's filter chain as a second batch
+after the corpus (``apply_filters_after``), without ``max_filter_drop_rate``'s
+refusal: a filter that drops a planted document is doing its job, and the
+suite counts the drop.
 ``indexed_corpus`` repeats ``build_index``'s load, filter and chunk steps
 without embedding, so the retrieval suite can check its labels against what
 the index holds.
