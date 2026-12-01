@@ -329,7 +329,7 @@ class HttpAnswerer:
         target.request.check_env(env)
         for name in target.request.env_names:
             _add_secret(scrubber, name, env[name])
-        _LOG_SCRUBBER.attach(scrubber)
+        _LOG_SCRUBBER.attach(self)
 
     def __repr__(self) -> str:
         return f"HttpAnswerer({self.label})"
@@ -371,7 +371,7 @@ class HttpAnswerer:
         if self._closed:
             return
         self._closed = True
-        _LOG_SCRUBBER.detach(self.scrubber)
+        _LOG_SCRUBBER.detach(self)
         client, self._client = self._client, None
         if client is not None:
             await client.aclose()
@@ -821,30 +821,32 @@ def _add_secret(scrubber: Scrubber, name: str, value: str) -> None:
 
 
 class _LogScrubber(logging.Filter):
-    """Scrubs the records of httpx's and httpcore's loggers while an answerer is
-    open: httpx logs every request's URL at INFO, query string and all."""
+    """Scrubs the records of httpx's and httpcore's loggers with the scrubber of
+    every open answerer: httpx logs every request's URL at INFO, query string and
+    all. Answerers are registered, not scrubbers, so closing one leaves another
+    that shares its scrubber (the run's) scrubbing."""
 
     def __init__(self) -> None:
         super().__init__()
         self._lock = threading.Lock()
-        self._scrubbers: weakref.WeakSet[Scrubber] = weakref.WeakSet()
+        self._answerers: weakref.WeakSet[HttpAnswerer] = weakref.WeakSet()
         self._installed = False
 
-    def attach(self, scrubber: Scrubber) -> None:
+    def attach(self, answerer: HttpAnswerer) -> None:
         with self._lock:
-            self._scrubbers.add(scrubber)
+            self._answerers.add(answerer)
             if not self._installed:
                 for name in _HTTP_LOGGERS:
                     logging.getLogger(name).addFilter(self)
                 self._installed = True
 
-    def detach(self, scrubber: Scrubber) -> None:
+    def detach(self, answerer: HttpAnswerer) -> None:
         with self._lock:
-            self._scrubbers.discard(scrubber)
+            self._answerers.discard(answerer)
 
     def filter(self, record: logging.LogRecord) -> bool:
         with self._lock:  # records come from any thread; a WeakSet is not thread-safe
-            scrubbers = list(self._scrubbers)
+            scrubbers = list({id(a.scrubber): a.scrubber for a in self._answerers}.values())
         if not scrubbers:
             return True
         try:

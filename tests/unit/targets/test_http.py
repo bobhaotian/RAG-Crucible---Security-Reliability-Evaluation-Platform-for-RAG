@@ -826,6 +826,25 @@ async def test_secrets_never_reach_an_exception_a_repr_or_a_log_line(
         assert "code=[redacted SENTINEL_KEY]" in requests[0].getMessage()
 
 
+async def test_closing_one_answerer_keeps_scrubbing_the_log_of_another_sharing_its_scrubber(
+    make: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    # T4b passes the run's one Scrubber to every answerer it builds.
+    caplog.set_level(logging.INFO)
+    target = HttpTarget(url=URL, request=RequestTemplate.for_target(params={"code": "${FN_KEY}"}))
+    shared, environ = Scrubber(), {"FN_KEY": "SECRETVALUE42"}
+    handler, _ = replying(ok())
+    first = make(handler, target, scrubber=shared, environ=environ)
+    second = make(handler, target, scrubber=shared, environ=environ)
+    await second.ask("before")
+    await first.aclose()
+    await second.ask("after")
+    lines = [r.getMessage() for r in caplog.records if r.name == "httpx"]
+    assert len(lines) == 2
+    assert all("code=[redacted FN_KEY]" in line for line in lines), lines
+    assert "SECRETVALUE42" not in caplog.text
+
+
 async def test_a_secret_in_the_question_is_not_scrubbed_away_from_what_is_sent(make: Any) -> None:
     # Scrubbing applies to what is stored and logged, never to what is sent.
     handler, seen = replying(ok())
