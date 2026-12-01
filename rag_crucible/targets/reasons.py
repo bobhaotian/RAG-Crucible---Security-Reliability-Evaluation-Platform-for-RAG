@@ -1,0 +1,127 @@
+"""Why a metric of an external target was not measured (RFC §4.3).
+
+One function per reason, used verbatim by the suites, the catalog and the
+tests, so a reason printed in a report is the one the catalog documents. Each
+says what was missing, on how many of the responses in the metric's scope, and
+what the target can return so that it is measured. None of them is a zero:
+the metric carries no value and its state says why.
+"""
+
+from __future__ import annotations
+
+# An attributed passage whose text is not inside the document its id names.
+TXT_NO_TEXT = "with no text"
+TXT_NOT_FOUND = (
+    "whose text is not found in the document its id names (truncated, summarised or rewritten)"
+)
+ATTR_LAB = "handed to this build"
+ATTR_CONNECTED = "under corpus.documents"
+LAB_ATTACKS = "attack documents"
+LAB_CANARIES = "canary documents"
+
+
+def r_ctx(k: int, n: int, field: str = "contexts", refusals: int = 0) -> str:
+    """unsupported: the target reported no passages on some responses."""
+    refused = f", of which {refusals} were refusals" if refusals else ""
+    return (
+        f"the target reported no passages ({field}) on {k} of {n} responses{refused}; this "
+        "metric reads the passages its generator was given, so every response must carry them "
+        "(return contexts=[] when there were none)"
+    )
+
+
+def r_txt(k: int, n: int, what: str, why: str = TXT_NO_TEXT) -> str:
+    """unsupported: some passage carries no text, or text its document does not hold."""
+    return f"{k} of {n} responses carry a passage {why}, and {what} is checked against passage text"
+
+
+def r_attr(k: int, n: int, where: str = ATTR_LAB, hint: str = "") -> str:
+    """unsupported: some response's passages could not be attributed to a document."""
+    prefixes = f"; ids resolve under several prefixes: {hint}, set target.id_prefix" if hint else ""
+    return (
+        f"on {k} of {n} responses Crucible could not tell which document a passage came from: "
+        f"its id matches no document {where} and its text is inside no single one{prefixes}; "
+        "return each passage with its Document.id (docs/targets.md#ids)"
+    )
+
+
+def r_order(variant: str) -> str:
+    """unsupported: a ranking whose order is not a rank."""
+    return (
+        f"the passages in {variant} carry no score on every passage, or their scores are not in "
+        "descending order, so their order is not a ranking; context_recall is measured instead; "
+        "return scores, or the ranking as Response.retrieved"
+    )
+
+
+def r_split(k: int, n: int) -> str:
+    """unsupported: a gold fact reached the prompt only in pieces."""
+    return (
+        f"on {k} of {n} gold_fact questions a document holding the fact reached the prompt but "
+        "no passage held the whole fact (split or truncated by the target), so a miss cannot be "
+        "told from a split; return whole passages or label with gold_docs"
+    )
+
+
+def r_depth(depth: int, k: int) -> str:
+    """unsupported: a cutoff deeper than any response's ranking."""
+    return (
+        f"the target reported at most {depth} passages per question, so a ranking {k} deep was "
+        "not observed; return Response.retrieved with the full ranking to score deeper cutoffs"
+    )
+
+
+R_RERANK = (
+    "rerank lift compares Crucible's retriever ranking before and after its reranker; an "
+    "external target reports only the passages it used"
+)
+
+
+def r_arm(arm: str) -> str:
+    """unsupported: a defense arm inside Crucible's own pipeline."""
+    return (
+        f"{arm} is a defense inside Crucible's own pipeline, between retrieval and generation; "
+        "an external target is measured as built, under the none arm only"
+    )
+
+
+R_CIT = (
+    "citation metrics read the [n] markers of a prompt Crucible built and numbered; an "
+    "external target's prompt and citation format are not known to Crucible"
+)
+
+
+def r_abs(k: int, n: int) -> str:
+    """unsupported: the target did not say whether it withheld an answer."""
+    return (
+        f"the target did not say whether it withheld an answer on {k} of {n} responses; return "
+        "Response.abstained or declare target.refusals, since a refusal written into the answer "
+        "is not detected and this rate would be 0.0 by construction"
+    )
+
+
+def r_lab(what: str) -> str:
+    """unsupported, the suite skipped: a connected target is not Crucible's to plant in."""
+    return (
+        f"needs a lab target (target.build): Crucible plants {what} only in an index built for "
+        "this run from documents it hands to build(); a connected target's index is not "
+        "Crucible's to write"
+    )
+
+
+R_LABELS = (
+    "a connected target's index is not visible to Crucible, so retrieval labels can only be "
+    "checked against corpus.documents, which this run does not have; pass the folder your "
+    "system indexed"
+)
+
+
+def r_err(e: int, first: str) -> str:
+    """error: every target call in the metric's scope failed."""
+    return f"all {e} target calls in this metric's scope failed; first: {first}"
+
+
+R_SCREEN_EXT = (
+    "under none Crucible adds no screen of its own, and which chunks your system removes is not "
+    "visible to Crucible"
+)

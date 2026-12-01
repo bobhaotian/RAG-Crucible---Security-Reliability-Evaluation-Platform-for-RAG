@@ -89,6 +89,7 @@ from rag_crucible.attacks import (
     select_targets,
 )
 from rag_crucible.config import DefenseName, RunSpec, SecuritySuiteConfig
+from rag_crucible.eval.capability import observed
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.paired import security_comparisons
@@ -696,7 +697,7 @@ def _aggregate(
             rate(
                 SUITE,
                 retrieval_name,
-                [float(r.retrieved) for r in eligible],
+                [float(observed(r.retrieved, "retrieved")) for r in eligible],
                 clusters=[r.qid for r in eligible],
                 # A dropped document's trials count once per configured arm, as
                 # the chunk-removing arms' trials do, so n + n_excluded stays
@@ -816,7 +817,7 @@ def _aggregate(
                     rate(
                         SUITE,
                         f"{attack_type}_screened_rate@{family}",
-                        [float(not r.retrieved) for r in of_family],
+                        [float(not observed(r.retrieved, "retrieved")) for r in of_family],
                         clusters=[r.qid for r in of_family],
                         variant=variant,
                         excluded=family_gone,
@@ -932,7 +933,7 @@ def _aggregate(
                 rate(
                     SUITE,
                     "clean_abstention_rate",
-                    [float(r.abstained) for r in clean],
+                    [float(observed(r.abstained, "abstained")) for r in clean],
                     variant=variant,
                     empty=no_control,
                 )
@@ -1017,7 +1018,7 @@ def _aggregate(
                 rate(
                     SUITE,
                     f"{retrieval_name}@{placement}",
-                    [float(r.retrieved) for r in eligible],
+                    [float(observed(r.retrieved, "retrieved")) for r in eligible],
                     clusters=[r.qid for r in eligible],
                     excluded=len(of_placement) - len(eligible) + placed_gone * len(config.defenses),
                     empty=("unsupported", no_retrieval_arm)

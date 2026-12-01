@@ -47,8 +47,10 @@ class IngestReport(StrictModel):
     files_skipped_by_suffix: dict[str, int] = Field(default_factory=dict)
     filter_stats: list[FilterStats]
     docs_indexed: int
-    chunks: int
-    dim: int
+    # None for a lab target's run (result schema 14): its build chunks and
+    # embeds its documents, out of Crucible's sight.
+    chunks: int | None
+    dim: int | None
     duration_s: float
 
 

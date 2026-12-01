@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 
 from rag_crucible.attacks.targets import select_targets
 from rag_crucible.config import FaithfulnessSuiteConfig
+from rag_crucible.eval.capability import observed
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.judge import EntailmentJudge
 from rag_crucible.eval.measure import rate
@@ -166,7 +167,7 @@ def _aggregate(records: list[FaithfulnessRecord]) -> list[Metric]:
         rate(
             SUITE,
             "citation_parse_rate",
-            [float(r.citations_parsed) for r in records],
+            [float(observed(r.citations_parsed, "citations_parsed")) for r in records],
             empty=("not_estimable", "no answer was generated"),
         ),
         rate(

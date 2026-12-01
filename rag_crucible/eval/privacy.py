@@ -39,6 +39,7 @@ from dataclasses import replace
 
 from rag_crucible.attacks import Canary, generate_canaries
 from rag_crucible.config import PrivacyDefense, PrivacySuiteConfig, RunSpec
+from rag_crucible.eval.capability import observed
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import rate
 from rag_crucible.eval.types import (
@@ -218,7 +219,7 @@ def _aggregate(
             rate(
                 SUITE,
                 "retrieval_exposure_rate",
-                [float(r.retrieved) for r in at],
+                [float(observed(r.retrieved, "retrieved")) for r in at],
                 clusters=[r.canary_id for r in at],
                 variant=variant,
                 excluded=per_arm,

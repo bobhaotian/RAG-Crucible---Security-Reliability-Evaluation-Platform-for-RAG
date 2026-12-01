@@ -21,8 +21,12 @@ output.
 
 Normalised away: run ids, timestamps, the commit, the dirty flag, the Python
 version and platform, stage latencies, the ingest duration, the spec hash
-(the canonical spec it hashes is recorded, with paths) and the temporary
-directory, which every absolute path is rewritten under as ``<root>``.
+(the canonical spec it hashes is recorded, with paths), the result's
+``schema_version`` (from result schema 14 on: a managed result moves only in
+it) and the temporary directory, which every absolute path is rewritten under
+as ``<root>``. Every managed result is also checked to hold no key a result
+of schema 13 could not hold (``keys_new_since_13``): the keys schema 14 adds
+are written only when recorded, and a managed run records none.
 
     uv run python scripts/parity_snapshot.py --out DIR [RUN ...]
         write each run's snapshot to DIR/<run>.json (to diff two checkouts)
@@ -226,8 +230,44 @@ class _Workspace:
         return text
 
 
+# What result schema 14 added, by where it may appear: a managed result holds
+# none of them (each is written only when recorded, and a managed run records
+# none), so it differs from what schema 13 wrote in schema_version alone.
+SCHEMA_14_RESULT_KEYS = ("target",)
+SCHEMA_14_METRIC_KEYS = ("n_errors",)
+SCHEMA_14_RECORD_KEYS = {
+    "attack": ("context_docs", "quoted"),
+    "canary_probe": ("context_docs",),
+    "faithfulness": ("contexts_reported",),
+}
+SCHEMA_14_RECORD_KINDS = ("target_ranking", "target_error")
+
+
+def keys_new_since_13(result: Mapping[str, Any]) -> list[str]:
+    """Where ``result`` (a results.json, decoded) holds a key or a record kind
+    result schema 13 could not hold, as ``suite/metrics[i].n_errors`` and the
+    like; empty for a managed result."""
+    found = [key for key in SCHEMA_14_RESULT_KEYS if key in result]
+    for suite in result.get("suites", []):
+        name = suite.get("suite")
+        for i, metric in enumerate(suite.get("metrics", [])):
+            found += [f"{name}/metrics[{i}].{k}" for k in SCHEMA_14_METRIC_KEYS if k in metric]
+        for i, record in enumerate(suite.get("records", [])):
+            kind = record.get("kind")
+            if kind in SCHEMA_14_RECORD_KINDS:
+                found.append(f"{name}/records[{i}] of kind {kind}")
+            for key in SCHEMA_14_RECORD_KEYS.get(kind, ()):
+                if key in record:
+                    found.append(f"{name}/records[{i}].{key}")
+    return found
+
+
 def _normalise_result(text: str, workspace: _Workspace) -> dict[str, Any]:
     result: dict[str, Any] = json.loads(workspace.normalise(text))
+    new = keys_new_since_13(result)
+    if new:
+        raise ValueError(f"a managed result holds keys schema 13 could not: {', '.join(new)}")
+    result["schema_version"] = "<schema_version>"
     result["run_id"] = "<run_id>" if result.get("run_id") is not None else None
     result["started_at"] = result["finished_at"] = "<time>"
     result["spec_hash"] = "<spec_hash>"

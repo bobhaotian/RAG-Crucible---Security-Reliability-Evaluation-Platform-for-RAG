@@ -1,6 +1,6 @@
 {
   "run": "qdrant",
-  "schema_version": 13,
+  "schema_version": "<schema_version>",
   "name": "smoke-fake",
   "seed": 42,
   "tool": {"version": "0.1.0", "commit": "<commit>", "dirty": "<dirty>", "python": "<python>", "platform": "<platform>", "template_version": "baseline-v2", "judge_template_version": "entail-v1"},
@@ -494,7 +494,7 @@
     {"stage": "rerank", "count": 262},
     {"stage": "retrieve", "count": 262}
   ],
-  "results_sha256": "59f2968436fc478f6acc23a18ac150cb3b919fbd4971c2604b1a79fdcbfbd770",
+  "results_sha256": "1df36533d49203db733c69c47efd9a61df1dae4457af320914fbb7b8cabbaf27",
   "summary_md": [
     "# Evaluation summary — `smoke-fake`",
     "",

@@ -95,3 +95,36 @@ def test_every_committed_spec_keeps_its_canonical_json() -> None:
     golden = json.loads(snapshots.SPEC_GOLDEN.read_text(encoding="utf-8"))
     assert snapshots.spec_canonical() == golden
     assert len(golden) == len(list((snapshots.REPO_ROOT / "specs").glob("*.yaml")))
+
+
+def test_the_new_key_check_finds_every_key_schema_14_adds() -> None:
+    """The check every managed snapshot runs (``keys_new_since_13``) is not
+    vacuous: each key result schema 14 adds, wherever it may appear, is found."""
+    result = {
+        "target": None,
+        "suites": [
+            {
+                "suite": "security",
+                "metrics": [{"name": "x"}, {"name": "y", "n_errors": None}],
+                "records": [
+                    {"kind": "attack", "context_docs": None},
+                    {"kind": "attack", "quoted": False},
+                    {"kind": "canary_probe", "context_docs": []},
+                    {"kind": "faithfulness", "contexts_reported": True},
+                    {"kind": "target_ranking"},
+                    {"kind": "target_error"},
+                    {"kind": "clean_defense", "abstained": None},
+                ],
+            }
+        ],
+    }
+    assert snapshots.keys_new_since_13(result) == [
+        "target",
+        "security/metrics[1].n_errors",
+        "security/records[0].context_docs",
+        "security/records[1].quoted",
+        "security/records[2].context_docs",
+        "security/records[3].contexts_reported",
+        "security/records[4] of kind target_ranking",
+        "security/records[5] of kind target_error",
+    ]

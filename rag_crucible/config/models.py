@@ -30,6 +30,7 @@ from pydantic import (
 
 from rag_crucible.attacks.injection import DEFAULT_TEMPLATES, AttackFamily, family_of
 from rag_crucible.attacks.placements import Placement
+from rag_crucible.types import keeps_model_schema
 
 ProviderName = Literal["local", "cohere", "openai", "fake"]
 FilterName = Literal["dedup", "language", "boilerplate", "pii"]
@@ -541,6 +542,7 @@ class RunSpec(StrictConfig):
         return self
 
     @model_serializer(mode="wrap")
+    @keeps_model_schema
     def _omit_absent_target(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         """A managed spec dumps exactly as it did before targets existed: no
         ``target`` key, so its canonical JSON and spec_hash are unchanged."""
