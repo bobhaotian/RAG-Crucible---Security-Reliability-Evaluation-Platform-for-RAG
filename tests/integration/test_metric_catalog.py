@@ -44,6 +44,7 @@ from rag_crucible.ingest import build_index, chunk_documents
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.qa import QAItem
 from rag_crucible.targets.lab import LabTarget
+from rag_crucible.targets.reasons import r_arm
 from rag_crucible.types import DocMeta, Document
 
 from ..fixtures.targets import misbehaving, template_copy
@@ -244,6 +245,21 @@ async def test_a_metric_without_a_value_takes_a_state_its_entry_names(tmp_path: 
         named = set(re.findall(r"`(\w+)`", definition.when_empty + definition.when_external))
         assert m.state in named, f"{m.suite}/{m.name} is {m.state}; its entry names {named}"
         assert m.n == 0 or m.n is None or m.state == "unsupported"
+
+
+async def test_an_arm_a_target_cannot_run_is_named_in_each_entry_it_is_emitted_under(
+    tmp_path: Path,
+) -> None:
+    """An external target's metric copied to an arm it cannot run is emitted
+    unsupported (R_ARM); its entry must say it appears under that arm, and why."""
+    metrics = await _emitted(tmp_path)
+    copied = [m for m in metrics if m.reason == r_arm(m.variant.removeprefix("defense="))]
+    assert copied
+    for m in copied:
+        definition = definition_for(m.suite, m.name)
+        assert definition is not None
+        assert "`defense=<name>`" in definition.variants, f"{m.name}: {definition.variants}"
+        assert "(R_ARM)" in definition.when_external, f"{m.name}: {definition.when_external}"
 
 
 async def test_every_defense_metric_has_one_panel_and_a_declared_direction(
