@@ -4,6 +4,7 @@ making the calls the suites made on it before, and nothing else."""
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 from typing import Any
 
@@ -365,3 +366,44 @@ def test_no_eval_module_reaches_the_pipeline_or_builds_an_index_itself() -> None
         for path in modules
     }
     assert {name: found for name, found in reached.items() if found} == {}
+
+
+def _packages_imported(path: Path) -> set[str]:
+    """The ``rag_crucible`` packages a module imports, type-only imports included."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            modules = [node.module]
+        elif isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        else:
+            continue
+        found |= {m.split(".")[1] for m in modules if m.startswith("rag_crucible.")}
+    return found
+
+
+def _drawn_from(module: str) -> set[str]:
+    """The packages architecture.md's dependency graph lets ``module`` import,
+    over solid and dashed edges alike."""
+    text = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    graph = text.split("## 5. Module dependency graph", 1)[1].split("```", 2)[1]
+    nodes: dict[str, set[str]] = {}
+    for node, label in re.findall(r"(\w+)\[([^\]]+)\]", graph):
+        nodes[node] = set(re.findall(r"rag_crucible\.(\w+)", label))
+    drawn: set[str] = set()
+    for line in graph.splitlines():
+        edge = re.match(rf"\s*{module}(?:\[[^\]]*\])?\s*(?:-->|-\.->)(?:\|[^|]*\|)?(.*)", line)
+        if edge:
+            for target in re.findall(r"\w+", edge.group(1)):
+                drawn |= nodes[target]
+    return drawn
+
+
+def test_the_dependency_graph_draws_every_package_eval_imports() -> None:
+    """architecture.md: anything not drawn is forbidden. ``obs`` (stage timing,
+    over ``types`` alone) is the one package the graph leaves out, as it says."""
+    imported: set[str] = set()
+    for path in (REPO_ROOT / "rag_crucible" / "eval").glob("*.py"):
+        imported |= _packages_imported(path)
+    assert {"targets", "pipeline", "providers"} <= imported
+    assert imported - {"eval", "obs"} - _drawn_from("eval") == set()

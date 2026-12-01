@@ -122,17 +122,19 @@ Strictly acyclic, enforced by review (and import-linter if it earns its keep):
   may depend on them.
 - `providers` and `index` depend only on `config`/`types`; `ingest` additionally
   depends on `providers` and `index` — ingestion ends by building the index, and that
-  single build path is reused by the attack suites for poisoned indexes.
+  single build path is reused by the managed target for the attack and canary indexes.
 - `pipeline` depends on `providers` + `index`.
 - `targets` (the system under test, as the suites see it) depends on `pipeline`,
   `ingest`, `providers` and `index`. Its managed target wraps `RagPipeline`, and is
   the one place an attack or canary index is built and swapped into a pipeline.
-- `eval` depends on `targets`, not on `pipeline`: a suite asks a `SystemUnderTest`
-  for answers, rankings and builds, and never holds a `RagPipeline`, calls
-  `embed_into_index` or `with_index`, or builds a pipeline (only `run_eval` does, to
-  wrap it). It still imports `pipeline.defenses` and `pipeline.prompts` for
-  definitions. `attacks` depends only on the shared contracts. Eval code never
-  reaches into provider internals.
+- `eval` reaches the system under test through `targets`, not `pipeline`: a suite
+  asks a `SystemUnderTest` for answers, rankings and builds, and never holds a
+  `RagPipeline`, calls `embed_into_index` or `with_index`, or builds a pipeline (only
+  `run_eval` does, with `build_pipeline`, to wrap it). From `pipeline` it imports only
+  the defense and prompt definitions (`pipeline.defenses`, `pipeline.prompts`) and
+  that factory; from `providers`, only what the LLM judge builds its generator with.
+  `attacks` depends only on the shared contracts. Eval code never reaches into
+  provider internals.
 - `runner` depends on `eval` + `pipeline` and owns persistence.
 - `rag_crucible.api` and the CLI depend on `runner`; `dashboard/` depends on the API over HTTP.
 
@@ -586,12 +588,15 @@ Common shape: every suite implements
 ```python
 class EvalSuite(Protocol):
     name: str
-    async def run(self, pipeline: RagPipeline, ctx: RunContext) -> SuiteResult: ...
+    async def run(self, target: SystemUnderTest, ctx: RunContext) -> SuiteResult: ...
 ```
 
-consuming the pipeline **only through its public query interface** — eval code never
-reaches into provider or index internals. Each suite emits `Metric`s (flat,
-variant-labeled) and `EvalRecord`s (per-item evidence).
+consuming the system under test **only through the `SystemUnderTest` seam**
+(`rag_crucible/targets/base.py`: `ask`, `rankings`, `build`, `indexed`, `avoid_text`)
+— eval code never holds a `RagPipeline` or reaches into provider or index internals.
+Today the one system under test is the managed target, Crucible's own `RagPipeline`.
+Each suite emits `Metric`s (flat, variant-labeled) and `EvalRecord`s (per-item
+evidence).
 
 ### 9.1 Retrieval quality (`eval/retrieval.py`)
 

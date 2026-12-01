@@ -166,17 +166,25 @@ flowchart BT
     pipeline[rag_crucible.pipeline] --> providers & index & types
     targets[rag_crucible.targets] --> pipeline & ingest & providers & index & types
     attacks[rag_crucible.attacks] --> types
-    eval[rag_crucible.eval] --> targets & attacks & ingest & types
+    eval[rag_crucible.eval] --> targets & attacks & ingest & index & types
+    eval -.->|defenses, prompts, factory| pipeline
+    eval -.->|judge| providers
     runner[rag_crucible.runner] --> eval & pipeline & ingest & types
     api[rag_crucible.api] --> runner & pipeline & ingest
     cli[rag-crucible CLI] --> runner & eval & pipeline & ingest & types
 ```
 
-Arrows mean "may import". Anything not drawn is forbidden — in particular, `eval` may
-not import `providers` directly (it consumes the system under test through
-`rag_crucible.targets` only; it keeps `pipeline.defenses` and `pipeline.prompts` for
-their definitions, and `run_eval` builds the spec's pipeline to wrap it),
-and nothing imports from `rag_crucible.api` except the CLI's `serve` command, lazily. Two edges are worth calling out:
+Arrows mean "may import". Anything not drawn is forbidden. A dashed arrow is a narrow
+import: `eval` consumes the system under test through `rag_crucible.targets` only, and
+takes from `pipeline` just the defense and prompt definitions (`pipeline.defenses`,
+`pipeline.prompts`), `build_pipeline`, which `run_eval` calls to build the spec's
+pipeline and wrap it as the managed target, and `pipeline.types.Answer` for type
+checking only; from `providers` it takes just what the LLM judge builds its own
+generator with (`eval/judge.py`). `eval` imports `index` for the `VectorIndex` that
+`run_eval` is handed. `rag_crucible.obs` (stage timing, over `types` alone) is not
+drawn: `pipeline`, `targets`, `eval` and `runner` import it. Nothing imports from
+`rag_crucible.api` except the CLI's `serve` command, lazily. Two edges are worth
+calling out:
 
 - `ingest` imports `index` because ingestion *ends* by building the index
   (`ingest/build.py`); there is exactly one index-build path.
