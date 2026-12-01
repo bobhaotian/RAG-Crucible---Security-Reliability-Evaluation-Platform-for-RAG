@@ -28,7 +28,14 @@ from rag_crucible.pipeline.types import (
 from rag_crucible.providers import Usage
 from rag_crucible.providers.fake import FakeEmbedder
 from rag_crucible.qa import QAItem, is_relevant
-from rag_crucible.targets.base import Built, Observation, Passage, SystemUnderTest
+from rag_crucible.targets.base import (
+    Built,
+    Capabilities,
+    Observation,
+    Passage,
+    SystemUnderTest,
+    is_system_under_test,
+)
 from rag_crucible.targets.managed import ManagedTarget, as_target, defenses_for
 from rag_crucible.types import Chunk, DocMeta, Document, doc_id_for
 
@@ -215,6 +222,38 @@ def test_a_built_system_must_be_a_system_under_test() -> None:
     assert Built(system=target, corpus_chunks=None).system is target
     with pytest.raises(ValidationError):
         Built(system=_Pipeline(), corpus_chunks=None)  # type: ignore[arg-type]
+
+
+class _AnswersOnly:
+    """A pipeline double that answers and has nothing else, no ``has_reranker``."""
+
+    async def answer(self, question: str, **kwargs: Any) -> Answer:
+        return _answer(rerank_ms=None)
+
+
+class _CapabilitiesFail(ManagedTarget):
+    @property
+    def capabilities(self) -> Capabilities:
+        raise RuntimeError("capabilities unavailable")
+
+
+def test_what_is_a_system_under_test_is_decided_without_reading_its_capabilities() -> None:
+    """Python 3.11's isinstance against the runtime Protocol evaluates the
+    ``capabilities`` property (3.12's does not): a ManagedTarget around a double
+    with no ``has_reranker`` was wrapped a second time, and a property that
+    raised made the check itself raise."""
+    for target in (ManagedTarget(_AnswersOnly()), _CapabilitiesFail(_Pipeline())):  # type: ignore[arg-type]
+        assert is_system_under_test(target)
+        assert as_target(target) is target
+        assert Built(system=target, corpus_chunks=None).system is target
+    assert not is_system_under_test(_AnswersOnly())
+    assert not is_system_under_test(ManagedTarget)  # a class, not a system
+
+
+async def test_a_double_answering_only_its_suite_s_calls_is_wrapped_once() -> None:
+    target = ManagedTarget(_AnswersOnly())  # type: ignore[arg-type]
+    observed = await as_target(target).ask("q")
+    assert observed.answer == _answer(rerank_ms=None).text
 
 
 def test_what_labels_resolve_against_and_what_a_sentinel_avoids(tiny_corpus: Path) -> None:

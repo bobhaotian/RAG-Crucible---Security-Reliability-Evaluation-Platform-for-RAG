@@ -15,9 +15,9 @@ through ``require_*``, which raises rather than read a missing value as empty.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol, TypeGuard, runtime_checkable
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, PlainValidator
 
 from rag_crucible.config import DefenseName
 from rag_crucible.pipeline.types import Citation
@@ -153,12 +153,37 @@ class SystemUnderTest(Protocol):
     async def aclose(self) -> None: ...
 
 
+# The protocol's members, as its class body declares them.
+_MEMBERS = tuple(name for name in vars(SystemUnderTest) if not name.startswith("_"))
+
+
+def is_system_under_test(obj: object) -> TypeGuard[SystemUnderTest]:
+    """Whether ``obj``'s class defines every member of ``SystemUnderTest``.
+
+    Decided on the class, never by ``isinstance``: on Python 3.11 an isinstance
+    check against a runtime Protocol evaluates the ``capabilities`` property, so
+    a property that fails would make a system read as no system (or make the
+    check raise); 3.12 reads the class without running it."""
+    if isinstance(obj, type):
+        return False
+    return all(hasattr(type(obj), name) for name in _MEMBERS)
+
+
+def _system_under_test(value: object) -> SystemUnderTest:
+    if is_system_under_test(value):
+        return value
+    if isinstance(value, type):
+        raise ValueError(f"the class {value.__name__} is not a system under test, an instance is")
+    missing = ", ".join(name for name in _MEMBERS if not hasattr(type(value), name))
+    raise ValueError(f"{type(value).__name__} is not a system under test: it lacks {missing}")
+
+
 class Built(StrictModel):
     """A system built for one run condition."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
 
-    system: SystemUnderTest
+    system: Annotated[SystemUnderTest, PlainValidator(_system_under_test)]
     # The clean corpus's chunks, as indexed (managed: the clean screen's
     # sample); None when the system does not report its chunks.
     corpus_chunks: list[Chunk] | None

@@ -9,7 +9,7 @@ metrics, records, prompts and judge inputs are unchanged
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TypeAlias
+from typing import TypeAlias, cast
 
 from rag_crucible.config import DefenseName, DefensesConfig, RunSpec
 from rag_crucible.ingest import chunk_documents, embed_into_index, indexed_corpus
@@ -25,6 +25,7 @@ from rag_crucible.targets.base import (
     Passage,
     Ranking,
     SystemUnderTest,
+    is_system_under_test,
 )
 from rag_crucible.types import Document
 
@@ -45,10 +46,11 @@ def defenses_for(arm: DefenseName) -> DefensesConfig:
 def as_target(target: TargetLike, spec: RunSpec | None = None) -> SystemUnderTest:
     """``target`` when it is a system under test, else ``target`` wrapped as
     managed. ``spec`` is what a managed build chunks with and what its prompt
-    shows; a suite that builds nothing may leave it out."""
-    if isinstance(target, SystemUnderTest):
+    shows; a suite that builds nothing may leave it out. Which it is, is read
+    off its class (``is_system_under_test``), never its capabilities."""
+    if is_system_under_test(target):
         return target
-    return ManagedTarget(target, spec)
+    return ManagedTarget(cast(RagPipeline, target), spec)
 
 
 class ManagedTarget:
