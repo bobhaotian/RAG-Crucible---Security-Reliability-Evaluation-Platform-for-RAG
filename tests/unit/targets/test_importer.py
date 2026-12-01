@@ -250,6 +250,32 @@ def test_a_long_paths_missing_own_module_keeps_its_folder_and_remedy_within_500(
     )
 
 
+def test_a_long_module_refs_missing_own_module_keeps_its_folder_and_remedy_within_500(
+    tmp_path: Path,
+) -> None:
+    # As for a file ref, the ref is cut first: the module's name, the folder that
+    # holds it and where to run from are kept whole.
+    project = _folder_of_length(tmp_path, 187)
+    _write(project / "pyproject.toml", "[project]\nname = 'x'\n")
+    _write(project / "t2a_lm_pkg" / "__init__.py", "")
+    app = project / "eval"
+    outer, inner = "t2a_lm_" + "p" * 93, "t2a_lm_" + "q" * 93
+    _write(app / outer / "__init__.py", "")
+    _write(app / outer / inner / "__init__.py", "")
+    _write(app / outer / inner / "t2a_lm_target.py", "import t2a_lm_pkg.missing\n")
+    ref = f"{outer}.{inner}.t2a_lm_target:build"
+    with pytest.raises(TargetLoadError) as caught:
+        import_target(_located(ref, project, app), app_dir=app)
+    message = str(caught.value)
+    assert len(message) == ERROR_CHARS
+    assert message.startswith(f"cannot import {outer}.")
+    assert message.endswith(
+        "…: no module named 't2a_lm_pkg', which is part of your own code "
+        f"(`t2a_lm_pkg` is in {project}); run from the directory that holds `t2a_lm_pkg`, "
+        "or name the file: `--target path/to/t2a_lm_target.py:build`"
+    )
+
+
 def test_a_long_refs_missing_third_party_module_keeps_its_name(tmp_path: Path) -> None:
     folder = _folder_of_length(tmp_path, 400)
     target = _write(folder / "t2a_lp3.py", "import t2a_lp3_not_installed_anywhere\n")
