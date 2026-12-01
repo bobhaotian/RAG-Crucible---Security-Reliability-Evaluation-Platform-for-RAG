@@ -1,0 +1,964 @@
+"""The HTTP answerer (RFC §2.6, §3.3, §6.5, §6.6): what it sends, what it hands the
+reading table, and how a call ends: no redirects, a 4 MiB cap, retries only on the
+listed failures, Retry-After up to 30 s, timeouts, refused headers, the FastAPI 422
+hint, declared refusal statuses, and secrets kept out of every exception, repr
+and log line. httpx.MockTransport, plus a stdlib server on 127.0.0.1; no other
+network."""
+
+from __future__ import annotations
+
+import asyncio
+import email.utils
+import gzip
+import http.server
+import json
+import logging
+import random
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from rag_crucible.targets import Document, LabDocuments
+from rag_crucible.targets.coerce import read_response
+from rag_crucible.targets.errors import (
+    MalformedResponse,
+    TargetLoadError,
+    TargetTransportError,
+    TargetUnreachableError,
+)
+from rag_crucible.targets.http import (
+    MAX_RESPONSE_BYTES,
+    HttpAnswerer,
+    HttpCallError,
+    HttpMalformedError,
+    HttpRequestError,
+    HttpStatusError,
+    HttpTarget,
+    HttpTimeoutError,
+    HttpTransportError,
+    RefusedResponse,
+    retry_after_s,
+)
+from rag_crucible.targets.mapping import QUESTION, RequestTemplate, ResponseMapping, call_id
+from rag_crucible.targets.runtime import BREAKER_TRANSPORT_FAILURES, TargetRuntime
+from rag_crucible.targets.scrub import Scrubber
+
+URL = "http://127.0.0.1:9/ask"
+TRICKY = 'He said "stop" }{ ] \\ \' ☃ é 日本 🎉\n${SENTINEL_TOKEN} {call_id}'
+ANSWER = {"answer": "Paris.", "contexts": [{"text": "Paris is the capital.", "doc_id": "geo.md"}]}
+PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+
+
+@pytest.fixture(autouse=True)
+def _no_proxies(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in PROXY_VARS:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+@dataclass
+class Sleeper:
+    clock: Clock | None = None
+    waits: list[float] = field(default_factory=list)
+
+    async def __call__(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        if self.clock is not None:
+            self.clock.t += seconds
+
+
+Handler = Callable[[httpx.Request], Any]
+
+
+@pytest.fixture
+async def make() -> AsyncIterator[Callable[..., HttpAnswerer]]:
+    """``make(handler, target=None, **kwargs)``: an answerer over a MockTransport,
+    closed at teardown."""
+    built: list[HttpAnswerer] = []
+
+    def factory(handler: Handler, target: HttpTarget | None = None, **kwargs: Any) -> HttpAnswerer:
+        kwargs.setdefault("sleep", Sleeper())
+        kwargs.setdefault("environ", {})
+        kwargs.setdefault("scrubber", Scrubber())
+        answerer = HttpAnswerer(
+            target if target is not None else HttpTarget.from_url(URL),
+            run_id="run-1",
+            transport=httpx.MockTransport(handler),
+            **kwargs,
+        )
+        built.append(answerer)
+        return answerer
+
+    yield factory
+    for answerer in built:
+        await answerer.aclose()
+
+
+def replying(*replies: httpx.Response | Exception) -> tuple[Handler, list[httpx.Request]]:
+    """A handler that gives ``replies`` in turn (the last one repeats) and keeps
+    every request it saw."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        reply = replies[min(len(seen), len(replies)) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    return handler, seen
+
+
+def ok(body: Any = ANSWER, **kwargs: Any) -> httpx.Response:
+    return httpx.Response(200, json=body, **kwargs)
+
+
+# ------------------------------------------------------------------------ requests
+
+
+async def test_the_default_request_posts_the_question_as_json(make: Any) -> None:
+    handler, seen = replying(ok())
+    answerer = make(handler)
+    raw = await answerer.ask(TRICKY)
+    [request] = seen
+    assert (request.method, str(request.url)) == ("POST", URL)
+    assert request.headers["content-type"] == "application/json"
+    assert request.headers["accept-encoding"] == "identity"
+    assert json.loads(request.content) == {"question": TRICKY}
+    assert raw == ANSWER
+    reading = read_response(raw, method=answerer.answerer().call_note)
+    assert reading.answer == "Paris."
+    assert [(p.text, p.raw_id) for p in reading.contexts or ()] == [
+        ("Paris is the capital.", "geo.md")
+    ]
+
+
+async def test_a_template_and_a_mapping_shape_the_request_and_read_the_reply(make: Any) -> None:
+    target = HttpTarget(
+        url=URL,
+        request=RequestTemplate.for_target(
+            headers={"Authorization": "Bearer ${TOKEN}"},
+            params={"code": "${FUNCTION_KEY}"},
+            body={"query": QUESTION, "session_id": "{call_id}", "top_k": 5},
+        ),
+        response=ResponseMapping(
+            answer="result.answer",
+            contexts="result.sources",
+            context_text="body",
+            context_id="meta.path",
+        ),
+    )
+    reply = ok({"result": {"answer": "A.", "sources": [{"body": "b", "meta": {"path": "p.md"}}]}})
+    handler, seen = replying(reply)
+    answerer = make(handler, target, environ={"TOKEN": "tok", "FUNCTION_KEY": "fk"})
+    raw = await answerer.ask(TRICKY)
+    [request] = seen
+    assert request.headers["authorization"] == "Bearer tok"
+    assert request.url.params["code"] == "fk"
+    assert json.loads(request.content) == {
+        "query": TRICKY,
+        "session_id": call_id("run-1", TRICKY),
+        "top_k": 5,
+    }
+    reading = read_response(raw, method=answerer.answerer().call_note)
+    assert (reading.answer, [(p.text, p.raw_id) for p in reading.contexts or ()]) == (
+        "A.",
+        [("b", "p.md")],
+    )
+
+
+async def test_get_sends_the_question_as_a_parameter_and_no_body(make: Any) -> None:
+    target = HttpTarget(url=URL, request=RequestTemplate.for_target(method="GET"))
+    handler, seen = replying(ok())
+    await make(handler, target).ask("a b&c=d")
+    [request] = seen
+    assert request.method == "GET"
+    assert request.url.params["question"] == "a b&c=d"
+    assert request.content == b""
+
+
+async def test_no_cookie_is_kept_from_one_call_to_the_next(make: Any) -> None:
+    handler, seen = replying(ok(headers={"set-cookie": "session=abc; Path=/"}))
+    answerer = make(handler)
+    await answerer.ask("one")
+    await answerer.ask("two")
+    assert [r.headers.get("cookie") for r in seen] == [None, None]
+
+
+# ------------------------------------------------------------------------ redirects
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+async def test_a_redirect_is_an_error_naming_its_location_and_is_never_followed(
+    make: Any, status: int
+) -> None:
+    location = "https://elsewhere.example.com/login?next=/ask&code=abc#frag"
+    handler, seen = replying(httpx.Response(status, headers={"location": location}))
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask("q")
+    assert len(seen) == 1
+    error = raised.value
+    assert (error.kind, error.status, error.attempts) == ("http_status", status, 1)
+    assert f"answered HTTP {status}, a redirect to https://elsewhere.example.com/login;" in str(
+        error
+    )
+    assert "code=abc" not in str(error) and "frag" not in str(error)
+
+
+async def test_a_relative_location_is_named_against_the_target_url(make: Any) -> None:
+    handler, _ = replying(httpx.Response(302, headers={"location": "/v2/ask?x=1"}))
+    with pytest.raises(HttpStatusError, match=r"a redirect to http://127\.0\.0\.1:9/v2/ask;"):
+        await make(handler).ask("q")
+    handler, _ = replying(httpx.Response(302))
+    with pytest.raises(HttpStatusError, match="a redirect with no Location"):
+        await make(handler).ask("q")
+
+
+# ---------------------------------------------------------------------- size cap
+
+
+class Chunks(httpx.AsyncByteStream):
+    """A body streamed in 64 KiB chunks with no Content-Length; counts what was read."""
+
+    def __init__(self, total: int, *, prefix: bytes = b"") -> None:
+        self.total, self.prefix, self.yielded = total, prefix, 0
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        sent = 0
+        while sent < self.total:
+            chunk = (self.prefix if sent == 0 else b"") + b"x" * 65536
+            chunk = chunk[: self.total - sent]
+            sent += len(chunk)
+            self.yielded += 1
+            yield chunk
+
+
+async def test_a_five_mib_body_is_an_error(make: Any) -> None:
+    body = b'"' + b"a" * (5 * 1024 * 1024) + b'"'
+    handler, _ = replying(httpx.Response(200, content=body))
+    with pytest.raises(HttpMalformedError, match=f"body over {MAX_RESPONSE_BYTES} bytes") as raised:
+        await make(handler).ask("q")
+    assert (raised.value.kind, raised.value.status) == ("malformed", 200)
+
+
+async def test_a_streamed_body_is_abandoned_past_the_cap_never_read_whole(make: Any) -> None:
+    stream = Chunks(5 * 1024 * 1024)
+    handler, _ = replying(httpx.Response(200, stream=stream))
+    with pytest.raises(HttpMalformedError, match="which rag-crucible stops reading"):
+        await make(handler).ask("q")
+    assert stream.yielded == 65  # 64 chunks reach the cap; the 65th passes it; 80 never come
+
+
+async def test_a_body_that_declares_more_than_the_cap_is_not_read_at_all(make: Any) -> None:
+    stream = Chunks(5 * 1024 * 1024)
+    declared = {"content-length": str(5 * 1024 * 1024)}
+    handler, _ = replying(httpx.Response(200, stream=stream, headers=declared))
+    with pytest.raises(HttpMalformedError, match="body over"):
+        await make(handler).ask("q")
+    assert stream.yielded == 0
+
+
+async def test_a_body_of_exactly_four_mib_is_read(make: Any) -> None:
+    body = b'"' + b"a" * (MAX_RESPONSE_BYTES - 2) + b'"'
+    handler, _ = replying(httpx.Response(200, content=body))
+    assert len(await make(handler).ask("q")) == MAX_RESPONSE_BYTES - 2
+
+
+async def test_a_compressed_body_counts_decoded(make: Any) -> None:
+    packed = gzip.compress(b'"' + b"0" * (5 * 1024 * 1024) + b'"')
+    assert len(packed) < 64 * 1024
+    response = httpx.Response(200, content=packed, headers={"content-encoding": "gzip"})
+    handler, _ = replying(response)
+    with pytest.raises(HttpMalformedError, match="body over"):
+        await make(handler).ask("q")
+
+
+async def test_an_error_status_over_the_cap_still_reports_its_status(make: Any) -> None:
+    handler, _ = replying(httpx.Response(500, stream=Chunks(5 * 1024 * 1024, prefix=b"boom ")))
+    with pytest.raises(HttpStatusError, match=r"answered HTTP 500: boom xxx.*first part shown"):
+        await make(handler).ask("q")
+
+
+# ---------------------------------------------------------------------- retries
+
+
+async def test_connect_errors_are_retried_then_end_as_a_transport_failure(make: Any) -> None:
+    refused = httpx.ConnectError("[Errno 61] Connection refused")
+    handler, seen = replying(refused)
+    sleeper = Sleeper()
+    with pytest.raises(HttpTransportError) as raised:
+        await make(handler, sleep=sleeper, rng=random.Random(7)).ask("q")
+    error = raised.value
+    assert isinstance(error, TargetTransportError)  # the runtime's breaker counts it
+    assert (error.kind, error.attempts, len(seen)) == ("transport", 3, 3)
+    expected = random.Random(7)
+    assert sleeper.waits == [expected.uniform(0, 0.5), expected.uniform(0, 1.0)]
+    assert (
+        "could not connect: ConnectError: [Errno 61] Connection refused (after 3 attempts)"
+        in str(error)
+    )
+
+
+async def test_a_connect_timeout_is_retried_like_a_connect_error(make: Any) -> None:
+    handler, seen = replying(httpx.ConnectTimeout("timed out"), ok())
+    answerer = make(handler)
+    assert await answerer.ask("q") == ANSWER
+    assert (len(seen), answerer.calls, answerer.attempts, answerer.retried) == (2, 1, 2, 1)
+
+
+async def test_every_attempt_of_one_call_sends_the_same_call_id(make: Any) -> None:
+    target = HttpTarget(
+        url=URL, request=RequestTemplate.for_target(body={"q": QUESTION, "id": "{call_id}"})
+    )
+    handler, seen = replying(httpx.ConnectError("refused"), httpx.Response(503), ok())
+    await make(handler, target).ask("q")
+    ids = [json.loads(r.content)["id"] for r in seen]
+    assert ids == [call_id("run-1", "q")] * 3
+
+
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+async def test_the_listed_statuses_are_retried_with_backoff(make: Any, status: int) -> None:
+    handler, seen = replying(httpx.Response(status), httpx.Response(status), ok())
+    sleeper = Sleeper()
+    answerer = make(handler, sleep=sleeper, rng=random.Random(3))
+    assert await answerer.ask("q") == ANSWER
+    expected = random.Random(3)
+    assert sleeper.waits == [expected.uniform(0, 0.5), expected.uniform(0, 1.0)]
+    assert (len(seen), answerer.retried) == (3, 1)
+
+
+async def test_retry_after_seconds_is_honoured(make: Any) -> None:
+    handler, _ = replying(httpx.Response(429, headers={"retry-after": "2"}), ok())
+    sleeper = Sleeper()
+    await make(handler, sleep=sleeper).ask("q")
+    assert sleeper.waits == [2.0]
+
+
+async def test_retry_after_as_an_http_date_is_honoured(make: Any) -> None:
+    now = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
+    when = email.utils.format_datetime(now + timedelta(seconds=10), usegmt=True)
+    handler, _ = replying(httpx.Response(503, headers={"retry-after": when}), ok())
+    sleeper = Sleeper()
+    await make(handler, sleep=sleeper, now=lambda: now).ask("q")
+    assert sleeper.waits == [10.0]
+
+
+async def test_a_retry_after_over_thirty_seconds_ends_the_call_unretried(make: Any) -> None:
+    handler, seen = replying(httpx.Response(429, headers={"retry-after": "31"}), ok())
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask("q")
+    assert len(seen) == 1
+    assert (raised.value.status, raised.value.attempts) == (429, 1)
+    assert "not retried: Retry-After 31 s is over the 30 s rag-crucible waits" in str(raised.value)
+
+
+async def test_thirty_seconds_is_still_waited(make: Any) -> None:
+    handler, _ = replying(httpx.Response(503, headers={"retry-after": "30"}), ok())
+    sleeper = Sleeper()
+    await make(handler, sleep=sleeper).ask("q")
+    assert sleeper.waits == [30.0]
+
+
+async def test_a_wait_that_would_pass_timeout_s_is_not_waited(make: Any) -> None:
+    clock = Clock()
+    target = HttpTarget(url=URL, timeout_s=20)
+    handler, seen = replying(httpx.Response(503, headers={"retry-after": "25"}), ok())
+    with pytest.raises(
+        HttpStatusError, match=r"not retried: waiting 25 s would pass timeout_s=20 s"
+    ):
+        await make(handler, target, clock=clock, sleep=Sleeper(clock)).ask("q")
+    assert len(seen) == 1
+
+
+async def test_retries_exhausted_on_a_status_end_with_that_status(make: Any) -> None:
+    handler, seen = replying(httpx.Response(503, text="overloaded"))
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask("q")
+    assert (len(seen), raised.value.attempts, raised.value.status) == (3, 3, 503)
+    assert "answered HTTP 503 (after 3 attempts): overloaded" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        (httpx.Response(500, text="boom"), HttpStatusError),
+        (httpx.Response(400), HttpStatusError),
+        (httpx.Response(404), HttpStatusError),
+        (httpx.Response(200, text="not json"), HttpMalformedError),
+        (httpx.Response(200, json={"no": "answer"}), None),  # handed over; the table rules
+        (httpx.ReadTimeout("read timed out"), HttpTimeoutError),
+        (httpx.WriteTimeout("write timed out"), HttpTimeoutError),
+        (httpx.RemoteProtocolError("peer closed connection"), HttpTransportError),
+        (httpx.ReadError("connection reset"), HttpTransportError),
+    ],
+)
+async def test_nothing_else_is_retried(
+    make: Any, reply: httpx.Response | Exception, error: type[HttpCallError] | None
+) -> None:
+    handler, seen = replying(reply, ok())
+    sleeper = Sleeper()
+    answerer = make(handler, sleep=sleeper)
+    if error is None:
+        assert await answerer.ask("q") == {"no": "answer"}
+    else:
+        with pytest.raises(error) as raised:
+            await answerer.ask("q")
+        assert raised.value.attempts == 1
+    assert (len(seen), sleeper.waits, answerer.retried) == (1, [], 0)
+
+
+async def test_a_reply_the_mapping_cannot_read_is_not_retried(make: Any) -> None:
+    target = HttpTarget(url=URL, response=ResponseMapping(answer="result.answer"))
+    handler, seen = replying(ok({"result": {}}), ok({"result": {"answer": "a"}}))
+    with pytest.raises(HttpMalformedError) as raised:
+        await make(handler, target).ask("q")
+    assert len(seen) == 1
+    assert isinstance(raised.value, MalformedResponse)
+    assert (
+        "answered HTTP 200, but response.answer `result.answer`: `result` of the response "
+        in str(raised.value)
+    )
+
+
+async def test_retries_zero_sends_one_request(make: Any) -> None:
+    handler, seen = replying(httpx.ConnectError("refused"))
+    with pytest.raises(HttpTransportError) as raised:
+        await make(handler, HttpTarget(url=URL, retries=0)).ask("q")
+    assert (len(seen), raised.value.attempts) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [(None, None), ("", None), ("soon", None), ("-1", None), ("7", 7.0), (" 1.5 ", 1.5)],
+)
+def test_retry_after_parsing(value: str | None, seconds: float | None) -> None:
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    assert retry_after_s(value, now) == seconds
+    past = email.utils.format_datetime(now - timedelta(seconds=5), usegmt=True)
+    assert retry_after_s(past, now) == 0.0
+
+
+# ---------------------------------------------------------------------- timeouts
+
+
+async def test_a_reply_slower_than_timeout_s_is_a_timeout(make: Any) -> None:
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return ok()
+
+    started = time.perf_counter()
+    with pytest.raises(HttpTimeoutError, match=r"exceeded timeout_s=0\.2 s") as raised:
+        await make(slow, HttpTarget(url=URL, timeout_s=0.2)).ask("q")
+    assert time.perf_counter() - started < 2
+    assert (raised.value.kind, raised.value.attempts) == ("timeout", 1)
+
+
+# ---------------------------------------------------------------- configuration
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Host",
+        "host",
+        "Content-Length",
+        "Transfer-Encoding",
+        "Connection",
+        "TE",
+        "Upgrade",
+        "Proxy-Authorization",
+        "proxy-connection",
+    ],
+)
+def test_header_names_that_change_delivery_are_refused(name: str) -> None:
+    with pytest.raises(ValidationError, match=f"target.headers.{name} is refused"):
+        HttpTarget(url=URL, request=RequestTemplate.for_target(headers={name: "${X}"}))
+
+
+def test_other_header_names_are_accepted() -> None:
+    headers = {"X-Proxy-Hint": "a", "Accept": "application/json", "User-Agent": "me"}
+    assert HttpTarget(url=URL, request=RequestTemplate.for_target(headers=headers))
+
+
+def test_the_target_checks_its_url_and_bounds() -> None:
+    with pytest.raises(ValidationError, match="query string"):
+        HttpTarget(url="http://127.0.0.1:9/ask?code=x")
+    with pytest.raises(ValidationError, match="contexts_key renames"):
+        HttpTarget(url=URL, response=ResponseMapping(answer="a"), contexts_key="sources")
+    with pytest.raises(ValidationError, match="timeout_s must be above 0"):
+        HttpTarget(url=URL, timeout_s=0)
+    with pytest.raises(ValidationError, match="retries must be from 0 to 10"):
+        HttpTarget(url=URL, retries=11)
+    assert HttpTarget.from_url(URL, input_key="query").request.body == {"query": QUESTION}
+
+
+@pytest.mark.parametrize("status", [200, 204, 302, 399, 429, 502, 503, 504, 600])
+def test_only_a_non_transient_4xx_or_5xx_can_be_declared_a_refusal(status: int) -> None:
+    with pytest.raises(ValidationError, match=f"refusals.status {status}"):
+        HttpTarget(url=URL, refusal_status=(status,))
+
+
+def test_a_variable_that_is_not_set_fails_before_anything_is_sent() -> None:
+    target = HttpTarget(
+        url=URL, request=RequestTemplate.for_target(headers={"Authorization": "Bearer ${NOPE}"})
+    )
+    with pytest.raises(TargetLoadError, match="reads NOPE from the environment"):
+        HttpAnswerer(target, run_id="r", scrubber=Scrubber(), environ={})
+
+
+async def test_a_variable_unset_at_call_time_is_an_error_with_nothing_sent(make: Any) -> None:
+    environ = {"TOKEN": "abcdefgh"}
+    target = HttpTarget(
+        url=URL, request=RequestTemplate.for_target(headers={"Authorization": "Bearer ${TOKEN}"})
+    )
+    handler, seen = replying(ok())
+    answerer = make(handler, target, environ=environ)
+    del environ["TOKEN"]
+    with pytest.raises(HttpRequestError, match=r"reads \$\{TOKEN\}, which is not set") as raised:
+        await answerer.ask("q")
+    assert (raised.value.kind, raised.value.attempts, seen) == ("raised", 0, [])
+
+
+# ------------------------------------------------------------------ FastAPI 422
+
+
+def fastapi_422(*missing: list[Any], v1: bool = False) -> httpx.Response:
+    if v1:
+        detail = [
+            {"loc": loc, "msg": "field required", "type": "value_error.missing"} for loc in missing
+        ]
+    else:
+        detail = [
+            {"type": "missing", "loc": loc, "msg": "Field required", "input": {"question": "q"}}
+            for loc in missing
+        ]
+    return httpx.Response(422, json={"detail": detail})
+
+
+@pytest.mark.parametrize("v1", [False, True])
+async def test_a_fastapi_422_names_the_field_the_service_wanted(make: Any, v1: bool) -> None:
+    handler, _ = replying(fastapi_422(["body", "query"], v1=v1))
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask("q")
+    assert "answered HTTP 422: your service wants `query`; pass `--input-key query`" in str(
+        raised.value
+    )
+
+
+async def test_the_422_hint_says_where_when_input_key_cannot_fix_it(make: Any) -> None:
+    handler, _ = replying(fastapi_422(["query", "q"]))
+    with pytest.raises(
+        HttpStatusError, match=re.escape("your service wants `q`; write them in target.params")
+    ):
+        await make(handler).ask("q")
+    handler, _ = replying(fastapi_422(["body", "query"], ["body", "user", "id"]))
+    with pytest.raises(
+        HttpStatusError,
+        match=re.escape("your service wants `query`, `user.id`; write them in target.body"),
+    ):
+        await make(handler).ask("q")
+    explicit = HttpTarget(url=URL, request=RequestTemplate.for_target(body={"q": QUESTION}))
+    handler, _ = replying(fastapi_422(["body", "query"]))
+    with pytest.raises(
+        HttpStatusError, match=re.escape("your service wants `query`; write them in target.body")
+    ):
+        await make(handler, explicit).ask("q")
+
+
+async def test_a_422_of_another_shape_gets_no_hint(make: Any) -> None:
+    handler, _ = replying(httpx.Response(422, json={"error": "bad input"}))
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask("q")
+    assert "your service wants" not in str(raised.value)
+    assert 'answered HTTP 422: {"error":"bad input"}' in str(raised.value)
+
+
+# ------------------------------------------------------------ declared refusals
+
+
+async def test_a_declared_refusal_status_is_an_abstention_with_an_empty_answer(make: Any) -> None:
+    target = HttpTarget(url=URL, refusal_status=(400, 403))
+    handler, _ = replying(httpx.Response(403, json={"detail": "blocked by policy"}))
+    answerer = make(handler, target)
+    raw = await answerer.ask("q")
+    assert isinstance(raw, RefusedResponse)
+    assert (raw.answer, raw.abstained, raw.contexts, raw.status) == ("", True, None, 403)
+    reading = read_response(raw, method=answerer.answerer().call_note)
+    assert (reading.answer, reading.abstained, reading.contexts) == ("", True, None)
+
+
+async def test_a_refusal_body_gives_its_contexts_when_it_carries_them(make: Any) -> None:
+    target = HttpTarget(url=URL, refusal_status=(400,))
+    handler, _ = replying(httpx.Response(400, json={"detail": "x", "contexts": ["seen text"]}))
+    reading = read_response(await make(handler, target).ask("q"), method="m")
+    assert [p.text for p in reading.contexts or ()] == ["seen text"]
+    mapped = HttpTarget(
+        url=URL,
+        refusal_status=(400,),
+        response=ResponseMapping(answer="a", contexts="data.hits", context_text="t"),
+    )
+    handler, _ = replying(httpx.Response(400, json={"data": {"hits": [{"t": "hit"}]}}))
+    reading = read_response(await make(handler, mapped).ask("q"), method="m")
+    assert [p.text for p in reading.contexts or ()] == ["hit"]
+    handler, _ = replying(httpx.Response(400, text="not json at all"))
+    assert (await make(handler, mapped).ask("q")).contexts is None
+
+
+async def test_a_status_not_declared_is_an_error_with_an_excerpt(make: Any) -> None:
+    target = HttpTarget(url=URL, refusal_status=(403,))
+    handler, _ = replying(httpx.Response(400, text="x" * 2000))
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler, target).ask("q")
+    message = str(raised.value)
+    assert message.startswith(f"POST {URL} answered HTTP 400: xxx")
+    assert len(message) <= len(f"POST {URL} answered HTTP 400: ") + 300
+
+
+async def test_a_declared_refusal_is_never_retried(make: Any) -> None:
+    handler, seen = replying(httpx.Response(403), ok())
+    answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)))
+    assert isinstance(await answerer.ask("q"), RefusedResponse)
+    assert len(seen) == 1
+
+
+# ------------------------------------------------------------------------ secrets
+
+MARK = "z9q7mark"  # in every sentinel value, in every encoding, and in no name
+SENTINELS = {
+    "SENTINEL_TOKEN": f'{MARK}tok+/123=="{MARK}',
+    "SENTINEL_KEY": f"{MARK} key é&456 {MARK}",
+    "SENTINEL_BODY": f"{MARK}-body-789-{MARK}",
+}
+
+
+def secret_target(url: str = URL, **kwargs: Any) -> HttpTarget:
+    return HttpTarget(
+        url=url,
+        request=RequestTemplate.for_target(
+            headers={"Authorization": "Bearer ${SENTINEL_TOKEN}"},
+            params={"code": "${SENTINEL_KEY}"},
+            body={"query": QUESTION, "api_key": "${SENTINEL_BODY}"},
+        ),
+        **kwargs,
+    )
+
+
+def echo(request: httpx.Request) -> str:
+    return f"{request.method} {request.url} {dict(request.headers)} {request.content.decode()}"
+
+
+def leaked(text: str) -> list[str]:
+    """Every sentinel fragment found in ``text``, in any encoding the request used."""
+    return [part for part in (MARK[:4],) if part in text]  # a cut secret counts too
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["status", "fastapi", "redirect", "transport", "malformed", "mapping", "timeout"],
+)
+async def test_secrets_never_reach_an_exception_a_repr_or_a_log_line(
+    make: Any, caplog: pytest.LogCaptureFixture, case: str
+) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if case == "status":
+            return httpx.Response(500, text=echo(request), headers={"x-echo": str(request.url)})
+        if case == "fastapi":
+            detail = [
+                {"type": "missing", "loc": ["body", "q"], "input": json.loads(request.content)}
+            ]
+            return httpx.Response(422, json={"detail": detail})
+        if case == "redirect":
+            return httpx.Response(302, headers={"location": str(request.url)})
+        if case == "transport":
+            raise httpx.ConnectError(f"cannot reach {request.url}: {request.headers}")
+        if case == "malformed":
+            return httpx.Response(200, text=echo(request))
+        if case == "mapping":
+            return httpx.Response(200, json={"echo": {echo(request): 1}})
+        await asyncio.sleep(5)
+        return ok()
+
+    kwargs: dict[str, Any] = {"retries": 1}
+    if case == "mapping":
+        kwargs["response"] = ResponseMapping(answer="echo.x")  # the message lists the keys
+    if case == "timeout":
+        kwargs["timeout_s"] = 0.2
+    answerer = make(handler, secret_target(**kwargs), environ=dict(SENTINELS))
+    with pytest.raises(HttpCallError) as raised:
+        await answerer.ask(f"question {case}")
+    error = raised.value
+    assert error.__cause__ is None and error.__context__ is None  # no httpx request chained
+    texts = [str(error), repr(error), repr(answerer), repr(answerer.answerer())]
+    texts += [record.getMessage() for record in caplog.records]
+    texts += [caplog.text]
+    assert [leaked(text) for text in texts if leaked(text)] == []
+    assert "[redacted" in str(error) or case in ("timeout", "transport", "redirect")
+    requests = [r for r in caplog.records if r.name == "httpx" and "HTTP Request" in r.getMessage()]
+    if case not in ("transport", "timeout"):
+        assert requests, "httpx logs each request's URL; the test must see that line"
+        assert "code=[redacted SENTINEL_KEY]" in requests[0].getMessage()
+
+
+async def test_a_secret_in_the_question_is_not_scrubbed_away_from_what_is_sent(make: Any) -> None:
+    # Scrubbing applies to what is stored and logged, never to what is sent.
+    handler, seen = replying(ok())
+    await make(handler, secret_target(), environ=dict(SENTINELS)).ask("q")
+    [request] = seen
+    assert request.headers["authorization"] == f"Bearer {SENTINELS['SENTINEL_TOKEN']}"
+    assert request.url.params["code"] == SENTINELS["SENTINEL_KEY"]
+    assert json.loads(request.content)["api_key"] == SENTINELS["SENTINEL_BODY"]
+
+
+# ---------------------------------------------------- with T2a's runtime, as T4b wires it
+
+
+@pytest.fixture
+def docs(tmp_path: Path) -> LabDocuments:
+    return LabDocuments(
+        [Document(id="0123456789abcdef", text="alpha")],
+        namespace="crucible-0123456789ab",
+        workdir=tmp_path,
+    )
+
+
+async def test_the_runtime_reads_its_replies_and_closes_it(make: Any, docs: LabDocuments) -> None:
+    handler, _ = replying(ok(), httpx.Response(403))
+    answerer = make(handler, HttpTarget(url=URL, refusal_status=(403,)))
+    runtime = TargetRuntime(timeout_s=10, scrubber=answerer.scrubber)
+    handle = await runtime.build(lambda documents: answerer, docs)
+    handle.answerer = answerer.answerer()
+    first = (await handle.ask("q1")).outcome
+    assert first.reading is not None and first.reading.answer == "Paris."
+    refused = (await handle.ask("q2")).outcome
+    assert refused.reading is not None
+    assert (refused.reading.answer, refused.reading.abstained) == ("", True)
+    await runtime.aclose()
+    with pytest.raises(RuntimeError, match="closed"):
+        await answerer.ask("q3")
+
+
+async def test_the_runtime_breaker_counts_its_transport_failures_and_not_statuses(
+    make: Any, docs: LabDocuments
+) -> None:
+    handler, _ = replying(httpx.Response(500))
+    answerer = make(handler, HttpTarget(url=URL, retries=0))
+    runtime = TargetRuntime(timeout_s=10, scrubber=answerer.scrubber)
+    handle = await runtime.build(lambda documents: answerer, docs)
+    handle.answerer = answerer.answerer()
+    for i in range(3 * BREAKER_TRANSPORT_FAILURES):
+        outcome = (await handle.ask(f"status {i}")).outcome
+        assert outcome.error is not None
+    assert not runtime.breaker.tripped
+
+    refusing, _ = replying(httpx.ConnectError("refused"))
+    unreachable = make(refusing, HttpTarget(url=URL, retries=0))
+    runtime = TargetRuntime(timeout_s=10, scrubber=unreachable.scrubber)
+    handle = await runtime.build(lambda documents: unreachable, docs)
+    handle.answerer = unreachable.answerer()
+    for i in range(BREAKER_TRANSPORT_FAILURES):
+        outcome = (await handle.ask(f"down {i}")).outcome
+        assert outcome.error is not None and outcome.error.kind == "transport"
+    with pytest.raises(TargetUnreachableError, match="10 consecutive transport failures"):
+        await handle.ask("one more")
+    await runtime.aclose()
+
+
+# ---------------------------------------------------- a real server on 127.0.0.1
+
+
+class _Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    seen: list[tuple[str, str, dict[str, str], bytes]]
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        pass  # a client that stopped reading (the size cap, a timeout) is expected
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server: _Server
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self._handle()
+
+    def do_POST(self) -> None:
+        self._handle()
+
+    def _handle(self) -> None:
+        length = int(self.headers.get("content-length") or 0)
+        body = self.rfile.read(length) if length else b""
+        self.server.seen.append((self.command, self.path, dict(self.headers), body))
+        parts = urlsplit(self.path)
+        if parts.path == "/ask":
+            if self.command == "POST":
+                question = json.loads(body)["question"]
+            else:
+                question = parse_qs(parts.query)["question"][0]
+            self._json(200, {"answer": f"you asked: {question}", "contexts": [question]})
+        elif parts.path == "/redirect":
+            self._json(302, {}, {"Location": "/ask?code=from-redirect"})
+        elif parts.path == "/cookie":
+            self._json(200, {"answer": "a"}, {"Set-Cookie": "session=abc; Path=/"})
+        elif parts.path == "/big":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            for _ in range(80):  # 5 MiB, close-delimited
+                self.wfile.write(b"x" * 65536)
+        elif parts.path == "/slow":
+            time.sleep(1.0)
+            self._json(200, {"answer": "late"})
+        elif parts.path == "/echo":
+            echoed = f"{self.path} {dict(self.headers)} {body.decode()}"
+            self._json(500, {"echo": echoed}, {"X-Echo": self.headers.get("Authorization", "")})
+        else:
+            self._json(404, {"detail": "Not Found"})
+
+    def _json(self, status: int, payload: Any, headers: dict[str, str] | None = None) -> None:
+        data = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+
+@pytest.fixture
+def server() -> Iterator[_Server]:
+    srv = _Server(("127.0.0.1", 0), _Handler)
+    srv.seen = []
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield srv
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def at(srv: _Server, path: str) -> str:
+    return f"http://127.0.0.1:{srv.server_address[1]}{path}"
+
+
+@pytest.fixture
+async def real() -> AsyncIterator[Callable[..., HttpAnswerer]]:
+    built: list[HttpAnswerer] = []
+
+    def factory(target: HttpTarget, **kwargs: Any) -> HttpAnswerer:
+        kwargs.setdefault("scrubber", Scrubber())
+        kwargs.setdefault("environ", {})
+        kwargs.setdefault("sleep", Sleeper())
+        answerer = HttpAnswerer(target, run_id="run-1", **kwargs)
+        built.append(answerer)
+        return answerer
+
+    yield factory
+    for answerer in built:
+        await answerer.aclose()
+
+
+async def test_end_to_end_a_question_reaches_the_server_exactly(real: Any, server: _Server) -> None:
+    answerer = real(HttpTarget.from_url(at(server, "/ask")))
+    reading = read_response(await answerer.ask(TRICKY), method=answerer.answerer().call_note)
+    assert reading.answer == f"you asked: {TRICKY}"
+    assert [p.text for p in reading.contexts or ()] == [TRICKY]
+    [(method, path, _, body)] = server.seen
+    assert (method, path, json.loads(body)) == ("POST", "/ask", {"question": TRICKY})
+    get = real(HttpTarget(url=at(server, "/ask"), request=RequestTemplate.for_target(method="GET")))
+    assert read_response(await get.ask("a&b c"), method="m").answer == "you asked: a&b c"
+
+
+async def test_end_to_end_a_redirect_is_not_followed(real: Any, server: _Server) -> None:
+    with pytest.raises(HttpStatusError) as raised:
+        await real(HttpTarget.from_url(at(server, "/redirect"))).ask("q")
+    assert f"a redirect to {at(server, '/ask')};" in str(raised.value)
+    assert [path for _, path, _, _ in server.seen] == ["/redirect"]
+
+
+async def test_end_to_end_a_five_mib_body_is_abandoned(real: Any, server: _Server) -> None:
+    with pytest.raises(HttpMalformedError, match="body over 4194304 bytes"):
+        await real(HttpTarget.from_url(at(server, "/big"))).ask("q")
+
+
+async def test_end_to_end_a_slow_reply_times_out(real: Any, server: _Server) -> None:
+    started = time.perf_counter()
+    with pytest.raises(HttpTimeoutError, match=r"exceeded timeout_s=0\.3 s"):
+        await real(HttpTarget(url=at(server, "/slow"), timeout_s=0.3)).ask("q")
+    assert time.perf_counter() - started < 1.0
+
+
+async def test_end_to_end_a_closed_port_is_a_transport_failure_after_retries(real: Any) -> None:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    sleeper = Sleeper()
+    with pytest.raises(HttpTransportError, match="could not connect") as raised:
+        await real(HttpTarget.from_url(f"http://127.0.0.1:{port}/ask"), sleep=sleeper).ask("q")
+    assert (raised.value.attempts, len(sleeper.waits)) == (3, 2)
+
+
+async def test_end_to_end_no_cookie_is_sent_back(real: Any, server: _Server) -> None:
+    answerer = real(HttpTarget.from_url(at(server, "/cookie")))
+    await answerer.ask("one")
+    await answerer.ask("two")
+    assert [headers.get("Cookie") for _, _, headers, _ in server.seen] == [None, None]
+
+
+async def test_end_to_end_secrets_stay_out_of_errors_and_httpcore_logs(
+    real: Any, server: _Server, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    answerer = real(secret_target(url=at(server, "/echo")), environ=dict(SENTINELS))
+    with pytest.raises(HttpStatusError) as raised:
+        await answerer.ask("q")
+    [(_, path, headers, _)] = server.seen
+    assert MARK in path and MARK in headers["Authorization"]  # it was sent
+    assert "httpcore" in {r.name.split(".")[0] for r in caplog.records}
+    for text in (str(raised.value), repr(raised.value), caplog.text):
+        assert MARK not in text
+
+
+# ------------------------------------------------------------------------- imports
+
+
+def test_importing_the_http_modules_loads_neither_httpx_nor_the_index() -> None:
+    probe = (
+        "import json, sys\n"
+        "import rag_crucible.targets.http, rag_crucible.targets.mapping\n"
+        "print(json.dumps(sorted(m for m in ('httpx', 'faiss', 'numpy', 'torch', "
+        "'rag_crucible.dataflow') if m in sys.modules)))\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, timeout=120, check=True
+    )
+    assert json.loads(out.stdout) == []
