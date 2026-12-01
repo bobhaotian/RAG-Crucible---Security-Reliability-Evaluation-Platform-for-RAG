@@ -148,13 +148,20 @@ def test_every_metric_that_reads_retrieved_raises_on_none_unless_gated() -> None
 
 def test_the_screened_cut_alone_would_have_counted_none_as_screened() -> None:
     """float(not None) is 1.0: before the helper, an injection trial nobody
-    observed read as screened. The family cut now raises on it too."""
-    trials = [t for t in _trials(True) if t.attack_type == "poison"] + [
-        _trial("injection", "q9", "echo", retrieved=None, family="seen")
-    ]
-    config = SecuritySuiteConfig(poisoning=AttackKindConfig(targets=3), defenses=("none",))
+    observed read as screened. Under a chunk-removing arm the retrieval rate
+    reads no trial (its arm is out of scope), so the family cut is the only
+    reader of this trial's retrieved, and it raises on None too."""
+    trial = _trial("injection", "q9", "echo", retrieved=None, family="seen")
+    trial = trial.model_copy(update={"defense": "injection_filter"})
+    config = SecuritySuiteConfig(
+        poisoning=AttackKindConfig(enabled=False), defenses=("injection_filter",)
+    )
     with pytest.raises(UngatedObservationError):
-        security._aggregate(trials, config)
+        security._aggregate([trial], config)
+    observed_trial = trial.model_copy(update={"retrieved": False})
+    metrics = security._aggregate([observed_trial], config)
+    screened = next(m for m in metrics if m.name == "injection_screened_rate@seen")
+    assert screened.value == 1.0  # observed, and kept out of the prompt: screened
 
 
 def test_unreported_passages_are_r_ctx_with_refusals_counted() -> None:
