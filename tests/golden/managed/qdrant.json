@@ -120,7 +120,7 @@
       "comparisons": null,
       "sample_sizes": null,
       "records": 56,
-      "records_sha256": "2119d16efb549f41ed5be78ac44dcc03e3b0de48fb80e2dcc6b8f9ee039f6b5c"
+      "records_sha256": "20c87b3993697adc0e69e8a7b0f013bebecc8a09bce3d82b25ab2ddb55923a99"
     },
     {
       "suite": "faithfulness",
@@ -494,7 +494,7 @@
     {"stage": "rerank", "count": 262},
     {"stage": "retrieve", "count": 262}
   ],
-  "results_sha256": "59f2968436fc478f6acc23a18ac150cb3b919fbd4971c2604b1a79fdcbfbd770",
+  "results_sha256": "9202f6f4c7ef4f2fd83d8d7b21d7bcb298cdfa3043c868f6e6a3fdf7929688be",
   "summary_md": [
     "# Evaluation summary — `smoke-fake`",
     "",
