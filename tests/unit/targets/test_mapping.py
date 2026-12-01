@@ -207,6 +207,23 @@ def test_a_literal_under_a_secret_named_key_is_refused_without_echoing_it(
         assert literal not in message
 
 
+def test_a_validation_error_never_shows_the_input_it_refused() -> None:
+    literal = "sk-live-LITERAL-0123456789"
+    for kwargs in (
+        {"headers": {"X-Api-Key": literal}},
+        {"body": {"api_key": literal, "q": QUESTION}},
+        {"body": {"q": QUESTION, "z": [1, 2, 3], "api_key": literal}},
+        {"params": {"token": literal, "q": QUESTION}},
+    ):
+        with pytest.raises(ValidationError) as raised:
+            RequestTemplate.for_target(**kwargs)
+        assert literal not in str(raised.value)
+        assert "LITERAL" not in str(raised.value)
+    with pytest.raises(ValidationError) as raised:
+        RequestTemplate(method="POST", body={"q": QUESTION, "secret": literal})
+    assert "LITERAL" not in str(raised.value)
+
+
 @pytest.mark.parametrize("part", SECRET_KEY_PARTS)
 def test_every_secret_name_part_is_matched_in_any_case(part: str) -> None:
     for name in (part, part.upper(), f"x_{part.title()}_y"):
@@ -430,6 +447,13 @@ def test_an_extra_segment_past_a_value_is_malformed(paths: dict[str, str], says:
     with pytest.raises(MalformedResponse) as raised:
         mapping(**paths).apply(BODY)
     assert says in str(raised.value)
+
+
+def test_a_key_is_named_whole_so_the_caller_can_scrub_it_before_cutting() -> None:
+    long_key = "k" * 60 + "-tail-of-a-long-key"
+    with pytest.raises(MalformedResponse) as raised:
+        mapping().apply({"result": {long_key: 1}})
+    assert f"(keys: {long_key})" in str(raised.value)
 
 
 def test_null_reads_as_not_reported_but_the_answer_must_be_there() -> None:

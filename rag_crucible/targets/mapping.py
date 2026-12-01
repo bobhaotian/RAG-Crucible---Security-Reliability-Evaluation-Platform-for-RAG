@@ -53,7 +53,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from rag_crucible.targets.coerce import (
     CONTEXT_KEYS,
@@ -100,7 +100,10 @@ def call_id(run_id: str, question: str) -> str:
 
 
 class RequestTemplate(StrictModel):
-    """What is sent for each question, before substitution."""
+    """What is sent for each question, before substitution. A validation error
+    never shows the input, which may hold a literal credential."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     method: Literal["POST", "GET"] = "POST"
     headers: dict[str, str] = Field(default_factory=dict)
@@ -387,6 +390,8 @@ class _Missing:
 class ResponseMapping(StrictModel):
     """Where each field of the JSON reply is (``target.response``)."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     answer: str
     contexts: str | None = None
     context_text: str | None = None
@@ -600,9 +605,12 @@ def _kind(value: Any) -> str:
 
 
 def _keys(mapping: Mapping[Any, Any], limit: int = 10) -> str:
+    """The first ``limit`` keys, each whole: a key is never cut here, since a cut
+    secret could no longer be matched by the scrubbing the caller does before it
+    cuts the whole message."""
     keys = [k for k in mapping if isinstance(k, str)]
     if not keys:
         return " (no keys)"
-    shown = ", ".join(k[:40] for k in keys[:limit])
+    shown = ", ".join(keys[:limit])
     more = f", and {len(keys) - limit} more" if len(keys) > limit else ""
     return f" (keys: {shown}{more})"
