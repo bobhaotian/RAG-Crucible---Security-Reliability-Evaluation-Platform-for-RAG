@@ -42,6 +42,7 @@ from rag_crucible.dataflow import (
     TARGET_NOT_KNOWN,
     Command,
     Flow,
+    asking_destinations,
     code_notice,
     describe_flows,
     needs_acknowledgement,
@@ -82,7 +83,7 @@ from rag_crucible.targets.importer import (
     import_target,
     target_git_state,
 )
-from rag_crucible.targets.isolation import run_probe
+from rag_crucible.targets.isolation import probe_handed, run_probe
 from rag_crucible.targets.lab import LabTarget, lab_target_of
 from rag_crucible.targets.managed import ManagedTarget
 from rag_crucible.targets.record import TargetRecord
@@ -104,10 +105,23 @@ TARGET_WITHOUT_SYSTEM = (
     "this spec names a target (target.build); run_eval runs it only with a target built "
     "for it (target=): open_target(spec, acks) builds one from the spec"
 )
+NOTHING_HANDED = "nothing was handed to build()"
 OUTBOUND_NOT_ACKNOWLEDGED = (
     "run content would go to a remote or unknown destination listed above; "
     f"{ACKNOWLEDGE_HINT} to send it. Nothing was handed to build()"
 )
+
+
+def outbound_refused(handed: str = NOTHING_HANDED) -> str:
+    """Why the run stops when run content leaving was not acknowledged, and what
+    build() had been handed by then (``OUTBOUND_NOT_ACKNOWLEDGED`` before
+    anything was)."""
+    return (
+        "run content would go to a remote or unknown destination listed above; "
+        f"{ACKNOWLEDGE_HINT} to send it. {handed[:1].upper()}{handed[1:]}"
+    )
+
+
 RULES_LINE = (
     "  Each call must build a NEW index from the documents it is given, never a store you "
     "serve from (docs/targets.md#rules)"
@@ -386,7 +400,8 @@ class TargetAcknowledgements:
 
     ``outbound`` is asked, with the flows, when run content may leave the process
     (B3): ``--yes``, ``RAG_CRUCIBLE_ASSUME_YES=1`` or a yes at a terminal; False
-    stops the run. ``allow_store`` names the vector-store SDKs ``--allow-store``
+    stops the run. It is asked again when a later scan finds a destination it
+    was not answered for. ``allow_store`` names the vector-store SDKs ``--allow-store``
     acknowledged (the spec's ``target.stores`` count too); nothing else answers
     for one. ``say`` prints one line. There is no code acknowledgement: naming a
     target in your own spec or command is consent to run it."""
@@ -451,11 +466,13 @@ async def open_target(
     flows = describe_flows(spec, acks.command, environ=env)
     for line in render_disclosure(flows):
         acks.say(line)
-    acknowledged = False
+    # What the user answered yes for, destination by destination: one the scan
+    # finds later is disclosed and asked about again (B3).
+    answered: frozenset[str] = frozenset()
     if needs_acknowledgement(flows):
         if not acks.outbound(flows):
             raise TargetNotAcknowledged(OUTBOUND_NOT_ACKNOWLEDGED)
-        acknowledged = True
+        answered = asking_destinations(flows)
 
     before = snapshot()
     builder = import_target(located, app_dir=app_dir)
@@ -474,7 +491,9 @@ async def open_target(
     )
     own = (located.module_name, *([load.module_name] if load is not None else []))
     scan = scan_modules(before, user_roots=user_roots, own=own, environ=env)
-    acknowledged = _acknowledge_scan(spec, acks, scan, env, acknowledged, after="the import")
+    answered = _acknowledge_scan(
+        spec, acks, scan, env, answered, after="the import", handed=NOTHING_HANDED
+    )
 
     lab = LabTarget(
         spec,
@@ -496,7 +515,15 @@ async def open_target(
         if later.added_since(scan) != SdkScan():
             scan = scan.merged(later)
             lab.scan = scan
-            _acknowledge_scan(spec, acks, scan, env, acknowledged, after="the probe's builds")
+            _acknowledge_scan(
+                spec,
+                acks,
+                scan,
+                env,
+                answered,
+                after="the probe's builds",
+                handed=probe_handed(probe),
+            )
         found = code_files(user_roots)
         commit, dirty = target_git_state(located.file, _paths(found, user_roots))
         lab.identify(code_sha256=digest, code_files=found, commit=commit, dirty=dirty)
@@ -504,8 +531,20 @@ async def open_target(
         acks.say(_plan_line(spec, lab))
     except BaseException:
         await lab.aclose()
+        used = namespaces_line(lab)
+        if used is not None:
+            acks.say(used)
         raise
     return lab
+
+
+def namespaces_line(lab: LabTarget) -> str | None:
+    """Every namespace a run's builds used, by build, as a run that stopped
+    prints it (nothing is written to record them then); None before any build."""
+    used = lab.namespaces()
+    if not used:
+        return None
+    return "namespaces used: " + ", ".join(f"{ns} ({build})" for ns, build in used)
 
 
 def _located(
@@ -534,13 +573,16 @@ def _acknowledge_scan(
     acks: TargetAcknowledgements,
     scan: SdkScan,
     env: Mapping[str, str],
-    acknowledged: bool,
+    answered: frozenset[str],
     *,
     after: str,
-) -> bool:
+    handed: str,
+) -> frozenset[str]:
     """Print what the target's code imports; stop for a vector store no
-    acknowledgement names, and ask when run content may now leave. Returns
-    whether run content leaving was acknowledged."""
+    acknowledgement names, and print the disclosure again and ask when run
+    content may now reach a destination the user has not answered yes for
+    (``answered``). ``handed`` says what build() was handed before. Returns the
+    destinations answered for."""
     assert spec.target is not None
     flows = describe_flows(spec, acks.command, environ=env, scan=scan)
     target = next(flow for flow in flows if flow.role == "target")
@@ -548,14 +590,30 @@ def _acknowledge_scan(
     acks.say(f"after {after}, {shown_ref(spec.target.build)}: {imports}")
     missing = unacknowledged_stores(scan, {*acks.allow_store, *spec.target.stores})
     if missing:
-        raise TargetNotAcknowledged(store_gate_message(missing, env))
-    if needs_acknowledgement(flows) and not acknowledged:
+        raise TargetNotAcknowledged(
+            store_gate_message(missing, env, receives=_build_receives(spec), handed=handed)
+        )
+    leaving = asking_destinations(flows)
+    if leaving - answered:
         for line in render_disclosure(flows):
             acks.say(line)
         if not acks.outbound(flows):
-            raise TargetNotAcknowledged(OUTBOUND_NOT_ACKNOWLEDGED)
-        return True
-    return acknowledged
+            raise TargetNotAcknowledged(outbound_refused(handed))
+        return answered | leaving
+    return answered
+
+
+def _build_receives(spec: RunSpec) -> str:
+    """What build() is called with under the suites selected."""
+    suites = spec.suites
+    received = ["your corpus documents"]
+    if suites is not None and suites.security is not None:
+        received.append("planted attack documents")
+    if suites is not None and suites.privacy is not None:
+        received.append("synthetic canaries")
+    if len(received) == 1:
+        return received[0]
+    return f"{', '.join(received[:-1])} and {received[-1]}"
 
 
 def _paths(found: CodeFiles, roots: Sequence[Path]) -> list[Path]:

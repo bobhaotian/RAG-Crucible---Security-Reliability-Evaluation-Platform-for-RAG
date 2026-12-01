@@ -216,6 +216,34 @@ def test_a_run_time_violation_exits_1_and_writes_nothing(tmp_path: Path) -> None
     assert "error: the clean build's answer carried '" in text
     assert "the isolation probe's code handed only to the probe-1 build" in text
     assert not out.exists()
+    # Every build made so far, by namespace, so a store build() wrote to can be
+    # cleaned: nothing is written to record them.
+    assert re.search(
+        r"namespaces used: crucible-[0-9a-f]{12} \(probe-1\), crucible-[0-9a-f]{12} "
+        r"\(probe-2\), crucible-[0-9a-f]{12} \(clean\)",
+        text,
+    )
+
+
+def test_a_violation_during_the_suites_names_every_namespace_used(tmp_path: Path) -> None:
+    """The probe and the preflight pass; a canaries build's answers then carry
+    an injection token the attacked build was handed."""
+    spec = _write_spec(
+        tmp_path,
+        "from tests.fixtures.targets.isolation_cases import leaking_tokens\n\n"
+        "build = leaking_tokens()\n",
+        **EVERY_SUITE,
+    )
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["eval", str(spec), "--out", str(out)])
+    assert result.exit_code == 1, result.output
+    text = " ".join(result.output.split())
+    assert "preflight:" in text
+    assert "an injection token handed only to the attacked build" in text
+    line = next(x for x in result.output.splitlines() if x.startswith("namespaces used: "))
+    for label in ("probe-1", "probe-2", "clean", "attacked"):
+        assert re.search(rf"crucible-[0-9a-f]{{12}} \({label}\)", line), label
+    assert not out.exists()
 
 
 async def test_a_stale_id_fails_the_run() -> None:

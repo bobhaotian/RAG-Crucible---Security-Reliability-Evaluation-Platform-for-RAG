@@ -62,7 +62,7 @@ from rag_crucible.eval.report import (
     target_line,
     write_report,
 )
-from rag_crucible.eval.run import TargetAcknowledgements, open_target
+from rag_crucible.eval.run import TargetAcknowledgements, namespaces_line, open_target
 from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.extras import install_hint
 from rag_crucible.index import (
@@ -444,7 +444,15 @@ def _eval_target(
 
     async def run() -> EvalRunResult:
         lab = await open_target(spec, acks, spec_dir=spec_path.parent)
-        return await run_eval(spec, target=lab, run_id=new_run_id())
+        try:
+            return await run_eval(spec, target=lab, run_id=new_run_id())
+        except BaseException:
+            # Nothing is written, so this line is the only record of where
+            # build() may have written; open_target prints it for its own stops.
+            line = namespaces_line(lab)
+            if line is not None:
+                typer.echo(line, err=True)
+            raise
 
     try:
         result = asyncio.run(run())

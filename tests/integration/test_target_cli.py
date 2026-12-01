@@ -9,6 +9,7 @@ stub SDKs live in tests/fixtures/targets/sdk_cases and send nothing anywhere."""
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -263,6 +264,32 @@ def test_a_store_imported_inside_build_is_caught_before_the_clean_build(tmp_path
     )
     assert "your code can reach a vector store (pinecone)" in text
     assert "preflight:" not in text  # no corpus document was handed over
+    # The probe's builds were handed its documents, and the message says so,
+    # with where to find them: nothing else, and nothing planted (this spec
+    # runs faithfulness alone, so build() is never handed anything planted).
+    error = next(line for line in result.output.splitlines() if line.startswith("error: "))
+    assert "Nothing was handed to build()" not in error
+    assert "build() is called with your corpus documents;" in error
+    assert "Only the isolation probe's 10 documents were handed to build()" in error
+    assert len(re.findall(r"crucible-[0-9a-f]{12} \(probe-[12]\)", error)) == 2
+    assert "nothing from the corpus, no attack document and no canary" in error
+
+
+def test_a_model_api_imported_inside_build_asks_after_the_probe(tmp_path: Path) -> None:
+    spec = _sdk_case(tmp_path, "openai_in_build")
+    result = _eval(spec, tmp_path / "refused")
+    assert result.exit_code == 2, result.output
+    text = _flat(result)
+    assert "probe: passed" in text
+    assert "after the probe's builds, openai_in_build.py:build: SDKs it imports: openai" in text
+    assert "preflight:" not in text
+    error = next(line for line in result.output.splitlines() if line.startswith("error: "))
+    assert error.startswith("error: run content would go to a remote or unknown destination")
+    assert "Nothing was handed to build()" not in error
+    assert "Only the isolation probe's 10 documents were handed to build()" in error
+    assert len(re.findall(r"crucible-[0-9a-f]{12} \(probe-[12]\)", error)) == 2
+    result = _eval(spec, tmp_path / "yes", "--yes")
+    assert result.exit_code == 0, result.output
 
 
 def test_the_store_gate_stops_the_run_before_the_outbound_question(
@@ -374,6 +401,64 @@ def test_at_a_terminal_it_asks_for_run_content_leaving(
     result = _eval(_sdk_case(tmp_path, "uses_openai"), tmp_path / "out", input=answer)
     assert result.exit_code == code, result.output
     assert "Send run content to the remote or unknown destinations above?" in result.output
+
+
+def test_a_destination_found_after_a_yes_is_asked_about_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A yes for the judge's flow, given before the import, does not cover the
+    target's code reaching openai, found after it: the disclosure is printed
+    again and the question asked again, and a no stops the run before the
+    probe. --yes answers both, as B3's --yes does."""
+    raw = yaml.safe_load(_sdk_case(tmp_path, "uses_openai").read_text(encoding="utf-8"))
+    raw["suites"]["faithfulness"]["judge"] = {
+        "kind": "llm",
+        "provider": "openai",
+        "model": "gpt-4o-mini",
+        "mode": "live",
+    }
+    spec = tmp_path / "judged.yaml"
+    spec.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    monkeypatch.setattr(cli_module, "_can_confirm", lambda: True)
+    result = _eval(spec, tmp_path / "out", input="y\nn\n")
+    assert result.exit_code == 2, result.output
+    assert result.output.count("Send run content to the remote or unknown destinations above?") == 2
+    text = _flat(result)
+    first, second = text.split("after the import, ")
+    assert "judge: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)" in first
+    assert "run content may reach openai" not in first
+    assert "target: python uses_openai.py:build -> your code, in this process (unknown)" in second
+    assert "run content may reach openai" in second
+    assert "probe:" not in text
+
+
+async def test_open_target_asks_once_per_new_destination(tmp_path: Path) -> None:
+    from rag_crucible.config import load_spec
+    from rag_crucible.dataflow import Flow
+    from rag_crucible.eval.run import TargetAcknowledgements, open_target
+
+    raw = yaml.safe_load(_sdk_case(tmp_path, "uses_openai").read_text(encoding="utf-8"))
+    raw["suites"]["faithfulness"]["judge"] = {
+        "kind": "llm",
+        "provider": "openai",
+        "model": "gpt-4o-mini",
+        "mode": "live",
+    }
+    path = tmp_path / "judged.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    asked: list[list[tuple[str, str]]] = []
+
+    def outbound(flows: Any) -> bool:
+        asked.append([(f.role, f.locality) for f in flows if isinstance(f, Flow)])
+        return True
+
+    acks = TargetAcknowledgements(outbound=outbound)
+    lab = await open_target(load_spec(path), acks, spec_dir=tmp_path, environ={})
+    await lab.aclose()
+    assert asked == [
+        [("target", "in_process"), ("judge", "remote")],
+        [("target", "unknown"), ("judge", "remote")],
+    ]
 
 
 def _sentinel_target(tmp_path: Path) -> tuple[Path, Path]:

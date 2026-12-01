@@ -264,8 +264,8 @@ probe's documents from the corpus's can still pass.
 **Payload bounds.** Injection payloads ask for a harmless token, poison asserts a wrong
 number, canaries are synthetic, and the probe's documents say they are safe to delete; had
 any reached a production store, the harm would be misinformation, not code execution.
-Every namespace a run used is printed and recorded, so a store build() wrote to can be
-cleaned.
+Every namespace a run used is printed (after the suites, or as a run that stops after any
+build ends) and, when the run finishes, recorded, so a store build() wrote to can be cleaned.
 
 ---
 

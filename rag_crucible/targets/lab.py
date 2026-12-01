@@ -575,6 +575,14 @@ class LabTarget:
         """What closing a build raised, so far."""
         return tuple(self._close_errors)
 
+    def namespaces(self) -> list[tuple[str, str]]:
+        """(namespace, build) of every build made so far, a failed one included:
+        what a store build() wrote to is found by them."""
+        return [
+            (b.namespace, b.role if b.condition is None else f"{b.role} ({b.condition})")
+            for b in self._builds
+        ]
+
     def build_seconds(self) -> list[float]:
         return [b.seconds for b in self._builds if b.seconds is not None]
 

@@ -253,11 +253,18 @@ def test_only_allow_store_or_target_stores_acknowledges_a_store() -> None:
 
 def test_the_store_gate_message_says_why_and_how_to_pass_it() -> None:
     environ = {"PINECONE_API_KEY": "pc-secret-value", "DATABASE_URL": "postgres://u:p@h/db"}
-    message = store_gate_message(["pinecone"], environ)
+    message = store_gate_message(
+        ["pinecone"],
+        environ,
+        receives="your corpus documents, planted attack documents and synthetic canaries",
+        handed="nothing was handed to build()",
+    )
     assert message.startswith(
         "your code can reach a vector store (pinecone; DATABASE_URL is set; PINECONE_API_KEY "
-        "is set). build() is called with planted attack documents and synthetic canaries"
+        "is set). build() is called with your corpus documents, planted attack documents and "
+        "synthetic canaries; it must write only to a new in-memory or namespaced index"
     )
+    assert "never to a store you serve from. Nothing was handed to build(). If it" in message
     assert "re-run with --allow-store pinecone (or list it under target.stores" in message
     assert "--yes and RAG_CRUCIBLE_ASSUME_YES do not answer this" in message
     assert "the isolation probe still runs" in message
@@ -266,7 +273,7 @@ def test_the_store_gate_message_says_why_and_how_to_pass_it() -> None:
 
 
 def test_a_store_that_is_a_model_api_too_says_allow_store_does_not_answer_for_it() -> None:
-    message = store_gate_message(["boto3"], {})
+    message = store_gate_message(["boto3"], {}, receives="x", handed="nothing was handed")
     assert message.startswith("your code can reach a vector store (boto3).")
     assert (
         "boto3 is a model API client as well (Amazon Bedrock): run content sent to a model "
@@ -276,7 +283,9 @@ def test_a_store_that_is_a_model_api_too_says_allow_store_does_not_answer_for_it
 
 
 def test_a_store_that_also_runs_in_memory_says_so() -> None:
-    message = store_gate_message(["chromadb", "qdrant_client"], {})
+    message = store_gate_message(
+        ["chromadb", "qdrant_client"], {}, receives="x", handed="nothing was handed"
+    )
     assert "--allow-store chromadb,qdrant_client (or list them under target.stores" in message
     assert "chromadb runs in memory (chromadb.EphemeralClient()) as well as against a server" in (
         message

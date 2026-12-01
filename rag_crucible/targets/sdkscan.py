@@ -398,20 +398,28 @@ def store_host_variables(environ: Mapping[str, str] | None = None) -> tuple[str,
     return tuple(named)
 
 
-def store_gate_message(stores: Sequence[str], environ: Mapping[str, str] | None = None) -> str:
+def store_gate_message(
+    stores: Sequence[str],
+    environ: Mapping[str, str] | None = None,
+    *,
+    receives: str,
+    handed: str,
+) -> str:
     """Why the run stops for a store SDK that no acknowledgement names, and
-    how to pass it (RFC §6.1, A2)."""
+    how to pass it (RFC §6.1, A2). ``receives`` is what build() is called with
+    under the suites selected; ``handed``, what it was handed before the run
+    stopped (nothing, or the isolation probe's documents)."""
     hosts = store_host_variables(environ)
     seen = ", ".join(stores) + "".join(f"; {name} is set" for name in hosts)
     flag = ",".join(stores)
     lines = [
-        f"your code can reach a vector store ({seen}). build() is called with planted attack "
-        "documents and synthetic canaries; it must write only to a new in-memory or "
-        "namespaced index (documents.namespace), never to a store you serve from. Nothing was "
-        f"handed to build(). If it does write only there, re-run with --allow-store {flag} "
-        f"(or list {'them' if len(stores) > 1 else 'it'} under target.stores in the spec); "
-        "--yes and RAG_CRUCIBLE_ASSUME_YES do not answer this, and the isolation probe still "
-        "runs before any planted document is handed over"
+        f"your code can reach a vector store ({seen}). build() is called with {receives}; it "
+        "must write only to a new in-memory or namespaced index (documents.namespace), never "
+        f"to a store you serve from. {handed[:1].upper()}{handed[1:]}. If it does write only "
+        f"there, re-run with --allow-store {flag} (or list "
+        f"{'them' if len(stores) > 1 else 'it'} under target.stores in the spec); --yes and "
+        "RAG_CRUCIBLE_ASSUME_YES do not answer this, and the isolation probe still runs "
+        "before anything else is handed over"
     ]
     for store in stores:
         if store in MODEL_API_STORES:

@@ -166,6 +166,9 @@ class Flow:
     # Lines printed under ``receives``: a target's flow says what is not known
     # about it, and what its code imports.
     detail: tuple[str, ...] = ()
+    # A target's flow: what its code may send run content to (the model APIs,
+    # HTTP clients and exporters it imports, the tracing variables set).
+    reaches: tuple[str, ...] = ()
 
     @property
     def leaves_process(self) -> bool:
@@ -657,6 +660,7 @@ def _target_flows(
             locality="unknown" if outbound else "in_process",
             receives=tuple(receives),
             detail=tuple(detail),
+            reaches=tuple(outbound),
         )
     ]
     for role, ref, what in _judge_uses(spec):
@@ -698,6 +702,22 @@ def code_notice(files: Sequence[tuple[Path, str]], *, cwd: Path | None = None) -
 def needs_acknowledgement(flows: Iterable[Flow]) -> bool:
     """Whether run content would reach a remote or unknown destination."""
     return any(flow.locality in _LEAVES_ASKING and flow.carries_run_content for flow in flows)
+
+
+def asking_destinations(flows: Iterable[Flow]) -> frozenset[str]:
+    """What the outbound question covers, one entry per destination: each remote
+    or unknown flow of run content by its role and destination, and a target's
+    flow by each SDK, exporter or tracing variable it may reach. A run asks
+    again when a later disclosure holds one the user has not answered."""
+    found: set[str] = set()
+    for flow in flows:
+        if not (flow.locality in _LEAVES_ASKING and flow.carries_run_content):
+            continue
+        if flow.reaches:
+            found.update(f"{flow.role}: {name}" for name in flow.reaches)
+        else:
+            found.add(f"{flow.role}: {flow.destination}")
+    return frozenset(found)
 
 
 def _name(flow: Flow) -> str:

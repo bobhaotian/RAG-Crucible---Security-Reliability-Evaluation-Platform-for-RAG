@@ -159,6 +159,23 @@ class ProbeResult(StrictModel):
     message: str | None = None  # a violation or inconclusive probe: what, why, the fix
 
 
+def probe_handed(result: ProbeResult) -> str:
+    """What a run stopped after a passed probe had handed build(): the probe's
+    documents and nothing else, with where to find them."""
+    builds = " and ".join(
+        f"{namespace} ({role})"
+        for namespace, role in zip(result.namespaces, ("probe-1", "probe-2"), strict=False)
+    )
+    count = len(result.namespaces) * (PROBE_FILLERS + 1)
+    return (
+        f"only the isolation probe's {count} documents were handed to build(), under the "
+        f"namespaces {builds}: each build's record holds the questions {result.question!r} and "
+        f"{result.second_question!r} and ends '{PROBE_DOCUMENT_NOTE}', and its fillers say they "
+        "are rag-crucible isolation probe fillers; nothing from the corpus, no attack document "
+        "and no canary was handed over"
+    )
+
+
 class ProbeInconclusive(TargetIsolationError):
     """The probe could not tell whether build() indexes the documents it is handed:
     the run stops before anything planted is handed over."""
