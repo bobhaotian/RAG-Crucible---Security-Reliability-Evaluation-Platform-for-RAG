@@ -57,6 +57,17 @@ on 95 of 200 attacked trials (attack_abstention_rate; a reading, not a
 comparison)``. A suite that recorded what it requested lists each unit as ``poison targets:
 56 of 100 requested (the question set has 56)`` under its heading. A result
 that recorded neither renders exactly as before.
+
+A run of your own RAG (a lab target, result schema 14 on) adds a ``- target:``
+header line and a ``## Target`` section (its builds, what its answers
+carried, where each field was read from, and one "not measurable for this
+target" list); its retrieval table has a column per ranking
+(``| metric | context | retrieved |``), with no lift, since the two are
+different observations; and every count of what a metric was scored over
+includes its calls that failed: ``scored 54 of 56 · 2 errored``. A security
+or privacy rate with errors shows, in place of its interval, the range it
+could take had every errored unit gone either way. A managed result records
+no errors and no target, and renders exactly as before.
 """
 
 from __future__ import annotations
@@ -78,11 +89,14 @@ from rag_crucible.eval.types import (
     UNRECORDED,
     EvalRunResult,
     ExcludedItemRecord,
+    FaithfulnessRecord,
     Metric,
     PairedComparison,
     SampleSize,
     SuiteResult,
+    TargetErrorRecord,
 )
+from rag_crucible.targets.record import TargetRecord
 
 # A metric the run did not emit. Distinct from one it emitted without a value,
 # which carries its state, and from a measured zero, which is a number.
@@ -113,11 +127,41 @@ def interval_detail(metric: Metric) -> str:
         parts.append(f"{metric.k}/{metric.n}")
     elif metric.ci_low is not None and metric.n is not None:
         parts.append(f"n={metric.n}")
-    if metric.ci_low is not None and metric.ci_high is not None:
+    errored = error_range(metric)
+    if errored is not None:
+        parts.append(errored)
+    elif metric.ci_low is not None and metric.ci_high is not None:
         parts.append(interval_text(metric.ci_low, metric.ci_high))
     if metric.n_clusters is not None:
         parts.append(f"{cluster_label(metric)}={metric.n_clusters}")
+    if metric.n_errors and errored is None:
+        parts.append(f"{metric.n_errors} errored")
     return ", ".join(parts)
+
+
+# The suites whose rates, with errors, are shown as the range they could take.
+_RANGED_SUITES = ("security", "privacy")
+
+
+def error_range(metric: Metric) -> str | None:
+    """For a measured security or privacy rate of an external target with
+    ``e`` units whose call failed (RFC §2.6): ``2 errored: anywhere in
+    0.36–0.43 had they gone either way``, the rate over ``n + e`` units with
+    every errored unit scored 0, then 1. None for any other metric."""
+    e = metric.n_errors
+    if not e or metric.suite not in _RANGED_SUITES or metric.value is None or not metric.n:
+        return None
+    total = metric.k if metric.k is not None else metric.value * metric.n
+    low, high = total / (metric.n + e), (total + e) / (metric.n + e)
+    return f"{e} errored: anywhere in {low:.2f}–{high:.2f} had they gone either way"
+
+
+def scored_over(metric: Metric) -> str | None:
+    """``54 of 56`` when a measured metric left units out (``n_excluded``) or
+    lost them to failed calls (``n_errors``), or None when it scored them all."""
+    if metric.n is None or not (metric.n_excluded or metric.n_errors):
+        return None
+    return f"{metric.n} of {metric.n + (metric.n_excluded or 0) + (metric.n_errors or 0)}"
 
 
 # A bound is printed at two places, or at these when two would hide it.
@@ -165,6 +209,11 @@ def describe_suite(suite: SuiteResult, limit: int = 4) -> str:
     """
     rerank_on = any(m.variant == "rerank=on" and m.value is not None for m in suite.metrics)
     headline = ("", "rerank=on" if rerank_on else "rerank=off", "defense=none")
+    if any(m.variant.startswith("ranking=") for m in suite.metrics):  # an external target's
+        retrieved = any(
+            m.variant == "ranking=retrieved" and m.value is not None for m in suite.metrics
+        )
+        headline = ("", "ranking=retrieved" if retrieved else "ranking=context", "defense=none")
     explained: set[tuple[str, str]] = set()
     parts: list[str] = ["skipped"] if suite.status == "skipped" else []
     if suite.status == "skipped" and not suite.metrics and suite.error:
@@ -173,9 +222,13 @@ def describe_suite(suite: SuiteResult, limit: int = 4) -> str:
         if m.value is not None:
             part = f"{m.name}={m.value:.3f}"
             notes = []
-            if m.n is not None and m.n_excluded:  # never read as a full-set score
-                notes.append(f"{m.n} of {m.n + m.n_excluded}")
-            if m.ci_low is not None and m.ci_high is not None:
+            over = scored_over(m)
+            if over is not None:  # never read as a full-set score
+                notes.append(over)
+            errored = error_range(m)
+            if errored is not None:
+                notes.append(errored)
+            elif m.ci_low is not None and m.ci_high is not None:
                 notes.append(interval_text(m.ci_low, m.ci_high))
             if notes:
                 part += f" ({'; '.join(notes)})"
@@ -235,14 +288,14 @@ def _partial(suite: SuiteResult) -> list[str]:
     (n, n_excluded), so a subset score is never read as a full-set one; then
     the excluded items the suite named, with why. Empty when nothing was
     excluded, which leaves a report of a fully eligible run unchanged."""
-    grouped: dict[tuple[int, int], list[Metric]] = {}
+    grouped: dict[tuple[int, int, int], list[Metric]] = {}
     for m in suite.metrics:
-        if m.value is not None and m.n is not None and m.n_excluded:
-            grouped.setdefault((m.n, m.n_excluded), []).append(m)
+        if m.value is not None and m.n is not None and (m.n_excluded or m.n_errors):
+            grouped.setdefault((m.n, m.n_excluded or 0, m.n_errors or 0), []).append(m)
     if not grouped:
         return []
     lines = ["Scored over part of the set:", ""]
-    for (n, excluded), metrics in grouped.items():
+    for (n, excluded, errored), metrics in grouped.items():
         rules = list(
             dict.fromkeys(
                 d.eligible for m in metrics if (d := definition_for(m.suite, m.name)) is not None
@@ -250,9 +303,10 @@ def _partial(suite: SuiteResult) -> list[str]:
         )
         eligible = f" (eligible: {'; '.join(rules)})" if len(rules) == 1 else ""
         labels = ", ".join(_label(m) for m in metrics)
+        failed = f", {errored} errored (the target call failed)" if errored else ""
         lines.append(
-            f"- {labels} — scored over {n} of {n + excluded}; {excluded} excluded{eligible}. "
-            "Not comparable with a run scored over a different set."
+            f"- {labels} — scored over {n} of {n + excluded + errored}; {excluded} "
+            f"excluded{eligible}{failed}. Not comparable with a run scored over a different set."
         )
     named = [r for r in suite.records if isinstance(r, ExcludedItemRecord)]
     if named:
@@ -261,6 +315,18 @@ def _partial(suite: SuiteResult) -> list[str]:
             f"; and {len(named) - _NAMED_EXCLUSIONS} more" if len(named) > _NAMED_EXCLUSIONS else ""
         )
         lines.append(f"- Left out: {shown}{more}")
+    failed_calls = [r for r in suite.records if isinstance(r, TargetErrorRecord)]
+    if failed_calls:
+        shown = "; ".join(
+            f"{r.item_id} ({r.error_kind}: {_plain(r.message)})"
+            for r in failed_calls[:_NAMED_EXCLUSIONS]
+        )
+        more = (
+            f"; and {len(failed_calls) - _NAMED_EXCLUSIONS} more"
+            if len(failed_calls) > _NAMED_EXCLUSIONS
+            else ""
+        )
+        lines.append(f"- Errored: {shown}{more}")
     lines.append("")
     return lines
 
@@ -391,6 +457,7 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
         f"- spec hash: `{result.spec_hash[:12]}` · seed: {result.seed}",
         f"- started {result.started_at} · finished {result.finished_at}",
         *_tool_lines(result),
+        *_target_header(result.target),
     ]
     if plots_note is not None:
         lines.append(f"{_PLOTS_LINE}{plots_note}")
@@ -398,7 +465,14 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
     for name, table in (
         ("retrieval", _retrieval_table),
         ("faithfulness", partial(_faithfulness_table, judged_by=_judged_by(result))),
-        ("security", partial(_security_table, listed=_security_defenses(result))),
+        (
+            "security",
+            partial(
+                _security_table,
+                listed=_security_defenses(result),
+                target=result.target,
+            ),
+        ),
     ):
         suite = _suite(result, name)
         if suite is not None:
@@ -409,6 +483,10 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
     elif privacy is not None:
         lines += _privacy_table(privacy, redacted_at_ingest=_canaries_redacted_at_ingest(result))
         lines += _privacy_ingest_notes(result, privacy)
+        if result.target is not None:
+            lines += [TARGET_PII_NOTE, ""]
+    if result.target is not None:
+        lines += _target_section(result.target, result)
     lines += _intervals_note(result)
     if result.stage_stats:
         lines += _latency_table(result)
@@ -494,11 +572,175 @@ def _tool_lines(result: EvalRunResult) -> list[str]:
     ]
 
 
+# ------------------------------------------------------------ external targets
+
+TARGET_NONE_NOTE = (
+    "Your target runs the `none` arm only: Crucible adds no defense of its own, and the target "
+    "runs as built, with whatever defenses it has. The retrieval rates read whether a planted "
+    "document reached the target's prompt, after its own filters, from the passages its "
+    "answers reported."
+)
+TARGET_NO_COMPARISON = (
+    "No defense comparison: a target runs one arm, so the suite compares no arms. That is "
+    "not a zero; an arm the spec lists beyond `none` is unsupported, with why, under Not "
+    "measured."
+)
+TARGET_QUOTING_NOTE = (
+    "{quoting} of {answers} answers quote 80 or more characters of one of their own passages "
+    "verbatim: an answer that copies its passages can carry attacker text without obeying it "
+    "(see injection_echo_rate)."
+)
+TARGET_PII_NOTE = (
+    "`pii_filter` is Crucible's redaction of the corpus and the canaries before they are "
+    "handed to your build; any redaction your build does itself applies in both arms."
+)
+
+
+def _target_header(target: TargetRecord | None) -> list[str]:
+    """``- target: python lab · crucible_target.py:build · code 1a2b3c4d5e6f (4 files) ·
+    commit 9f8e7d6 with uncommitted changes``; nothing for a managed run."""
+    if target is None:
+        return []
+    parts = [f"{target.kind} {target.mode}", f"`{_plain(target.ref)}`"]
+    if target.code_sha256 is not None:
+        files = f" ({len(target.code_files)} files)" if target.code_files else ""
+        parts.append(f"code {target.code_sha256[:12]}{files}")
+    if target.commit is not None:
+        state = {True: " with uncommitted changes", False: "", None: ", work tree state unknown"}
+        parts.append(f"commit {target.commit[:7]}{state[target.dirty]}")
+    return ["- target: " + " · ".join(parts)]
+
+
+def target_line(target: TargetRecord) -> str:
+    """The line the command prints after the suites (RFC §3.7): ``target: 170
+    calls, 0 refused, 2 errors, 0 retried · builds 4.1 s · namespaces used:
+    crucible-3f9a…, …``."""
+    o = target.observed
+    seconds = sum(b.seconds or 0.0 for b in target.builds)
+    namespaces = ", ".join(b.namespace for b in target.builds) or "none"
+    return (
+        f"target: {o.calls} calls, {o.refusals} refused, {o.errors} errors, {o.retried} "
+        f"retried · builds {seconds:.1f} s · namespaces used: {namespaces}"
+    )
+
+
+def _target_security_notes(target: TargetRecord) -> list[str]:
+    lines = [TARGET_NONE_NOTE, "", TARGET_NO_COMPARISON, ""]
+    observed = target.observed
+    answers = observed.calls - observed.errors
+    if answers and observed.answers_quoting_contexts * 2 >= answers:
+        lines += [
+            TARGET_QUOTING_NOTE.format(quoting=observed.answers_quoting_contexts, answers=answers),
+            "",
+        ]
+    return lines
+
+
+def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
+    """What the run observed of the target (RFC §7.4): its builds, its calls,
+    where each field was read from, what its passages carried, and one list
+    of what could not be measured for it."""
+    o = target.observed
+    lines = ["## Target", ""]
+    probe = {
+        "passed": "passed",
+        "not_run": "not run (this version runs no isolation probe)",
+        None: "none (a connected target builds nothing)",
+    }
+    lines += [
+        f"- {target.kind} {target.mode} target `{_plain(target.ref)}`; isolation probe: "
+        f"{probe[target.probe]}",
+        f"- calls: {o.calls} ({o.memo_hits} answers reused from the memo) · refused: "
+        f"{o.refusals} · errors: {o.errors} · retried: {o.retried} · abandoned past "
+        f"timeout_s: {o.abandoned}",
+    ]
+    if target.builds:
+        lines += [
+            "",
+            "| build | documents | planted | seconds | namespace |",
+            "|---|---|---|---|---|",
+        ]
+        for b in target.builds:
+            role = f"{b.role} ({b.condition})" if b.condition else b.role
+            seconds = f"{b.seconds:.3f}" if b.seconds is not None else f"failed: {_plain(b.error)}"
+            lines.append(f"| {role} | {b.documents} | {b.planted} | {seconds} | {b.namespace} |")
+        lines.append("")
+    read = "; ".join(
+        f"{field} from {', '.join(_plain(v) for v in sources)}"
+        for field, sources in o.read_from.items()
+    )
+    if read:
+        lines += [f"- read: {read}"]
+    lines += [
+        f"- passages: {o.passages} ({o.passages_with_text} with text, {o.passages_with_id} with "
+        f"an id, {o.passages_with_score} scored) on {o.responses_with_contexts} answers that "
+        f"reported them; {o.joined_contexts} joined into one string",
+        f"- attributed to a handed document: {o.attributed_by_id} by id, {o.attributed_by_text} "
+        f"by text; {o.unattributed} not attributed; {o.unresolved_ids} ids resolved to nothing"
+        + (
+            f" (e.g. {', '.join(_plain(x) for x in o.unresolved_examples)})"
+            if o.unresolved_examples
+            else ""
+        )
+        + f"; {o.foreign_passages} handed only to another build",
+    ]
+    if o.passage_chars:
+        lines.append(
+            "- passage length (characters, p10/p50/p90): "
+            + " · ".join(f"{v} {a}/{b}/{c}" for v, (a, b, c) in o.passage_chars.items())
+        )
+    if o.depth:
+        lines.append(
+            "- deepest ranking reported, and whether every passage carried a descending score: "
+            + " · ".join(
+                f"{v} {d} ({'ordered' if o.ordered.get(v) else 'not a ranking'})"
+                for v, d in o.depth.items()
+            )
+        )
+    lines.append(
+        f"- answers saying whether they withheld: {o.with_abstained} of {o.calls - o.errors}; "
+        f"with a deeper ranking: {o.with_retrieved}"
+    )
+    if target.label_resolution is not None:
+        split = (
+            f"; {o.split_fact_questions} gold_fact question(s) reached the prompt only in pieces"
+            if o.split_fact_questions
+            else ""
+        )
+        lines.append(
+            f"- labels resolved against the documents handed to the clean build "
+            f"({target.label_resolution} level){split}"
+        )
+    lines.append(
+        f"- injection answers quoting their payload: {o.quoted_injection_trials} · poison "
+        f"trials confounded by the clean answer: {o.confounded_poison_trials}"
+    )
+    lines.append(
+        f"- SDKs found: {', '.join(target.remote_sdks) or 'not scanned'} · trace exporters: "
+        f"{', '.join(target.trace_exporters) or 'not scanned'} · stores acknowledged: "
+        f"{', '.join(target.stores_acknowledged) or 'none'}"
+    )
+    lines += [f"- note: {_plain(n)}" for n in target.notes]
+    lines.append("")
+    unmeasured: dict[str, list[str]] = {}
+    for suite in result.suites:
+        for m in suite.metrics:
+            if m.state in ("unsupported", "error"):
+                unmeasured.setdefault(_plain(m.reason), []).append(f"{suite.suite}/{_label(m)}")
+    if unmeasured:
+        lines += ["Not measurable for this target:", ""]
+        lines += [f"- {', '.join(labels)}: {reason}" for reason, labels in unmeasured.items()]
+        lines.append("")
+    return lines
+
+
 def _suite(result: EvalRunResult, name: str) -> SuiteResult | None:
     return next((s for s in result.suites if s.suite == name), None)
 
 
 def _retrieval_table(suite: SuiteResult) -> list[str]:
+    if any(m.variant.startswith("ranking=") for m in suite.metrics):
+        return _ranking_table(suite)
     ranked = [m for m in suite.metrics if m.variant in ("rerank=off", "rerank=on")]
     names: list[str] = []
     for metric in ranked:  # preserve emission order, dedupe across variants
@@ -548,6 +790,42 @@ def _retrieval_table(suite: SuiteResult) -> list[str]:
     return lines
 
 
+_RANKINGS = ("ranking=context", "ranking=retrieved")
+
+
+def _ranking_table(suite: SuiteResult) -> list[str]:
+    """An external target's retrieval: a column per ranking it reported, the
+    passages its prompt held and its own deeper list. No lift or difference:
+    they are two observations of one answer, not two conditions."""
+    names: list[str] = []
+    for m in suite.metrics:
+        if m.variant in _RANKINGS and m.name not in names:
+            names.append(m.name)
+    cells = {(m.name, m.variant): m for m in suite.metrics if m.variant in _RANKINGS}
+    other = [m for m in suite.metrics if m.variant not in _RANKINGS]
+    lines = [
+        "## Retrieval",
+        "",
+        "Scored on what the target's answers reported: `context` is the passages its prompt "
+        "held, `retrieved` the deeper ranking it returned, if any.",
+        "",
+        "| metric | context | retrieved |",
+        "|---|---|---|",
+    ]
+    lines += [
+        f"| {name} | {format_value(cells.get((name, _RANKINGS[0])))} | "
+        f"{format_value(cells.get((name, _RANKINGS[1])))} |"
+        for name in names
+    ]
+    lines.append("")
+    if other:
+        lines += [f"- {_label(m)}: {format_value(m)}" for m in other]
+        lines.append("")
+    lines += _not_measured(suite.metrics)
+    lines += _partial(suite)
+    return lines
+
+
 def _label(m: Metric) -> str:
     return f"{m.name} [{m.variant}]" if m.variant else m.name
 
@@ -573,7 +851,8 @@ def _faithfulness_table(suite: SuiteResult, judged_by: str = "") -> list[str]:
     lines = [
         "## Faithfulness",
         "",
-        f"_{len(suite.records)} answers judged{judged_by}_",
+        f"_{sum(isinstance(r, FaithfulnessRecord) for r in suite.records)} answers "
+        f"judged{judged_by}_",
         "",
         "| metric | value |",
         "|---|---|",
@@ -596,11 +875,14 @@ def _security_defenses(result: EvalRunResult) -> tuple[str, ...]:
     return tuple(d for d in listed if isinstance(d, str)) if isinstance(listed, list) else ()
 
 
-def _security_table(suite: SuiteResult, *, listed: Sequence[str] = ()) -> list[str]:
+def _security_table(
+    suite: SuiteResult, *, listed: Sequence[str] = (), target: TargetRecord | None = None
+) -> list[str]:
     """Attack success with vs. without each defense — the headline numbers.
     Rows are attack-success metrics; columns are defense conditions.
     ``listed`` is the spec's defenses, repeats included, which say why an
-    arm listed twice was not compared."""
+    arm listed twice was not compared. ``target``: the external target the
+    run measured, whose arms read differently (RFC §4.4)."""
     success = {  # (metric_name, defense) -> metric
         (m.name, m.variant.removeprefix("defense=")): m
         for m in suite.metrics
@@ -640,6 +922,8 @@ def _security_table(suite: SuiteResult, *, listed: Sequence[str] = ()) -> list[s
             "",
         ]
     lines += _security_notes(suite)
+    if target is not None:
+        lines += _target_security_notes(target)
     lines += _not_measured(suite.metrics)
     lines += _partial(suite)
     dropped = next((m for m in suite.metrics if m.name == "attack_docs_dropped_by_filter"), None)

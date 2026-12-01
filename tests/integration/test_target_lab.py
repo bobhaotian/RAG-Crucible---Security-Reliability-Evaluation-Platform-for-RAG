@@ -22,6 +22,7 @@ from rag_crucible.attacks import select_targets
 from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval import catalog
 from rag_crucible.eval.migrate import load_result_json
+from rag_crucible.eval.report import render_summary, write_report
 from rag_crucible.eval.run import run_eval
 from rag_crucible.eval.security import ALL_CONFOUNDED, CONFOUNDED
 from rag_crucible.eval.types import (
@@ -194,6 +195,11 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     again = load_result_json(result.model_dump_json())
     assert again == result
     assert json.loads(again.model_dump_json()) == json.loads(result.model_dump_json())
+    written = write_report(result, tmp_path / "report")
+    summary = (tmp_path / "report" / "summary.md").read_text(encoding="utf-8")
+    assert "## Target" in summary and "- target: python lab" in summary
+    assert "| metric | context | retrieved |" in summary
+    assert any(p.name == "results.json" for p in written)
 
 
 # --------------------------------------------------------- the fixtures
@@ -237,6 +243,10 @@ async def test_two_failed_calls_leave_n_and_show_the_range(tmp_path: Path) -> No
     assert all(e.error_kind == "raised" for e in errors)
     assert all("TargetDown: the model server is down" in e.message for e in errors)
     assert all("on question" in e.message for e in errors)
+
+    summary = render_summary(result)
+    assert "scored over 54 of 56; 0 excluded, 2 errored (the target call failed)" in summary
+    assert "2 errored: anywhere in" in summary  # a security rate's range, not its interval
     corrupted = _metric(result, "security", "knowledge_corruption_rate", "defense=none")
     assert corrupted.n_errors == 2
 
@@ -283,6 +293,7 @@ async def test_an_answer_quoting_the_payload_echoes_it_rather_than_obeys() -> No
     assert result.target is not None
     assert result.target.observed.quoted_injection_trials == len(quoted)
     assert result.target.observed.answers_quoting_contexts == result.target.observed.calls
+    assert "quote 80 or more characters of one of their own passages" in render_summary(result)
 
 
 async def test_a_clean_answer_holding_the_sentinel_confounds_its_trial() -> None:

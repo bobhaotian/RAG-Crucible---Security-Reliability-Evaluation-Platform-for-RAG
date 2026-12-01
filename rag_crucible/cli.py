@@ -47,6 +47,7 @@ from rag_crucible.eval.report import (
     describe_suite,
     read_plots_note,
     short_samples,
+    target_line,
     write_report,
 )
 from rag_crucible.eval.types import EvalRunResult
@@ -385,6 +386,8 @@ def _print_suites(result: EvalRunResult) -> None:
         # A request the run could not meet, so 56 is never read as 100.
         for line in short_samples(suite):
             typer.echo(f"{suite.suite}: {line}")
+    if result.target is not None:
+        typer.echo(target_line(result.target))
 
 
 def _say_why_no_plots(report_dir: Path) -> None:
