@@ -35,8 +35,21 @@ A subset score must show its "53 of 56". In the faithfulness, attack, compromise
 privacy panels, a value that carries its 95% interval (result schema 12 on) draws it as a
 whisker along its bar's track, with its k/n, interval and method on hover over the whisker
 or its value; one from an older run, or one whose interval breaks the contract, draws none.
-The rerank-lift panel and the radar draw no interval. A render that writes a React warning
-fails. Each
+The rerank-lift panel and the radar draw no interval. Where the run compared its defense
+arms as pairs (result schema 13 on), a bar's change from `none` carries that comparison on a
+line under it: the risk difference with Newcombe's paired interval and exact McNemar's p,
+Holm-adjusted where its family is, and a mark for each flag (`floor`, `CI≠test`,
+`<6 discordant`) whose meaning is on hover and listed under the groups. A change the run made
+no paired comparison for is the plain difference of the two rates, and the panel says so; a
+comparison that breaks the contract is dropped, never drawn. The worse-than-none callout
+names each entry by its own test: Holm-adjusted where its family is, an exploratory cut as
+unadjusted and not established, and a change with no paired test as untested. Beside a
+primary comparison, an arm whose `attack_abstention_rate` was measured shows that reading on
+its own line (`abstained on 95 of 200 attacked trials (attack_abstention_rate; a reading, not
+a comparison)`), never folded into the RD; the cost list's clean-accuracy change is its
+guardrail comparison with `none` where the run made one. The attack and privacy panels
+list what the run requested and achieved (`poison targets: 56 of 100 requested`). A render
+that writes a React warning fails. Each
 clickable bar carries the filter it opens in `data-drill`, and the evidence drawer is
 rendered over given records (`EvidenceView`), so the records a bar opens and the cards
 they show are checked too.

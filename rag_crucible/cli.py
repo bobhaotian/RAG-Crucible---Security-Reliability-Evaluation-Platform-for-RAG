@@ -42,7 +42,12 @@ from rag_crucible.dataflow import (
     render_disclosure,
 )
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
-from rag_crucible.eval.report import describe_suite, read_plots_note, write_report
+from rag_crucible.eval.report import (
+    describe_suite,
+    read_plots_note,
+    short_samples,
+    write_report,
+)
 from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.extras import install_hint
 from rag_crucible.index import (
@@ -369,6 +374,9 @@ def _print_suites(result: EvalRunResult) -> None:
             typer.echo(f"{suite.suite}: FAILED ({suite.error})")
             continue
         typer.echo(f"{suite.suite}: {describe_suite(suite)}")
+        # A request the run could not meet, so 56 is never read as 100.
+        for line in short_samples(suite):
+            typer.echo(f"{suite.suite}: {line}")
 
 
 def _say_why_no_plots(report_dir: Path) -> None:

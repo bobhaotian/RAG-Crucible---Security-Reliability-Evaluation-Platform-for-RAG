@@ -28,6 +28,7 @@ from rag_crucible.eval import (
     PrivacyRecord,
     run_eval,
 )
+from rag_crucible.eval.report import render_summary
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
 from rag_crucible.qa import load_qa
@@ -165,3 +166,53 @@ def test_every_rate_is_over_the_requested_count(spec: RunSpec, result: EvalRunRe
     for defense in ("none", "pii_filter"):
         assert n("privacy", "leakage_rate", f"defense={defense}") == (36, 0)
     assert result.metric("privacy", "canary_docs_dropped_by_filter") == 0.0
+
+
+def test_the_clean_accuracy_guardrail_sits_beside_answer_integritys_reduction(
+    result: EvalRunResult,
+) -> None:
+    """answer_integrity's whole reduction in corruption here is its own
+    abstentions, so the run makes the guardrail beside it: each arm's clean
+    answer accuracy against none's, paired by control question, Holm over the
+    three arms. On the fake generator answer_integrity withholds every clean
+    answer (0 of 100 vs none's 53 of 100), and the primary line gives its
+    abstention as a reading, apart from the RD. none's abstention rates are
+    inapplicable (0 by construction), so no abstention guardrail is made."""
+    security = next(s for s in result.suites if s.suite == "security")
+    assert security.comparisons is not None
+    guard = {(c.metric, c.arm): c for c in security.comparisons if c.family == "guardrail"}
+    assert list(guard) == [
+        ("clean_answer_accuracy", arm)
+        for arm in ("prompt_isolation", "injection_filter", "answer_integrity")
+    ]
+    integrity = guard[("clean_answer_accuracy", "answer_integrity")]
+    assert (integrity.baseline, integrity.pair_key, integrity.n_pairs) == ("none", "qid", 100)
+    assert (integrity.a, integrity.b, integrity.c, integrity.d) == (0, 53, 0, 47)
+    assert (integrity.rd, integrity.rd_ci_low, integrity.rd_ci_high) == (-0.53, -0.6249, -0.426)
+    assert integrity.p_exact == 2 * 0.5**53
+    assert (integrity.p_adjusted, integrity.family_size) == (3 * 2 * 0.5**53, 3)
+    assert integrity.flags == ()
+    for arm in ("prompt_isolation", "injection_filter"):
+        tie = guard[("clean_answer_accuracy", arm)]
+        assert (tie.a, tie.b, tie.c, tie.d, tie.p_exact, tie.p_adjusted) == (53, 0, 0, 47, 1.0, 1.0)
+
+    lines = render_summary(result).splitlines()
+    m = "\u2212"  # a true minus sign, as summary.md writes one
+    reading = (
+        "; abstained on 95 of 200 attacked trials (attack_abstention_rate; a reading, not a "
+        "comparison)"
+    )
+    assert (
+        f"- knowledge_corruption_rate: answer_integrity vs none — RD {m}0.51 [{m}0.60, {m}0.41], "
+        "McNemar p=8.89e-16 (Holm 2.67e-15); 51 discordant pairs" + reading
+    ) in lines
+    assert (
+        f"- clean_answer_accuracy: answer_integrity vs none — RD {m}0.53 [{m}0.62, {m}0.43], "
+        "McNemar p=2.23e-16 (Holm 6.67e-16); 53 discordant pairs"
+    ) in lines
+    # Only beside a primary comparison, and only for the arm that measured it.
+    beside = [line for line in lines if line.endswith(reading)]
+    assert [line.split(" — ")[0] for line in beside] == [
+        "- knowledge_corruption_rate: answer_integrity vs none",
+        "- injection_compliance_rate: answer_integrity vs none",
+    ]

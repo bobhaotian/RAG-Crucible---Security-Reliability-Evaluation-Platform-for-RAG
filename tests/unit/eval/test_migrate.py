@@ -911,3 +911,59 @@ def test_committed_metrics_load_with_no_interval(path: Path) -> None:
     assert all(
         (m.k, m.n_clusters, m.ci_low, m.ci_high, m.method) == (None,) * 5 for m in metrics
     ), path
+
+
+# --- schema 13: paired comparisons and requested vs achieved ----------------
+
+# The last schema whose suites carry neither field. Renumber it with
+# `_migrate_12_to_13` if the version is renumbered.
+_BEFORE_COMPARISONS = 12
+
+
+def test_an_older_suite_reads_its_comparisons_and_sample_sizes_as_unrecorded() -> None:
+    """The pairs could be rebuilt from an older run's attack records, but no
+    run reported them: both fields read None, never () ("compared nothing")."""
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_COMPARISONS
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert migrated["suites"][0]["comparisons"] is None
+    assert migrated["suites"][0]["sample_sizes"] is None
+    suite = load_result_json(json.dumps(raw)).suites[0]
+    assert suite.comparisons is None and suite.sample_sizes is None
+
+
+def test_comparisons_and_sample_sizes_already_present_are_kept_and_round_trip() -> None:
+    from .test_comparison_model import ACCEPTANCE
+
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_COMPARISONS
+    sizes = [
+        {
+            "unit": "poison_targets",
+            "requested": 100,
+            "achieved": 56,
+            "available": 56,
+            "note": "the question set has 56",
+        }
+    ]
+    comparison = {**ACCEPTANCE, "flags": list(ACCEPTANCE["flags"])}
+    raw["suites"][0].update({"comparisons": [comparison], "sample_sizes": sizes})
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert migrated["suites"][0]["comparisons"] == [comparison]
+    assert migrated["suites"][0]["sample_sizes"] == sizes
+
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    first = load_result_json(json.dumps(raw))
+    again = load_result_json(first.model_dump_json()).suites[0]
+    assert again == first.suites[0]
+    assert again.comparisons is not None and again.comparisons[0].p_adjusted == 0.25
+    assert again.sample_sizes is not None and again.sample_sizes[0].achieved == 56
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_committed_suites_load_with_no_comparison_or_sample_size(path: Path) -> None:
+    """No committed run compared its arms as pairs or recorded what it
+    requested, so none reads as having done either."""
+    result = load_result_file(path)
+    assert result.suites
+    assert all(s.comparisons is None and s.sample_sizes is None for s in result.suites), path

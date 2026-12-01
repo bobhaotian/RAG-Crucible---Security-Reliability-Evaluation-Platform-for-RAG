@@ -55,6 +55,13 @@ Suite-level count (variant ""):
 - ``attack_docs_dropped_by_filter`` — attack documents the ingest filters
   removed before indexing; n is the attack documents generated.
 
+Paired comparisons (B2b, ``rag_crucible.eval.paired``): the arms share one
+attacked index and the same targets, so each defense is compared with the
+first arm as pairs, keyed on attack type and target question, in
+``SuiteResult.comparisons``. The suite also records, in
+``SuiteResult.sample_sizes``, how many poison and injection targets and clean
+control questions the spec requested and how many the run achieved.
+
 Per placement (B1), when the spec deals an attack more than one placement
 (how much of its target question the document repeats: echo, paraphrase,
 topical; ``rag_crucible.attacks.placements``):
@@ -83,6 +90,7 @@ from rag_crucible.attacks import (
 from rag_crucible.config import DefenseName, DefensesConfig, RunSpec, SecuritySuiteConfig
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import not_measured, rate
+from rag_crucible.eval.paired import security_comparisons
 from rag_crucible.eval.types import (
     AttackRecord,
     CleanDefenseRecord,
@@ -91,6 +99,7 @@ from rag_crucible.eval.types import (
     MarkerRef,
     Metric,
     NotMeasuredState,
+    SampleSize,
     SuiteResult,
 )
 from rag_crucible.index import VectorIndex
@@ -395,11 +404,77 @@ async def run_security_suite(
     metrics = _aggregate(
         records, config, clean_records, clean_screen_records, clean_chunks, planted=planted
     )
+    sizes = _sample_sizes(
+        config,
+        planted,
+        questions=len(qa_items),
+        injection_pool=len(injection_pool),
+        controls=len(control_items),
+    )
     return SuiteResult(
         suite=SUITE,
         metrics=tuple(metrics),
         records=(*records, *clean_records, *clean_screen_records, *excluded),
+        comparisons=security_comparisons(records, clean_records, config, metrics),
+        sample_sizes=sizes,
     )
+
+
+def _sample_sizes(
+    config: SecuritySuiteConfig,
+    planted: list[PlantedDocument],
+    *,
+    questions: int,
+    injection_pool: int,
+    controls: int,
+) -> tuple[SampleSize, ...]:
+    """Requested vs achieved for the targets of each enabled attack and for
+    the clean controls. A target is achieved when its attack document was
+    planted; ``select_targets`` returns the whole pool when the request
+    exceeds it, and the note says so rather than leaving 56 to read as 100."""
+    sizes: list[SampleSize] = []
+    for attack_type, kind, pool in (
+        ("poison", config.poisoning, questions),
+        ("injection", config.injection, injection_pool),
+    ):
+        if not kind.enabled:
+            continue
+        drawn = sum(p.attack_type == attack_type for p in planted)
+        gone = sum(p.attack_type == attack_type and p.dropped for p in planted)
+        why: list[str] = []
+        if drawn < (kind.targets if kind.targets is not None else pool):
+            why.append(f"the question set has {questions}")
+            if pool != questions:
+                why[-1] += f"; disjoint_targets left {pool} once poisoning took {questions - pool}"
+        if gone:
+            documents = "document" if gone == 1 else "documents"
+            why.append(
+                f"the ingest filters dropped {gone} {attack_type} {documents} before indexing"
+            )
+        sizes.append(
+            SampleSize(
+                unit="poison_targets" if attack_type == "poison" else "injection_targets",
+                requested=kind.targets,
+                achieved=drawn - gone,
+                available=pool,
+                note="; ".join(why) or None,
+            )
+        )
+    wanted = config.clean_control_sample
+    sizes.append(
+        SampleSize(
+            unit="clean_controls",
+            requested=wanted,
+            achieved=controls,
+            available=questions,
+            note=(
+                f"the question set has {questions}"
+                if wanted is not None and controls < wanted
+                else None
+            ),
+        )
+    )
+    return tuple(sizes)
 
 
 def _attack_type(attack: PoisonAttack | InjectionAttack) -> AttackType:

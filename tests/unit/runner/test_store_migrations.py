@@ -592,7 +592,7 @@ def test_a_version_1_store_keeps_every_row_and_gains_unrecorded_counts(tmp_path:
     conn.close()
     assert after == before and len(after) > 1
     assert counts == [(None, None)]
-    assert version == STORE_SCHEMA_VERSION == 3
+    assert version == STORE_SCHEMA_VERSION == 4
 
 
 # --- version 3: every rate's interval -----------------------------------------
@@ -641,7 +641,7 @@ def test_a_version_2_store_keeps_every_row_and_gains_unrecorded_intervals(
 
     ResultStore(path)
 
-    assert _user_version(path) == STORE_SCHEMA_VERSION == 3
+    assert _user_version(path) == STORE_SCHEMA_VERSION == 4
     assert _rows(path, core) == before and len(before) > 2
     assert _rows(path, RECORDS) == records_before
     assert _rows(path, "SELECT DISTINCT k, n_clusters, ci_low, ci_high, method FROM metrics") == [

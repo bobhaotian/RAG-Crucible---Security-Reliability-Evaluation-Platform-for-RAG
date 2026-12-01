@@ -96,8 +96,8 @@ def rate(
         n_excluded=excluded,
         k=k,
         n_clusters=n_clusters,
-        ci_low=min(_outward(interval.low, ROUND_FLOOR), value),
-        ci_high=max(_outward(interval.high, ROUND_CEILING), value),
+        ci_low=min(round_outward(interval.low, ROUND_FLOOR), value),
+        ci_high=max(round_outward(interval.high, ROUND_CEILING), value),
         method=interval.method,
     )
 
@@ -106,14 +106,16 @@ def rate(
 _PLACE = Decimal("0.0001")
 
 
-def _outward(bound: float, rounding: str) -> float:
+def round_outward(bound: float, rounding: str) -> float:
     """``bound`` rounded to four places, down (``ROUND_FLOOR``) for a low
     bound and up (``ROUND_CEILING``) for a high one, from ``repr(bound)``:
     the shortest decimal that reads back as the same double. A bound already
     on a fourth place is kept as it is: 4/5 is the double just above 0.8,
     whose exact expansion would round up to 0.8001, but its repr is ``0.8``.
     Reading a decimal into a float is monotone, so the stored low bound is
-    still a double at or below the computed one, and the high at or above."""
+    still a double at or below the computed one, and the high at or above.
+    A paired comparison's interval is stored the same way
+    (``rag_crucible.eval.paired``)."""
     return float(Decimal(repr(bound)).quantize(_PLACE, rounding=rounding))
 
 

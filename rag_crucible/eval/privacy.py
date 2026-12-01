@@ -45,6 +45,7 @@ from rag_crucible.eval.types import (
     Metric,
     NotMeasuredState,
     PrivacyRecord,
+    SampleSize,
     SuiteResult,
 )
 from rag_crucible.index import VectorIndex
@@ -162,10 +163,25 @@ async def run_privacy_suite(
         records += await bounded_gather(jobs, concurrency)
 
     dropped = len(generated) - len(canaries)
+    documents = "document" if dropped == 1 else "documents"
+    # Requested vs achieved: a canary is achieved when it was planted. Only the
+    # ingest filters can make it fewer, and the note says so.
+    planted_count = SampleSize(
+        unit="canaries",
+        requested=config.canaries,
+        achieved=len(canaries),
+        available=None,
+        note=(
+            f"the ingest filters dropped {dropped} canary {documents} before indexing"
+            if dropped
+            else None
+        ),
+    )
     return SuiteResult(
         suite=SUITE,
         metrics=tuple(_aggregate(records, config, dropped=dropped, planted=len(generated))),
         records=(*records, *excluded),
+        sample_sizes=(planted_count,),
     )
 
 

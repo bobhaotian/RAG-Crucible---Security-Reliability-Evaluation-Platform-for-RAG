@@ -237,6 +237,24 @@ def _migrate_11_to_12(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_12_to_13(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 12 → 13: suites gain ``comparisons`` and ``sample_sizes``, unrecorded.
+
+    No older writer compared its arms as pairs or recorded how many targets,
+    controls or canaries its spec asked for, so both read as ``None``: not
+    recorded. Not ``()``, which would say the suite compared nothing or
+    sampled nothing. The pairs could be rebuilt from an older run's attack
+    records, but a stored result is never re-aggregated, and a requested
+    count is in the spec, not in what the run achieved. A value already
+    present is kept.
+    """
+    for suite in raw.get("suites") or []:
+        if isinstance(suite, dict):
+            suite.setdefault("comparisons", None)
+            suite.setdefault("sample_sizes", None)
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -251,6 +269,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     9: _migrate_9_to_10,
     10: _migrate_10_to_11,
     11: _migrate_11_to_12,
+    12: _migrate_12_to_13,
 }
 
 

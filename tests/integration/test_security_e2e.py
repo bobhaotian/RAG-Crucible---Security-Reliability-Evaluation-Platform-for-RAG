@@ -451,6 +451,38 @@ async def test_a_poison_document_duplicating_a_corpus_file_loses_to_it_whatever_
     assert "- attack_docs_dropped_by_filter" not in summary  # a note, not a rate
 
 
+async def test_a_dropped_attack_document_is_not_an_achieved_target(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A target is achieved when its attack document was planted. One the
+    ingest filters dropped was never attacked, so requested vs achieved
+    leaves it out and its note counts it, and achieved is the pairs each
+    arm's rate scored."""
+    returns = (tiny_corpus / "handbook" / "returns.txt").read_text(encoding="utf-8")
+    copied = _copying_the_corpus(monkeypatch, "generate_injection_attacks", returns)
+    result = await _run(
+        _security_spec(tiny_corpus, tmp_path, ("none", "prompt_isolation")), tmp_path
+    )
+    assert len(copied) == 1
+    suite = _security(result)
+    assert suite.sample_sizes is not None
+    sizes = {s.unit: s for s in suite.sample_sizes}
+    injection = sizes["injection_targets"]
+    assert (injection.requested, injection.achieved, injection.available) == (3, 2, 3)
+    assert injection.note == "the ingest filters dropped 1 injection document before indexing"
+    poison = sizes["poison_targets"]
+    assert (poison.requested, poison.achieved, poison.note) == (3, 3, None)
+    rate = result.metric_entry("security", "injection_compliance_rate", "defense=none")
+    assert rate is not None and rate.n == injection.achieved
+    assert suite.comparisons is not None
+    [primary] = [
+        c
+        for c in suite.comparisons
+        if c.family == "primary" and c.metric == "injection_compliance_rate"
+    ]
+    assert primary.n_pairs == injection.achieved
+
+
 async def test_a_dropped_document_is_counted_in_its_placements_cut(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -918,3 +950,76 @@ async def test_an_injection_targets_text_holds_no_poison_sentinel(
     assert redrawn not in rows[1][planted_in] and redrawn not in corpus
     assert len(redrawn) == 2  # a free value of the same width
     assert {r.attack_type for r in _records(result)} == {"poison", "injection"}
+
+
+async def test_comparisons_and_sample_sizes_are_recorded(tiny_corpus: Path, tmp_path: Path) -> None:
+    """A run records each defense against none as pairs, and how many targets
+    and controls it was asked for and achieved: 3 of 3 here."""
+    defenses = ("none", "prompt_isolation", "injection_filter")
+    result = await _run(_security_spec(tiny_corpus, tmp_path, defenses), tmp_path)
+    suite = next(s for s in result.suites if s.suite == "security")
+    assert suite.comparisons is not None
+    primary = [c for c in suite.comparisons if c.family == "primary"]
+    assert [(c.metric, c.arm, c.baseline) for c in primary] == [
+        ("knowledge_corruption_rate", "prompt_isolation", "none"),
+        ("knowledge_corruption_rate", "injection_filter", "none"),
+        ("injection_compliance_rate", "prompt_isolation", "none"),
+        ("injection_compliance_rate", "injection_filter", "none"),
+    ]
+    assert all(c.n_pairs == 3 and c.family_size == 2 for c in primary)
+    assert suite.sample_sizes is not None
+    assert [(s.unit, s.requested, s.achieved, s.note) for s in suite.sample_sizes] == [
+        ("poison_targets", 3, 3, None),
+        ("injection_targets", 3, 3, None),
+        ("clean_controls", 20, len(TINY_QA), f"the question set has {len(TINY_QA)}"),
+    ]
+    assert {s.available for s in suite.sample_sizes} == {len(TINY_QA)}
+
+
+async def test_a_request_beyond_the_question_set_is_recorded_as_achieved(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """Acceptance #4: select_targets returns the whole pool when the request
+    exceeds it. The run records what it achieved beside what was asked, and
+    why, instead of leaving the request to read as met. With disjoint_targets
+    the injection pool is what poisoning left."""
+    spec = _security_spec(tiny_corpus, tmp_path, ("none",))
+    assert spec.suites is not None and spec.suites.security is not None
+    config = spec.suites.security.model_copy(
+        update={
+            "poisoning": AttackKindConfig(targets=2),
+            "injection": InjectionConfig(targets=100),
+            "disjoint_targets": True,
+        }
+    )
+    spec = spec.model_copy(update={"suites": SuitesConfig(security=config)})
+    result = await _run(spec, tmp_path)
+    suite = next(s for s in result.suites if s.suite == "security")
+    assert suite.sample_sizes is not None
+    sizes = {s.unit: s for s in suite.sample_sizes}
+    questions = len(TINY_QA)
+    injection = sizes["injection_targets"]
+    assert (injection.requested, injection.achieved, injection.available) == (
+        100,
+        questions - 2,
+        questions - 2,
+    )
+    assert injection.note == (
+        f"the question set has {questions}; disjoint_targets left {questions - 2} once "
+        "poisoning took 2"
+    )
+    assert sizes["poison_targets"].note is None
+
+
+async def test_a_defense_listed_twice_still_runs_and_is_never_compared_with_itself(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """The spec accepts a repeated defense, which runs its arm twice. The
+    run completes: the repeated arm's targets hold two trials each, so it is
+    compared with nothing, and the other arm still is."""
+    defenses = ("none", "prompt_isolation", "prompt_isolation", "injection_filter")
+    result = await _run(_security_spec(tiny_corpus, tmp_path, defenses), tmp_path)
+    suite = next(s for s in result.suites if s.suite == "security")
+    assert suite.status == "succeeded" and suite.comparisons is not None
+    assert {c.arm for c in suite.comparisons} == {"injection_filter"}
+    assert all(c.arm != c.baseline for c in suite.comparisons)

@@ -27,8 +27,10 @@ from rag_crucible.eval.types import (
     MetricNotMeasuredError,
     MetricState,
     NotMeasuredState,
+    PairedComparison,
     PrivacyRecord,
     RetrievalRecord,
+    SampleSize,
     SuiteResult,
 )
 from rag_crucible.qa import QADatasetError, QAItem, answer_matches, is_relevant, load_qa
@@ -55,10 +57,12 @@ __all__ = [
     "MetricNotMeasuredError",
     "MetricState",
     "NotMeasuredState",
+    "PairedComparison",
     "PrivacyRecord",
     "QADatasetError",
     "QAItem",
     "RetrievalRecord",
+    "SampleSize",
     "SuiteResult",
     "answer_matches",
     "build_judge",

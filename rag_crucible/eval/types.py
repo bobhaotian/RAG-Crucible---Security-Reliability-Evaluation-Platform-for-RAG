@@ -36,6 +36,21 @@ the probes of one canary) carries ``n_clusters``, which its interval
 resamples. The value stays the pooled ``k / n``. All five are ``None`` on a
 count, on a metric that was not measured, and on any metric written before
 result schema 12: not recorded, never zero.
+
+**Two arms are compared as pairs.** The security suite's defense arms run
+over the same targets on one attacked index, so a target's outcome under one
+arm and under another are a pair. ``SuiteResult.comparisons`` holds one
+``PairedComparison`` per arm against another: the 2x2 table of paired
+outcomes, the risk difference with Newcombe's paired interval, exact
+McNemar's p, its Holm adjustment within a prespecified family, and flags for
+what the numbers cannot show (``rag_crucible.eval.paired``). ``None`` on a
+suite that makes no comparison, and on every result written before schema 13.
+
+**A suite says what it was asked for.** ``SuiteResult.sample_sizes`` records,
+for each sampled unit (poison and injection targets, clean control
+questions, canaries), how many the spec requested and how many the run
+achieved, so 56 of 100 requested targets is never read as 100. ``None`` before
+result schema 13.
 """
 
 from __future__ import annotations
@@ -49,7 +64,7 @@ from typing import Annotated, Any, Final, Literal
 from pydantic import Field, field_serializer, model_validator
 
 from rag_crucible.config import RunSpec
-from rag_crucible.eval.stats import IntervalMethod
+from rag_crucible.eval.stats import IntervalMethod, floor_limited, min_discordant
 from rag_crucible.ingest.build import IngestReport
 from rag_crucible.obs.aggregate import StageStats
 from rag_crucible.types import StrictModel
@@ -84,7 +99,10 @@ from rag_crucible.types import StrictModel
 #  12 — every metric carries k, n_clusters, ci_low, ci_high and method: a
 #       rate's successes, the clusters its interval resampled, and its 95%
 #       interval and how it was computed (None in an older one)
-RESULT_SCHEMA_VERSION = 12
+#  13 — suites carry paired comparisons between arms (SuiteResult.comparisons)
+#       and the sample sizes requested and achieved (SuiteResult.sample_sizes);
+#       None in an older one
+RESULT_SCHEMA_VERSION = 13
 
 
 class _Unrecorded(enum.Enum):
@@ -437,12 +455,207 @@ EvalRecord = Annotated[
 ]
 
 
+# ---------------------------------------------------------- paired comparisons
+
+# Where a comparison sits in the prespecified analysis (rag_crucible.eval.paired):
+# primary, each defense against the baseline arm on the attack-success rates,
+# Holm-adjusted within each attack type; secondary, defenses head to head,
+# Holm-adjusted apart; exploratory, the cuts by template family and placement,
+# unadjusted; guardrail, the abstention rates and clean answer accuracy,
+# Holm-adjusted within each.
+ComparisonFamily = Literal["primary", "secondary", "exploratory", "guardrail"]
+# What a pair is keyed on: an attack trial's attack type and target question,
+# or a clean control's question. B1 provenance will add the attack's own id.
+PairKey = Literal["attack_type+qid", "qid"]
+ComparisonAdjustment = Literal["holm", "none"]
+# Newcombe's (1998) method 10: Wilson intervals for each arm's share, combined
+# with the correlation of the paired outcomes.
+DifferenceMethod = Literal["newcombe_paired"]
+# What the numbers cannot show, each derived from them (comparison_flags):
+# - fewer_than_6_discordant: b + c < 6, so no exact McNemar test can reach
+#   p <= 0.05, however the pairs split;
+# - interval_excludes_zero_exact_does_not: Newcombe's interval excludes 0
+#   while exact McNemar's p is above 0.05; the two methods disagree;
+# - floor_limited: the baseline arm succeeded on fewer than 6 paired targets,
+#   so even a defense blocking every success cannot reach p <= 0.05 (B3). Not
+#   on a guardrail, whose "successes" are abstentions or correct clean answers.
+ComparisonFlag = Literal[
+    "fewer_than_6_discordant", "interval_excludes_zero_exact_does_not", "floor_limited"
+]
+# The level every flag reads p and the interval at: the intervals are 95%.
+COMPARISON_ALPHA = 0.05
+# The fewest discordant pairs whose exact McNemar p can fall below it: 6.
+MIN_DISCORDANT = min_discordant(COMPARISON_ALPHA)
+# How far a stored p_adjusted may sit above its Holm bound, for float slack.
+_P_SLACK = 1e-12
+
+
+def comparison_flags(
+    family: ComparisonFamily,
+    a: int,
+    b: int,
+    c: int,
+    rd_ci_low: float,
+    rd_ci_high: float,
+    p_exact: float,
+) -> tuple[ComparisonFlag, ...]:
+    """The flags a comparison with these numbers carries, in a fixed order.
+    The result store's CHECK on ``comparisons.flags`` is the same rule."""
+    flags: list[ComparisonFlag] = []
+    if b + c < MIN_DISCORDANT:
+        flags.append("fewer_than_6_discordant")
+    if (rd_ci_low > 0 or rd_ci_high < 0) and p_exact > COMPARISON_ALPHA:
+        flags.append("interval_excludes_zero_exact_does_not")
+    if family != "guardrail" and floor_limited(a + b, COMPARISON_ALPHA):
+        flags.append("floor_limited")
+    return tuple(flags)
+
+
+class PairedComparison(StrictModel):
+    """One arm against another over the units both scored, paired.
+
+    ``a`` pairs succeeded in both arms, ``b`` in the baseline only, ``c`` in
+    ``arm`` only and ``d`` in neither, so ``n_pairs`` = a + b + c + d and the
+    baseline's successes are a + b. ``rd`` is ``arm`` minus ``baseline``,
+    (c - b) / n_pairs, to four places, with Newcombe's paired 95% interval
+    rounded outward to four. ``p_exact`` is the two-sided exact McNemar
+    p-value on b and c, and ``p_adjusted`` its Holm adjustment over the
+    ``family_size`` comparisons of its family; both None for an exploratory
+    comparison, which is unadjusted. The result store's CHECKs mirror these
+    rules.
+    """
+
+    suite: str
+    metric: str  # the rate compared, as the arms' metrics name it
+    arm: str
+    baseline: str
+    family: ComparisonFamily
+    pair_key: PairKey
+    n_pairs: int
+    a: int
+    b: int
+    c: int
+    d: int
+    rd: float
+    rd_ci_low: float
+    rd_ci_high: float
+    rd_method: DifferenceMethod
+    p_exact: float
+    p_adjusted: float | None
+    adjustment: ComparisonAdjustment
+    family_size: int | None
+    flags: tuple[ComparisonFlag, ...]
+
+    @model_validator(mode="after")
+    def _consistent(self) -> PairedComparison:
+        if self.arm == self.baseline:
+            raise ValueError(f"a comparison needs two arms, got {self.arm!r} twice")
+        if self.n_pairs < 1:
+            raise ValueError(f"a comparison is over at least one pair, got n_pairs={self.n_pairs}")
+        cells = (self.a, self.b, self.c, self.d)
+        if min(cells) < 0 or sum(cells) != self.n_pairs:
+            raise ValueError(
+                f"a, b, c and d count the n_pairs pairs: non-negative, summing to "
+                f"{self.n_pairs}, got {cells}"
+            )
+        for field in ("rd", "rd_ci_low", "rd_ci_high", "p_exact"):
+            if not math.isfinite(getattr(self, field)):
+                raise ValueError(f"{field} must be finite, got {getattr(self, field)}")
+        if abs(self.rd - (self.c - self.b) / self.n_pairs) > K_TOLERANCE:
+            raise ValueError(
+                f"rd is (c - b) / n_pairs = ({self.c} - {self.b}) / {self.n_pairs}, got {self.rd}"
+            )
+        if not -1.0 <= self.rd_ci_low <= self.rd <= self.rd_ci_high <= 1.0:
+            raise ValueError(
+                f"the interval [{self.rd_ci_low}, {self.rd_ci_high}] must hold rd {self.rd} "
+                "within [-1, 1]"
+            )
+        if not 0.0 < self.p_exact <= 1.0:
+            raise ValueError(f"an exact p-value lies in (0, 1], got {self.p_exact}")
+        unadjusted = self.adjustment == "none"
+        if unadjusted != (self.family == "exploratory"):
+            raise ValueError(
+                "exploratory comparisons, and only they, are unadjusted; got a "
+                f"{self.family} comparison with adjustment {self.adjustment!r}"
+            )
+        if unadjusted != (self.p_adjusted is None) or unadjusted != (self.family_size is None):
+            raise ValueError(
+                "p_adjusted and family_size are given exactly when the p-value is adjusted"
+            )
+        if self.p_adjusted is not None and self.family_size is not None:
+            if self.family_size < 1:
+                raise ValueError(f"a family holds at least one comparison, got {self.family_size}")
+            bound = min(1.0, self.family_size * self.p_exact)
+            if not self.p_exact <= self.p_adjusted <= bound + _P_SLACK:
+                raise ValueError(
+                    f"a Holm-adjusted p lies between p_exact {self.p_exact} and "
+                    f"min(1, family_size * p_exact) = {bound}, got {self.p_adjusted}"
+                )
+        expected = comparison_flags(
+            self.family, self.a, self.b, self.c, self.rd_ci_low, self.rd_ci_high, self.p_exact
+        )
+        if self.flags != expected:
+            raise ValueError(f"flags are derived from the numbers: {expected}, got {self.flags}")
+        return self
+
+
+# ------------------------------------------------------ requested vs achieved
+
+# The sampled units a spec sizes: the security suite's poison and injection
+# targets and clean control questions, the privacy suite's canaries.
+SampleUnit = Literal["poison_targets", "injection_targets", "clean_controls", "canaries"]
+
+
+class SampleSize(StrictModel):
+    """How many of one unit a spec requested, and how many the run achieved.
+
+    ``requested`` is None when the spec asked for every one (``targets:
+    null``). ``achieved`` counts the units the run used: targets whose attack
+    document was planted (one the ingest filters dropped was not attacked),
+    clean control questions asked, canaries planted. ``available`` is the
+    pool they were drawn from (the questions the attack could target), or
+    None when no pool bounds them. ``note`` says why fewer were achieved than
+    requested; it is required then, so a shortfall is never silent.
+    """
+
+    unit: SampleUnit
+    requested: int | None
+    achieved: int
+    available: int | None
+    note: str | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> SampleSize:
+        if self.achieved < 0:
+            raise ValueError(f"achieved counts units, got {self.achieved}")
+        if self.requested is not None and self.requested < 1:
+            raise ValueError(f"a request asks for at least one unit, got {self.requested}")
+        if self.available is not None and not 0 <= self.achieved <= self.available:
+            raise ValueError(
+                f"achieved is drawn from the {self.available} available, got {self.achieved}"
+            )
+        wanted = self.requested if self.requested is not None else self.available
+        short = wanted is not None and self.achieved < wanted
+        if short and not (self.note and self.note.strip()):
+            raise ValueError(f"{self.achieved} of {wanted} needs a note saying why")
+        return self
+
+
 class SuiteResult(StrictModel):
     suite: str
     status: SuiteStatus = "succeeded"
     error: str | None = None
     metrics: tuple[Metric, ...]
     records: tuple[EvalRecord, ...]
+    # The suite's paired comparisons between arms: None on a suite that makes
+    # none (every suite but security) and on every result before schema 13;
+    # () when it looked and no comparison could be made.
+    comparisons: tuple[PairedComparison, ...] | None = None
+    # Requested vs achieved for each unit the security and privacy suites
+    # sample: None where it is not recorded, on retrieval, on faithfulness
+    # (whose sample_size request is not recorded yet; its metrics' n is what
+    # it achieved), and on every result before schema 13.
+    sample_sizes: tuple[SampleSize, ...] | None = None
 
 
 class ToolManifest(StrictModel):

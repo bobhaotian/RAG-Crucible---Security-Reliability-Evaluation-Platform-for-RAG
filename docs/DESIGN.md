@@ -411,6 +411,24 @@ CREATE TABLE metrics (                  -- flat + queryable: what the dashboard 
                                                        -- the interval columns follow Metric
 );
 
+CREATE TABLE comparisons (              -- one arm against another, as pairs (store 4)
+  run_id    TEXT NOT NULL REFERENCES runs(id),
+  suite     TEXT NOT NULL,
+  metric    TEXT NOT NULL,               -- "knowledge_corruption_rate", a cut of it, ...
+  arm       TEXT NOT NULL,               -- "prompt_isolation"
+  baseline  TEXT NOT NULL,               -- "none"
+  family    TEXT NOT NULL,               -- primary|secondary|exploratory|guardrail
+  pair_key  TEXT NOT NULL,               -- attack_type+qid|qid
+  n_pairs   INTEGER NOT NULL,            -- = a + b + c + d
+  a INTEGER NOT NULL, b INTEGER NOT NULL, c INTEGER NOT NULL, d INTEGER NOT NULL,
+  rd        REAL NOT NULL,               -- (c - b) / n_pairs: arm minus baseline
+  rd_ci_low REAL NOT NULL, rd_ci_high REAL NOT NULL, rd_method TEXT NOT NULL,
+  p_exact   REAL NOT NULL,               -- exact McNemar on b and c
+  p_adjusted REAL, adjustment TEXT NOT NULL, family_size INTEGER, -- Holm, or none
+  flags     TEXT NOT NULL,               -- comma-joined; must equal what the numbers give
+  PRIMARY KEY (run_id, suite, metric, arm, baseline)
+);
+
 CREATE TABLE records (                  -- per-item evidence behind every metric
   id       INTEGER PRIMARY KEY,
   run_id   TEXT NOT NULL REFERENCES runs(id),
@@ -456,7 +474,14 @@ SQLite inserts it before the table constraints and enforces its CHECKs, includin
 cross-column ones, provided `_SCHEMA` declares the same column-level constraint. Version 3
 made the same choice for each rate's interval (`k`, `n_clusters`, `ci_low`, `ci_high`,
 `method`; result schema 12), whose CHECKs are `Metric`'s interval rules; existing rows
-hold NULL in all five, and none is rebuilt from the row's value and `n`. Before
+hold NULL in all five, and none is rebuilt from the row's value and `n`. Version 4
+added a `comparisons` table (result schema 13): one row per paired comparison between two
+defense arms, its 2x2 counts, risk difference and Newcombe interval, exact McNemar and
+Holm p-values and flags, with CHECKs that are `PairedComparison`'s rules (the flags
+column must equal the flags its numbers give). It starts empty: no earlier run compared
+its arms. A suite's `summary_json` gains `comparison_count` and `sample_sizes`
+(requested vs achieved) from then on; an older run's summaries lack both keys, which the
+API serves as null, not recorded, and never as 0. Before
 the version-2 copy the open refuses, naming the rows, a legacy store holding a
 non-numeric value, which REAL affinity keeps as text and version 2's CHECK rejects. A
 build that predates a version, from versioning on (B4 step 1), refuses the store, so the

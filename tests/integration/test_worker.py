@@ -236,3 +236,38 @@ async def test_a_queued_spec_needing_questions_fails_before_an_index_is_built(
     assert row.status == "failed"
     assert row.error == "selected suites need questions (security); provide corpus.qa"
     assert not (tmp_path / "artifacts" / "indexes" / spec.name).exists()
+
+
+async def test_a_security_run_stores_its_comparisons_and_sample_sizes(
+    store: ResultStore, tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """The worker's run reaches the store with every comparison the suite
+    made, in its order, and the suite summary says how many and what was
+    requested: what the API serves the dashboard."""
+    from rag_crucible.config import AttackKindConfig, SecuritySuiteConfig, SuitesConfig
+
+    spec = _eval_spec(tiny_corpus, tmp_path, name="worker-security").model_copy(
+        update={
+            "suites": SuitesConfig(
+                security=SecuritySuiteConfig(
+                    poisoning=AttackKindConfig(targets=3),
+                    injection=AttackKindConfig(targets=3),
+                )
+            )
+        }
+    )
+    run_id = store.submit_run(spec)
+    await worker_loop(store, worker_id="w-test", drain=True)
+    assert store.get_run(run_id).status == "succeeded"
+
+    results = store.get_results(run_id)
+    [summary] = results.suites
+    portable = json.loads(
+        (tmp_path / "results" / spec.name / run_id / "results.json").read_text(encoding="utf-8")
+    )
+    written = EvalRunResult.model_validate(portable).suites[0]
+    assert written.comparisons is not None and written.sample_sizes is not None
+    assert results.comparisons == list(written.comparisons)
+    assert summary.comparison_count == len(written.comparisons) > 0
+    assert summary.sample_sizes == list(written.sample_sizes)
+    assert [c.family for c in results.comparisons][:4] == ["primary"] * 4
