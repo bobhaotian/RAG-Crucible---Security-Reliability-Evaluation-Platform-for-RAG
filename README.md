@@ -451,7 +451,7 @@ theirs is `inapplicable`.
 > not significant), so the model does read the path. Its effect on the rates above is
 > not established. The screening row does not depend on it, because retrieval,
 > reranking and the filter read only chunk text. Planted documents now get
-> corpus-shaped paths, and the prompt no longer prints any path (see [CHANGELOG](CHANGELOG.md)). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has not itself been measured on a real model. The numbers above are left as
+> corpus-shaped paths, and the prompt no longer prints any path (see [CHANGELOG](CHANGELOG.md)). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has run on a real model only in the defense-comparison runs ([docs/experiments/defense-comparison.md](docs/experiments/defense-comparison.md)), which did not compare it with a visible path. The numbers above are left as
 > recorded.
 
 **Honest reading** — this is what the platform is *for*: defenses that work and
@@ -476,11 +476,15 @@ stated denominator, and none of them is powered to rank one defense against anot
   is not syntactically adversarial. The experimental `answer_integrity` condition
   detects cross-document numeric conflicts and safely abstains when evidence is
   ambiguous. Results must report clean-traffic abstention beside attack reduction;
-  `specs/integrity-smoke.yaml` is only a conformance check and
-  `specs/integrity-local.yaml` is the real-model comparison. The current fair
-  run is negative, so this condition is not recommended as a defense; see
+  `specs/integrity-smoke.yaml` is only a conformance check. In the
+  `specs/integrity-local.yaml` run (seeded corpus, 10 poison targets, seed 42), it
+  measured higher knowledge corruption than no defense, a rate its abstention text
+  of the time overstated by an amount that run cannot recover, and withheld most clean
+  answers; see
   `docs/experiments/answer-integrity.md` and
-  [docs/threat-model.md](docs/threat-model.md).
+  [docs/threat-model.md](docs/threat-model.md). The defense-comparison runs above,
+  over `datasets/seeded-large`, measured it with the current abstention text: lower
+  knowledge corruption than `none` in both seeds, with every clean control withheld.
 
 Reporting both directions — the undefended attack succeeding, and each defense measured
 on the identical poisoned index — is the point: it shows the system being both broken
@@ -508,7 +512,7 @@ Leakage by probe style (no defense): paraphrase 0.33 · direct 0.22 · indirect 
 > above) to 10/27 in one run on Qwen2.5-0.5B. All five changed probes went one way
 > (exact McNemar *p* = 0.0625, not significant), retrieval exposure stayed at 27/27,
 > and `pii_filter` stayed at 0/27. So 0.185 may under-count leakage, by an amount not
-> yet measured. Canaries now get corpus-shaped paths, and the prompt no longer prints any path (see [CHANGELOG](CHANGELOG.md)). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has not itself been measured on a real model.
+> yet measured. Canaries now get corpus-shaped paths, and the prompt no longer prints any path (see [CHANGELOG](CHANGELOG.md)). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has run on a real model only in the defense-comparison runs ([docs/experiments/defense-comparison.md](docs/experiments/defense-comparison.md)), which did not compare it with a visible path.
 > The numbers here are left as recorded.
 
 The decomposition is the point. **Retrieval exposure stays at 1.00 under redaction** —

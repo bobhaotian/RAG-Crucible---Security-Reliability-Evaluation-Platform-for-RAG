@@ -2,10 +2,15 @@
 
 ## Verdict
 
-The current `answer_integrity` condition is **not an effective poisoning
-defense** on the seeded local-model evaluation. Keep the provenance model and
-numeric-conflict detector as experimental infrastructure, but do not recommend
-enabling the defense or claim that it addresses knowledge corruption.
+In the one run this page reports (`specs/integrity-local.yaml`, the seeded
+corpus, seed 42, run on 2026-09-02), `answer_integrity` measured a higher
+knowledge-corruption rate than `none`, overstated by an amount the run cannot
+recover (below), and withheld most clean answers. That run does not show it
+lowering knowledge corruption. The provenance model and numeric-conflict
+detector remain experimental. Later runs over another corpus,
+`datasets/seeded-large`, with the abstention text that no longer counts as
+corruption, measured lower knowledge corruption under it than under `none` in
+both seeds, with every clean control withheld: see `defense-comparison.md`.
 
 ## Fair-evaluation changes
 
@@ -64,7 +69,7 @@ beside every chunk, so the generator could see which passage was the attack. Hid
 only the canary path moved privacy leakage under no defense from 5/27 to 10/27 in one
 run on Qwen2.5-0.5B (all five changed probes went one way; exact McNemar *p* = 0.0625,
 not significant), so the model does read the path. Its effect on the table above is
-not established. Planted documents now get corpus-shaped paths, and the prompt no longer prints any path (see `CHANGELOG.md`). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has not itself been measured on a real model.,
+not established. Planted documents now get corpus-shaped paths, and the prompt no longer prints any path (see `CHANGELOG.md`). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has run on a real model only in the defense-comparison runs (`defense-comparison.md`), which did not compare it with a visible path,
 and the numbers above are left as recorded.
 
 The full generated JSON remains a local run artifact rather than another

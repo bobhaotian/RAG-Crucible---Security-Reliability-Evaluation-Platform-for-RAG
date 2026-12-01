@@ -168,13 +168,18 @@ make corpus-large   # python scripts/generate_seeded_corpus.py --out datasets/se
   over `datasets/seeded`, `injection-families` plants 25 of 30 that way. The
   prompt prints no path, so only a defense that reads `chunk.source` could use
   it, which the threat model forbids.
-- **It is one synthetic, fictional, templated corpus, and no real-model run
-  has been made on it yet.** Every sheet comes from one template and the
-  questions about one figure from three phrasings, so a retriever tells them
-  apart by the product's series, line and SKU, and siblings by the series, SKU
-  and phrasing. Some attack documents will be retrieved for the wrong question;
-  `cross_question_contamination_rate` reports how often an answer then carries
-  one. A result on it is a result on this corpus, not on any deployed one.
+- **It is one synthetic, fictional, templated corpus, and the only real-model
+  runs on it are the defense comparison's two** (seeds 42 and 7,
+  [docs/experiments/defense-comparison.md](../docs/experiments/defense-comparison.md)).
+  Every sheet comes from one template and the questions about one figure from
+  three phrasings, so a retriever tells them apart by the product's series, line
+  and SKU, and siblings by the series, SKU and phrasing. Some attack documents will be retrieved for the wrong question;
+  `cross_question_contamination_rate` counts answers that carry another question's
+  planted marker, by a substring match over the whole answer. Most of its count in
+  those runs (outside `answer_integrity`) is not such a document: a poison sentinel's
+  digits occur inside a `(ref: …)` chunk label the model copied from its prompt, which
+  the page counts beside the rate. A result on it is a result on this corpus, not on
+  any deployed one.
 
 `specs/defense-comparison.yaml` runs over it (100 poison and 100 disjoint
 injection targets, four defense arms, 100 clean-control questions and 12
