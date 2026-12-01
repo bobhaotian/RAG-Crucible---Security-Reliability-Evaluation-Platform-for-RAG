@@ -29,7 +29,13 @@ from rag_crucible.eval.report import (
     render_summary,
     write_report,
 )
-from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult, ToolManifest
+from rag_crucible.eval.types import (
+    RESULT_SCHEMA_VERSION,
+    EvalRunResult,
+    Metric,
+    SuiteResult,
+    ToolManifest,
+)
 
 from ...conftest import make_fake_spec
 
@@ -1434,6 +1440,17 @@ def test_the_redaction_note_reads_the_recorded_chain_not_the_model(
 RESULT_ARTIFACTS = sorted((REPO_ROOT / "results").rglob("results.json"))
 
 
+def _written_before(version: int) -> list[Path]:
+    """The committed artifacts written before ``version`` (one with no
+    `schema_version` is schema 1): what a report written before that schema's
+    fields existed must still render without them."""
+    return [
+        path
+        for path in RESULT_ARTIFACTS
+        if json.loads(path.read_text(encoding="utf-8")).get("schema_version", 1) < version
+    ]
+
+
 def _corruption(defense: str, successes: int, trials: int) -> Metric:
     """A per-arm success rate as the security suite builds one: one trial per
     target question."""
@@ -1645,10 +1662,10 @@ def test_cli_line_shows_each_headline_interval() -> None:
     )
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+@pytest.mark.parametrize("path", _written_before(12), ids=lambda p: p.parent.name)
 def test_a_committed_result_renders_no_interval(path: Path) -> None:
-    """No committed run recorded an interval, so its report gains none: no CI
-    in a cell, no "Intervals" section, no CI on its CLI line."""
+    """No run written before schema 12 recorded an interval, so its report
+    gains none: no CI in a cell, no "Intervals" section, no CI on its CLI line."""
     from rag_crucible.eval.migrate import load_result_file
 
     result = load_result_file(path)
@@ -1927,10 +1944,10 @@ def test_requested_vs_achieved_is_listed_under_the_suite_heading(tmp_path: Path)
     )
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+@pytest.mark.parametrize("path", _written_before(13), ids=lambda p: p.parent.name)
 def test_a_committed_result_renders_no_comparison_or_request(path: Path) -> None:
-    """Acceptance #5: no committed run recorded either, so its report gains
-    neither section and its eval line no shortfall."""
+    """Acceptance #5: no run written before schema 13 recorded either, so its
+    report gains neither section and its eval line no shortfall."""
     from rag_crucible.eval.migrate import load_result_file
     from rag_crucible.eval.report import short_samples
 
@@ -1938,6 +1955,29 @@ def test_a_committed_result_renders_no_comparison_or_request(path: Path) -> None
     summary = render_summary(result)
     assert "Paired comparisons" not in summary and "Requested vs achieved" not in summary
     assert all(short_samples(s) == [] for s in result.suites)
+
+
+_CURRENT = [
+    path
+    for path in RESULT_ARTIFACTS
+    if json.loads(path.read_text(encoding="utf-8")).get("schema_version") == RESULT_SCHEMA_VERSION
+]
+
+
+@pytest.mark.parametrize("path", _CURRENT, ids=lambda p: p.parent.name)
+def test_a_committed_result_this_build_wrote_renders_its_own_summary(path: Path) -> None:
+    """A run written at the current schema, committed with the summary.md its
+    run wrote: this build renders that file from its results.json, byte for
+    byte (its plots were drawn, so its header carries no plots note), and it
+    keeps the sections the older artifacts above may not gain."""
+    from rag_crucible.eval.migrate import load_result_file
+
+    committed = (path.parent / "summary.md").read_text(encoding="utf-8")
+    assert read_plots_note(path.parent) is None
+    summary = render_summary(load_result_file(path))
+    assert summary == committed
+    assert "### Paired comparisons" in summary and "Requested vs achieved" in summary
+    assert "## Intervals" in summary
 
 
 def test_a_primary_comparison_shows_the_arms_abstention_beside_it(tmp_path: Path) -> None:

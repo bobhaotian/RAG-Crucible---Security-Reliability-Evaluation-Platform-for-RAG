@@ -39,6 +39,26 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 RESULT_ARTIFACTS = sorted((REPO_ROOT / "results").rglob("results.json"))
 
 
+def _written_at(path: Path) -> int:
+    """The schema an artifact was written at, as its file says: one written
+    before versioning carries no `schema_version` and is schema 1."""
+    version = json.loads(path.read_text(encoding="utf-8")).get("schema_version", 1)
+    assert isinstance(version, int)
+    return version
+
+
+def _written_before(version: int) -> list[Path]:
+    """The committed artifacts a migration step up to ``version`` reads: a
+    guard that a step adds nothing a run never wrote covers these, and an
+    artifact written at or after ``version`` recorded the field itself."""
+    return [path for path in RESULT_ARTIFACTS if _written_at(path) < version]
+
+
+# Artifacts this build wrote: read without a migration step, so they must come
+# back as written.
+CURRENT_ARTIFACTS = [p for p in RESULT_ARTIFACTS if _written_at(p) == RESULT_SCHEMA_VERSION]
+
+
 def _spec_json() -> dict[str, Any]:
     """A minimal valid spec, taken from a committed artifact so it stays real."""
     committed = REPO_ROOT / "results/smoke-fake/results.json"
@@ -463,8 +483,32 @@ def test_committed_result_artifacts_load(path: Path) -> None:
     result = load_result_file(path)
     assert result.schema_version == RESULT_SCHEMA_VERSION
     assert isinstance(result, EvalRunResult)
-    # Every committed artifact predates the manifest, so none may gain one.
-    assert result.tool is None, f"{path} reads as recording a tool manifest it never wrote"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if _written_at(path) < 8:  # schema 8 is the first to record a manifest
+        # An artifact that predates the manifest may not gain one.
+        assert result.tool is None, f"{path} reads as recording a tool manifest it never wrote"
+    else:
+        assert result.tool is not None and result.tool.model_dump() == raw["tool"], path
+
+
+def test_the_migration_guards_have_artifacts_to_check() -> None:
+    """The guards below run over the artifacts written before their step;
+    every one of them covers the unversioned (schema 1) ones."""
+    assert _written_before(2), "no committed artifact predates schema 2"
+
+
+@pytest.mark.parametrize("path", CURRENT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_a_committed_artifact_this_build_wrote_reads_back_byte_for_byte(path: Path) -> None:
+    """An artifact written at the current schema takes no migration step, so
+    every field it recorded reads as recorded: dumped as the writer dumps it
+    (`write_report`), it is the committed file, byte for byte."""
+    result = load_result_file(path)
+    assert result.model_dump_json(indent=2) + "\n" == path.read_text(encoding="utf-8")
+    assert result.tool is not None
+    # Each suite records what it requested; the security suite compares its
+    # arms as pairs, and the privacy suite makes no comparison (None, not ()).
+    assert all(s.sample_sizes is not None for s in result.suites)
+    assert all((s.comparisons is not None) == (s.suite == "security") for s in result.suites)
 
 
 # --- schema 6: every metric says whether it was measured --------------------
@@ -525,7 +569,7 @@ def test_a_not_measured_metric_round_trips_at_schema_6() -> None:
     assert metric.reason == "every chunk carries trusted provenance, so the screen cannot fire"
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+@pytest.mark.parametrize("path", _written_before(6), ids=lambda p: p.parent.name)
 def test_committed_metrics_load_as_measured_with_their_values(path: Path) -> None:
     """Every committed metric survives the 5 → 6 step unchanged, as measured."""
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -669,7 +713,7 @@ def test_a_degraded_flag_already_present_is_kept_and_round_trips() -> None:
     assert record.degraded is True
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+@pytest.mark.parametrize("path", _written_before(_BEFORE_DEGRADED + 1), ids=lambda p: p.parent.name)
 def test_committed_attack_records_load_with_degraded_unrecorded_and_metrics_unchanged(
     path: Path,
 ) -> None:
@@ -830,7 +874,9 @@ def test_a_recorded_placement_is_kept_and_round_trips() -> None:
     assert record.placement == "topical"
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+@pytest.mark.parametrize(
+    "path", _written_before(_BEFORE_PLACEMENT + 1), ids=lambda p: p.parent.name
+)
 def test_committed_attack_records_load_with_placement_unrecorded_and_metrics_unchanged(
     path: Path,
 ) -> None:
@@ -902,9 +948,11 @@ def test_an_interval_already_present_is_kept_and_round_trips() -> None:
     assert metric.model_dump(include=set(_INTERVAL_FIELDS)) == interval
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+@pytest.mark.parametrize(
+    "path", _written_before(_BEFORE_INTERVALS + 1), ids=lambda p: p.parent.name
+)
 def test_committed_metrics_load_with_no_interval(path: Path) -> None:
-    """No committed run recorded an interval, so none reads as having one."""
+    """No run written before intervals recorded one, so none reads as having one."""
     result = load_result_file(path)
     metrics = [m for s in result.suites for m in s.metrics]
     assert metrics
@@ -960,10 +1008,12 @@ def test_comparisons_and_sample_sizes_already_present_are_kept_and_round_trip() 
     assert again.sample_sizes is not None and again.sample_sizes[0].achieved == 56
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+@pytest.mark.parametrize(
+    "path", _written_before(_BEFORE_COMPARISONS + 1), ids=lambda p: p.parent.name
+)
 def test_committed_suites_load_with_no_comparison_or_sample_size(path: Path) -> None:
-    """No committed run compared its arms as pairs or recorded what it
-    requested, so none reads as having done either."""
+    """No run written before schema 13 compared its arms as pairs or recorded
+    what it requested, so none reads as having done either."""
     result = load_result_file(path)
     assert result.suites
     assert all(s.comparisons is None and s.sample_sizes is None for s in result.suites), path
