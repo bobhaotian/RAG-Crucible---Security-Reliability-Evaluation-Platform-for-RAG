@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import ast
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 import rag_crucible.ingest.build as build_module
 from rag_crucible.config import DefensesConfig, RunSpec
@@ -34,6 +35,7 @@ from rag_crucible.targets.base import (
     Capabilities,
     Observation,
     Passage,
+    Ranking,
     SystemUnderTest,
     is_system_under_test,
 )
@@ -252,6 +254,72 @@ def test_what_is_a_system_under_test_is_decided_without_reading_its_capabilities
         assert Built(system=target, corpus_chunks=None).system is target
     assert not is_system_under_test(_AnswersOnly())
     assert not is_system_under_test(ManagedTarget)  # a class, not a system
+
+
+_LAB = Capabilities(
+    kind="python",
+    mode="lab",
+    builds=False,
+    query_defense_arms=False,
+    rerank_lift=False,
+    citations=False,
+)
+
+
+class _AllButCapabilities:
+    """Every member of ``SystemUnderTest`` but ``capabilities``."""
+
+    async def warmup(self, *, generator: bool) -> None: ...
+
+    async def ask(self, question: str, *, arm: Any = None) -> Observation:
+        return Observation(
+            answer="own", contexts=(), retrieved=None, citations=None, abstained=None, timings={}
+        )
+
+    async def rankings(
+        self, question: str, *, rerank: bool, timer: StageTimer
+    ) -> tuple[Ranking, ...]:
+        return ()
+
+    async def build(self, corpus: Any, planted: Any, *, role: Any) -> Built:
+        raise NotImplementedError
+
+    def indexed(self) -> None:
+        return None
+
+    def avoid_text(self) -> tuple[str, ...]:
+        return ()
+
+    async def aclose(self) -> None: ...
+
+
+@dataclass
+class _FieldTarget(_AllButCapabilities):
+    capabilities: Capabilities
+
+
+class _ModelTarget(_AllButCapabilities, BaseModel):
+    capabilities: Capabilities
+
+
+@pytest.mark.parametrize("system", [_FieldTarget, _ModelTarget])
+async def test_a_system_whose_capabilities_is_an_instance_attribute_is_kept(
+    system: type[_FieldTarget] | type[_ModelTarget],
+) -> None:
+    """mypy accepts a dataclass or pydantic field for the Protocol's read-only
+    ``capabilities`` and so does isinstance, but the member is on the instance,
+    not its class: looked up on the class alone, such a system was wrapped as
+    managed, whose ``ask`` raised AttributeError, and ``Built`` refused it."""
+    target = system(capabilities=_LAB)
+    assert isinstance(target, SystemUnderTest)
+    assert is_system_under_test(target)
+    assert as_target(target) is target
+    assert (await as_target(target).ask("q")).answer == "own"
+    assert Built(system=target, corpus_chunks=None).system is target
+    # A system with the member on neither is still refused, and told which.
+    assert not is_system_under_test(_AllButCapabilities())
+    with pytest.raises(ValidationError, match="it lacks capabilities"):
+        Built(system=_AllButCapabilities(), corpus_chunks=None)  # type: ignore[arg-type]
 
 
 async def test_a_double_answering_only_its_suite_s_calls_is_wrapped_once() -> None:

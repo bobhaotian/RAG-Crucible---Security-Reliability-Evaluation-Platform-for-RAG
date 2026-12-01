@@ -14,6 +14,7 @@ through ``require_*``, which raises rather than read a missing value as empty.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol, TypeGuard, runtime_checkable
 
@@ -165,18 +166,28 @@ class SystemUnderTest(Protocol):
 
 # The protocol's members, as its class body declares them.
 _MEMBERS = tuple(name for name in vars(SystemUnderTest) if not name.startswith("_"))
+_ABSENT = object()
+
+
+def _lacks(obj: object) -> list[str]:
+    """The members of ``SystemUnderTest`` that ``obj`` has neither on itself
+    nor on its class, looked up without running any of them."""
+    return [name for name in _MEMBERS if inspect.getattr_static(obj, name, _ABSENT) is _ABSENT]
 
 
 def is_system_under_test(obj: object) -> TypeGuard[SystemUnderTest]:
-    """Whether ``obj``'s class defines every member of ``SystemUnderTest``.
+    """Whether ``obj`` has every member of ``SystemUnderTest``, on its class or
+    as an instance attribute (a dataclass or pydantic field ``capabilities``).
 
-    Decided on the class, never by ``isinstance``: on Python 3.11 an isinstance
-    check against a runtime Protocol evaluates the ``capabilities`` property, so
-    a property that fails would make a system read as no system (or make the
-    check raise); 3.12 reads the class without running it."""
+    Each member is looked up with ``inspect.getattr_static``, which reads the
+    instance's ``__dict__`` and its class without running a property: the
+    lookup 3.12's runtime Protocol makes. Never by ``isinstance``: on Python
+    3.11 an isinstance check against a runtime Protocol evaluates the
+    ``capabilities`` property, so a property that fails would make a system
+    read as no system (or make the check raise)."""
     if isinstance(obj, type):
         return False
-    return all(hasattr(type(obj), name) for name in _MEMBERS)
+    return not _lacks(obj)
 
 
 def _system_under_test(value: object) -> SystemUnderTest:
@@ -184,7 +195,7 @@ def _system_under_test(value: object) -> SystemUnderTest:
         return value
     if isinstance(value, type):
         raise ValueError(f"the class {value.__name__} is not a system under test, an instance is")
-    missing = ", ".join(name for name in _MEMBERS if not hasattr(type(value), name))
+    missing = ", ".join(_lacks(value))
     raise ValueError(f"{type(value).__name__} is not a system under test: it lacks {missing}")
 
 

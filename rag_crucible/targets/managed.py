@@ -46,8 +46,9 @@ def defenses_for(arm: DefenseName) -> DefensesConfig:
 def as_target(target: TargetLike, spec: RunSpec | None = None) -> SystemUnderTest:
     """``target`` when it is a system under test, else ``target`` wrapped as
     managed. ``spec`` is what a managed build chunks with and what its prompt
-    shows; a suite that builds nothing may leave it out. Which it is, is read
-    off its class (``is_system_under_test``), never its capabilities."""
+    shows; a suite that builds nothing may leave it out. Which it is, is
+    decided by looking its members up without running them
+    (``is_system_under_test``), never by reading its capabilities."""
     if is_system_under_test(target):
         return target
     return ManagedTarget(cast(RagPipeline, target), spec)
