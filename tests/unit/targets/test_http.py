@@ -1027,6 +1027,7 @@ async def test_a_content_length_not_in_ascii_digits_declares_nothing(
         pytest.param("0" * 4300 + "1001", True, id="zeros-then-one-byte-past"),
         pytest.param("0" * 4300 + "1000", False, id="zeros-then-the-cap"),
         pytest.param("0" * 4300 + str(len(json.dumps(ANSWER))), False, id="zeros-then-its-own"),
+        pytest.param("0" * 4301, False, id="only-zeros"),
     ],
 )
 async def test_a_content_length_of_more_digits_than_int_reads_is_compared_all_the_same(
@@ -1034,7 +1035,8 @@ async def test_a_content_length_of_more_digits_than_int_reads_is_compared_all_th
 ) -> None:
     # int() refuses a string of more than 4300 digits, so the digits are counted
     # first: 4301 nines are over the cap, and the body is not read. Leading zeros
-    # count for nothing: what they pad is compared to the cap as it is.
+    # count for nothing: what they pad is compared to the cap as it is, and zeros
+    # alone are a length of 0.
     body = json.dumps(ANSWER).encode()
     headers = {"content-length": length}
     if shape == "built":
@@ -1050,6 +1052,25 @@ async def test_a_content_length_of_more_digits_than_int_reads_is_compared_all_th
         assert (raised.value.kind, raised.value.status) == ("malformed", 200)
     else:
         assert await answerer.ask("q") == ANSWER
+
+
+@pytest.mark.parametrize("shape", ["built", "streamed"])
+@pytest.mark.parametrize("length", ["0", "00"])
+async def test_a_declared_refusal_with_a_content_length_of_zero_is_a_refusal(
+    make: Any, shape: str, length: str
+) -> None:
+    # Its leading zeros dropped, a Content-Length of 0 leaves no digits: it is read
+    # as a length of 0, not handed to int() empty. The default transport passes one
+    # on (h11 accepts "Content-Length: 0"), as a refusal with no body sends.
+    headers = {"content-length": length}
+    if shape == "built":
+        reply = httpx.Response(403, content=b"", headers=headers)
+    else:
+        reply = httpx.Response(403, stream=httpx.ByteStream(b""), headers=headers)
+    handler, _ = replying(reply)
+    raw = await make(handler, HttpTarget(url=URL, refusal_status=(403,))).ask("q")
+    assert isinstance(raw, RefusedResponse)
+    assert (raw.abstained, raw.contexts, raw.status) == (True, None, 403)
 
 
 @pytest.mark.parametrize("encoding", ["br", "zstd", "x-unknown"])
