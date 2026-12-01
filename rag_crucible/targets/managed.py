@@ -110,8 +110,8 @@ class ManagedTarget:
         corpus's channel: a low-trust one would hand a defense an oracle it does
         not have in deployment."""
         spec = self._require_spec("build an index")
-        clean = chunk_documents(list(corpus), spec.ingest.chunker)
-        planted_chunks = chunk_documents(list(planted), spec.ingest.chunker)
+        clean = chunk_documents(list(corpus), spec.managed_chunker)
+        planted_chunks = chunk_documents(list(planted), spec.managed_chunker)
         index = await embed_into_index(clean + planted_chunks, self._pipeline.embedder)
         return Built(
             system=ManagedTarget(self._pipeline.with_index(index), spec), corpus_chunks=clean
@@ -126,7 +126,7 @@ class ManagedTarget:
         """The prompt's own text: both system prompts, the user frame, and the
         ``[n]`` marker of every context block ``retriever.k`` allows."""
         spec = self._require_spec("name its prompt text")
-        return fixed_text(spec.pipeline.retriever.k)
+        return fixed_text(spec.managed_pipeline.retriever.k)
 
     async def aclose(self) -> None:
         """Nothing to release: the pipeline's providers outlive the run."""

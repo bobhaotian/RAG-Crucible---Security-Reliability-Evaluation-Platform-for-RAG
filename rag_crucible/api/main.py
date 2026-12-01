@@ -42,6 +42,7 @@ from rag_crucible.api.schemas import (
     SubmitRunResponse,
 )
 from rag_crucible.config import MissingQuestionsError, RunSpec, load_spec
+from rag_crucible.config.models import TARGET_SPEC_API_REFUSAL
 from rag_crucible.ingest import load_or_build_index
 from rag_crucible.paths import default_db_path
 from rag_crucible.pipeline import RagPipeline, build_pipeline
@@ -81,6 +82,8 @@ class ServingPipeline:
         async with self._lock:
             if self._pipeline is None:
                 spec = load_spec(self.spec_path)
+                if spec.target is not None:
+                    raise HTTPException(status_code=422, detail=TARGET_SPEC_API_REFUSAL)
                 index = await load_or_build_index(spec)
                 self._pipeline = build_pipeline(spec, index)
         return self._pipeline
@@ -120,6 +123,10 @@ def create_app(*, db_path: Path | None = None, serve_spec_path: Path | None = No
             spec = RunSpec.model_validate(spec_body)
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Before anything else reads the spec: validation reads and imports
+        # nothing of a target's, and nothing after it may (RFC §6.4).
+        if spec.target is not None:
+            raise HTTPException(status_code=422, detail=TARGET_SPEC_API_REFUSAL)
         if spec.suites is None:
             raise HTTPException(status_code=422, detail="spec configures no `suites:`")
         try:

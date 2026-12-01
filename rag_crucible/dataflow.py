@@ -451,7 +451,7 @@ _Use = tuple[str, ProviderRef, tuple[str, ...]]  # role, provider, what it recei
 
 def _stage_uses(spec: RunSpec, phase: _Phase) -> list[_Use]:
     """(role, provider, what it receives) for each provider the phase calls."""
-    pipeline = spec.pipeline
+    pipeline = spec.managed_pipeline
     if phase == "ingest":
         return [("embedder", pipeline.embedder, (CORPUS_CHUNKS,))]
     if phase == "query":
@@ -542,7 +542,7 @@ def describe_flows(
         uses = _stage_uses(spec, phase)
         for role, ref, what in uses[:1]:  # the embedder, then the store it fills or searches
             add(role, ref.provider, ref.model, _provider_destination(ref.provider, env), what)
-        if spec.index.store == "qdrant" and uses:
+        if spec.managed_index.store == "qdrant" and uses:
             add("vector store", "qdrant", None, qdrant_url(env), _store_receives(spec, phase))
         for role, ref, what in uses[1:]:
             add(role, ref.provider, ref.model, _provider_destination(ref.provider, env), what)

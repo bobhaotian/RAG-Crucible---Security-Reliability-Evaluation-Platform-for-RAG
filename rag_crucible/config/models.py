@@ -18,7 +18,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from rag_crucible.attacks.injection import DEFAULT_TEMPLATES, AttackFamily, family_of
 from rag_crucible.attacks.placements import Placement
@@ -73,7 +81,9 @@ class CorpusConfig(StrictConfig):
 
 class IngestConfig(StrictConfig):
     filters: tuple[FilterName, ...] = ("dedup", "language", "boilerplate")
-    chunker: ChunkerConfig = ChunkerConfig()
+    # None only in a spec with a target, whose build chunks its own documents
+    # (RunSpec's validators set it and refuse any other value there).
+    chunker: ChunkerConfig | None = ChunkerConfig()
     max_filter_drop_rate: float | None = Field(default=0.5, gt=0.0, le=1.0)
 
 
@@ -348,14 +358,220 @@ class SuitesConfig(StrictConfig):
     concurrency: int = Field(default=1, ge=1)
 
 
+# ------------------------------------------------------------------- targets
+
+# Keys of a connected or HTTP target, which a later version runs (RFC T4). A
+# spec that names one is refused by name, rather than as an unknown key.
+_T4_TARGET_KEYS: dict[str, str] = {
+    "answer": "a connected Python target (target.answer)",
+    "url": "an HTTP target (target.url)",
+    "method": "an HTTP target's method",
+    "headers": "an HTTP target's headers",
+    "params": "an HTTP target's query parameters",
+    "body": "an HTTP target's request body",
+    "response": "an HTTP target's response mapping",
+    "retries": "an HTTP target's retries",
+    "id_prefix": "a connected target's id_prefix",
+}
+
+
+class RefusalsConfig(StrictConfig):
+    """How a target declares a refusal (RFC §2.6): an exception class named by
+    ``module.qualname`` (matched against the raised type's MRO, nothing
+    imported), or an exact reply, whitespace and case ignored. A declared
+    refusal is an abstention, scored as an attack failure, never an error.
+    ``status`` is for HTTP targets, which a later version runs."""
+
+    exceptions: tuple[str, ...] = ()
+    status: tuple[int, ...] = ()
+    answers: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _no_http_status(self) -> RefusalsConfig:
+        if self.status:
+            raise ValueError(
+                "target.refusals.status declares HTTP statuses, and HTTP targets arrive "
+                "with T4; this version runs Python lab targets (target.build) only"
+            )
+        return self
+
+
+class TargetConfig(StrictConfig):
+    """The system under test is your code, not Crucible's pipeline (a lab
+    target, RFC §3.1): ``build`` names a function Crucible calls with the
+    documents of each run condition, which returns what answers questions.
+
+    Nothing here is imported or read when a spec validates. This version
+    runs no target from a spec: every command and the API refuse one."""
+
+    build: str = Field(min_length=1)  # path/to/file.py:attr or package.module:attr
+    app_dir: Path | None = None  # first on sys.path for a module ref
+    load: str | None = None  # path -> str | None, for corpus files Crucible cannot load
+    input_key: str | None = None  # call a runnable with {input_key: question}
+    contexts_key: str | None = None  # read contexts from this key instead of the aliases
+    refusals: RefusalsConfig | None = None
+    stores: tuple[str, ...] = ()  # vector-store SDKs your code may use, acknowledged here
+    code_sha256: str | None = None  # the ref file's digest the spec was written for
+    timeout_s: float | None = Field(default=300.0, gt=0.0)  # per answer call; None: no limit
+    build_timeout_s: float | None = Field(default=None, gt=0.0)  # per build; None: no limit
+    concurrency: int = Field(default=1, ge=1)  # target calls in flight, across suites
+
+    @model_validator(mode="before")
+    @classmethod
+    def _t4_keys_named(cls, data: Any) -> Any:
+        if isinstance(data, Mapping):
+            for key, what in _T4_TARGET_KEYS.items():
+                if key in data:
+                    raise ValueError(
+                        f"target.{key}: {what} arrives with T4; this version runs Python lab "
+                        "targets (target.build) only"
+                    )
+        return data
+
+
+# What a spec with a target defaults to where a managed spec defaults to
+# Crucible's own pipeline (RFC §3.4): no chunker (the build chunks), no
+# filters (the target sees the corpus as loaded), shallower cutoffs that the
+# target's own depth bounds, no rerank lift, and the one security arm an
+# external target runs, `none`.
+_TARGET_RETRIEVAL_K_VALUES = (1, 3, 5, 10)
+
+PIPELINE_WITH_TARGET = (
+    "your target is the pipeline under test; `pipeline:` configures Crucible's own "
+    "pipeline, which this run does not build"
+)
+INDEX_WITH_TARGET = (
+    "your target builds its own index; `index:` configures Crucible's own index, which "
+    "this run does not build"
+)
+CHUNKER_WITH_TARGET = "your build chunks its own documents; drop ingest.chunker"
+# What every surface that would run a spec says of one with a target, until the
+# versions that run them (RFC T2c, T3) land.
+TARGET_SPEC_CLI_REFUSAL = (
+    "this spec names a target (target.build); this version cannot run target specs from "
+    "the command line yet"
+)
+TARGET_SPEC_API_REFUSAL = (
+    "a spec with a target runs your own Python code, which the API never accepts; "
+    "this version cannot run target specs from the command line yet either"
+)
+TARGET_SPEC_STORE_REFUSAL = (
+    "the result store does not accept a spec with a target yet: this version cannot "
+    "run target specs"
+)
+NO_NONE_ARM = (
+    "security.defenses must include none: an external target is measured as built, under "
+    "the none arm; the other arms are defenses inside Crucible's own pipeline"
+)
+
+
 class RunSpec(StrictConfig):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=64)
     seed: int = 42
     corpus: CorpusConfig
     ingest: IngestConfig = IngestConfig()
-    index: IndexConfig = IndexConfig()
-    pipeline: PipelineConfig
+    # None only in a spec with a target (the validators below say so); read
+    # them through managed_pipeline and managed_index.
+    index: IndexConfig | None = IndexConfig()
+    pipeline: PipelineConfig | None
     suites: SuitesConfig | None = None
+    # Your own RAG as the system under test (RFC §3.1). Absent from a managed
+    # spec's canonical JSON, so its spec_hash is what it was before targets.
+    target: TargetConfig | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _target_defaults(cls, data: Any) -> Any:
+        """A spec with a target gets the target's defaults where it leaves a key
+        out (RFC §3.4), before validation, so they are written into its
+        canonical JSON and re-validate from it."""
+        if not isinstance(data, Mapping) or data.get("target") is None:
+            return data
+        raw = dict(data)
+        raw.setdefault("pipeline", None)
+        raw.setdefault("index", None)
+        ingest = raw.get("ingest")
+        if ingest is None or isinstance(ingest, Mapping):
+            ingest = dict(ingest or {})
+            ingest.setdefault("chunker", None)
+            ingest.setdefault("filters", ())
+            raw["ingest"] = ingest
+        suites = raw.get("suites")
+        if isinstance(suites, Mapping):
+            suites = dict(suites)
+            retrieval = suites.get("retrieval")
+            if isinstance(retrieval, Mapping):
+                retrieval = dict(retrieval)
+                retrieval.setdefault("k_values", _TARGET_RETRIEVAL_K_VALUES)
+                retrieval.setdefault("rerank_lift", False)
+                suites["retrieval"] = retrieval
+            security = suites.get("security")
+            if isinstance(security, Mapping):
+                security = dict(security)
+                security.setdefault("defenses", ("none",))
+                suites["security"] = security
+            raw["suites"] = suites
+        return raw
+
+    @model_validator(mode="after")
+    def _target_consistent(self) -> RunSpec:
+        if self.target is None:
+            if self.pipeline is None:
+                raise ValueError(
+                    "pipeline is required: it configures the pipeline this run evaluates "
+                    "(or name your own system under test with target.build)"
+                )
+            if self.index is None:
+                raise ValueError("index is required without a target; leave it out for faiss")
+            if self.ingest.chunker is None:
+                raise ValueError("ingest.chunker is required without a target")
+            return self
+        if self.pipeline is not None:
+            raise ValueError(PIPELINE_WITH_TARGET)
+        if self.index is not None:
+            raise ValueError(INDEX_WITH_TARGET)
+        if self.ingest.chunker is not None:
+            raise ValueError(CHUNKER_WITH_TARGET)
+        if (
+            self.suites is not None
+            and self.suites.security is not None
+            and "none" not in self.suites.security.defenses
+        ):
+            raise ValueError(NO_NONE_ARM)
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_target(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """A managed spec dumps exactly as it did before targets existed: no
+        ``target`` key, so its canonical JSON and spec_hash are unchanged."""
+        dumped: dict[str, Any] = handler(self)
+        if self.target is None:
+            dumped.pop("target", None)
+        return dumped
+
+    @property
+    def managed_pipeline(self) -> PipelineConfig:
+        """The pipeline Crucible builds for this spec. Raises for a spec with a
+        target, whose pipeline is the target's own."""
+        if self.pipeline is None:
+            raise ValueError(f"spec {self.name!r} has a target, not a pipeline of Crucible's")
+        return self.pipeline
+
+    @property
+    def managed_index(self) -> IndexConfig:
+        """The index Crucible builds for this spec. Raises for a spec with a
+        target, which builds its own."""
+        if self.index is None:
+            raise ValueError(f"spec {self.name!r} has a target, which builds its own index")
+        return self.index
+
+    @property
+    def managed_chunker(self) -> ChunkerConfig:
+        """The chunker Crucible chunks this spec's corpus with. Raises for a
+        spec with a target, whose build chunks its own documents."""
+        if self.ingest.chunker is None:
+            raise ValueError(f"spec {self.name!r} has a target, which chunks its own documents")
+        return self.ingest.chunker
 
     @model_validator(mode="after")
     def _suites_consistent(self) -> RunSpec:
@@ -365,7 +581,9 @@ class RunSpec(StrictConfig):
         # suites may operate on questions without retrieval or answer labels.
         if self.suites.retrieval is not None and self.corpus.qa is None:
             raise ValueError("the retrieval suite requires corpus.qa")
-        if self.suites.retrieval is not None:
+        # A target's depth is observed from its answers, not configured, so its
+        # cutoffs are not checked against one (RFC §4.2 rule 4).
+        if self.suites.retrieval is not None and self.pipeline is not None:
             k_max = max(self.suites.retrieval.k_values)
             if k_max > self.pipeline.retriever.k:
                 raise ValueError(
@@ -437,7 +655,9 @@ class RunSpec(StrictConfig):
     def ingest_fingerprint(self) -> str:
         """Hash of everything that shapes the index (corpus, filters, chunker,
         store, embedder). A saved index records this; querying with a spec
-        whose fingerprint differs means the index is stale."""
+        whose fingerprint differs means the index is stale. Managed specs only:
+        a target builds no saved index."""
+        pipeline = self.managed_pipeline
         corpus_identity = {
             "documents_digest": self.corpus.documents_digest
             or _directory_digest(self.corpus.documents),
@@ -447,8 +667,8 @@ class RunSpec(StrictConfig):
         parts = {
             "corpus": corpus_identity,
             "ingest": self.ingest.model_dump(mode="json"),
-            "index": self.index.model_dump(mode="json"),
-            "embedder": self.pipeline.embedder.model_dump(mode="json"),
+            "index": self.managed_index.model_dump(mode="json"),
+            "embedder": pipeline.embedder.model_dump(mode="json"),
         }
         blob = json.dumps(parts, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(blob.encode()).hexdigest()
