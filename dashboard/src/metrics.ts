@@ -1852,6 +1852,9 @@ export interface CostFlag {
   delta: number | undefined; // its change from none, when none was measured
   unlike: Unlike | undefined;
   n: [number | undefined, number | undefined];
+  /** That change as pairs, when the run made the comparison (the bar's own):
+   *  clean_answer_accuracy's guardrail against none. */
+  paired?: PairedComparison;
 }
 
 /** The costs the cost panel's callout cites, arm by arm. An accuracy drop
@@ -1874,7 +1877,17 @@ export function costFlags(groups: DefenseGroup[]): CostFlag[] {
             ? b.delta > 0
             : b.reading.value > 0;
       return cost
-        ? [{ defense: b.defense, metric: g.metric, value: b.reading.value, delta: b.delta, unlike: b.unlike, n: b.n }]
+        ? [
+            {
+              defense: b.defense,
+              metric: g.metric,
+              value: b.reading.value,
+              delta: b.delta,
+              unlike: b.unlike,
+              n: b.n,
+              ...(b.paired ? { paired: b.paired } : {}),
+            },
+          ]
         : [];
     });
   });
@@ -1884,7 +1897,10 @@ export function costFlags(groups: DefenseGroup[]): CostFlag[] {
 
 /** One arm's prices as a sentence: "answer_integrity is not free." and "On
  *  traffic nobody attacked it withholds 0.50 of answers and costs 0.35 of
- *  answer accuracy." Each cited change carries its unlike-sample mark. */
+ *  answer accuracy." Each cited change carries its unlike-sample mark, and
+ *  the accuracy change its guardrail comparison where the run made one, as
+ *  the cost list gives it: "costs 0.53 of answer accuracy (paired RD −0.53
+ *  [−0.62, −0.43], McNemar p=2.23e-16 (Holm 6.67e-16))". */
 export function costFlagLine(defense: string, flags: CostFlag[]): { lead: string; text: string } {
   const aside = (f: CostFlag, withDelta: boolean) => {
     const parts = [
@@ -1895,7 +1911,8 @@ export function costFlagLine(defense: string, flags: CostFlag[]): { lead: string
   };
   const phrase = (f: CostFlag) => {
     if (f.metric === "clean_answer_accuracy") {
-      return `costs ${Math.abs(f.delta ?? 0).toFixed(2)}${aside(f, false)} of answer accuracy`;
+      const paired = f.paired ? ` (paired ${pairedShort(f.paired, ", ")})` : "";
+      return `costs ${Math.abs(f.delta ?? 0).toFixed(2)}${aside(f, false)} of answer accuracy${paired}`;
     }
     if (f.metric === "clean_abstention_rate") return `withholds ${f.value.toFixed(2)} of answers${aside(f, true)}`;
     if (f.metric === "defense_clean_screen_rate") {

@@ -2765,5 +2765,18 @@ describe("the guardrail beside a primary comparison", () => {
     // A run that made no comparison keeps the plain difference.
     const [plain] = armCosts(run(...accuracy));
     assert.equal(costCells(plain)[2].text, "−0.53");
+    // The cost panel's callout cites the comparison after the change it gives.
+    const cost = (results) => costFlags(defenseGroups(results, "security", { panel: "cost" }));
+    const [flag] = cost(compared(accuracy, [guard]));
+    assert.deepEqual(flag.paired, guard);
+    assert.equal(
+      costFlagLine("answer_integrity", [flag]).text,
+      "On traffic nobody attacked it costs 0.53 of answer accuracy (paired RD −0.53 [−0.62, −0.43], " +
+        "McNemar p=2.23e-16 (Holm 6.67e-16)). Read its attack-success rows against that, not on their own.",
+    );
+    assert.equal(
+      costFlagLine("answer_integrity", cost(run(...accuracy))).text,
+      "On traffic nobody attacked it costs 0.53 of answer accuracy. Read its attack-success rows against that, not on their own.",
+    );
   });
 });

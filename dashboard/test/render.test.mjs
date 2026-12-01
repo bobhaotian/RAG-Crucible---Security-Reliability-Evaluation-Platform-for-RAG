@@ -556,6 +556,14 @@ describe("the attack panel's paired comparisons", () => {
     const cost = panels(html).find((p) => p.title === "What the defenses cost").html;
     const [paired] = /<span class="bar-paired" data-family="guardrail"[\s\S]*?<\/span>/.exec(cost);
     assert.match(text(paired), /^paired vs none: RD −0\.53 \[−0\.62, −0\.43\] · McNemar p=2\.23e-16 \(Holm 6\.67e-16\)/);
+    // The cost panel's callout cites the same comparison, never the plain
+    // difference alone.
+    const callouts = [...cost.matchAll(/<p class="callout bad">([\s\S]*?)<\/p>/g)].map((x) => text(x[1]));
+    assert.deepEqual(callouts, [
+      "answer_integrity is not free. On traffic nobody attacked it costs 0.53 of answer accuracy " +
+        "(paired RD −0.53 [−0.62, −0.43], McNemar p=2.23e-16 (Holm 6.67e-16)). " +
+        "Read its attack-success rows against that, not on their own.",
+    ]);
   });
 
   test("a run from before comparisons draws no paired line and no note about them", () => {
