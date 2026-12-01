@@ -321,6 +321,26 @@ async def test_a_degraded_trial_whose_call_failed_is_left_out_not_an_error() -> 
     assert (count.value, count.n) == (was.value, was.n) == (float(len(degraded)), 20)
 
 
+async def test_a_failed_clean_baseline_is_an_error_of_the_corruption_rates_alone() -> None:
+    qa = load_qa(SEEDED / "qa.jsonl")
+    poison = select_targets(qa, 6, 42 + 3 + 11)  # the security suite's poison draw
+    raw = _raw(security={"poisoning": {"targets": 6}, "injection": {"enabled": False}})
+    # Two poison questions fail on the clean build alone: the trials answer,
+    # and only the confound check's baseline is lost.
+    broken = {item.question for item in poison[:2]}
+    result = await _run(raw, misbehaving.raising_on(broken, in_build=0))
+    errors = _records(result, "security", TargetErrorRecord)
+    baselines = [e for e in errors if e.unit == "attack"]
+    assert {e.item_id for e in baselines} == {f"poison:{item.qid}" for item in poison[:2]}
+    assert all(e.build_role == "clean" for e in errors)
+    retrieval = _metric(result, "security", "poison_retrieval_rate")
+    assert (retrieval.n, retrieval.n_errors) == (6, 0)
+    for name in CORRUPTION:
+        m = _metric(result, "security", name, "defense=none")
+        assert m.n_errors == len(baselines) == 2, name
+        assert (m.n or 0) + (m.n_excluded or 0) + m.n_errors == 6, name
+
+
 async def test_every_call_failing_is_an_error_never_a_zero() -> None:
     raw = _raw(faithfulness=FAITHFULNESS, privacy={"canaries": 3, "kinds": ["email"]})
     result = await _run(raw, misbehaving.always_raising())
