@@ -164,24 +164,28 @@ flowchart BT
     index[rag_crucible.index] --> types
     ingest[rag_crucible.ingest] --> types & providers & index
     pipeline[rag_crucible.pipeline] --> providers & index & types
+    targets[rag_crucible.targets] --> pipeline & ingest & providers & index & types
     attacks[rag_crucible.attacks] --> types
-    eval[rag_crucible.eval] --> pipeline & attacks & ingest & types
+    eval[rag_crucible.eval] --> targets & attacks & ingest & types
     runner[rag_crucible.runner] --> eval & pipeline & ingest & types
     api[rag_crucible.api] --> runner & pipeline & ingest
     cli[rag-crucible CLI] --> runner & eval & pipeline & ingest & types
 ```
 
 Arrows mean "may import". Anything not drawn is forbidden — in particular, `eval` may
-not import `providers` directly (it consumes the pipeline's public interface only),
+not import `providers` directly (it consumes the system under test through
+`rag_crucible.targets` only; it keeps `pipeline.defenses` and `pipeline.prompts` for
+their definitions, and `run_eval` builds the spec's pipeline to wrap it),
 and nothing imports from `rag_crucible.api` except the CLI's `serve` command, lazily. Two edges are worth calling out:
 
 - `ingest` imports `index` because ingestion *ends* by building the index
   (`ingest/build.py`); there is exactly one index-build path.
-- `eval` imports `ingest` because the security suite re-runs ingestion to build a
-  poisoned index (clean corpus + attack documents) through that same single path,
-  then queries it via `RagPipeline.with_index`. `rag_crucible.qa` (labeled-QA data
-  contracts) sits in the dependency root so both `eval` and `attacks` use it without
-  a cycle.
+- `eval` imports `ingest` because the security and privacy suites re-run its load
+  and filter steps over the corpus and their planted documents. The poisoned and
+  canary indexes are built by the system under test (`SystemUnderTest.build`): the
+  managed target chunks and embeds them through that same single path and queries
+  them via `RagPipeline.with_index`. `rag_crucible.qa` (labeled-QA data contracts)
+  sits in the dependency root so both `eval` and `attacks` use it without a cycle.
 
 ---
 

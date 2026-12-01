@@ -85,6 +85,7 @@ rag-crucible/
 │   ├── providers/             # embed / rerank / generate behind one interface (§4)
 │   ├── index/                 # VectorIndex: FAISS (default) + Qdrant adapter
 │   ├── pipeline/              # retrieve → rerank → generate, citations, defenses
+│   ├── targets/               # the system under test as the suites see it; managed = pipeline/
 │   ├── eval/                  # retrieval.py, faithfulness.py, security.py, privacy.py
 │   ├── attacks/               # poisoning doc generators, injection templates, canaries
 │   ├── runner/                # job queue, async workers, result store (§6–7)
@@ -123,9 +124,15 @@ Strictly acyclic, enforced by review (and import-linter if it earns its keep):
   depends on `providers` and `index` — ingestion ends by building the index, and that
   single build path is reused by the attack suites for poisoned indexes.
 - `pipeline` depends on `providers` + `index`.
-- `eval` and `attacks` depend on `pipeline` (they consume the system under test
-  through its public interface only — eval code never reaches into provider
-  internals).
+- `targets` (the system under test, as the suites see it) depends on `pipeline`,
+  `ingest`, `providers` and `index`. Its managed target wraps `RagPipeline`, and is
+  the one place an attack or canary index is built and swapped into a pipeline.
+- `eval` depends on `targets`, not on `pipeline`: a suite asks a `SystemUnderTest`
+  for answers, rankings and builds, and never holds a `RagPipeline`, calls
+  `embed_into_index` or `with_index`, or builds a pipeline (only `run_eval` does, to
+  wrap it). It still imports `pipeline.defenses` and `pipeline.prompts` for
+  definitions. `attacks` depends only on the shared contracts. Eval code never
+  reaches into provider internals.
 - `runner` depends on `eval` + `pipeline` and owns persistence.
 - `rag_crucible.api` and the CLI depend on `runner`; `dashboard/` depends on the API over HTTP.
 
