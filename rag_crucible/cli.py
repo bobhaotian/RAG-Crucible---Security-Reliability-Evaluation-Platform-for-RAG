@@ -117,7 +117,7 @@ from rag_crucible.scan import (
     target_scan_name,
     target_scan_spec,
 )
-from rag_crucible.targets.errors import TargetLoadError
+from rag_crucible.targets.errors import TargetError, TargetLoadError
 from rag_crucible.targets.importer import code_sha256
 from rag_crucible.targets.lab import LabTarget
 from rag_crucible.targets.refs import TargetRef, locate, parse_ref
@@ -1121,7 +1121,8 @@ def _submit_target(
     does, with the result and the report stored as a worker stores them. Exits
     2 for ``--queue-only`` (nothing queued), or when the target cannot be loaded
     or an acknowledgement is missing (the run is kept, failed, with why); 1 when
-    the run did not succeed."""
+    the isolation probe, a build or the first question stopped it (kept the same
+    way), or the run did not succeed."""
     if queue_only:
         typer.echo(f"error: {spec_path}: {TARGET_SPEC_QUEUE_ONLY_REFUSAL}", err=True)
         raise typer.Exit(code=2)
@@ -1145,10 +1146,10 @@ def _submit_target(
                 spec_dir=spec_path.parent,
             )
         )
-    except TargetLoadError as exc:
+    except TargetError as exc:  # not loaded or acknowledged (2); probe, build, first answer (1)
         typer.echo(f"error: {exc}", err=True)
         typer.echo(f"run {run_id} is stored as failed, with this reason", err=True)
-        raise typer.Exit(code=2) from exc
+        raise typer.Exit(code=2 if isinstance(exc, TargetLoadError) else 1) from exc
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")

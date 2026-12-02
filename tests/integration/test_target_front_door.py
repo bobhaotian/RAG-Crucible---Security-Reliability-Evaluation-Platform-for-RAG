@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -504,6 +505,83 @@ def test_submit_of_a_target_needing_allow_store_exits_2_and_keeps_the_run_failed
 
     passed = runner.invoke(app, ["submit", str(spec), "--db", str(db), "--allow-store", "pinecone"])
     assert passed.exit_code == 0, passed.output
+
+
+CLEAN_BUILD_RAISES = """
+
+def build(documents):
+    if len(documents) > 5:  # the clean build: the probe's two hand over 5 each
+        raise RuntimeError("index service down")
+    return _template_build(documents)
+"""
+
+CLEAN_ANSWER_UNREADABLE = """
+
+def build(documents):
+    if len(documents) > 5:  # the clean build answers what no one can read
+        return lambda question: 42
+    return _template_build(documents)
+"""
+
+
+def _template_wrapped_by(wrapper: str) -> str:
+    template = TEMPLATE.read_text(encoding="utf-8")
+    return template.replace("def build(documents):", "def _template_build(documents):") + wrapper
+
+
+@pytest.mark.parametrize(
+    ("source", "starts"),
+    [
+        (SHARED_STORE, "probe-2 was handed a probe document"),
+        (
+            _template_wrapped_by(CLEAN_BUILD_RAISES),
+            "build() raised RuntimeError: index service down",
+        ),
+        (
+            _template_wrapped_by(CLEAN_ANSWER_UNREADABLE),
+            "preflight: the first question on the clean build failed",
+        ),
+    ],
+    ids=["probe", "build", "first-question"],
+)
+def test_submit_of_a_target_the_probe_a_build_or_its_first_answer_stops_exits_1_as_eval_does(
+    workdir: Path, tmp_path: Path, source: str, starts: str
+) -> None:
+    """A target's designed stop (the isolation probe, a build, the first
+    question) is no crash of rag-crucible's: `submit` prints it once, as `eval`
+    does, with no traceback, and keeps the run failed with the stop's own
+    message."""
+    _write(workdir / "stop.py", source)
+    raw = {
+        "name": "stopped-lab",
+        "corpus": {"documents": "./docs", "qa": "./qa.jsonl"},
+        "target": {"build": "./stop.py:build"},
+        "suites": {"faithfulness": {"judge": {"kind": "heuristic"}}},
+    }
+    spec = workdir / "stop.yaml"
+    spec.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    db = tmp_path / "crucible.db"
+    evaluated = runner.invoke(app, ["eval", str(spec), "--out", str(tmp_path / "eval-out")])
+    assert evaluated.exit_code == 1, evaluated.output
+
+    result = runner.invoke(app, ["submit", str(spec), "--db", str(db)])
+    assert result.exit_code == 1, result.output
+    assert "Traceback" not in result.output
+    assert "crashed" not in result.output
+    (row,) = ResultStore(db).list_runs()
+    assert row.status == "failed"
+    assert row.error is not None and row.error.startswith(starts), row.error
+
+    def same(text: str) -> str:  # each run's builds take new namespaces
+        return re.sub(r"crucible-[0-9a-f]{12}", "crucible-<namespace>", _flat(text))
+
+    stop = evaluated.output.split("error: ", 1)[1].splitlines()[0]
+    assert same(row.error) == same(stop)  # the line `eval` prints
+    text = same(result.output)
+    assert text.count(same(stop)) == 1, result.output
+    assert f"error: {same(stop)}" in text
+    assert f"run {row.id} is stored as failed, with this reason" in text
+    assert not (tmp_path / "results" / "stopped-lab").exists()
 
 
 def test_allow_store_on_a_managed_submit_is_refused(tmp_path: Path) -> None:

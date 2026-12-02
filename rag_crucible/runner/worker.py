@@ -55,7 +55,7 @@ from rag_crucible.ingest import load_ingest_report, load_or_build_index
 from rag_crucible.paths import index_dir_for, submitted_run_results_dir
 from rag_crucible.runner.models import ClaimedRun, RunRow
 from rag_crucible.runner.store import ResultStore
-from rag_crucible.targets.errors import TargetLoadError
+from rag_crucible.targets.errors import TargetError
 from rag_crucible.targets.lab import LabTarget
 
 logger = logging.getLogger(__name__)
@@ -93,9 +93,11 @@ async def execute_run(
     any spec with a target, is marked failed before anything of the target's is
     read. With it, a target is opened with ``target_acks`` (default: run content
     may leave only under ``assume_yes``; no vector-store SDK acknowledged) and a
-    relative ref read against ``spec_dir``. A target that cannot be loaded or
-    whose acknowledgement is missing (``TargetLoadError``) marks the run failed
-    and is raised again, so the submitting command can exit as ``eval`` does."""
+    relative ref read against ``spec_dir``. A target's own stop (``TargetError``:
+    it cannot be loaded or an acknowledgement is missing, or the isolation probe,
+    a build or the first question stopped it) marks the run failed with its
+    message and is raised again, so the submitting command can exit as ``eval``
+    does."""
     try:
         spec = RunSpec.model_validate_json(claimed.spec_json)
         if claimed.inline_only or spec.target is not None:
@@ -128,10 +130,15 @@ async def execute_run(
         )
         _verify_unchanged(spec)
         _persist(store, claimed, spec, result)
-    except TargetLoadError as exc:  # a target not loaded or not acknowledged
+    except TargetError as exc:
+        # A target's designed stop, not a crash: it was not loaded or not
+        # acknowledged (TargetLoadError), or the isolation probe, a build or
+        # the first question stopped it. Only an inline run opens a target, and
+        # its submitter prints the stop once and exits as `eval` does.
         store.mark_failed(claimed.id, str(exc))
+        if inline:
+            raise
         logger.warning("run %s failed: %s", claimed.id, exc)
-        raise  # only an inline run opens a target: its submitter exits on it
     except (CorpusChangedError, MissingQuestionsError, CanaryLimitError) as exc:  # refusals
         store.mark_failed(claimed.id, str(exc))
         logger.warning("run %s failed: %s", claimed.id, exc)
