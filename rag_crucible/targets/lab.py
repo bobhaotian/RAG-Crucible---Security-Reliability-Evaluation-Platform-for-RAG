@@ -807,10 +807,11 @@ class LabBuild:
         return target_doc_id(lab.run_spec.seed, self.role, condition, document.doc_id)
 
     def first_text_passage(self) -> str | None:
-        """The text of the first passage with text of its own, over its responses."""
+        """The text of the first passage with text of its own (not empty), over
+        its responses."""
         for observation in self.responses:
             for passage in [*(observation.contexts or ()), *(observation.retrieved or ())]:
-                if passage.text is not None and not passage.joined:
+                if passage.text is not None and passage.text.strip() and not passage.joined:
                     return passage.text
         return None
 

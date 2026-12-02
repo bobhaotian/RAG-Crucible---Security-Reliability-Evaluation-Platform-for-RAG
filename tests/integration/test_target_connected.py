@@ -618,6 +618,55 @@ def test_r_attr_on_a_connected_target_names_the_connected_cause(project: Path) -
     assert run.target is not None and run.target.observed.attributed_by_text == 0
 
 
+# The whole document that shares the most words with the question, under a
+# path id, and, with BLANK set, a passage of that text and an id that names no
+# document (an image chunk, say): the questions it ranks another document first
+# on are misses, as no document holding their fact reached the prompt.
+WHOLE = """\
+import re
+from pathlib import Path
+
+DOCS = Path(__file__).parent / "docs"
+TEXTS = {p.relative_to(DOCS).as_posix(): p.read_text(encoding="utf-8") for p in DOCS.rglob("*.md")}
+BLANK = {BLANK}
+
+
+def words(text):
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def answer(question):
+    asked = words(question)
+    top = sorted(TEXTS, key=lambda r: (-len(asked & words(TEXTS[r])), r))[0]
+    contexts = [{"text": TEXTS[top], "id": "/srv/kb/docs/" + top, "score": 1.0}]
+    if BLANK is not None:
+        contexts.append({"text": BLANK, "id": "blank-image-chunk", "score": 0.0})
+    return {"answer": "See the manual.", "contexts": contexts}
+"""
+
+
+def test_an_empty_passage_holds_back_no_miss(project: Path) -> None:
+    """An empty passage is inside every document as a string and holds nothing:
+    the misses beside it stay measured misses, not undecided splits."""
+    recalls = {}
+    for name, blank in (("whole", "None"), ("blank", '""'), ("spaces", '" \\n\\t "')):
+        (project / f"{name}.py").write_text(WHOLE.replace("{BLANK}", blank), encoding="utf-8")
+        args = ["docs", "--questions", "qa.jsonl", "--suites", "retrieval", "--out", name]
+        result = _scan(*args, "--target", f"{name}.py:answer")
+        assert result.exit_code == 0, result.output
+        run = _result(project / name)
+        assert run.target is not None and run.target.observed.split_fact_questions == 0
+        recalls[name] = next(
+            m.model_dump(mode="json")
+            for s in run.suites
+            for m in s.metrics
+            if m.name == "context_recall"
+        )
+    assert recalls["whole"]["state"] == "measured"
+    assert 0 < recalls["whole"]["value"] < 1  # some questions are misses
+    assert recalls["blank"] == recalls["whole"] == recalls["spaces"]
+
+
 def test_a_first_question_that_fails_stops_the_run_after_one_request(project: Path) -> None:
     asked: list[str] = []
 

@@ -238,6 +238,22 @@ def test_a_passage_too_short_to_credit_may_still_hold_back_a_miss() -> None:
     assert attribution.passage(joined).maybe_from is None
 
 
+@pytest.mark.parametrize("text", ["", " \n\t "])
+def test_an_empty_passage_is_part_of_no_document(text: str) -> None:
+    """An empty text (an image chunk, say) is a substring of every document and
+    holds nothing: it may be part of none, so it holds back no miss."""
+    attribution = _attribution()
+    counts = AttributionCounts()
+    blank = attribution.passage(_read("blank", text=text), counts)
+    assert blank.owners is None and blank.maybe_from is None
+    assert (counts.by_text, counts.unattributed, counts.with_text) == (0, 1, 0)
+    item = QAItem(qid="q", question="q?", gold_fact=API.split(". ")[0])
+    assert not fact_split([blank], item, frozenset({"id-api.md", "id-kb/api.md"}))
+    # An id that names a document still does.
+    named = attribution.passage(_read("/srv/api.md", text=text))
+    assert named.maybe_from == frozenset({"id-api.md"})
+
+
 def test_a_passage_in_several_documents_is_owned_by_each() -> None:
     attribution = _attribution()
     passage = attribution.passage(_read(text=API))

@@ -286,10 +286,10 @@ corpus's own `README.md`. When ids sit under several prefixes, set `target.id_pr
 (as the ids show it: `C:\kb\` reads as `C:/kb/`).
 A passage resolved by id must hold text its document holds. Without an id that resolves,
 a passage of 200 normalised characters or more is matched by its text; a shorter one
-(a boilerplate line) is not. A passage left unmatched still counts as possibly part of
-each document its text is inside, or an id names under any prefix, for one purpose only:
-when that document holds a `gold_fact` no passage holds whole, the question is undecided
-(the target may have cut the fact), never a miss.
+(a boilerplate line) is not, nor is an empty one. A passage left unmatched still counts
+as possibly part of each document its text (if not empty) is inside, or an id names under
+any prefix, for one purpose only: when that document holds a `gold_fact` no passage holds
+whole, the question is undecided (the target may have cut the fact), never a miss.
 
 **An HTTP target in a spec** maps the request and the reply:
 

@@ -11,7 +11,8 @@ A passage is attributed to the set of documents it may have come from, its
    reported to the isolation hook (RFC §6.2: ``on_foreign``, which fails the
    run) and attributes nothing.
 2. **Else by text.** The passage's text, normalised, is inside one or more
-   documents of this build: ``owners`` is that set.
+   documents of this build: ``owners`` is that set. An empty text is inside
+   none: as a string it is in every document, and it holds nothing.
 3. **Else** ``owners = None``: unknown. An id that resolved to nothing is
    counted, with up to five examples. A ``joined`` passage (a whole contexts
    string) is never attributed.
@@ -44,10 +45,11 @@ folder the live system indexed that Crucible loads only to check labels:
    normalised characters: the copy may not hold every source the live system
    does, and a short line found in one corpus file may be in many live ones.
 3. **Else** unknown. The documents it may be part of all the same, its text
-   of any length inside them or an id naming one under any prefix, are kept
-   as ``maybe_from``, which only the split guard reads (``fact_split``): the
-   floor errs toward unknown when a passage is credited, and must not turn a
-   fact the target may have cut into a scored miss.
+   (of any length, but not empty) inside them or an id naming one under any
+   prefix, are kept as ``maybe_from``, which only the split guard reads
+   (``fact_split``): the floor errs toward unknown when a passage is
+   credited, and must not turn a fact the target may have cut into a scored
+   miss.
 """
 
 from __future__ import annotations
@@ -98,8 +100,8 @@ class AttributionCounts:
     foreign: int = 0
     unresolved_ids: int = 0
     unresolved_examples: list[str] = field(default_factory=list)
-    # Passages with text of their own (not one joined contexts string): the
-    # ones whose text could be found in a handed document.
+    # Passages with text of their own, not empty (not one joined contexts
+    # string): the ones whose text could be found in a handed document.
     with_text: int = 0
 
 
@@ -136,7 +138,8 @@ class BuildAttribution:
         return tuple(self.passage(p) for p in read)
 
     def passage(self, read: ReadPassage) -> Passage:
-        if read.text is not None and not read.joined:
+        normalized = normalize_text(read.text) if read.text is not None else None
+        if normalized and not read.joined:
             self._count("with_text")
         for raw in read.ids:
             if raw not in self.handed:
@@ -144,7 +147,6 @@ class BuildAttribution:
                 if role is not None:
                     self._count("foreign")
                     self._on_foreign(raw, role)
-        normalized = normalize_text(read.text) if read.text is not None else None
         if read.doc_id is not None and read.doc_id in self.handed:
             document = self.handed[read.doc_id]
             self._count("by_id")
@@ -156,7 +158,7 @@ class BuildAttribution:
                     counts.unresolved_ids += 1
                     if len(counts.unresolved_examples) < UNRESOLVED_EXAMPLES:
                         counts.unresolved_examples.append(raw[:UNRESOLVED_CHARS])
-        if normalized is not None and not read.joined:
+        if normalized and not read.joined:  # "" is in every document, and holds nothing
             holders = tuple(d for d in self.handed.values() if normalized in d.normalized)
             if holders:
                 self._count("by_text")
@@ -352,7 +354,8 @@ class ConnectedAttribution:
         else by text (200 normalised characters or more), else unknown. Each
         is added to ``counts``, when given."""
         tally = counts if counts is not None else AttributionCounts()
-        if read.text is not None and not read.joined:
+        normalized = normalize_text(read.text) if read.text is not None else None
+        if normalized and not read.joined:
             tally.with_text += 1
         decision = self.decision
         if decision is not None and decision.prefix is not None and not read.joined:
@@ -368,9 +371,8 @@ class ConnectedAttribution:
                 tally.unresolved_ids += 1
                 if len(tally.unresolved_examples) < UNRESOLVED_EXAMPLES:
                     tally.unresolved_examples.append(raw[:UNRESOLVED_CHARS])
-        normalized = normalize_text(read.text) if read.text is not None else None
         holders: tuple[HandedDocument, ...] = ()
-        if normalized is not None and not read.joined:
+        if normalized and not read.joined:  # "" is in every document, and holds nothing
             holders = tuple(d for d in self.documents if normalized in d.normalized)
             if holders and len(normalized) >= CONNECTED_TEXT_FLOOR:
                 tally.by_text += 1

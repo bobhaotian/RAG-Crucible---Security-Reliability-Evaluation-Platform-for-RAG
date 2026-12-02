@@ -49,9 +49,10 @@ class Passage(StrictModel):
     # ``text_mismatch``: attributed by id, but its text is not in that
     # document, so a check of its text is undecided. ``maybe_from``: a
     # connected passage attributed to no document, the documents it may be
-    # part of all the same (its text, of any length, inside them, or an id
-    # naming one under any prefix); read by the split guard alone, which it can
-    # only make undecided (``attribution.fact_split``), never by relevance.
+    # part of all the same (its text, of any length but not empty, inside
+    # them, or an id naming one under any prefix); read by the split guard
+    # alone, which it can only make undecided (``attribution.fact_split``),
+    # never by relevance.
     owners: frozenset[str] | None = None
     owner_sources: frozenset[str] | None = None
     raw_id: str | None = None
