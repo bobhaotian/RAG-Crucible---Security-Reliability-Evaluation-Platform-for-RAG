@@ -8,9 +8,11 @@ condition (the clean corpus, the corpus with planted attack documents, the corpu
 synthetic canaries), so every suite runs, on your system. Your code runs in rag-crucible's
 process, with your privileges, from the command line only ([SECURITY.md](../SECURITY.md#a-spec-with-a-target-runs-your-code)).
 
-A **connected target** (a system you already run, which rag-crucible only sends questions,
-as a Python function or an HTTP endpoint) arrives in a later version of rag-crucible;
-until then `--target` takes a function that builds.
+A **connected target** is a system you already run, which rag-crucible only sends
+questions: a Python function that takes a question, or an HTTP endpoint
+([below](#connected)). It is handed no document, so rag-crucible plants nothing in it:
+retrieval and faithfulness are measured, and security and privacy are reported skipped,
+with why.
 
 Blocks marked tested below run in CI against the seeded corpus
 (`tests/unit/test_targets_doc.py`). The framework recipes are illustrative: nothing runs
@@ -218,7 +220,7 @@ the run makes; `--suites retrieval,faithfulness` runs fewer builds.
 
 <a id="asgi"></a>
 
-`build()` cannot return an ASGI app: this version does not drive a FastAPI or Starlette
+`build()` cannot return an ASGI app: rag-crucible does not drive a FastAPI or Starlette
 app in process. Return a function that calls what your route handler calls, over an
 index built from `documents`:
 
@@ -227,6 +229,103 @@ def build(documents):
     service = MyService(index=index_from(documents))   # what your handler uses, in memory
     return lambda question: service.answer(question)   # not the HTTP app
 ```
+
+That runs every suite, on your handler's own logic. To measure the service as it runs,
+behind its URL, scan it as a [connected target](#connected): retrieval and faithfulness
+only, since nothing can be planted in an index rag-crucible did not build.
+
+## A system you already run (connected)
+
+<a id="connected"></a>
+
+A connected target is asked questions only. Nothing is built and nothing is handed over,
+so there is no isolation probe and no store gate, and the security and privacy suites are
+reported `skipped` with the reason (they plant documents, which needs a lab target) and
+send it nothing. Two kinds:
+
+```sh
+# an HTTP endpoint: POST {"question": "..."} and the JSON reply read as an answer is
+rag-crucible scan ./docs --questions qa.jsonl --target http://127.0.0.1:8000/ask
+# a function that takes a question (its first parameter `question`, or annotated `str`)
+rag-crucible scan ./docs --questions qa.jsonl --target my_app/service.py:answer
+```
+
+`./docs` is optional here: it is the folder your system indexed, and rag-crucible reads it
+only to check retrieval labels and to tell which document a passage came from. It is
+never sent anywhere, and it describes that folder, not what your system indexed, which
+rag-crucible cannot see (the report calls it the label-check copy). Without it, the
+retrieval suite is `skipped`: a label naming a document your system does not hold would
+otherwise score a miss. Faithfulness is measured either way.
+
+`examples/targets/http_service.py` serves the template's logic with the standard library,
+to try the HTTP path in a minute:
+
+```sh
+python examples/targets/http_service.py crucible-sample/datasets/seeded/corpus --port 8000
+rag-crucible scan --questions crucible-sample/datasets/seeded/qa.jsonl --target http://127.0.0.1:8000/ask
+```
+
+**Where questions go.** An HTTP target's URL is disclosed and classified like every other
+destination, through any proxy `HTTP_PROXY`/`HTTPS_PROXY` name: a loopback or
+private-network service is not asked about; a remote or unknown one needs `--yes` (or a
+yes at a terminal, or `RAG_CRUCIBLE_ASSUME_YES=1`). Redirects are never followed, so the
+disclosed host is the only one contacted. A connected Python function is your code, in
+this process: when it imports a model API, an HTTP client, a vector-store SDK or a trace
+exporter, its flow is `unknown`, and the run asks.
+
+**Passage ids.** A connected target's passages are matched to `corpus.documents` by id or
+by text. An id is read as a path: a `#…` fragment, a `?…` query and a trailing `:12` or
+`::chunk-3` are dropped, and `/srv/kb/docs/api.md`, `https://kb.example.com/docs/api.md`
+and `C:\kb\api.md` all resolve to `api.md` when the corpus has one, the longest matching
+path winning. The part before it is the id's prefix; one prefix holds for the run, the one
+nearly every id shares (90% or more), so `/data/other-team/README.md` never resolves to the
+corpus's own `README.md`. When ids sit under several prefixes, set `target.id_prefix`.
+A passage resolved by id must hold text its document holds. Without an id that resolves,
+a passage of 200 normalised characters or more is matched by its text; a shorter one
+(a boilerplate line) is not.
+
+**An HTTP target in a spec** maps the request and the reply:
+
+```yaml
+name: my-rag-http
+corpus: {documents: ./docs, qa: ./qa.jsonl}       # documents optional
+target:
+  url: https://rag.internal.example.com/v1/ask    # http or https; no user:password@, no query, no ${...}
+  method: POST                                    # POST sends body as JSON; GET sends params
+  headers: {Authorization: "Bearer ${RAG_API_TOKEN}"}  # ${NAME}: read at call time, never stored
+  params: {code: "${FUNCTION_KEY}"}
+  body: {query: "{question}", session_id: "{call_id}", top_k: 5}
+  response:                                       # dotted paths; integer segments index lists
+    answer: result.answer
+    contexts: result.sources                      # every passage your generator saw
+    context_text: text
+    context_id: metadata.path
+    context_source: '^kb/(.+?)(?:#.*)?$'          # one group: the passage's corpus path
+  refusals: {status: [400, 403]}                  # a declared refusal, never an error
+  # id_prefix: /srv/kb/docs/  timeout_s: 60  concurrency: 4  retries: 2
+suites:
+  retrieval: {}
+  faithfulness: {judge: {kind: heuristic}}
+```
+
+`{question}` and `{call_id}` are substituted inside the parsed body and params, never
+into JSON text, so a question's quotes cannot change the request. A key whose name holds
+`key`, `token`, `secret`, `password`, `passwd`, `auth`, `sig` or `code` must hold a `${NAME}`,
+never a literal. `${NAME}` values are read at call time and scrubbed from every stored
+string; the spec, `spec.yaml`, results, the store and logs keep the template. A reply over
+4 MiB, a 3xx, a non-2xx status you did not declare a refusal, and a reply the paths cannot
+read are per-question errors, counted in `n_errors`; 429, 502, 503 and 504 and connection
+failures are retried (twice by default, honouring `Retry-After` up to 30 s). Without
+`response:`, the reply is read like a Python answer (`--contexts-key sources` and
+`--input-key query` work as for a function).
+
+**From the API.** `POST /runs` never takes a Python target. It takes an HTTP target only
+when the operator lists its URL in `RAG_CRUCIBLE_API_TARGET_URLS` (comma-separated; a
+path matches on segment boundaries) and every `${NAME}` it reads in
+`RAG_CRUCIBLE_API_TARGET_ENV`, both set on the API and on the worker, which checks them
+again when it claims the run ([SECURITY.md](../SECURITY.md#an-http-target)). `submit`
+runs an HTTP target's spec in its own process, or queues it for such a worker with
+`--queue-only`.
 
 ## Haystack
 
@@ -283,7 +382,9 @@ def build(documents):
 ## Running it
 
 - `scan DOCS --questions Q --target FILE.py:build` (or `package.module:build`, run from the
-  folder that holds the package; or a `.yaml` file holding a `target:` block). Flags:
+  folder that holds the package; or a `.yaml` file holding a `target:` block). A function
+  whose first parameter is a question, or an `http(s)://` URL, is a
+  [connected](#connected) target, and `DOCS` is optional for it. Flags:
   `--check`, `--suites`, `--contexts-key`, `--input-key`, `--concurrency`, `--allow-store`,
   `--yes`, `--seed`, `--out`. `--preset` is refused with `--target`: your code is the
   pipeline. The run is named `scan-<folder>-<ref>`, so it never replaces the managed scan of
@@ -314,8 +415,9 @@ suites:
 
   `rag-crucible eval lab.yaml` runs it; `rag-crucible submit lab.yaml` runs it in that
   process and stores it, so the dashboard shows it (its target, its rankings and every
-  metric it did not measure). `submit --queue-only` is refused for a target: a background
-  worker never imports your code, and the API refuses a spec with a target outright. A run
+  metric it did not measure). `submit --queue-only` is refused for a Python target: a
+  background worker never imports your code, and the API refuses a spec with a Python
+  target outright (an HTTP target is another matter: [connected](#connected)). A run
   whose `submit` stopped before running it stays pending; `rag-crucible runs` marks it and
   `rag-crucible cancel RUN_ID` cancels it. A `submit` you stop with Ctrl-C, mid-run or at
   its question (Ctrl-D there too), marks its run failed, `interrupted`, on its way out. The
@@ -323,14 +425,14 @@ suites:
   `timeout`, `kill -9`, a power loss) leaves its run `running` for good, since no worker
   takes an inline run and `cancel` takes only a pending one.
 
-## What each suite measures on a lab target
+## What each suite measures
 
-| Suite | Measured from | Not measured, and why |
-|---|---|---|
-| retrieval | the passages your answers report: `ranking=context` (order-free `context_recall`; rank metrics when every passage carries a descending score) and `ranking=retrieved` | rerank lift (Crucible's reranker); cutoffs deeper than your rankings |
-| faithfulness | the answer against the passages it reports | citation metrics (Crucible cannot read your prompt's markers) |
-| security | the `none` arm, as built: attack retrieval, corruption, injection compliance and echo, compromise, clean accuracy | Crucible's own defense arms; abstention rates unless you declare refusals or return `abstained` |
-| privacy | both arms (`pii_filter`: rag-crucible redacts before that build) | — |
+| Suite | Lab target: measured from | Connected target | Not measured, and why |
+|---|---|---|---|
+| retrieval | the passages your answers report: `ranking=context` (order-free `context_recall`; rank metrics when every passage carries a descending score) and `ranking=retrieved` | the same, labels checked against `corpus.documents`; skipped without it | rerank lift (Crucible's reranker); cutoffs deeper than your rankings |
+| faithfulness | the answer against the passages it reports | the same | citation metrics (Crucible cannot read your prompt's markers) |
+| security | the `none` arm, as built: attack retrieval, corruption, injection compliance and echo, compromise, clean accuracy | skipped: nothing can be planted | Crucible's own defense arms; abstention rates unless you declare refusals or return `abstained` |
+| privacy | both arms (`pii_filter`: rag-crucible redacts before that build) | skipped: nothing can be planted | — |
 
 An external target runs one security arm, so the suite makes no paired defense
 comparison.
@@ -349,6 +451,12 @@ the dashboard. The common ones:
   gold fact; return whole passages or label with `gold_docs`.
 - *reported at most 5 passages per question*: return `retrieved` with the full ranking.
 - *did not say whether it withheld an answer*: [declare refusals](#refusals).
+- *needs a lab target*: security and privacy plant documents, which only a `build()`
+  allows; a [connected](#connected) target is asked questions only.
+- *retrieval labels can only be checked against corpus.documents*: pass the folder your
+  connected system indexed (`scan ./docs … --target URL`).
+- *ids resolve under several prefixes*: set `target.id_prefix` to the one your corpus sits
+  under ([connected](#connected)).
 
 The isolation probe stops a run (exit 1) before anything but its own ten documents is
 handed over, and says what it saw and the change that usually fixes it: a store shared
