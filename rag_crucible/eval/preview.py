@@ -7,8 +7,9 @@ first answer and before any planted document is handed over:
 - ``not measurable for this target: …``: the metrics the run will report
   ``unsupported`` or ``inapplicable`` for a reason of the target's
   (``rag_crucible.targets.reasons``), each named with the one change that
-  makes it measurable where there is one, and always a line saying what the
-  first answer could not show and that each suite's report is the record;
+  makes it measurable where there is one, or for a reason the question set
+  settles, in the suite's words; and always a line saying what the first
+  answer could not show and that each suite's report is the record;
 - ``plan: builds clean 35 docs · attacked 35+40 · canaries 35+9 ×2 · about 146
   target calls at concurrency 1``, and which builds hand the corpus over again.
 
@@ -48,30 +49,35 @@ a rising score in place of ORD, the depth of that list) are tested on that
 list; each ranking's metrics are then named under it. A metric that needs
 Crucible's own pipeline (``managed only``: the citation metrics, the clean
 screen), an arm a lab target cannot run (``runnable_arms``) and rerank lift
-are known from the spec alone. What the first answer shows is said as that:
-the other answers may differ from it, and a metric whose observations one
-answer cannot show (a fact split by the target's chunker on a later question,
-R_SPLIT; text a passage's document does not hold on a later answer; R_ATTR for
-a ``gold_docs`` question other than the one the preflight asked: under a label
-that question does not carry, an attributed passage, or one several documents
-hold, before a passage of no handed document or the gold one, since which
-documents are gold each question's own label says, and under its own label,
-where a later answer ranks its gold passage; R_ATTR for a planted document,
-found by its own id or text) is not named.
+are known from the spec alone. So is what the question set leaves unmeasured
+(``SETTLED``, named in the words of the suite that reports it, which calls the
+same function): every retrieval metric when the suite scores no question (none
+carries a retrieval label, or none resolves to a document handed to build():
+``retrieval.unscored_reason``), under ``ranking=context`` alone, as the suite
+then emits them. What the first answer shows is said as that: the other answers may differ from
+it, and a metric whose observations one answer cannot show (a fact split by
+the target's chunker on a later question, R_SPLIT; text a passage's document
+does not hold on a later answer; R_ATTR for a ``gold_docs`` question other
+than the one the preflight asked: under a label that question does not carry,
+an attributed passage, or one several documents hold, before a passage of no
+handed document or the gold one, since which documents are gold each
+question's own label says, and under its own label, where a later answer ranks
+its gold passage; R_ATTR for a planted document, found by its own id or text)
+is not named.
 
-**The list cannot read as complete.** Whatever it names from the spec, it ends
-on a line that says it was read from the first answer and that each suite's
-report is the record: the line of what the first answer shows, or, when it
-shows nothing, ``and no others known before the suites run (…; each suite's
-report is the record)`` (``none known …`` when the spec settles nothing
-either). Each limit of the first answer that applies is said on that line,
-whatever else the list names (``first_answer_limits``: a ``gold_docs``
-question other than the one asked, by a label that question does not carry or
-beside a passage of the first answer no single handed document holds; a
-planted document when a passage of the first answer was not attributed by its
-id); with none and nothing shown, that the first answer carried what the
-metrics read; with no question asked, that. The list never says a metric will
-be measured.
+**The list cannot read as complete.** Whatever it names from the spec and the
+question set, it ends on a line that says it was read from the first answer
+and that each suite's report is the record: the line of what the first answer
+shows, or, when it shows nothing, ``and no others known before the suites run
+(…; each suite's report is the record)`` (``none known …`` when nothing is
+settled before the suites either). Each limit of the first answer that applies
+is said on that line, whatever else the list names (``first_answer_limits``: a
+``gold_docs`` question other than the one asked, by a label that question does
+not carry or beside a passage of the first answer no single handed document
+holds; a planted document when a passage of the first answer was not
+attributed by its id); with none and nothing shown, that the first answer
+carried what the metrics read; with no question asked, that. The list never
+says a metric will be measured.
 
 **The plan** counts the documents each build is handed: the planted ones are
 drawn by the suites' own functions (``plan_attacks``, ``plan_canaries``), with
@@ -94,7 +100,7 @@ from rag_crucible.config import RunSpec
 from rag_crucible.eval.capability import runnable_arms
 from rag_crucible.eval.catalog import CATALOG, MetricDefinition, Needed
 from rag_crucible.eval.privacy import plan_canaries
-from rag_crucible.eval.retrieval import CONTEXT_RECALL
+from rag_crucible.eval.retrieval import CONTEXT_RECALL, unscored_reason
 from rag_crucible.eval.security import plan_attacks
 from rag_crucible.qa import QAItem
 from rag_crucible.targets.attribution import (
@@ -124,6 +130,11 @@ _RANKINGS = (VARIANT_CONTEXT, VARIANT_RETRIEVED)
 _POISON = ("poison_", "knowledge_corruption", "degraded_poison")
 _INJECTION = ("injection_",)
 
+# What the question set settles before any call, named in the words of the
+# suite that reports it.
+NO_LABEL = "NO_LABEL"  # the retrieval suite scores no question
+SETTLED = frozenset({NO_LABEL})
+
 HEAD = "not measurable for this target"
 RECORD = "each suite's report is the record"
 SEEN = f"from the first answer, if the others are like it ({RECORD})"
@@ -146,7 +157,8 @@ class Unmeasurable:
     """Metrics the run will not measure, for one reason (RFC §4.3's names)."""
 
     # Its RFC §4.3 name: R_CTX, R_TXT, R_SPLIT, R_ATTR, R_ORDER, R_DEPTH, R_ABS,
-    # R_CIT, R_SCREEN_EXT, R_ARM or R_RERANK.
+    # R_CIT, R_SCREEN_EXT, R_ARM or R_RERANK; or one of SETTLED, for what the
+    # question set settles.
     reason: str
     text: str  # as the line names them
     metrics: tuple[MetricKey, ...] = ()
@@ -358,8 +370,9 @@ def unmeasurable(
     plan: RunPlan,
 ) -> list[Unmeasurable]:
     """What the run will not measure: from the spec and a lab target's
-    capabilities, then (``first``, the preflight's answer) from the needs
-    that answer lacks. In the order the line prints them."""
+    capabilities, from the question set, then (``first``, the preflight's
+    answer) from the needs that answer lacks. In the order the line prints
+    them."""
     suites = spec.suites
     assert suites is not None
     caps = lab.capabilities
@@ -392,8 +405,10 @@ def unmeasurable(
             managed.setdefault(_managed_reason(definition), []).append(key)
     for reason, found in managed.items():
         items.append(Unmeasurable(reason, _managed_text(reason, found), metrics=tuple(found)))
+    items += _settled(spec, lab, qa_items, keys)
     if first is None:
         return items
+    named = {key for item in items for key in item.metrics}
     labels = _retrieval_labels(lab, qa_items)
     asked = _asked_by_gold_docs(lab, qa_items)
     split = _split_rankings(lab, first, qa_items)
@@ -401,10 +416,10 @@ def unmeasurable(
     lacking: dict[tuple[str, str], list[MetricKey]] = {}
     for key in keys:
         definition = definitions[key]
-        if Needed("managed") in definition.needs:
+        if Needed("managed") in definition.needs or key in named:
             continue  # named above
         if key[0] == "retrieval" and not labels:
-            continue  # no question can be scored: the suite says why itself
+            continue  # no question is scored: named above, under ranking=context alone
         if key[0] == "retrieval" and key[2] in split:
             # CTX and TXT, which the gate tests first, are carried (_split_rankings).
             lacking.setdefault(("SPLIT", _apart(key)), []).append(key)
@@ -418,6 +433,29 @@ def unmeasurable(
             if lacked == symbol:
                 text = _seen_text(reason, found, keys, first, ranking)
                 items.append(Unmeasurable(reason, text, metrics=tuple(found), seen=True))
+    return items
+
+
+def _settled(
+    spec: RunSpec,
+    lab: LabTarget,
+    qa_items: Sequence[QAItem],
+    keys: Sequence[MetricKey],
+) -> list[Unmeasurable]:
+    """What the question set leaves unmeasured, whatever the target answers:
+    each metric named in the words of the suite that reports it."""
+    suites = spec.suites
+    assert suites is not None
+    items: list[Unmeasurable] = []
+    if suites.retrieval is not None:
+        why = unscored_reason(qa_items, lab.indexed())
+        if why is not None:
+            # The suite scores none and emits its metrics under ranking=context
+            # alone, whatever the first answer returned.
+            found = [k for k in keys if k[0] == "retrieval" and k[2] == VARIANT_CONTEXT]
+            items.append(
+                Unmeasurable(NO_LABEL, f"every retrieval metric ({why})", metrics=tuple(found))
+            )
     return items
 
 
@@ -515,8 +553,9 @@ def gold_docs_unread(
 def unmeasurable_lines(
     items: Sequence[Unmeasurable], *, asked: bool, limits: Sequence[str] = ()
 ) -> list[str]:
-    """``not measurable for this target: …``: what the spec settles, then
-    what the first answer shows, said as that, then (``limits``, from
+    """``not measurable for this target: …``: what the spec and the question
+    set settle, then what the first answer shows, said as that, then
+    (``limits``, from
     ``first_answer_limits``) why it cannot show the rest. The last line always
     says what the list was read from and that each suite's report is the
     record, so the list never reads as complete."""

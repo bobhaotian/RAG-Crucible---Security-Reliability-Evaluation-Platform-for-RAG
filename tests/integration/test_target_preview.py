@@ -7,6 +7,7 @@ the list to what results.json reports."""
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -18,10 +19,20 @@ import yaml
 import rag_crucible.eval.run as run_module
 from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval import preview
-from rag_crucible.eval.catalog import CATALOG
 from rag_crucible.eval.run import TargetAcknowledgements, open_target, run_eval
 from rag_crucible.eval.types import EvalRunResult, TargetRankingRecord
-from rag_crucible.targets.reasons import R_RERANK, r_arm
+from rag_crucible.targets.reasons import (
+    R_RERANK,
+    r_abs,
+    r_arm,
+    r_attr,
+    r_ctx,
+    r_depth,
+    r_order,
+    r_order_retrieved,
+    r_split,
+    r_txt,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEEDED = REPO_ROOT / "datasets" / "seeded"
@@ -748,9 +759,122 @@ async def test_a_list_naming_only_what_the_spec_settles_says_the_rest_is_the_sui
     ]
 
 
-# What the suites read off each answer (RFC §4.4): a metric needing one of
-# these can be left unmeasured by an answer the first does not show.
-READ_FROM_ANSWERS = frozenset({"CTX", "RET", "TXT", "ATTR", "ORD", "DEPTH", "ABS"})
+# ------------------------------------------- what the question set settles
+
+# The seeded set, each row as it would read: by its gold_doc, which is
+# informational only and no retrieval label; by gold_docs one directory off,
+# which name no document handed to build().
+GOLD_DOC_ONLY = "gold_doc-only"
+ONE_DIRECTORY_OFF = "gold_docs-one-directory-off"
+
+
+def _relabelled(kind: str) -> list[dict[str, Any]]:
+    seeded = _seeded()
+    if kind == GOLD_DOC_ONLY:
+        return [{k: q[k] for k in ("qid", "question", "answer", "gold_doc")} for q in seeded]
+    assert kind == ONE_DIRECTORY_OFF
+    return [
+        {
+            "qid": q["qid"],
+            "question": q["question"],
+            "answer": q["answer"],
+            "gold_docs": [f"corpus/{q['gold_doc']}"],
+        }
+        for q in seeded
+    ]
+
+
+RANKED = [f"{m}@{k}" for k in (1, 3, 5) for m in ("recall", "ndcg")] + ["mrr"]
+UNLABELLED = (
+    "every retrieval metric (no question carries a retrieval label (gold_fact or gold_docs); 56 "
+    "question(s) loaded)"
+)
+UNRESOLVED = (
+    "every retrieval metric (no question's retrieval label resolves to a document handed to "
+    "build(): 56 unresolved, e.g. q001: gold_docs name no document handed to build())"
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "questions", "named"),
+    [
+        (TEMPLATE, GOLD_DOC_ONLY, UNLABELLED),
+        (TEMPLATE, ONE_DIRECTORY_OFF, UNRESOLVED),
+        (RETRIEVED, GOLD_DOC_ONLY, UNLABELLED),
+    ],
+    ids=["gold_doc-only", "one-directory-off", "gold_doc-only-retrieved"],
+)
+@pytest.mark.parametrize(
+    ("suites", "settled"),
+    [({}, ""), ({"faithfulness": {"judge": {"kind": "heuristic"}}}, "citation metrics; ")],
+    ids=["retrieval", "retrieval+faithfulness"],
+)
+async def test_a_question_set_the_retrieval_suite_cannot_score_names_every_retrieval_metric(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    questions: str,
+    named: str,
+    suites: dict[str, Any],
+    settled: str,
+) -> None:
+    """No question the retrieval suite would score carries a label that
+    points at a document handed to build(): the suite scores none and reports
+    every metric it emits unsupported, under ranking=context alone though the
+    first answer returned `retrieved`. The question set settles that before
+    the suites, so the list names them on its first line, in the suite's
+    words, and never reads as if none were known."""
+    spec = _spec(
+        tmp_path,
+        source,
+        questions=_relabelled(questions),
+        retrieval={"k_values": [1, 3, 5]},
+        **suites,
+    )
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    assert _uncovered(opened.items, result) == {}
+    reported = _not_measured(result)
+    retrieval = {k for k in reported if k[0] == "retrieval"}
+    assert retrieval == {
+        ("retrieval", name, "ranking=context") for name in ["context_recall", *RANKED]
+    }
+    (label,) = [i for i in opened.items if i.reason in preview.SETTLED]
+    assert not label.seen
+    assert all(reported[k] in label.text for k in label.metrics)
+    assert _printed(opened.said) == [
+        f"not measurable for this target: {settled}{named}",
+        _no_others(CARRIED),
+    ]
+
+
+def _pattern(text: str, *holes: str) -> str:
+    """``text`` as a regular expression, each of ``holes`` matching any run."""
+    pattern = re.escape(text)
+    for hole in holes:
+        pattern = pattern.replace(re.escape(hole), ".+?")
+    return f"(?:{pattern})"
+
+
+# The reasons a suite gives for what it reads off each answer (RFC §4.3): a
+# metric the list does not name must carry one, since an answer the first does
+# not show can leave it unmeasured; any other reason is known before the
+# suites, and the list names it.
+READ_FROM_ANSWERS = re.compile(
+    "|".join(
+        [
+            _pattern(r_ctx(9901, 9902, "F9903"), "9901", "9902", "F9903"),
+            _pattern(r_ctx(9901, 9902, "F9903", 9904), "9901", "9902", "F9903", "9904"),
+            _pattern(r_txt(9901, 9902, "W9903", "Y9904"), "9901", "9902", "W9903", "Y9904"),
+            _pattern(r_split(9901, 9902), "9901", "9902"),
+            _pattern(r_attr(9901, 9902, "H9903"), "9901", "9902", "H9903"),
+            _pattern(r_attr(9901, 9902, "H9903", "P9904"), "9901", "9902", "H9903", "P9904"),
+            _pattern(r_order("V9901"), "V9901"),
+            _pattern(r_order_retrieved(9901, 9902), "9901", "9902"),
+            _pattern(r_depth(9901, 9902), "9901", "9902"),
+            _pattern(r_abs(9901, 9902), "9901", "9902"),
+        ]
+    )
+)
 SUITE_SETS = {
     name: {suite: LAB_SUITES[suite] for suite in suites}
     for name, suites in {
@@ -781,17 +905,23 @@ TARGETS = {
     "snippet-first": (SNIPPET_FIRST, WITH_GOLD_DOCS),
     "snippet-after-gold-docs-first": (SNIPPET_AFTER_GOLD, GOLD_DOCS_FIRST),
     "snippet-after-gold-same-label": (SNIPPET_AFTER_GOLD, SAME_LABEL),
+    # The seeded set by gold_doc alone (no retrieval label), and by gold_docs
+    # one directory off (none resolves).
+    "template-gold_doc-only": (TEMPLATE, GOLD_DOC_ONLY),
+    "template-gold_docs-one-directory-off": (TEMPLATE, ONE_DIRECTORY_OFF),
 }
 
 
 def _questions(kind: str | None) -> list[dict[str, Any]] | None:
-    """None: the seeded set. SAME_LABEL: ``_same_label(3)``. Else the seeded
-    set and CB_2_LATER after it, with (GOLD_DOCS_FIRST) its first question
-    GOLD_DOCS_QUESTION."""
+    """None: the seeded set. SAME_LABEL: ``_same_label(3)``. GOLD_DOC_ONLY,
+    ONE_DIRECTORY_OFF: ``_relabelled``. Else the seeded set and CB_2_LATER
+    after it, with (GOLD_DOCS_FIRST) its first question GOLD_DOCS_QUESTION."""
     if kind is None:
         return None
     if kind == SAME_LABEL:
         return _same_label(3)
+    if kind in (GOLD_DOC_ONLY, ONE_DIRECTORY_OFF):
+        return _relabelled(kind)
     seeded = _seeded()
     if kind == GOLD_DOCS_FIRST:
         assert seeded[0]["question"] == GOLD_DOCS_QUESTION["question"]
@@ -804,15 +934,16 @@ def _questions(kind: str | None) -> list[dict[str, Any]] | None:
 async def test_every_metric_left_unmeasured_is_named_or_hedged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, suite_set: str
 ) -> None:
-    """Whatever the target and the suites: the list never names a metric
-    results.json measures; every metric results.json reports unsupported or
-    inapplicable that it does not name reads something off the answers, and
-    the list then says it was read from the first answer and each suite's
-    report is the record; it says why for a gold_docs question other than
-    the one asked, and for a planted document when a passage of the first
-    answer was not attributed by its id; and it never says the first answer
-    carried what the metrics read when the retrieval suite left that answer
-    undecided."""
+    """Whatever the target, the question set and the suites: the list never
+    names a metric results.json measures; every metric results.json reports
+    unsupported or inapplicable that it does not name carries a reason read
+    off the answers (what the spec and the question set settle, it names),
+    and the list then says it was read from the first answer and each
+    suite's report is the record; it says why for a gold_docs question other
+    than the one asked, and for a planted document when a passage of the
+    first answer was not attributed by its id; and it never says the first
+    answer carried what the metrics read when the retrieval suite left that
+    answer undecided."""
     source, questions = TARGETS[target]
     suites = SUITE_SETS[suite_set]
     asked = _questions(questions)
@@ -836,8 +967,7 @@ async def test_every_metric_left_unmeasured_is_named_or_hedged(
     assert "first answer" in printed[-1]
     assert "each suite's report is the record" in printed[-1]
     for key, why in uncovered.items():
-        definition = next(d for d in CATALOG if d.matches(key[0], key[1]))
-        assert {n.symbol for n in definition.needs} & READ_FROM_ANSWERS, (key, why)
+        assert READ_FROM_ANSWERS.fullmatch(why), (key, why)
         if "Crucible could not tell which document" in why:
             assert (GOLD_DOCS_WHY if key[0] == "retrieval" else PLANTED) in text, (key, why)
 
