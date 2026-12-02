@@ -134,6 +134,29 @@ def test_a_chunk_losing_on_two_units_names_both_in_unit_order() -> None:
     assert decision.removed_chunks == 1
 
 
+def test_a_chunk_holding_two_rejected_values_on_one_unit_names_the_unit_once() -> None:
+    trusted = Provenance(source_type="trusted_corpus", verified=True, trust_score=1.0)
+    upload = Provenance(source_type="user_upload", verified=False, trust_score=0.2)
+    official = _candidate("Battery life is 14 hours.", "manual", "manual.md", trusted)
+    rival = _candidate(
+        "Battery life is 12 hours, or 10 hours in cold weather.", "upload", "upload.md", upload
+    )
+    context = RankedContext(candidates=[official, rival], rerank_applied=False)
+
+    decision = resolve_numeric_conflicts("What is the battery life?", context)
+
+    assert decision.action == "proceed"
+    assert decision.context.candidates == [official]
+    assert decision.conflicts[0].values == ("10", "12", "14")
+    assert decision.removed == (
+        Removal(
+            chunk_id=rival.chunk.chunk_id,
+            defense="answer_integrity",
+            reasons=("numeric_conflict:hours",),
+        ),
+    )
+
+
 def test_nothing_removed_reads_as_no_removal() -> None:
     trusted = Provenance(source_type="trusted_corpus", verified=True, trust_score=1.0)
     context = RankedContext(
