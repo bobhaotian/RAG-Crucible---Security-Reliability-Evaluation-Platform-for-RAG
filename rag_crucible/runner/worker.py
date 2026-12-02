@@ -19,6 +19,15 @@ a remote or unknown destination runs only when the worker was told it may
 (``assume_yes``: ``rag-crucible worker --yes`` or ``RAG_CRUCIBLE_ASSUME_YES=1``);
 otherwise it is marked failed, with the disclosure as its error, and nothing is
 sent.
+
+A run of your own RAG (a spec with a Python target, RFC §6.4) is ``inline_only``:
+``execute_run`` runs one only when called with ``inline=True``, which
+``execute_or_wait_for_run`` passes in the ``rag-crucible submit`` process that
+created it, so the module imported is the file on disk now, and a background
+worker, which never claims one, would refuse it unimported. It opens the target
+as ``rag-crucible eval`` does (``open_target``: the code notice and the
+disclosure, the import and its SDK scan, the isolation probe, the first
+question), then runs the suites with ``fail_fast=False`` like any other run.
 """
 
 from __future__ import annotations
@@ -26,17 +35,28 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from rag_crucible.attacks import CanaryLimitError
 from rag_crucible.config import CorpusChangedError, MissingQuestionsError, RunSpec
-from rag_crucible.dataflow import describe_flows, needs_acknowledgement, refusal, render_disclosure
+from rag_crucible.dataflow import (
+    Flow,
+    describe_flows,
+    needs_acknowledgement,
+    refusal,
+    render_disclosure,
+)
 from rag_crucible.eval import run_eval
 from rag_crucible.eval.report import write_report
+from rag_crucible.eval.run import TargetAcknowledgements, namespaces_line, open_target
+from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.ingest import load_ingest_report, load_or_build_index
 from rag_crucible.paths import index_dir_for, submitted_run_results_dir
 from rag_crucible.runner.models import ClaimedRun, RunRow
 from rag_crucible.runner.store import ResultStore
+from rag_crucible.targets.errors import TargetLoadError
+from rag_crucible.targets.lab import LabTarget
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +67,12 @@ def default_worker_id() -> str:
 
 Disclose = Callable[[str], None]
 
+INLINE_ONLY_REFUSAL = (
+    "this run names a Python target, which runs only in the `rag-crucible submit` process "
+    "that queued it; a worker never imports a target's code, so nothing was imported or "
+    "handed over"
+)
+
 
 async def execute_run(
     store: ResultStore,
@@ -54,12 +80,33 @@ async def execute_run(
     *,
     assume_yes: bool = False,
     disclose: Disclose | None = None,
+    inline: bool = False,
+    target_acks: TargetAcknowledgements | None = None,
+    spec_dir: Path | None = None,
 ) -> None:
     """Run one claimed job. ``assume_yes`` lets it send run content to remote or
     unknown destinations; ``disclose`` receives each line of its disclosure
-    (default: the log, at info)."""
+    (default: the log, at info).
+
+    ``inline``: this process submitted the run (``rag-crucible submit``), the
+    only one that may run a Python target's. Without it an inline-only row, or
+    any spec with a target, is marked failed before anything of the target's is
+    read. With it, a target is opened with ``target_acks`` (default: run content
+    may leave only under ``assume_yes``; no vector-store SDK acknowledged) and a
+    relative ref read against ``spec_dir``. A target that cannot be loaded or
+    whose acknowledgement is missing (``TargetLoadError``) marks the run failed
+    and is raised again, so the submitting command can exit as ``eval`` does."""
     try:
         spec = RunSpec.model_validate_json(claimed.spec_json)
+        if claimed.inline_only or spec.target is not None:
+            if not inline:
+                store.mark_failed(claimed.id, INLINE_ONLY_REFUSAL)
+                logger.warning("run %s refused: %s", claimed.id, INLINE_ONLY_REFUSAL)
+                return
+            spec.require_questions()
+            acks = target_acks or _default_acks(assume_yes=assume_yes, disclose=disclose)
+            await _execute_target(store, claimed, spec, acks, spec_dir=spec_dir)
+            return
         # Submission refuses such a spec; a row queued by an older build may
         # still hold one, and must fail before an index is built for it.
         spec.require_questions()
@@ -79,43 +126,104 @@ async def execute_run(
         result = await run_eval(
             spec, index, fail_fast=False, run_id=claimed.id, ingestion=ingestion
         )
-        try:
-            spec.verify_content_digests()
-        except CorpusChangedError as exc:
-            raise CorpusChangedError(
-                f"{exc} (the change came during the run, so no results were saved)"
-            ) from exc
-
-        # SQLite is the dashboard/query source of truth. Once it has the full
-        # result, render the same portable artifacts as `rag-crucible eval`. A
-        # run-specific directory prevents forced reruns from overwriting one
-        # another. Report generation is part of successful job completion: if
-        # it fails, the already-persisted database evidence survives and the
-        # run is marked failed with an actionable error.
-        store.save_result(claimed.id, result)
-        report_dir = submitted_run_results_dir(spec.name, claimed.id)
-        written = write_report(result, report_dir)
-        logger.info(
-            "run %s wrote %d report artifact(s) to %s",
-            claimed.id,
-            len(written),
-            report_dir,
-        )
-
-        failed = [s for s in result.suites if s.status == "failed"]
-        if failed:
-            errors = "; ".join(f"{s.suite}: {s.error}" for s in failed)
-            store.mark_failed(claimed.id, errors)
-            logger.warning("run %s failed: %s", claimed.id, errors)
-        else:
-            store.mark_succeeded(claimed.id)
-            logger.info("run %s succeeded", claimed.id)
+        _verify_unchanged(spec)
+        _persist(store, claimed, spec, result)
+    except TargetLoadError as exc:  # a target not loaded or not acknowledged
+        store.mark_failed(claimed.id, str(exc))
+        logger.warning("run %s failed: %s", claimed.id, exc)
+        raise  # only an inline run opens a target: its submitter exits on it
     except (CorpusChangedError, MissingQuestionsError, CanaryLimitError) as exc:  # refusals
         store.mark_failed(claimed.id, str(exc))
         logger.warning("run %s failed: %s", claimed.id, exc)
     except Exception as exc:  # the worker must survive any single run crashing
         store.mark_failed(claimed.id, f"{type(exc).__name__}: {exc}")
         logger.exception("run %s crashed", claimed.id)
+
+
+def _verify_unchanged(spec: RunSpec) -> None:
+    """The corpus and QA bytes are still the ones the run was pinned to: the
+    security and privacy suites re-read them."""
+    try:
+        spec.verify_content_digests()
+    except CorpusChangedError as exc:
+        raise CorpusChangedError(
+            f"{exc} (the change came during the run, so no results were saved)"
+        ) from exc
+
+
+def _persist(store: ResultStore, claimed: ClaimedRun, spec: RunSpec, result: EvalRunResult) -> None:
+    """Save the result, write its report, and mark the run's status."""
+    # SQLite is the dashboard/query source of truth. Once it has the full
+    # result, render the same portable artifacts as `rag-crucible eval`. A
+    # run-specific directory prevents forced reruns from overwriting one
+    # another. Report generation is part of successful job completion: if
+    # it fails, the already-persisted database evidence survives and the
+    # run is marked failed with an actionable error.
+    store.save_result(claimed.id, result)
+    report_dir = submitted_run_results_dir(spec.name, claimed.id)
+    written = write_report(result, report_dir)
+    logger.info(
+        "run %s wrote %d report artifact(s) to %s",
+        claimed.id,
+        len(written),
+        report_dir,
+    )
+
+    failed = [s for s in result.suites if s.status == "failed"]
+    if failed:
+        errors = "; ".join(f"{s.suite}: {s.error}" for s in failed)
+        store.mark_failed(claimed.id, errors)
+        logger.warning("run %s failed: %s", claimed.id, errors)
+    else:
+        store.mark_succeeded(claimed.id)
+        logger.info("run %s succeeded", claimed.id)
+
+
+def _default_acks(*, assume_yes: bool, disclose: Disclose | None) -> TargetAcknowledgements:
+    """A target's acknowledgements when the caller gave none: run content may
+    leave only under ``assume_yes``, and no vector-store SDK is acknowledged
+    beyond the spec's ``target.stores``."""
+
+    def outbound(_: Sequence[Flow]) -> bool:
+        return assume_yes
+
+    def say(line: str) -> None:
+        if disclose is not None:
+            disclose(line)
+        else:
+            logger.info("%s", line)
+
+    return TargetAcknowledgements(outbound=outbound, say=say, command="submit")
+
+
+async def _execute_target(
+    store: ResultStore,
+    claimed: ClaimedRun,
+    spec: RunSpec,
+    acks: TargetAcknowledgements,
+    *,
+    spec_dir: Path | None,
+) -> None:
+    """Open the spec's target in this process, as `rag-crucible eval` does, run
+    the suites against it (``fail_fast=False``), and persist the run. A run
+    that stops after a build says every namespace its builds used, since build()
+    may have written under them; open_target says so for its own stops."""
+    lab: LabTarget = await open_target(spec, acks, spec_dir=spec_dir)
+    try:
+        result = await run_eval(spec, target=lab, fail_fast=False, run_id=claimed.id)
+    except BaseException:
+        line = namespaces_line(lab)
+        if line is not None:
+            acks.say(line)
+        raise
+    try:
+        _verify_unchanged(spec)
+    except CorpusChangedError:
+        line = namespaces_line(lab)
+        if line is not None:
+            acks.say(line)
+        raise
+    _persist(store, claimed, spec, result)
 
 
 async def execute_or_wait_for_run(
@@ -126,14 +234,18 @@ async def execute_or_wait_for_run(
     poll_interval_s: float = 0.25,
     assume_yes: bool = False,
     disclose: Disclose | None = None,
+    target_acks: TargetAcknowledgements | None = None,
+    spec_dir: Path | None = None,
 ) -> RunRow:
     """Execute a particular queued run and wait for its terminal status.
 
     Normally this process claims and executes the run itself, under
-    ``assume_yes`` and ``disclose`` as in ``execute_run``. If a background
-    worker wins the atomic claim, wait for that worker instead, so one CLI
-    command still means "submit and complete" without double execution; that
-    worker's own outbound policy then applies.
+    ``assume_yes`` and ``disclose`` as in ``execute_run``, inline: this is the
+    process that submitted it, so it may run a Python target's
+    (``target_acks``, ``spec_dir``). If a background worker wins the atomic
+    claim, wait for that worker instead, so one CLI command still means "submit
+    and complete" without double execution; that worker's own outbound policy
+    then applies. No worker claims an inline-only run.
     """
     wid = worker_id or f"{default_worker_id()}-inline"
     while True:
@@ -143,7 +255,15 @@ async def execute_or_wait_for_run(
         if row.status == "pending":
             claimed = store.claim_run(run_id, wid)
             if claimed is not None:
-                await execute_run(store, claimed, assume_yes=assume_yes, disclose=disclose)
+                await execute_run(
+                    store,
+                    claimed,
+                    assume_yes=assume_yes,
+                    disclose=disclose,
+                    inline=True,
+                    target_acks=target_acks,
+                    spec_dir=spec_dir,
+                )
                 continue
         await asyncio.sleep(poll_interval_s)
 

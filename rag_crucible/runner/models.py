@@ -3,11 +3,14 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
+
+from pydantic import SerializerFunctionWrapHandler, model_serializer
 
 from rag_crucible.eval.types import Metric, PairedComparison, SampleSize, SuiteStatus
 from rag_crucible.obs.aggregate import StageStats
-from rag_crucible.types import StrictModel
+from rag_crucible.targets.record import TargetRecord
+from rag_crucible.types import StrictModel, keeps_model_schema
 
 RunStatus = Literal["pending", "running", "succeeded", "failed", "cancelled"]
 
@@ -22,12 +25,26 @@ class RunRow(StrictModel):
     created_at: str
     started_at: str | None = None
     finished_at: str | None = None
+    # A Python target's run (store version 5): only the process that submitted
+    # it runs it, and no background worker claims it, so one left pending by a
+    # submitter that died waits for `rag-crucible cancel`. Written only when
+    # True, so a managed run's row reads as it did before targets.
+    inline_only: bool = False
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_not_inline(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        dumped: dict[str, Any] = handler(self)
+        if not self.inline_only:
+            dumped.pop("inline_only", None)
+        return dumped
 
 
 class ClaimedRun(StrictModel):
     id: str
     name: str
     spec_json: str
+    inline_only: bool = False  # a Python target's run: execute_run(inline=True) only
 
 
 class SuiteSummary(StrictModel):
@@ -60,6 +77,18 @@ class RunResults(StrictModel):
     # Empty for a run that recorded none; a suite's comparison_count says
     # whether it recorded any at all.
     comparisons: list[PairedComparison]
+    # The target a run of your own RAG measured (store version 5): which code
+    # ran, what each build was handed and what its answers carried. Absent
+    # (not null) for a managed run, whose response reads as it did before.
+    target: TargetRecord | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_absent_target(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        dumped: dict[str, Any] = handler(self)
+        if self.target is None:
+            dumped.pop("target", None)
+        return dumped
 
 
 class RecordRow(StrictModel):
