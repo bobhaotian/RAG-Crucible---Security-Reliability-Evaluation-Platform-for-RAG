@@ -180,6 +180,33 @@ describe("a Python target's run submitted with submit", () => {
     ));
   });
 
+  test("a connected target's panel says what summary.md says of one", () => {
+    const o = target.target.observed;
+    const connected = (fields) => ({
+      ...target,
+      target: {
+        ...target.target,
+        mode: "connected",
+        probe: null,
+        repeatable: true,
+        builds: [],
+        ...fields,
+        observed: { ...o, id_prefix: "", foreign_passages: 0 },
+      },
+    });
+    const python = targetPanel(connected({ kind: "python" }));
+    assert.equal(python.heading, "python connected · crucible_target.py:build");
+    assert.equal(python.builds.length, 0);
+    assert.ok(python.lines.includes("isolation probe: none (a connected target builds nothing)"));
+    assert.ok(python.lines.some((l) => l.startsWith("attributed to a document of corpus.documents: ")));
+    assert.ok(!python.lines.some((l) => l.includes("handed only to another build")));
+    assert.ok(python.lines.includes("passage ids resolved under the prefix none (ids are corpus paths)"));
+    assert.ok(!python.lines.some((l) => l.startsWith("injection answers quoting")));
+    assert.ok(python.lines.includes("SDKs found: none · trace exporters: none · stores acknowledged: none"));
+    const http = targetPanel(connected({ kind: "http", ref: "http://127.0.0.1:8000/ask" }));
+    assert.ok(http.lines.includes("SDKs found: none scanned (an HTTP target runs no code in this process)"));
+  });
+
   test("the retrieval fallback: ranking=retrieved, then context_recall under ranking=context", () => {
     const fallback = targetRetrieval(target);
     assert.equal(fallback.label, "context_recall, ranking=context");

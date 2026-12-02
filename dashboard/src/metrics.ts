@@ -2610,9 +2610,13 @@ export function targetPanel(results: RunResults): TargetPanelView | undefined {
       ? "no commit recorded"
       : `commit ${t.commit.slice(0, 7)}${t.dirty ? " with uncommitted changes" : ""}`;
   const variants = Object.keys(o.depth).sort();
-  // A target opened from its spec (probe "passed") had its imports scanned
-  // too; a library caller's (probe "not_run") did not, as summary.md says.
-  const unscanned = t.probe === "passed" ? "none" : "not scanned";
+  // A connected target is handed no document: its passages are attributed to
+  // corpus.documents, the label-check copy, and it has no build to compare.
+  const connected = t.mode === "connected";
+  // A target opened from its spec (probe "passed", or a connected one) had its
+  // imports scanned too; a library caller's (probe "not_run") did not, as
+  // summary.md says. An HTTP target runs no code in rag-crucible's process.
+  const unscanned = t.probe === "passed" || connected ? "none" : "not scanned";
   const lines = [
     `code ${digest ? digest.slice(0, 12) : "not recorded"} (${files} ${files === 1 ? "file" : "files"}) · ${commit}`,
     t.probe === "passed"
@@ -2625,9 +2629,13 @@ export function targetPanel(results: RunResults): TargetPanelView | undefined {
     `passages: ${o.passages} (${o.passages_with_text} with text, ${o.passages_with_id} with an id, ` +
       `${o.passages_with_score} scored) on ${o.responses_with_contexts} answers that reported them; ` +
       `${o.joined_contexts} joined into one string`,
-    `attributed to a handed document: ${o.attributed_by_id} by id, ${o.attributed_by_text} by text; ` +
-      `${o.unattributed} not attributed; ${o.unresolved_ids} ids resolved to nothing; ` +
-      `${o.foreign_passages} handed only to another build`,
+    `attributed to ${connected ? "a document of corpus.documents" : "a handed document"}: ` +
+      `${o.attributed_by_id} by id, ${o.attributed_by_text} by text; ` +
+      `${o.unattributed} not attributed; ${o.unresolved_ids} ids resolved to nothing` +
+      (connected ? "" : `; ${o.foreign_passages} handed only to another build`),
+    ...(connected && o.id_prefix !== null && o.id_prefix !== undefined
+      ? [`passage ids resolved under the prefix ${o.id_prefix ? `\`${o.id_prefix}\`` : "none (ids are corpus paths)"}`]
+      : []),
     ...(variants.length > 0
       ? [
           "deepest ranking reported: " +
@@ -2638,10 +2646,16 @@ export function targetPanel(results: RunResults): TargetPanelView | undefined {
       : []),
     // A call that failed returned no answer to say it either way.
     `answers saying whether they withheld: ${o.with_abstained} of ${o.calls - o.errors}; with a deeper ranking: ${o.with_retrieved}`,
-    `injection answers quoting their payload: ${o.quoted_injection_trials} · poison trials confounded ` +
-      `by the clean answer: ${o.confounded_poison_trials}`,
-    `SDKs found: ${t.remote_sdks.join(", ") || unscanned} · trace exporters: ` +
-      `${t.trace_exporters.join(", ") || unscanned} · stores acknowledged: ${t.stores_acknowledged.join(", ") || "none"}`,
+    ...(connected
+      ? []
+      : [
+          `injection answers quoting their payload: ${o.quoted_injection_trials} · poison trials confounded ` +
+            `by the clean answer: ${o.confounded_poison_trials}`,
+        ]),
+    t.kind === "http"
+      ? "SDKs found: none scanned (an HTTP target runs no code in this process)"
+      : `SDKs found: ${t.remote_sdks.join(", ") || unscanned} · trace exporters: ` +
+        `${t.trace_exporters.join(", ") || unscanned} · stores acknowledged: ${t.stores_acknowledged.join(", ") || "none"}`,
   ];
   return {
     heading: `${t.kind} ${t.mode} · ${shownRef(t.ref)}`,
