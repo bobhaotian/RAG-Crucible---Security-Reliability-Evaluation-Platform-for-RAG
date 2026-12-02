@@ -290,7 +290,7 @@ class LabTarget:
         kept, and the filters' stats; read once per run."""
         if self._loaded_s is None:
             started = time.perf_counter()
-            docs, skipped = load_corpus(self.run_spec.corpus.documents, self.extra_loader)
+            docs, skipped = load_corpus(self.run_spec.corpus.documents_dir, self.extra_loader)
             kept, stats = apply_filters(docs, self.run_spec.ingest.filters)
             refuse_excess_drops(docs, stats, self.run_spec.ingest.max_filter_drop_rate)
             if not kept:
@@ -613,7 +613,7 @@ class LabTarget:
 
     def _build_records(self) -> tuple[TargetBuildRecord, ...]:
         """Every build's record, with how it was verified (RFC §6.2)."""
-        by_namespace = {b.handle.documents.namespace: b for b in self._lab_builds}
+        by_namespace = {b.handle.namespace: b for b in self._lab_builds}
         records = []
         for record in self._builds:
             build = by_namespace.get(record.namespace)
@@ -849,7 +849,7 @@ class LabBuild:
         """Close this build once: the answerer's close, then its on_close
         callbacks. What they raised is noted on the run's record."""
         errors = await self.handle.aclose()
-        self.lab.note_closed(self.handle.documents.namespace, errors)
+        self.lab.note_closed(self.handle.namespace, errors)
 
 
 def lab_target_of(system: object) -> LabTarget | None:

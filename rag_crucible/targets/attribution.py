@@ -22,11 +22,33 @@ all: the passages include document X when one passage's owners are exactly
 {X}; they do not when no passage's owners are unknown or contain X; otherwise
 it is unknown (None).
 
-Connected targets (a later version) plug their own id rules in here.
+**A connected target** (``ConnectedAttribution``, RFC §4.1) is handed no
+document, so its passages are read against ``corpus.documents``, a copy of the
+folder the live system indexed that Crucible loads only to check labels:
+
+1. **By id.** The id is normalised (a ``#…`` fragment, a ``?…`` query, a
+   trailing ``::…`` or ``:<digits>`` suffix dropped; ``\\`` made ``/``), or
+   reduced to ``response.context_source``'s group when one is set. It resolves
+   to corpus source ``s`` when it equals ``s`` or ends in ``/`` + ``s``, the
+   longest such ``s`` winning; the rest of it is its **prefix**. With
+   ``target.id_prefix`` set, only an id that starts with it and whose
+   remainder is a source resolves. Without it, the run's prefix is the one
+   most resolutions share (``settle``), and an id under any other prefix does
+   not resolve; when that prefix holds under 90% of them, attribution by id is
+   off for the run and R_ATTR names the prefixes seen. A resolved passage that
+   has text must have that text found in ``s``, or it does not resolve. So
+   ``/data/other-team/README.md`` never resolves to the corpus's own
+   ``README.md``.
+2. **Else by text**, as in a lab, but only a passage of 200 or more
+   normalised characters: the copy may not hold every source the live system
+   does, and a short line found in one corpus file may be in many live ones.
+3. **Else** unknown.
 """
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -159,6 +181,207 @@ class BuildAttribution:
             joined=read.joined,
             text_mismatch=text_mismatch,
         )
+
+
+# ---------------------------------------------------------- connected targets
+
+# A connected passage shorter than this, normalised, is not attributed by text
+# (RFC §4.1 rule 3): the corpus copy may not hold every source the live system
+# does, and a short line is in exactly one corpus file and in many live ones.
+CONNECTED_TEXT_FLOOR = 200
+# The share of resolved ids the run's prefix must hold for ids to attribute.
+PREFIX_SHARE = 0.9
+_DROPPED_SUFFIXES = (re.compile(r"::[^/]*$"), re.compile(r":[0-9]+$"))
+
+
+def normalise_id(raw: str, context_source: re.Pattern[str] | None = None) -> str | None:
+    """A connected passage id as it is matched against corpus sources: the
+    group ``context_source`` captures (None when it does not match), else the
+    id with ``\\`` made ``/`` and a ``#…`` fragment, a ``?…`` query and a
+    trailing ``::…`` or ``:<digits>`` suffix dropped."""
+    if context_source is not None:
+        found = context_source.search(raw)
+        if found is None or not found.group(1):
+            return None
+        return found.group(1)
+    value = raw.strip().replace("\\", "/")
+    value = value.split("#", 1)[0].split("?", 1)[0]
+    for suffix in _DROPPED_SUFFIXES:
+        value = suffix.sub("", value)
+    return value or None
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """A connected id read against the corpus copy: the document it names and
+    the prefix before that document's source."""
+
+    document: HandedDocument
+    prefix: str
+
+
+@dataclass(frozen=True)
+class PrefixDecision:
+    """Which prefix a connected run's ids resolve under (RFC §4.1): the one set
+    as ``target.id_prefix``, or the one most resolutions shared. ``prefix`` is
+    None when ids attribute nothing: no id resolved, or the most shared prefix
+    held under 90% of them (``mixed``)."""
+
+    prefix: str | None
+    counts: tuple[tuple[str, int], ...] = ()  # each prefix seen, most resolutions first
+    declared: bool = False  # target.id_prefix
+
+    @property
+    def mixed(self) -> bool:
+        return not self.declared and self.prefix is None and len(self.counts) > 1
+
+    def hint(self) -> str:
+        """The prefixes seen, for R_ATTR when ids resolve under several."""
+        if not self.mixed:
+            return ""
+        return ", ".join(f"{_shown_prefix(p)} ({n})" for p, n in self.counts[:5])
+
+
+def _shown_prefix(prefix: str) -> str:
+    return repr(prefix) if prefix else "'' (none)"
+
+
+class ConnectedAttribution:
+    """Attributes a connected target's passages to the documents of the corpus
+    copy (RFC §4.1's connected rules). Ids resolve once the run's prefix is
+    decided (``settle``); before, a passage is attributed by its text alone."""
+
+    def __init__(
+        self,
+        documents: Sequence[HandedDocument],
+        *,
+        id_prefix: str | None = None,
+        context_source: str | None = None,
+    ) -> None:
+        self.documents = tuple(documents)
+        self.by_source: Mapping[str, HandedDocument] = {d.source: d for d in documents}
+        self.id_prefix = id_prefix
+        self.context_source = re.compile(context_source) if context_source else None
+        self.decision: PrefixDecision | None = (
+            PrefixDecision(prefix=id_prefix, declared=True) if id_prefix is not None else None
+        )
+
+    # -- ids
+
+    def resolution(self, raw: str) -> Resolution | None:
+        """The document ``raw`` names under any prefix (under ``id_prefix`` when
+        set), its text not yet checked."""
+        normal = normalise_id(raw, self.context_source)
+        if normal is None:
+            return None
+        if self.id_prefix is not None:
+            if not normal.startswith(self.id_prefix):
+                return None
+            document = self.by_source.get(normal[len(self.id_prefix) :])
+            return Resolution(document, self.id_prefix) if document is not None else None
+        parts = normal.split("/")
+        for start in range(len(parts)):  # the longest source first
+            document = self.by_source.get("/".join(parts[start:]))
+            if document is not None:
+                prefix = "/".join(parts[:start]) + ("/" if start else "")
+                return Resolution(document, prefix)
+        return None
+
+    def resolves(self, raw: str) -> bool:
+        """Whether ``raw`` names a corpus document under some prefix: the
+        reading table's ``resolve_id`` (the text check and the run's prefix
+        come after)."""
+        return self.resolution(raw) is not None
+
+    def _resolved(self, read: ReadPassage) -> Resolution | None:
+        """The first id of ``read`` that resolves and whose document holds its
+        text, under any prefix."""
+        normalized = normalize_text(read.text) if read.text is not None else None
+        for raw in read.ids:
+            found = self.resolution(raw)
+            if found is None:
+                continue
+            if normalized is not None and normalized not in found.document.normalized:
+                continue
+            return found
+        return None
+
+    def settle(self, read: Iterable[ReadPassage]) -> PrefixDecision:
+        """Decide, once, the prefix the run's ids resolve under, from the
+        passages ``read``: ``target.id_prefix`` when set, else the prefix most
+        of their resolutions share, if it holds 90% of them."""
+        if self.decision is not None:
+            return self.decision
+        tally: Counter[str] = Counter()
+        for passage in read:
+            if passage.joined:
+                continue
+            found = self._resolved(passage)
+            if found is not None:
+                tally[found.prefix] += 1
+        ranked = tuple(sorted(tally.items(), key=lambda item: (-item[1], item[0])))
+        total = sum(tally.values())
+        top = ranked[0] if ranked else None
+        tied = len(ranked) > 1 and ranked[1][1] == ranked[0][1]
+        prefix = top[0] if top is not None and not tied and top[1] >= PREFIX_SHARE * total else None
+        self.decision = PrefixDecision(prefix=prefix, counts=ranked)
+        return self.decision
+
+    # -- passages
+
+    def passages(self, read: Sequence[ReadPassage] | None) -> tuple[Passage, ...] | None:
+        if read is None:
+            return None
+        return tuple(self.passage(p) for p in read)
+
+    def passage(self, read: ReadPassage, counts: AttributionCounts | None = None) -> Passage:
+        """One passage attributed under the run's prefix, when decided: by id,
+        else by text (200 normalised characters or more), else unknown. Each
+        is added to ``counts``, when given."""
+        tally = counts if counts is not None else AttributionCounts()
+        if read.text is not None and not read.joined:
+            tally.with_text += 1
+        decision = self.decision
+        if decision is not None and decision.prefix is not None and not read.joined:
+            found = self._resolved(read)
+            if found is not None and found.prefix == decision.prefix:
+                tally.by_id += 1
+                return _attributed_passage(read, (found.document,))
+        for raw in read.ids:
+            if self.resolution(raw) is None:
+                tally.unresolved_ids += 1
+                if len(tally.unresolved_examples) < UNRESOLVED_EXAMPLES:
+                    tally.unresolved_examples.append(raw[:UNRESOLVED_CHARS])
+        normalized = normalize_text(read.text) if read.text is not None else None
+        if normalized is not None and not read.joined and len(normalized) >= CONNECTED_TEXT_FLOOR:
+            holders = tuple(d for d in self.documents if normalized in d.normalized)
+            if holders:
+                tally.by_text += 1
+                return _attributed_passage(read, holders)
+        tally.unattributed += 1
+        return Passage(
+            text=read.text,
+            doc_id=None,
+            source=None,
+            raw_id=read.raw_id,
+            score=read.score,
+            joined=read.joined,
+        )
+
+
+def _attributed_passage(read: ReadPassage, documents: Sequence[HandedDocument]) -> Passage:
+    """A passage whose owners are ``documents``: by id (one) or by text."""
+    single = documents[0] if len(documents) == 1 else None
+    return Passage(
+        text=read.text,
+        doc_id=single.doc_id if single is not None else None,
+        source=single.source if single is not None else None,
+        owners=frozenset(d.doc_id for d in documents),
+        owner_sources=frozenset(d.source for d in documents),
+        raw_id=read.raw_id,
+        score=read.score,
+        joined=read.joined,
+    )
 
 
 # ------------------------------------------------------------------ decisions

@@ -1,0 +1,184 @@
+"""A connected target's passages attributed to corpus.documents (RFC §4.1, the
+connected rules): ids normalised and matched against corpus sources under one
+prefix for the run, a resolved passage's text checked, and text attribution only
+from 200 normalised characters up."""
+
+from __future__ import annotations
+
+import pytest
+
+from rag_crucible.qa import normalize_text
+from rag_crucible.targets.attribution import (
+    CONNECTED_TEXT_FLOOR,
+    AttributionCounts,
+    ConnectedAttribution,
+    HandedDocument,
+    normalise_id,
+)
+from rag_crucible.targets.coerce import ReadPassage
+from rag_crucible.targets.reasons import ATTR_CONNECTED, r_attr
+
+API = "The rate limit of the public API is 600 requests per minute per key. " * 4
+README = "Welcome to the knowledge base. Start with the API guide and the runbooks. " * 4
+BOILERPLATE = "Contact support@example.com for help."
+
+
+def _doc(source: str, text: str) -> HandedDocument:
+    return HandedDocument(
+        target_id=source,
+        doc_id=f"id-{source}",
+        source=source,
+        planted=False,
+        normalized=normalize_text(text),
+    )
+
+
+CORPUS = [_doc("api.md", API), _doc("README.md", README), _doc("kb/api.md", API + " Version 2.")]
+
+
+def _read(*ids: str, text: str | None = None) -> ReadPassage:
+    return ReadPassage(text=text, ids=ids, shape="mapping")
+
+
+def _attribution(**kwargs: object) -> ConnectedAttribution:
+    return ConnectedAttribution(CORPUS, **kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("raw", "normal"),
+    [
+        ("/srv/kb/docs/api.md", "/srv/kb/docs/api.md"),
+        ("https://kb.example.com/docs/api.md", "https://kb.example.com/docs/api.md"),
+        ("https://kb.example.com/docs/api.md?v=2#L3", "https://kb.example.com/docs/api.md"),
+        ("api.md#3", "api.md"),
+        ("kb/api.md:12", "kb/api.md"),
+        ("kb/api.md::chunk-3", "kb/api.md"),
+        ("C:\\srv\\docs\\api.md", "C:/srv/docs/api.md"),
+        ("http://[::1]/docs/api.md", "http://[::1]/docs/api.md"),
+    ],
+)
+def test_an_id_is_normalised_before_it_is_matched(raw: str, normal: str) -> None:
+    assert normalise_id(raw) == normal
+
+
+@pytest.mark.parametrize(
+    ("raw", "source", "prefix"),
+    [
+        ("/srv/kb/docs/api.md", "api.md", "/srv/kb/docs/"),
+        ("https://kb.example.com/docs/api.md", "api.md", "https://kb.example.com/docs/"),
+        ("api.md#3", "api.md", ""),
+        ("kb/api.md:12", "kb/api.md", ""),  # the longest source wins
+        ("/srv/kb/api.md::chunk-3", "kb/api.md", "/srv/"),
+        ("C:\\srv\\docs\\api.md", "api.md", "C:/srv/docs/"),
+    ],
+)
+def test_an_id_resolves_to_the_longest_source_it_ends_with(
+    raw: str, source: str, prefix: str
+) -> None:
+    found = _attribution().resolution(raw)
+    assert found is not None
+    assert (found.document.source, found.prefix) == (source, prefix)
+
+
+def test_an_id_that_only_shares_a_suffix_with_a_source_does_not_resolve() -> None:
+    attribution = _attribution()
+    assert attribution.resolution("/srv/docs/myapi.md") is None  # not "/" + "api.md"
+    assert attribution.resolution("/srv/docs/other.md") is None
+
+
+def test_one_prefix_for_the_run_and_a_foreign_one_does_not_resolve() -> None:
+    """/data/other-team/README.md ends in the corpus's README.md, but under
+    another prefix than the run's: it does not resolve, and is not guessed."""
+    attribution = _attribution()
+    read = [
+        _read("/srv/kb/docs/api.md", text=API),
+        _read("/srv/kb/docs/api.md", text=API),
+        *[_read("/srv/kb/docs/README.md", text=README)] * 8,
+        _read("/data/other-team/README.md"),
+    ]
+    decision = attribution.settle(read)
+    assert decision.prefix == "/srv/kb/docs/"
+    counts = AttributionCounts()
+    passage = attribution.passage(read[-1], counts)
+    assert passage.owners is None
+    assert counts.unattributed == 1
+    owned = attribution.passage(read[0], counts)
+    assert owned.owners == frozenset({"id-api.md"}) and owned.source == "api.md"
+    assert counts.by_id == 1
+
+
+def test_mixed_prefixes_turn_id_attribution_off_and_name_them() -> None:
+    attribution = _attribution()
+    read = [_read("/a/api.md", text=None)] * 5 + [_read("/b/api.md", text=None)] * 5
+    decision = attribution.settle(read)
+    assert decision.prefix is None and decision.mixed
+    assert attribution.passage(read[0]).owners is None
+    hint = decision.hint()
+    assert "'/a/' (5)" in hint and "'/b/' (5)" in hint
+    reason = r_attr(10, 10, ATTR_CONNECTED, hint)
+    assert "under corpus.documents" in reason
+    assert "ids resolve under several prefixes: " in reason and "set target.id_prefix" in reason
+
+
+def test_a_prefix_holding_90_percent_of_the_resolutions_is_the_runs() -> None:
+    attribution = _attribution()
+    read = [_read("/a/api.md")] * 9 + [_read("/b/api.md")]
+    assert attribution.settle(read).prefix == "/a/"
+    attribution = _attribution()
+    read = [_read("/a/api.md")] * 8 + [_read("/b/api.md")] * 2
+    assert attribution.settle(read).prefix is None
+
+
+def test_id_prefix_decides_and_only_ids_under_it_resolve() -> None:
+    attribution = _attribution(id_prefix="/srv/kb/docs/")
+    assert attribution.decision is not None and attribution.decision.declared
+    assert attribution.resolution("/srv/kb/docs/kb/api.md") is not None
+    assert attribution.resolution("/srv/other/api.md") is None
+    # The remainder must be a source itself, not end in one.
+    assert attribution.resolution("/srv/kb/docs/x/api.md") is None
+    passage = attribution.passage(_read("/srv/kb/docs/api.md", text=API))
+    assert passage.owners == frozenset({"id-api.md"})
+
+
+def test_a_resolved_id_whose_text_is_not_in_its_document_does_not_resolve() -> None:
+    attribution = _attribution(id_prefix="")
+    passage = attribution.passage(_read("api.md", text="Text the document does not hold."))
+    assert passage.owners is None
+
+
+def test_context_source_reduces_the_id_to_its_group() -> None:
+    attribution = _attribution(context_source=r"^kb:(.+?)(?:@.*)?$")
+    found = attribution.resolution("kb:README.md@v3")
+    assert found is not None and found.document.source == "README.md"
+    assert attribution.resolution("other:README.md") is None
+
+
+def test_a_short_passage_is_not_attributed_by_text() -> None:
+    """A boilerplate line is in exactly one corpus file and in many live ones."""
+    corpus = [_doc("contact.md", BOILERPLATE + " " + README)]
+    attribution = ConnectedAttribution(corpus)
+    assert len(normalize_text(BOILERPLATE)) < CONNECTED_TEXT_FLOOR
+    assert attribution.passage(_read(text=BOILERPLATE)).owners is None
+    long_enough = attribution.passage(_read(text=README))
+    assert long_enough.owners == frozenset({"id-contact.md"})
+
+
+def test_a_passage_in_several_documents_is_owned_by_each() -> None:
+    attribution = _attribution()
+    passage = attribution.passage(_read(text=API))
+    assert passage.owners == frozenset({"id-api.md", "id-kb/api.md"})
+    assert passage.doc_id is None  # not one document
+
+
+def test_a_joined_passage_is_never_attributed() -> None:
+    attribution = _attribution(id_prefix="")
+    joined = ReadPassage(text=API, ids=(), joined=True, shape="str")
+    assert attribution.passage(joined).owners is None
+
+
+def test_an_unresolved_id_is_counted_with_examples() -> None:
+    attribution = _attribution()
+    counts = AttributionCounts()
+    for raw in ("uuid-1", "uuid-2"):
+        attribution.passage(_read(raw), counts)
+    assert counts.unresolved_ids == 2 and counts.unresolved_examples == ["uuid-1", "uuid-2"]
