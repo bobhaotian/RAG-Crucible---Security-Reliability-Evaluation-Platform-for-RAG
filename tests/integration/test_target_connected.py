@@ -13,6 +13,7 @@ import re
 import shutil
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -479,6 +480,85 @@ def test_a_passage_over_16_kib_is_scored_whole_over_http_as_in_python(project: P
     assert all(len(a) > ANSWER_CHARS for a in answers["python"])
     assert "4 answer(s) stored cut at 65536 characters" in " ".join(by_http.target.notes)
     assert not any("cut at" in note for note in by_python.target.notes)
+
+
+# An answer of six sentences of about 70,000 characters each: six claims, each
+# over the 64 KiB an HTTP target's stored answer is cut at.
+SENTENCES = """\
+SENT = " ".join(["word"] * 14000) + "."
+
+
+def answer(question):
+    return {"answer": " ".join([SENT] * 6), "contexts": [{"text": SENT, "id": "x.md"}]}
+"""
+
+
+@contextmanager
+def _serving(answer: Any) -> Iterator[str]:
+    """``answer`` behind a stdlib server on 127.0.0.1; yields its URL."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            question = json.loads(self.rfile.read(length))["question"]
+            body = json.dumps(answer(question)).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/ask"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_an_answers_claims_are_stored_within_its_bound_and_scored_whole(project: Path) -> None:
+    """Each claim is scored whole, over HTTP as in Python; an HTTP record
+    stores the answer cut at 64 KiB and its claims cut at 64 KiB together."""
+    import importlib.util
+
+    (project / "sentences.py").write_text(SENTENCES, encoding="utf-8")
+    lines = (project / "qa.jsonl").read_text(encoding="utf-8").splitlines(keepends=True)
+    (project / "qa4.jsonl").write_text("".join(lines[:4]), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("t4b_sentences", project / "sentences.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    common = ["--questions", "qa4.jsonl", "--suites", "faithfulness"]
+    with _serving(module.answer) as url:
+        http = _scan(*common, "--target", url, "--out", "http")
+    assert http.exit_code == 0, http.output
+    python = _scan(*common, "--target", "sentences.py:answer", "--out", "py")
+    assert python.exit_code == 0, python.output
+    by_http, by_python = _result(project / "http"), _result(project / "py")
+    assert _metrics(by_http) == _metrics(by_python)
+    records = {
+        kind: [r for s in run.suites for r in s.records if isinstance(r, FaithfulnessRecord)]
+        for kind, run in (("http", by_http), ("python", by_python))
+    }
+    assert len(records["http"]) == 4
+    for stored, whole in zip(records["http"], records["python"], strict=True):
+        assert len(stored.answer) == ANSWER_CHARS
+        assert len(stored.claims) == len(whole.claims) == 6
+        assert sum(len(c.claim) for c in stored.claims) <= ANSWER_CHARS
+        assert stored.claims[0].claim.endswith(ELLIPSIS)
+        assert [c.supported for c in stored.claims] == [c.supported for c in whole.claims]
+        assert all(len(c.claim) > ANSWER_CHARS for c in whole.claims)
+    assert by_http.target is not None
+    assert (
+        "4 answer(s) stored cut at 65536 characters, and 24 claim(s) read from them cut"
+        in " ".join(by_http.target.notes)
+    )
+    assert (project / "http" / "results.json").stat().st_size < 4 * 2 * ANSWER_CHARS + 100_000
 
 
 LONG_IDS = """\

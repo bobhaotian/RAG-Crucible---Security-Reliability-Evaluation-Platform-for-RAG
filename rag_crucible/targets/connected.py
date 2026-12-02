@@ -30,9 +30,10 @@ texts and ids are scrubbed of secrets (``Scrubber``: an HTTP target's resolved `
 values, and the secret-named environment variables) before anything reads
 them, and are then scored whole: an HTTP reply is already bounded at 4 MiB
 when it is read. Only what a record stores is cut (RFC §6.5): an HTTP target's
-answer at 64 KiB, with every claim read from it (``stored_answer``), the cuts
-counted in the record's notes. No passage text is stored, only its id (cut at
-1 KiB, as the run's prefix is), its document and its score.
+answer at 64 KiB (``stored_answer``), and the claims read from it at 64 KiB
+together (``stored_claims``), so a record holds at most twice that; the cuts
+are counted in the record's notes. No passage text is stored, only its id
+(cut at 1 KiB, as the run's prefix is), its document and its score.
 """
 
 from __future__ import annotations
@@ -100,7 +101,8 @@ CONNECTED_PYTHON = Capabilities(
 )
 CONNECTED_HTTP = CONNECTED_PYTHON.model_copy(update={"kind": "http"})
 
-# An HTTP target's answer, as a record stores it (RFC §6.5); it is scored whole.
+# An HTTP target's answer, as a record stores it, and the claims read from it
+# together (RFC §6.5); each is scored whole.
 ANSWER_CHARS = 64 * 1024
 # The runtime's own clock for an HTTP call runs this much past the client's
 # timeout_s, which bounds the whole call itself (retries and waits included):
@@ -127,9 +129,10 @@ MIXED_PREFIX_NOTE = (
     "resolutions, so no passage was attributed by its id; set target.id_prefix to the one "
     "your corpus sits under"
 )
-CUT_NOTE = (
-    "{answers} answer(s) stored cut at {answer_chars} characters, each claim read from one "
-    "with it; each was scored whole"
+CUT_NOTE = "{answers} answer(s) stored cut at {chars} characters{claims}; each was scored whole"
+CLAIMS_CUT = (
+    ", and {claims} claim(s) read from them cut so an answer's claims keep {chars} characters "
+    "together"
 )
 
 
@@ -169,6 +172,7 @@ class ConnectedTarget:
         self._readings: dict[str, Reading] = {}
         self._quoting = 0
         self._answers_cut = 0
+        self._claims_cut = 0
         self._close_errors: list[str] = []
         self._closed = False
 
@@ -376,16 +380,32 @@ class ConnectedTarget:
         )
 
     def stored_answer(self, text: str) -> str:
-        """An answer, or a claim read from one, as a record stores it: an HTTP
-        target's cut at 64 KiB (RFC §6.5), counted once per answer by
-        ``count_cut``; a Python target's whole."""
+        """An answer as a record stores it: an HTTP target's cut at 64 KiB
+        (RFC §6.5), counted by ``count_cut``; a Python target's whole."""
         if self.cuts_stored and len(text) > ANSWER_CHARS:
             return cap(text, ANSWER_CHARS)
         return text
 
-    def count_cut(self, answers: int) -> None:
-        """``answers`` answers were stored cut, for the record's notes."""
+    def stored_claims(self, claims: Sequence[str]) -> tuple[str, ...]:
+        """The claims read from one answer, as a record stores them: an HTTP
+        target's cut at 64 KiB together (RFC §6.5), in order, each to what the
+        ones before it left, a character kept for each one after it (a cut one
+        ends in the ellipsis); a Python target's whole."""
+        if not self.cuts_stored or sum(len(c) for c in claims) <= ANSWER_CHARS:
+            return tuple(claims)
+        stored: list[str] = []
+        left = ANSWER_CHARS
+        for position, claim in enumerate(claims, start=1):
+            kept = cap(claim, left - (len(claims) - position))
+            stored.append(kept)
+            left -= len(kept)
+        return tuple(stored)
+
+    def count_cut(self, answers: int, claims: int = 0) -> None:
+        """``answers`` answers and ``claims`` claims were stored cut, for the
+        record's notes."""
         self._answers_cut += answers
+        self._claims_cut += claims
 
     def _observe(self, reading: Reading, *, refused: bool) -> Observation:
         attribution = self._attribution
@@ -499,8 +519,10 @@ class ConnectedTarget:
             notes.append(self.preflight_note)
         if self._capabilities.kind == "python":
             notes += inherited_settings()
-        if self._answers_cut:
-            notes.append(CUT_NOTE.format(answers=self._answers_cut, answer_chars=ANSWER_CHARS))
+        if self._answers_cut or self._claims_cut:
+            claims = self._claims_cut
+            cut = CLAIMS_CUT.format(claims=claims, chars=ANSWER_CHARS) if claims else ""
+            notes.append(CUT_NOTE.format(answers=self._answers_cut, chars=ANSWER_CHARS, claims=cut))
         return notes + self._close_errors
 
     def close_notes(self) -> tuple[str, ...]:

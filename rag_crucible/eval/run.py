@@ -397,19 +397,24 @@ def _target_record(lab: LabTarget, suites: list[SuiteResult]) -> TargetRecord:
 
 def _connected_stored(target: ConnectedTarget, suites: list[SuiteResult]) -> list[SuiteResult]:
     """The suites as a connected target's records are stored (RFC §6.5): each
-    answer, and each claim read from it, as ``ConnectedTarget.stored_answer``
-    keeps it. Every metric was computed on the whole answer first."""
+    answer as ``ConnectedTarget.stored_answer`` keeps it, and the claims read
+    from it as ``stored_claims`` does. Every metric was computed on the whole
+    answer and claims first."""
     stored: list[SuiteResult] = []
     for suite in suites:
         records = []
         for record in suite.records:
             if isinstance(record, FaithfulnessRecord):
                 answer = target.stored_answer(record.answer)
-                if answer != record.answer:
-                    target.count_cut(1)
+                whole = [c.claim for c in record.claims]
+                kept = target.stored_claims(whole)
+                target.count_cut(
+                    int(answer != record.answer),
+                    sum(a != b for a, b in zip(kept, whole, strict=True)),
+                )
                 claims = tuple(
-                    c.model_copy(update={"claim": target.stored_answer(c.claim)})
-                    for c in record.claims
+                    c.model_copy(update={"claim": text})
+                    for c, text in zip(record.claims, kept, strict=True)
                 )
                 record = record.model_copy(update={"answer": answer, "claims": claims})
             records.append(record)

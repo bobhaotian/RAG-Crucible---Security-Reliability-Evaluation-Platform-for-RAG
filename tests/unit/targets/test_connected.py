@@ -220,8 +220,31 @@ async def test_what_is_scored_is_scrubbed_and_whole_and_an_http_answer_is_stored
     assert target.stored_answer("short") == "short"
     target.count_cut(1)
     record = target.record(retrieval_ran=False, split_fact_questions=None)
-    assert any("1 answer(s) stored cut at 65536 characters" in n for n in record.notes)
+    assert "1 answer(s) stored cut at 65536 characters; each was scored whole" in record.notes
     assert secret not in json.dumps(record.model_dump(mode="json"))
+    await target.aclose()
+
+
+async def test_an_answers_claims_are_stored_cut_together_within_one_answers_bound() -> None:
+    """Each claim is a sentence of the answer: an HTTP record stores them cut
+    together at 64 KiB, in order, each to what the ones before it left, so a
+    record holds at most twice the answer's bound; a Python record whole."""
+    target = await _http(lambda request: _json({"answer": "x"}))
+    sentence = " ".join(["word"] * 14000) + "."
+    stored = target.stored_claims([sentence] * 6)
+    assert sum(len(c) for c in stored) == ANSWER_CHARS
+    assert stored == (sentence[: ANSWER_CHARS - 6] + ELLIPSIS, *[ELLIPSIS] * 5)
+    halves = ["a" * 40_000, "b" * 40_000]
+    assert target.stored_claims(halves) == (halves[0], "b" * (ANSWER_CHARS - 40_001) + ELLIPSIS)
+    whole = ["a" * 100, "b" * (ANSWER_CHARS - 100)]
+    assert target.stored_claims(whole) == tuple(whole)
+    target.count_cut(4, 24)
+    record = target.record(retrieval_ran=False, split_fact_questions=None)
+    assert any(
+        "4 answer(s) stored cut at 65536 characters, and 24 claim(s) read from them cut so "
+        "an answer's claims keep 65536 characters together; each was scored whole" in n
+        for n in record.notes
+    )
     await target.aclose()
 
 
@@ -240,6 +263,7 @@ async def test_a_python_connected_answer_is_scrubbed_too() -> None:
     assert observed.answer == "the key is [redacted T4B_KEY] for q?"
     long = "x" * (ANSWER_CHARS + 1)
     assert target.stored_answer(long) == long  # RFC §6.5's cut is an HTTP target's
+    assert target.stored_claims([long] * 2) == (long, long)
     await target.aclose()
 
 
