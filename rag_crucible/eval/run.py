@@ -100,7 +100,7 @@ from rag_crucible.targets.isolation import probe_handed, run_probe
 from rag_crucible.targets.lab import LabTarget, lab_target_of
 from rag_crucible.targets.managed import ManagedTarget
 from rag_crucible.targets.record import TargetRecord
-from rag_crucible.targets.refs import LocatedRef, check_location, locate, parse_ref
+from rag_crucible.targets.refs import LocatedRef, check_location, locate, mode_of, parse_ref
 from rag_crucible.targets.sdkscan import (
     SdkScan,
     scan_modules,
@@ -132,6 +132,13 @@ def outbound_refused(handed: str = NOTHING_HANDED) -> str:
 
 
 OUTBOUND_NOT_ACKNOWLEDGED = outbound_refused()
+
+
+CONNECTED_FROM_SCAN = (
+    "{ref} takes a question, so it answers questions (a connected target), which arrives "
+    "with T4; this version runs lab targets: a function that takes the documents to index "
+    "(name its first parameter `documents`) and returns what answers questions"
+)
 
 
 RULES_LINE = (
@@ -430,6 +437,7 @@ async def open_target(
     *,
     spec_dir: Path | None = None,
     environ: Mapping[str, str] | None = None,
+    mode_from_signature: bool = False,
 ) -> LabTarget:
     """Build the lab target a spec names, in the order RFC §6.7 sets, every step
     before the next:
@@ -450,6 +458,12 @@ async def open_target(
        spec, and the plan: the documents each build will be handed and
        about how many calls it makes (``rag_crucible.eval.preview``, RFC
        §3.7).
+
+    ``mode_from_signature``: the ref was typed on the command line
+    (``scan --target``), with no spec key to name its mode, so right after the
+    import its signature must read as a lab target's (``mode_of``, A3): one
+    that answers questions, or one that cannot be told, stops the run (exit 2)
+    before anything is built.
 
     Returns the ``LabTarget``, its clean build made, for ``run_eval``. Raises
     ``TargetLoadError`` (and ``TargetNotAcknowledged``) for exit 2,
@@ -492,6 +506,8 @@ async def open_target(
 
     before = snapshot()
     builder = import_target(located, app_dir=app_dir)
+    if mode_from_signature and mode_of(builder, shown_ref(config.build)) != "lab":
+        raise TargetLoadError(CONNECTED_FROM_SCAN.format(ref=shown_ref(config.build)))
     if not callable(builder):
         raise TargetLoadError(
             f"{config.build} is a {type(builder).__name__}, not a function: target.build names "

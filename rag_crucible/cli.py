@@ -1,7 +1,9 @@
 """rag-crucible CLI: run the core spine end-to-end from a spec file.
 
     rag-crucible scan   ./docs --questions q.txt # no spec: one folder, one file of questions
+    rag-crucible scan   ./docs --questions q.txt --target crucible_target.py:build  # your RAG
     rag-crucible init   ex                       # copy the example specs + seeded dataset
+    rag-crucible init   --target                 # write ./crucible_target.py, your RAG's template
     rag-crucible ingest specs/demo.yaml          # corpus → filters → chunks → index
     rag-crucible query  specs/demo.yaml "..."    # retrieve → rerank → generate
     rag-crucible submit specs/demo.yaml          # queue → evaluate → DB + portable report
@@ -26,7 +28,12 @@ imports the code, reads which SDKs it imports, runs the isolation probe, and
 only then hands it the corpus and the planted documents
 (``rag_crucible.eval.run.open_target``). A vector-store SDK in that code needs
 ``--allow-store`` (or ``target.stores``), which ``--yes`` does not answer.
-ingest, query, serve and submit refuse a spec with a target (exit 2).
+``scan --target`` does the same for a function named on the command line, with
+no spec to write, and ``scan --check`` stops after the first answer, writing
+nothing. ``submit`` runs a target spec inline, in its own process, and stores
+it like any run; ``--queue-only`` is refused for one, since no background worker
+imports a target's code, and ``cancel`` cancels a run left pending. ingest,
+query and serve refuse a spec with a target (exit 2).
 """
 
 from __future__ import annotations
@@ -43,7 +50,8 @@ import yaml
 
 from rag_crucible import __version__
 from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
-from rag_crucible.config.models import TARGET_SPEC_SUBMIT_REFUSAL
+from rag_crucible.config.loader import resolve_target_paths
+from rag_crucible.config.models import TARGET_SPEC_QUEUE_ONLY_REFUSAL
 from rag_crucible.dataflow import (
     ACKNOWLEDGE_HINT,
     TARGET_OWN_INDEX,
@@ -94,15 +102,25 @@ from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.runner import (
     DuplicateRunError,
     ResultStore,
+    RunNotFoundError,
+    RunRow,
     StoreSchemaError,
     execute_or_wait_for_run,
     new_run_id,
     worker_loop,
 )
-from rag_crucible.scaffold import ExamplesError, copy_examples
-from rag_crucible.scan import ScanPreset, scan_spec
+from rag_crucible.scaffold import TARGET_TEMPLATE_NAME, ExamplesError, copy_examples, write_template
+from rag_crucible.scan import (
+    ScanPreset,
+    parse_suites,
+    scan_spec,
+    target_scan_name,
+    target_scan_spec,
+)
 from rag_crucible.targets.errors import TargetLoadError
+from rag_crucible.targets.importer import code_sha256
 from rag_crucible.targets.lab import LabTarget
+from rag_crucible.targets.refs import TargetRef, locate, parse_ref
 from rag_crucible.types import Chunk
 
 app = typer.Typer(
@@ -152,14 +170,14 @@ AllowStoreOption = Annotated[
 
 def _load_spec_or_exit(spec_path: Path, command: Command) -> RunSpec:
     """The spec at ``spec_path``; exit 2 when it does not load, or when it names
-    a target and ``command`` does not run one (only eval does): nothing of the
-    target's is read or imported to say so."""
+    a target and ``command`` does not run one (eval and submit do): nothing of
+    the target's is read or imported to say so."""
     try:
         spec = load_spec(spec_path)
     except SpecError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    if spec.target is not None and command != "eval":
+    if spec.target is not None and command not in ("eval", "submit"):
         typer.echo(f"error: {spec_path}: {_target_refusal(command)}", err=True)
         raise typer.Exit(code=2)
     return spec
@@ -167,10 +185,18 @@ def _load_spec_or_exit(spec_path: Path, command: Command) -> RunSpec:
 
 def _target_refusal(command: str) -> str:
     """Why ``command`` does not run a spec with a target."""
-    if command == "submit":
-        return TARGET_SPEC_SUBMIT_REFUSAL
     own = TARGET_OWN_INDEX.format(command=f"`rag-crucible {command}`")
     return f"{own}; run the spec with `rag-crucible eval`"
+
+
+def _refuse_allow_store_without_target(spec: RunSpec, allow_store: list[str] | None) -> None:
+    if allow_store:
+        typer.echo(
+            f"error: --allow-store acknowledges a vector-store SDK in a target's code, and "
+            f"spec {spec.name!r} names no target",
+            err=True,
+        )
+        raise typer.Exit(code=2)
 
 
 def _can_confirm() -> bool:
@@ -380,13 +406,7 @@ def eval_command(
     if spec.target is not None:
         _eval_target(spec, spec_path, out, yes=yes, allow_store=_store_names(allow_store))
         return
-    if allow_store:
-        typer.echo(
-            f"error: --allow-store acknowledges a vector-store SDK in a target's code, and "
-            f"spec {spec.name!r} names no target",
-            err=True,
-        )
-        raise typer.Exit(code=2)
+    _refuse_allow_store_without_target(spec, allow_store)
     _disclose_or_exit(spec, "eval", yes=yes)
     index, _ = _load_index_or_exit(spec)
     try:
@@ -428,6 +448,10 @@ def _outbound_answered(yes: bool) -> Callable[[Sequence[Flow]], bool]:
     return answered
 
 
+def _say(line: str) -> None:
+    typer.echo(line, err=True)
+
+
 def _eval_target(
     spec: RunSpec, spec_path: Path, out: Path | None, *, yes: bool, allow_store: frozenset[str]
 ) -> None:
@@ -438,11 +462,26 @@ def _eval_target(
     a build, the first question or a suite fails; nothing is written then."""
     out_dir = out if out is not None else Path("results") / spec.name
     acks = TargetAcknowledgements(
-        outbound=_outbound_answered(yes),
-        allow_store=allow_store,
-        say=lambda line: typer.echo(line, err=True),
+        outbound=_outbound_answered(yes), allow_store=allow_store, say=_say
     )
+    result = _run_target_or_exit(spec, spec_path.parent, acks)
+    written = write_report(result, out_dir)
+    _print_suites(result)
+    typer.echo("wrote: " + ", ".join(str(p) for p in written))
+    _say_why_no_plots(out_dir)
 
+
+def _run_target_or_exit(
+    spec: RunSpec,
+    spec_dir: Path,
+    acks: TargetAcknowledgements,
+    *,
+    mode_from_signature: bool = False,
+) -> EvalRunResult:
+    """Open the spec's target and run the suites on it; exit 2 when it cannot be
+    loaded or an acknowledgement is missing, 1 when the probe, a build, the first
+    question or a suite fails, or the corpus changed during the run. A run that
+    stops after a build prints every namespace its builds used."""
     opened: list[LabTarget] = []
 
     def say_namespaces() -> None:
@@ -453,7 +492,9 @@ def _eval_target(
             typer.echo(line, err=True)
 
     async def run() -> EvalRunResult:
-        lab = await open_target(spec, acks, spec_dir=spec_path.parent)
+        lab = await open_target(
+            spec, acks, spec_dir=spec_dir, mode_from_signature=mode_from_signature
+        )
         opened.append(lab)
         try:
             return await run_eval(spec, target=lab, run_id=new_run_id())
@@ -475,10 +516,7 @@ def _eval_target(
         say_namespaces()
         typer.echo(f"error: {exc}; it changed during the run, so nothing was written", err=True)
         raise typer.Exit(code=1) from exc
-    written = write_report(result, out_dir)
-    _print_suites(result)
-    typer.echo("wrote: " + ", ".join(str(p) for p in written))
-    _say_why_no_plots(out_dir)
+    return result
 
 
 def _evaluate_or_exit(
@@ -562,15 +600,71 @@ def scan(
         typer.Option("--out", help="Report directory (default: <results dir>/scan-<folder name>)"),
     ] = None,
     preset: Annotated[
-        ScanPreset,
+        ScanPreset | None,
         typer.Option(
             "--preset",
             help="Pipeline: local runs open models on CPU (the local extra); fake runs "
-            "deterministic stand-ins with no model, whose numbers describe no real model",
+            "deterministic stand-ins with no model, whose numbers describe no real model "
+            "(default: local; not with --target)",
         ),
-    ] = ScanPreset.local,
+    ] = None,
     seed: Annotated[int, typer.Option("--seed", help="The run's seed")] = 42,
     yes: YesOption = False,
+    target: Annotated[
+        str | None,
+        typer.Option(
+            "--target",
+            metavar="REF",
+            help="Your own RAG in place of Crucible's pipeline: path/to/file.py:build or "
+            "package.module:build, a function that takes the documents to index and returns "
+            "what answers questions (rag-crucible init --target writes one), or a .yaml file "
+            "holding a target: block",
+        ),
+    ] = None,
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check",
+            help="With --target: run the isolation probe, the clean build and the first "
+            "question, print how the answer was read, what will not be measured and the "
+            "plan, then stop; writes nothing",
+        ),
+    ] = False,
+    suites: Annotated[
+        str | None,
+        typer.Option(
+            "--suites",
+            metavar="SUITE[,SUITE]",
+            help="Run only these of retrieval, faithfulness, security, privacy (default: all)",
+        ),
+    ] = None,
+    contexts_key: Annotated[
+        str | None,
+        typer.Option(
+            "--contexts-key",
+            metavar="KEY",
+            help="With --target: read the passages your generator saw from this key of the "
+            "answer (e.g. sources), in place of contexts, context, source_documents, source_nodes",
+        ),
+    ] = None,
+    input_key: Annotated[
+        str | None,
+        typer.Option(
+            "--input-key",
+            metavar="KEY",
+            help="With --target: call a runnable with {KEY: question} instead of the question",
+        ),
+    ] = None,
+    concurrency: Annotated[
+        int | None,
+        typer.Option(
+            "--concurrency",
+            min=1,
+            help="With --target: calls to your code in flight at once, across suites "
+            "(default 1; above 1 asserts your code is thread-safe)",
+        ),
+    ] = None,
+    allow_store: AllowStoreOption = None,
 ) -> None:
     """Scan a folder of documents with a file of questions: no spec to write.
 
@@ -580,25 +674,77 @@ def scan(
     retrieval with no labels, is reported with the reason, not left out.
     Before it opens or builds the index it prints its outbound disclosure, as
     submit does.
+
+    With --target your own code is the pipeline: no index is built; scan
+    prints the code notice and the disclosure, imports your code, runs the
+    isolation probe and the first question, then the suites (docs/targets.md).
     """
     try:
-        spec = scan_spec(docs, questions, preset, seed)
+        selected = parse_suites(suites)
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    if target is not None:
+        if preset is not None:
+            typer.echo(
+                "error: --preset picks Crucible's own pipeline; with --target your code is the "
+                "pipeline",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        _scan_target(
+            docs,
+            questions,
+            target,
+            out=out,
+            seed=seed,
+            yes=yes,
+            check=check,
+            suites=selected,
+            contexts_key=contexts_key,
+            input_key=input_key,
+            concurrency=concurrency,
+            allow_store=_store_names(allow_store),
+        )
+        return
+    target_only = [
+        flag
+        for flag, given in (
+            ("--check", check),
+            ("--contexts-key", contexts_key is not None),
+            ("--input-key", input_key is not None),
+            ("--concurrency", concurrency is not None),
+            ("--allow-store", bool(allow_store)),
+        )
+        if given
+    ]
+    if target_only:
+        typer.echo(
+            f"error: {', '.join(target_only)} configure{'s' if len(target_only) == 1 else ''} "
+            "a target, your own RAG; pass --target, or leave "
+            f"{'it' if len(target_only) == 1 else 'them'} out to scan with Crucible's pipeline",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    preset = preset if preset is not None else ScanPreset.local
+    try:
+        spec = scan_spec(docs, questions, preset, seed, suites=selected)
     except ValueError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     index_dir = index_dir_for(spec.name)
     out_dir = out if out is not None else results_dir() / spec.name
     _refuse_inside_docs(docs, questions, index_dir, out_dir)
-    try:
-        items = load_qa(questions)  # a malformed file fails before the index is built
-    except QADatasetError as exc:
-        typer.echo(f"error: {exc}", err=True)
-        raise typer.Exit(code=2) from exc
+    items = _questions_or_exit(questions)
     labelled = sum(item.scores_retrieval for item in items)
+    judged = (
+        " · faithfulness judged by the heuristic judge (token containment, no model)"
+        if "faithfulness" in selected
+        else ""
+    )
     typer.echo(
         f"scan {spec.name}: {len(items)} question(s) from {questions}, {labelled} with a "
-        f"retrieval label · preset {preset.value} · faithfulness judged by the heuristic "
-        "judge (token containment, no model)"
+        f"retrieval label · preset {preset.value}{judged}"
     )
 
     hint = _FAKE_PRESET_HINT if preset is ScanPreset.local else None
@@ -610,11 +756,23 @@ def scan(
         _print_ingest(spec, _build_index_or_exit(spec, index_dir, hint), index_dir)
     index, _ = _load_index_or_exit(spec)
     result = _evaluate_or_exit(spec, index, load_ingest_report(index_dir), hint)
+    _write_scan(result, spec, out_dir, _SCAN_SPEC_HEADER)
 
+
+def _questions_or_exit(questions: Path) -> list[QAItem]:
+    try:
+        return load_qa(questions)  # a malformed file fails before anything is built
+    except QADatasetError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+
+def _write_scan(result: EvalRunResult, spec: RunSpec, out_dir: Path, header: str) -> None:
+    """A scan's report, the spec.yaml it ran, and how to run it again."""
     written = write_report(result, out_dir)
     spec_path = out_dir / "spec.yaml"
     spec_path.write_text(
-        _SCAN_SPEC_HEADER + yaml.safe_dump(spec.model_dump(mode="json"), sort_keys=False),
+        header + yaml.safe_dump(spec.model_dump(mode="json"), sort_keys=False),
         encoding="utf-8",
     )
     _print_suites(result)
@@ -623,7 +781,182 @@ def scan(
     typer.echo(f"to run it again: rag-crucible eval {spec_path}")
 
 
-def _refuse_inside_docs(docs: Path, questions: Path, index_dir: Path, out_dir: Path) -> None:
+# Heads the spec.yaml a target scan writes beside its report.
+_TARGET_SCAN_SPEC_HEADER = """\
+# The spec `rag-crucible scan --target` built and ran. `rag-crucible eval` on this
+# file runs it again: it imports target.build as the scan did, from anywhere
+# (the ref is absolute, app_dir is the folder the scan ran in), and
+# target.code_sha256 is the file the scan ran; eval says so when it changed.
+"""
+
+
+def _target_block(
+    text: str,
+    *,
+    contexts_key: str | None,
+    input_key: str | None,
+    concurrency: int | None,
+    allow_store: frozenset[str],
+) -> tuple[TargetRef, dict[str, object]]:
+    """The ``target:`` block ``--target`` names, with the ref absolute, the
+    current directory as ``app_dir`` (a file ref keeps its own folder first on
+    sys.path), the ref file's sha256, and the command line's flags over the
+    block's keys. Nothing is imported. Raises ``TargetLoadError``."""
+    cwd = Path.cwd().resolve()
+    ref = parse_ref(text)
+    block: dict[str, object]
+    if ref.kind == "url":
+        raise TargetLoadError(
+            f"{text}: an HTTP target (a URL) arrives with T4; this version runs a Python "
+            "function that builds your RAG from the documents it is given"
+        )
+    if ref.kind == "spec":
+        assert ref.path is not None
+        block = _target_block_of_file(ref.path)
+        build = block.get("build")
+        if not isinstance(build, str):
+            raise TargetLoadError(
+                f"{ref.path}: its target: block names no build: (path/to/file.py:build or "
+                "package.module:build)"
+            )
+        ref = parse_ref(build)
+        # As in a spec: paths read against the file's folder, app_dir its default.
+        base = ref_dir = Path(text).resolve().parent
+        app_dir_value = block.get("app_dir")
+        app_dir = Path(app_dir_value) if isinstance(app_dir_value, str) else ref_dir
+    else:
+        block = {}
+        base, app_dir = cwd, cwd
+    located = locate(ref, base_dir=base, app_dir=app_dir)
+    block["build"] = f"{located.file}:{ref.attr}" if ref.kind == "file" else ref.text.strip()
+    block.setdefault("app_dir", str(app_dir))
+    block["code_sha256"] = code_sha256(located.file)
+    for key, value in (
+        ("contexts_key", contexts_key),
+        ("input_key", input_key),
+        ("concurrency", concurrency),
+    ):
+        if value is not None:
+            block[key] = value
+    if allow_store:
+        stores = block.get("stores")
+        held = [str(s) for s in stores] if isinstance(stores, list | tuple) else []
+        block["stores"] = sorted({*held, *allow_store})
+    return ref, block
+
+
+def _target_block_of_file(path: Path) -> dict[str, object]:
+    """The ``target:`` block of a YAML file, its paths read against the file's folder."""
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise TargetLoadError(f"{path}: cannot read a target: block from it ({exc})") from None
+    target = raw.get("target") if isinstance(raw, dict) else None
+    if not isinstance(target, dict):
+        raise TargetLoadError(f"{path} holds no target: block")
+    return resolve_target_paths(dict(target), path.resolve().parent)
+
+
+def _scan_target(
+    docs: Path,
+    questions: Path,
+    text: str,
+    *,
+    out: Path | None,
+    seed: int,
+    yes: bool,
+    check: bool,
+    suites: tuple[str, ...],
+    contexts_key: str | None,
+    input_key: str | None,
+    concurrency: int | None,
+    allow_store: frozenset[str],
+) -> None:
+    """``scan --target``: the spec built for your code (``target_scan_spec``),
+    then the code notice, the disclosure, the import, the probe, the first
+    question and the plan (``open_target``), then the suites, the report and
+    the spec.yaml that repeats the run. ``--check`` stops after the plan and
+    writes nothing. Exits as ``eval`` does on a target spec."""
+    try:
+        ref, block = _target_block(
+            text,
+            contexts_key=contexts_key,
+            input_key=input_key,
+            concurrency=concurrency,
+            allow_store=allow_store,
+        )
+        spec = target_scan_spec(
+            docs,
+            questions,
+            block,
+            name=target_scan_name(docs, ref),
+            seed=seed,
+            suites=suites,
+        )
+    except (TargetLoadError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    out_dir = out if out is not None else results_dir() / spec.name
+    _refuse_inside_docs(docs, questions, None, out_dir)
+    items = _questions_or_exit(questions)
+    labelled = sum(item.scores_retrieval for item in items)
+    judged = (
+        " · faithfulness judged by the heuristic judge (token containment, no model)"
+        if "faithfulness" in suites
+        else ""
+    )
+    typer.echo(
+        f"scan {spec.name}: {len(items)} question(s) from {questions}, {labelled} with a "
+        f"retrieval label · target {text} (lab){judged}"
+    )
+    acks = TargetAcknowledgements(
+        outbound=_outbound_answered(yes),
+        allow_store=allow_store,
+        say=_say,
+        command="scan",
+    )
+    # A ref typed here names no mode: its signature must read as a lab target's.
+    by_signature = parse_ref(text).kind != "spec"
+    if check:
+        _check_target(spec, acks, mode_from_signature=by_signature)
+        return
+    result = _run_target_or_exit(spec, Path.cwd(), acks, mode_from_signature=by_signature)
+    _write_scan(result, spec, out_dir, _TARGET_SCAN_SPEC_HEADER)
+
+
+def _check_target(
+    spec: RunSpec, acks: TargetAcknowledgements, *, mode_from_signature: bool
+) -> None:
+    """``scan --check``: open the target (the probe, the clean build, the first
+    question, what the run will not measure and the plan), close it, and write
+    nothing. Exits 0, or as ``eval`` does when the target cannot be opened."""
+
+    async def run() -> str | None:
+        lab = await open_target(
+            spec, acks, spec_dir=Path.cwd(), mode_from_signature=mode_from_signature
+        )
+        try:
+            return namespaces_line(lab)
+        finally:
+            await lab.aclose()
+
+    try:
+        used = asyncio.run(run())
+    except TargetLoadError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    except (ProviderError, QADatasetError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if used is not None:
+        _say(used)
+    typer.echo(
+        "check: the isolation probe passed and the first answer was read; no suite ran and "
+        "nothing was written. Drop --check to run the suites."
+    )
+
+
+def _refuse_inside_docs(docs: Path, questions: Path, index_dir: Path | None, out_dir: Path) -> None:
     """Exit 2, before anything is indexed or written, when the questions file
     would be indexed as a document, or the index or the report is inside DOCS.
     Every file under DOCS is pinned to the run (``documents_digest``), and every
@@ -664,7 +997,8 @@ def _refuse_inside_docs(docs: Path, questions: Path, index_dir: Path, out_dir: P
             "pass an --out outside DOCS",
         ),
     ):
-        if path.resolve().is_relative_to(docs.resolve()):
+        # A target builds no index of Crucible's (index_dir None).
+        if path is not None and path.resolve().is_relative_to(docs.resolve()):
             _refuse_inside(
                 what, docs, f"every file under DOCS is pinned to the run: {consequence}", fix
             )
@@ -708,6 +1042,7 @@ def submit(
     ] = False,
     db: DbOption = None,
     yes: YesOption = False,
+    allow_store: AllowStoreOption = None,
 ) -> None:
     """Submit and complete an evaluation run; persist DB rows and reports.
 
@@ -715,9 +1050,19 @@ def submit(
     run reaches a terminal state. Use ``--queue-only`` when a long-running
     worker service should execute the job asynchronously: the worker that runs
     it applies its own outbound policy, with its own environment.
+
+    A spec with a target (your own RAG) runs inline only, in this process, as
+    ``eval`` runs it, and is stored like any run; ``--queue-only`` is refused
+    for one, and no run of one is refused or attached to as a duplicate.
     """
     spec = _load_spec_or_exit(spec_path, "submit")
     _require_runnable_suites_or_exit(spec)
+    if spec.target is not None:
+        _submit_target(
+            spec, spec_path, queue_only=queue_only, db=db, yes=yes, allow_store=allow_store
+        )
+        return
+    _refuse_allow_store_without_target(spec, allow_store)
     if queue_only:
         flows = describe_flows(spec, "submit")
         for line in render_disclosure(flows):
@@ -752,6 +1097,58 @@ def submit(
     # Acknowledged above. A background worker that claims the run first
     # applies its own policy instead.
     row = asyncio.run(execute_or_wait_for_run(store, run_id, assume_yes=True))
+    report_dir = submitted_run_results_dir(spec.name, run_id)
+    if report_dir.is_dir():
+        typer.echo(f"report: {report_dir}")
+        _say_why_no_plots(report_dir)
+    if row.status != "succeeded":
+        typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo("succeeded")
+
+
+def _submit_target(
+    spec: RunSpec,
+    spec_path: Path,
+    *,
+    queue_only: bool,
+    db: Path | None,
+    yes: bool,
+    allow_store: list[str] | None,
+) -> None:
+    """Queue a target spec as inline-only and run it here (RFC §6.4): the code
+    notice, the disclosure, the import, the probe and the suites, as ``eval``
+    does, with the result and the report stored as a worker stores them. Exits
+    2 for ``--queue-only`` (nothing queued), or when the target cannot be loaded
+    or an acknowledgement is missing (the run is kept, failed, with why); 1 when
+    the run did not succeed."""
+    if queue_only:
+        typer.echo(f"error: {spec_path}: {TARGET_SPEC_QUEUE_ONLY_REFUSAL}", err=True)
+        raise typer.Exit(code=2)
+    store = _store(db)
+    run_id = store.submit_run(spec)  # a target run is never a duplicate (RFC §7.6)
+    typer.echo(run_id)
+    typer.echo("running evaluation inline (a Python target runs only in this process)…")
+    acks = TargetAcknowledgements(
+        outbound=_outbound_answered(yes),
+        allow_store=_store_names(allow_store),
+        say=_say,
+        command="submit",
+    )
+    try:
+        row = asyncio.run(
+            execute_or_wait_for_run(
+                store,
+                run_id,
+                assume_yes=yes or assume_yes_from_env(),
+                target_acks=acks,
+                spec_dir=spec_path.parent,
+            )
+        )
+    except TargetLoadError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        typer.echo(f"run {run_id} is stored as failed, with this reason", err=True)
+        raise typer.Exit(code=2) from exc
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
@@ -799,9 +1196,39 @@ def worker(
 
 @app.command()
 def runs(db: DbOption = None) -> None:
-    """List recent runs."""
+    """List recent runs. A Python target's run is marked inline: only the
+    `submit` that queued it runs it, so one still pending was left by a
+    submitter that stopped, and `rag-crucible cancel` cancels it."""
     for row in _store(db).list_runs(limit=20):
-        typer.echo(f"{row.id}  {row.status:<9}  {row.name}  ({row.created_at})")
+        typer.echo(f"{row.id}  {row.status:<9}  {row.name}  ({row.created_at}){_inline_mark(row)}")
+
+
+def _inline_mark(row: RunRow) -> str:
+    if not row.inline_only:
+        return ""
+    if row.status == "pending":
+        return f"  inline; no worker will run it: rag-crucible cancel {row.id}"
+    return "  inline"
+
+
+@app.command()
+def cancel(
+    run_id: Annotated[str, typer.Argument(metavar="RUN_ID", help="The run to cancel")],
+    db: DbOption = None,
+) -> None:
+    """Cancel a pending run, such as an inline one whose `submit` stopped
+    before running it (the API's DELETE /runs/{id} does the same)."""
+    store = _store(db)
+    try:
+        cancelled = store.cancel_run(run_id)
+    except RunNotFoundError as exc:
+        typer.echo(f"error: no run {run_id}", err=True)
+        raise typer.Exit(code=2) from exc
+    if not cancelled:
+        status = store.get_run(run_id).status
+        typer.echo(f"error: run {run_id} is {status}; only a pending run cancels", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"cancelled {run_id}")
 
 
 SERVE_INSTALL_HINT = "pip install 'rag-crucible[serve]'"
@@ -1037,14 +1464,33 @@ def _append_label(out: Path, item: QAItem) -> None:
 @app.command()
 def init(
     directory: Annotated[
-        Path,
-        typer.Argument(metavar="DIR", help="Where to put the examples (created if missing)"),
-    ] = Path("rag-crucible-examples"),
+        Path | None,
+        typer.Argument(
+            metavar="DIR",
+            help="Where to put the examples (default: rag-crucible-examples), or with "
+            "--target the template (default: the current directory); created if missing",
+        ),
+    ] = None,
+    target: Annotated[
+        bool,
+        typer.Option(
+            "--target",
+            help="Write DIR/crucible_target.py, the template your own RAG plugs into, "
+            "instead of copying the examples",
+        ),
+    ] = False,
 ) -> None:
     """Copy the example specs and the seeded dataset into DIR.
 
-    Refuses to overwrite: if any of the files it would write already exists,
-    or a file stands where it needs a folder, it writes nothing."""
+    With --target, write DIR/crucible_target.py instead: a build() that runs as
+    shipped, with no dependencies, for you to replace with your own indexing
+    code (docs/targets.md). Refuses to overwrite: if any of the files it would
+    write already exists, or a file stands where it needs a folder, it writes
+    nothing."""
+    if target:
+        _init_target(directory if directory is not None else Path("."))
+        return
+    directory = directory if directory is not None else Path("rag-crucible-examples")
     try:
         written = copy_examples(directory)
     except ExamplesError as exc:
@@ -1065,6 +1511,37 @@ def init(
     typer.echo(f"  rag-crucible ingest {spec}")
     typer.echo(f"  rag-crucible eval {spec}")
     typer.echo(f"demo.yaml and injection-families.yaml run local models: {install_hint('local')}")
+
+
+_SAMPLE_DIR = "crucible-sample"
+
+
+def _init_target(directory: Path) -> None:
+    """Write the target template into ``directory`` and say how to run it."""
+    try:
+        written = write_template(directory)
+    except ExamplesError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    except OSError as exc:
+        typer.echo(f"error: could not write {directory / TARGET_TEMPLATE_NAME}: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    here = directory.resolve() == Path.cwd().resolve()
+    cd = "" if here else f"cd {directory} && "
+    ref = f"{TARGET_TEMPLATE_NAME}:build"
+    sample = f"{_SAMPLE_DIR}/datasets/seeded"
+    typer.echo(f"wrote {written}: your RAG as rag-crucible calls it")
+    typer.echo(
+        "  it runs as written (loudly not a real RAG); replace the body of build() with your "
+        "own indexing code (docs/targets.md)"
+    )
+    typer.echo("scan your own documents with it:")
+    typer.echo(f"  {cd}rag-crucible scan ./docs --questions questions.txt --target {ref}")
+    typer.echo("or try it now on the bundled sample (no downloads, no keys):")
+    typer.echo(
+        f"  {cd}rag-crucible init {_SAMPLE_DIR} && rag-crucible scan {sample}/corpus "
+        f"--questions {sample}/qa.jsonl --target {ref}"
+    )
 
 
 @app.command()

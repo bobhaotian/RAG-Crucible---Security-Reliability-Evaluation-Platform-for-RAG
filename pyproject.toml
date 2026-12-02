@@ -71,6 +71,8 @@ packages = ["rag_crucible"]
 "specs/demo.yaml" = "rag_crucible/examples/specs/demo.yaml"
 "specs/injection-families.yaml" = "rag_crucible/examples/specs/injection-families.yaml"
 "datasets/seeded" = "rag_crucible/examples/datasets/seeded"
+# What `rag-crucible init --target` writes (rag_crucible/scaffold.py's TARGET_TEMPLATE).
+"examples/targets/crucible_target.py" = "rag_crucible/examples/targets/crucible_target.py"
 
 # The sdist PyPI gets: what building the wheel needs, and the scripts. Not the
 # dashboard, the committed results (their generated answers quote synthetic
@@ -83,6 +85,7 @@ include = [
     "/specs/demo.yaml",
     "/specs/injection-families.yaml",
     "/datasets/seeded",
+    "/examples/targets/crucible_target.py",
     "/scripts",
     "/README.md",
     "/CHANGELOG.md",

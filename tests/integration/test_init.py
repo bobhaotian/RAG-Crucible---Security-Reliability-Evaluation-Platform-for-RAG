@@ -21,7 +21,14 @@ from rag_crucible import scaffold
 from rag_crucible.cli import app
 from rag_crucible.config import load_spec
 from rag_crucible.extras import install_hint
-from rag_crucible.scaffold import EXAMPLES, ExamplesError, copy_examples, examples_root
+from rag_crucible.scaffold import (
+    EXAMPLES,
+    TARGET_TEMPLATE,
+    TARGET_TEMPLATE_SOURCE,
+    ExamplesError,
+    copy_examples,
+    examples_root,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 runner = CliRunner()
@@ -48,7 +55,10 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_pyproject_bundles_exactly_what_init_copies() -> None:
     config = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
     forced = config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
-    assert forced == {rel: f"rag_crucible/examples/{rel}" for rel in EXAMPLES}
+    # What init copies, and the template init --target writes.
+    assert forced == {rel: f"rag_crucible/examples/{rel}" for rel in EXAMPLES} | {
+        TARGET_TEMPLATE_SOURCE: f"rag_crucible/examples/{TARGET_TEMPLATE}"
+    }
 
 
 def test_init_copies_every_example_byte_for_byte(sandbox: Path) -> None:
