@@ -391,8 +391,9 @@ class RefusalsConfig(StrictConfig):
     def _no_http_status(self) -> RefusalsConfig:
         if self.status:
             raise ValueError(
-                "target.refusals.status declares HTTP statuses, and HTTP targets arrive "
-                "with T4; this version runs Python lab targets (target.build) only"
+                "target.refusals.status declares HTTP statuses, and HTTP targets arrive in "
+                "a later version of rag-crucible; this version runs Python lab targets "
+                "(target.build) only"
             )
         return self
 
@@ -425,8 +426,8 @@ class TargetConfig(StrictConfig):
             for key, what in _T4_TARGET_KEYS.items():
                 if key in data:
                     raise ValueError(
-                        f"target.{key}: {what} arrives with T4; this version runs Python lab "
-                        "targets (target.build) only"
+                        f"target.{key}: {what} arrives in a later version of rag-crucible; "
+                        "this version runs Python lab targets (target.build) only"
                     )
         return data
 
