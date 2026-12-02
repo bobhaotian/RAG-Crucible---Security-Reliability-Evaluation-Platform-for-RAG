@@ -39,6 +39,7 @@ from rag_crucible.pipeline import (
     resolve_numeric_conflicts,
 )
 from rag_crucible.pipeline.defenses import clean_chunk_screening_reason
+from rag_crucible.pipeline.trace import Removal
 from rag_crucible.qa import load_qa
 from rag_crucible.types import Chunk, Document
 
@@ -189,10 +190,12 @@ def _kept(context: RankedContext) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Decisions:
     """Everything each defense decides about one context, minus the paths it
-    echoes back (a numeric claim carries its chunk's source as provenance)."""
+    echoes back (a numeric claim carries its chunk's source as provenance).
+    A removal's reasons are a decision too: the pattern names or conflict
+    units the stage trace reports must not move with the path either."""
 
-    filter_injected_chunks: tuple[tuple[str, ...], int]
-    filter_untrusted_chunks: tuple[tuple[str, ...], int]
+    filter_injected_chunks: tuple[tuple[str, ...], tuple[Removal, ...]]
+    filter_untrusted_chunks: tuple[tuple[str, ...], tuple[Removal, ...]]
     resolve_numeric_conflicts: tuple[object, ...]
     clean_chunk_screening_reason: tuple[str | None, ...]
 
@@ -207,7 +210,7 @@ def _decide(query: str, context: RankedContext) -> Decisions:
         resolve_numeric_conflicts=(
             resolved.action,
             resolved.reason,
-            resolved.removed_chunks,
+            resolved.removed,
             _kept(resolved.context),
             tuple(
                 (conflict.unit, conflict.values, tuple(c.chunk_id for c in conflict.claims))

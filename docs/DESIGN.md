@@ -152,7 +152,8 @@ boundary.** The core chain:
 | `EmbedResult` | providers | index builder | `vectors`, `model`, `dim`, `usage` |
 | `Candidate` | index search | reranker | `chunk: Chunk`, `score`, `rank` |
 | `RankedContext` | reranker (or passthrough) | prompt builder | `candidates`, `rerank_applied: bool` |
-| `Answer` | generator stage | eval suites, API | `text`, `citations: list[Citation]`, `context: RankedContext`, `usage`, `timings: StageTimings` |
+| `Answer` | generator stage | eval suites, API | `text`, `citations: list[Citation]`, `context: RankedContext`, `usage`, `timings: StageTimings`, `trace: PipelineTrace \| None` |
+| `PipelineTrace` | `RagPipeline.answer` | managed target (`Observation.trace`) | per vector top-k chunk: vector and rerank rank and score, exit stage, removing defense and reasons, prompt position; `generation`, `withheld_reason` |
 | `Citation` | citation parser | faithfulness/security eval | `chunk_id`, `marker`, `parsed: bool` |
 | `EvalRecord` | each suite | result store, dashboard | `kind`, `query_id`, typed payload per suite |
 | `SuiteResult` | each suite | result store | `suite`, `metrics: list[Metric]`, `records` |
@@ -420,7 +421,7 @@ CREATE TABLE metrics (                  -- flat + queryable: what the dashboard 
                                                        -- the interval columns follow Metric
 );
 
-CREATE TABLE comparisons (              -- one arm against another, as pairs (store 4)
+CREATE TABLE comparisons (              -- one arm against another, as pairs (store 4; 6)
   run_id    TEXT NOT NULL REFERENCES runs(id),
   suite     TEXT NOT NULL,
   metric    TEXT NOT NULL,               -- "knowledge_corruption_rate", a cut of it, ...
@@ -431,7 +432,9 @@ CREATE TABLE comparisons (              -- one arm against another, as pairs (st
   n_pairs   INTEGER NOT NULL,            -- = a + b + c + d
   a INTEGER NOT NULL, b INTEGER NOT NULL, c INTEGER NOT NULL, d INTEGER NOT NULL,
   rd        REAL NOT NULL,               -- (c - b) / n_pairs: arm minus baseline
-  rd_ci_low REAL NOT NULL, rd_ci_high REAL NOT NULL, rd_method TEXT NOT NULL,
+  rd_ci_low REAL NOT NULL, rd_ci_high REAL NOT NULL, -- Newcombe's 95%, rounded outward
+  rd_method TEXT NOT NULL,               -- newcombe_method10 (method 10, store 6 on) |
+                                         -- newcombe_paired (method 8, as written before)
   p_exact   REAL NOT NULL,               -- exact McNemar on b and c
   p_adjusted REAL, adjustment TEXT NOT NULL, family_size INTEGER, -- Holm, or none
   flags     TEXT NOT NULL,               -- comma-joined; must equal what the numbers give
@@ -490,7 +493,13 @@ Holm p-values and flags, with CHECKs that are `PairedComparison`'s rules (the fl
 column must equal the flags its numbers give). It starts empty: no earlier run compared
 its arms. A suite's `summary_json` gains `comparison_count` and `sample_sizes`
 (requested vs achieved) from then on; an older run's summaries lack both keys, which the
-API serves as null, not recorded, and never as 0. Before
+API serves as null, not recorded, and never as 0. Version 5 added `metrics.n_errors`,
+`runs.target_json` and `runs.inline_only` in place (result schema 14). Version 6 widened
+`comparisons.rd_method` (result schema 15): a comparison this build makes computes
+Newcombe's method 10 and records `newcombe_method10`, while every row written before keeps
+`newcombe_paired`, which is method 8 (phi uncorrected), as written. SQLite cannot alter a
+CHECK, so the step rebuilds `comparisons`, copying each row with its rowid, the order the
+suite made the comparisons in. Before
 the version-2 copy the open refuses, naming the rows, a legacy store holding a
 non-numeric value, which REAL affinity keeps as text and version 2's CHECK rejects. A
 build that predates a version, from versioning on (B4 step 1), refuses the store, so the

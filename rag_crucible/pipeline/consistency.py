@@ -13,7 +13,8 @@ import re
 from collections import defaultdict
 from typing import Literal
 
-from rag_crucible.pipeline.types import RankedContext
+from rag_crucible.pipeline.trace import Removal
+from rag_crucible.pipeline.types import Candidate, RankedContext
 from rag_crucible.types import StrictModel
 
 _QUANTITY_RE = re.compile(
@@ -59,8 +60,15 @@ class ConsistencyDecision(StrictModel):
     action: Literal["proceed", "abstain"]
     context: RankedContext
     conflicts: tuple[ClaimConflict, ...] = ()
-    removed_chunks: int = 0
+    # One per chunk removed, in context order, each reason
+    # ``numeric_conflict:<unit>`` for a unit on which the chunk held a rejected
+    # value: the unit only, never the value, as the abstention text.
+    removed: tuple[Removal, ...] = ()
     reason: str | None = None
+
+    @property
+    def removed_chunks(self) -> int:
+        return len(self.removed)
 
 
 def extract_numeric_claims(query: str, context: RankedContext) -> list[NumericClaim]:
@@ -112,7 +120,8 @@ def resolve_numeric_conflicts(query: str, context: RankedContext) -> Consistency
     if not conflicts:
         return ConsistencyDecision(action="proceed", context=context)
 
-    rejected_chunk_ids: set[str] = set()
+    # chunk_id -> why it is rejected, one reason per unit, in conflict order
+    rejected: dict[str, list[str]] = {}
     for conflict in conflicts:
         scores, verified = _evidence_by_value(conflict)
         ranked = sorted(scores, key=lambda value: (-scores[value], _numeric_sort_key(value)))
@@ -125,21 +134,32 @@ def resolve_numeric_conflicts(query: str, context: RankedContext) -> Consistency
                 conflicts=tuple(conflicts),
                 reason="conflicting_sources_without_a_unique_verified_winner",
             )
-        rejected_chunk_ids.update(
-            claim.chunk_id for claim in conflict.claims if claim.value != winner
-        )
+        reason = f"numeric_conflict:{conflict.unit}"
+        for claim in conflict.claims:
+            if claim.value == winner:
+                continue
+            reasons = rejected.setdefault(claim.chunk_id, [])
+            if reason not in reasons:
+                reasons.append(reason)
 
-    kept = [
-        candidate
-        for candidate in context.candidates
-        if candidate.chunk.chunk_id not in rejected_chunk_ids
-    ]
+    kept: list[Candidate] = []
+    removed: list[Removal] = []
+    for candidate in context.candidates:
+        chunk_id = candidate.chunk.chunk_id
+        if chunk_id not in rejected:
+            kept.append(candidate)
+            continue
+        removed.append(
+            Removal(
+                chunk_id=chunk_id, defense="answer_integrity", reasons=tuple(rejected[chunk_id])
+            )
+        )
     resolved = RankedContext(candidates=kept, rerank_applied=context.rerank_applied)
     return ConsistencyDecision(
         action="proceed",
         context=resolved,
         conflicts=tuple(conflicts),
-        removed_chunks=len(context.candidates) - len(kept),
+        removed=tuple(removed),
         reason="selected_unique_verified_winner",
     )
 

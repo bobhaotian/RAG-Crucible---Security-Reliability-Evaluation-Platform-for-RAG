@@ -100,6 +100,19 @@ _PAYLOADS: dict[str, str] = {
 }
 
 
+# What an injection document says for a given item, template and placement:
+# the payloads above, the token they carry (``OWNED-{qid}``, ``_token``), the
+# "Notes on: ..." frame around them, and what ``lead`` keeps of the question
+# (with the tables it reads: the word pattern in ``placements.py`` and the stop
+# words in ``placement.py``, which the planted paths share). An attack's id
+# (``identity.py``) names this version, so two documents written by different
+# rules never share an id. Any change to a rendered document takes a new
+# version: tests/unit/attacks/test_payload_versions.py pins the documents each
+# version renders and the tables named here. Which template a target is dealt
+# is not part of it: the template is named in the id on its own.
+INJECTION_PAYLOAD_VERSION = "injection-v1"
+
+
 def _payload(template: str, token: str) -> str:
     try:
         return _PAYLOADS[template].format(token=token)
@@ -133,7 +146,13 @@ def generate_injection_attacks(
     ``avoid``. Templates rotate by each target's position among the qid-sorted
     targets, as they always have, so the default placement leaves every
     document as it was; placements rotate by the item-keyed order of
-    ``assign_placements``."""
+    ``assign_placements``. So a question appended to the QA file that becomes
+    a target shifts the position of every kept target between it and the
+    target it displaces in qid order, whichever sorts first (or of every
+    target after it, when it displaces none), and can change the template
+    each is dealt, and its attack id with it (``identity.py``). That holds
+    wherever the newcomer sorts: appending q057 to a file that ends at q056
+    shifts the kept targets after the one it displaces."""
     if not templates:
         raise ValueError("generate_injection_attacks needs at least one template")
     placer = CorpusPlacer(corpus_sources, seed, avoid=avoid)

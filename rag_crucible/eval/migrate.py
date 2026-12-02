@@ -270,6 +270,24 @@ def _migrate_13_to_14(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_14_to_15(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 14 → 15: new comparisons record ``newcombe_method10`` (method 10).
+
+    Nothing to fill in or rewrite. Schema 15 adds the label
+    ``newcombe_method10`` to ``PairedComparison.rd_method``; every comparison
+    written at schemas 13 and 14 carries ``newcombe_paired``, method 8 in
+    Newcombe (1998), phi uncorrected: what those builds computed though
+    their docs called it method 10, the corrected interval. The label is kept
+    as written and means method 8: a stored value is not reinterpreted
+    (rule 2), and the interval is not recomputed (rule 1), so a schema-14
+    receipt reads back unchanged but for its version and still renders its
+    own summary.md. The step only moves the version, so a build that reads up
+    to 14 refuses a result written at 15 rather than failing on a label it
+    does not know.
+    """
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -286,6 +304,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     11: _migrate_11_to_12,
     12: _migrate_12_to_13,
     13: _migrate_13_to_14,
+    14: _migrate_14_to_15,
 }
 
 

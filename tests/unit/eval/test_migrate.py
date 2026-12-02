@@ -1058,10 +1058,11 @@ def _migrated_to(raw: dict[str, Any], version: int) -> dict[str, Any]:
 def test_a_committed_result_reads_and_writes_as_schema_13_did_but_for_its_version(
     path: Path,
 ) -> None:
-    """Every committed result, read through schema 14 and written again, is
-    what schema 13 read and wrote, apart from ``schema_version``: the 13 → 14
-    step fills nothing in, and no key schema 14 adds is written for a run
-    that recorded none of them."""
+    """Every committed result, read through the current schema and written
+    again, is what schema 13 read and wrote, apart from ``schema_version``:
+    the 13 → 14 and 14 → 15 steps fill nothing in, no key schema 14 adds is
+    written for a run that recorded none of them, and no comparison's
+    ``rd_method`` is relabelled."""
     from scripts.parity_snapshot import keys_new_since_13
 
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -1114,3 +1115,92 @@ def test_a_targets_record_fields_are_written_only_when_recorded() -> None:
     quoted = record.model_copy(update={"context_docs": ("d1", None), "quoted": True})
     again = AttackRecord.model_validate_json(quoted.model_dump_json())
     assert again.context_docs == ("d1", None) and again.quoted is True
+
+
+# --- schema 15: the interval is Newcombe's method 10 --------------------------
+
+# The last schema whose comparisons were all method 8 (newcombe_paired).
+# Renumber it with `_migrate_14_to_15` if the version is renumbered.
+_BEFORE_METHOD_10 = 14
+
+
+def test_the_14_to_15_step_only_moves_the_version() -> None:
+    from rag_crucible.eval.migrate import _MIGRATIONS
+
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_METHOD_10
+    before = json.loads(json.dumps(raw))
+    assert _MIGRATIONS[_BEFORE_METHOD_10](json.loads(json.dumps(raw))) == before
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 15
+    before.pop("schema_version")
+    assert migrated == before
+
+
+@pytest.mark.parametrize("path", SINCE_13, ids=lambda p: p.parent.name)
+def test_a_method_8_comparison_reads_back_with_the_label_it_was_written_with(
+    path: Path,
+) -> None:
+    """A comparison written at schema 13 or 14 carries ``newcombe_paired``,
+    method 8, and reads back with it and its own interval: the step neither
+    relabels it method 10 nor recomputes it."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["schema_version"] <= _BEFORE_METHOD_10
+    written = [c for s in raw["suites"] for c in s.get("comparisons") or []]
+    read = [c for s in load_result_file(path).suites for c in s.comparisons or ()]
+    assert written and len(read) == len(written)
+    for stored, loaded in zip(written, read, strict=True):
+        assert stored["rd_method"] == loaded.rd_method == "newcombe_paired"
+        assert (stored["rd_ci_low"], stored["rd_ci_high"]) == (loaded.rd_ci_low, loaded.rd_ci_high)
+
+
+def test_a_method_10_comparison_round_trips_at_the_current_schema() -> None:
+    raw = _schema_5_artifact()
+    raw["schema_version"] = 12
+    comparison = {
+        "suite": "security",
+        "metric": "knowledge_corruption_rate",
+        "arm": "prompt_isolation",
+        "baseline": "none",
+        "family": "primary",
+        "pair_key": "attack_type+qid",
+        "n_pairs": 10,
+        "a": 2,
+        "b": 0,
+        "c": 4,
+        "d": 4,
+        "rd": 0.4,
+        "rd_ci_low": 0.011,
+        "rd_ci_high": 0.6532,
+        "rd_method": "newcombe_method10",
+        "p_exact": 0.125,
+        "p_adjusted": 0.25,
+        "adjustment": "holm",
+        "family_size": 2,
+        "flags": [
+            "fewer_than_6_discordant",
+            "interval_excludes_zero_exact_does_not",
+            "floor_limited",
+        ],
+    }
+    raw["suites"][0]["comparisons"] = [comparison]
+    result = EvalRunResult.model_validate(migrate_raw(raw))
+    again = load_result_json(result.model_dump_json())
+    assert again.suites[0].comparisons is not None
+    assert again.suites[0].comparisons[0].rd_method == "newcombe_method10"
+    assert json.loads(again.model_dump_json())["suites"][0]["comparisons"] == [comparison]
+
+
+def test_a_build_that_reads_up_to_14_refuses_a_schema_15_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An older build's refusal is the version check, never a failure on the
+    new label: the 14 → 15 step exists so the version moves. Simulated here
+    by lowering the version this module reads up to."""
+    from rag_crucible.eval import migrate
+
+    raw = _schema_5_artifact()
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_METHOD_10)
+    with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 15;"):
+        migrate_raw(raw)

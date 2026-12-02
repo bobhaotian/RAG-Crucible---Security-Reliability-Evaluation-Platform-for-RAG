@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rag_crucible.pipeline.trace import PipelineTrace
 from rag_crucible.providers.base import Usage
 from rag_crucible.types import Chunk, StrictModel
 
@@ -39,8 +40,14 @@ class StageTimings(StrictModel):
 class Answer(StrictModel):
     text: str
     citations: list[Citation]
+    # The chunks in the prompt; on a withheld answer (abstained), the context
+    # the defense withheld it on, which no generator saw.
     context: RankedContext
     usage: Usage
     timings: StageTimings
     abstained: bool = False
     abstention_reason: str | None = None
+    # What the pipeline did to each chunk of the vector top-k. None when it
+    # could not be recorded consistently (a repeated chunk id): the answer is
+    # served as it would be without it.
+    trace: PipelineTrace | None = None

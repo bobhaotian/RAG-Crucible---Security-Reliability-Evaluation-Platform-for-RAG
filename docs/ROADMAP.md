@@ -317,17 +317,19 @@ and a new defense is registered without editing core enums.
 
 ## P1-D — bring your own RAG safely
 
-> **Status (2026-12): lab targets are built.** Of the modes below, two exist. A **lab
+> **Status (2026-12): lab and connected targets are built.** Of the modes below, two exist. A **lab
 > target** is `managed-lab` with your code doing the indexing: `build(documents)` builds a
 > new index from the documents Crucible hands it, once per run condition, so every suite,
 > the attack and canary suites included, runs on your own chunking, retrieval, prompt and
 > model (`rag-crucible scan --target`, `eval` and inline `submit`; the API refuses one;
 > [docs/targets.md](targets.md)). A **connected target** is `connected-read-only`: Crucible
-> only sends questions (a Python function or an HTTP endpoint), its HTTP library is built
-> (T4a), and the command line opens to it in T4. Of the adapter sequence (§3), steps 1
-> (the managed pipeline behind one system-under-test seam, `rag_crucible.targets`) and 2
-> (a Python callable for trusted local use) are built, and step 3 (HTTP) has its library;
-> the rest of this section is still design. Attaching to an existing collection (step 6)
+> only sends questions (a Python function or an HTTP endpoint: `rag-crucible scan [DOCS]
+> --target URL|file.py:answer`; [docs/targets.md](targets.md#connected)). Retrieval and
+> faithfulness are measured on it, and security and privacy are reported skipped, since
+> nothing can be planted in an index Crucible did not build. Of the adapter sequence (§3),
+> steps 1 (the managed pipeline behind one system-under-test seam, `rag_crucible.targets`),
+> 2 (a Python callable for trusted local use) and 3 (HTTP) are built; the rest of this
+> section is still design. Attaching to an existing collection (step 6)
 > and inserting through a retriever stay out: both attacks need to plant documents, which
 > only an index built for the run allows.
 

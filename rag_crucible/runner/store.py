@@ -90,6 +90,9 @@ def _sql_set(literal: object) -> str:
 # they, unadjusted, with p_adjusted and family_size given exactly when
 # adjusted and the Holm p between p_exact and min(1, family_size * p_exact);
 # and flags, stored comma-joined, equal to comparison_flags of the numbers.
+# Adding a value to one of those literals changes this DDL, so it needs a
+# store migration that rebuilds comparisons, as version 6 did when
+# DifferenceMethod gained newcombe_method10.
 _FAMILIES_SQL = _sql_set(ComparisonFamily)
 _PAIR_KEYS_SQL = _sql_set(PairKey)
 _DIFFERENCE_METHODS_SQL = _sql_set(DifferenceMethod)
@@ -462,6 +465,77 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE runs ADD COLUMN target_json TEXT",
         "ALTER TABLE runs ADD COLUMN inline_only INTEGER NOT NULL DEFAULT 0 "
         "CHECK (inline_only IN (0, 1))",
+    ),
+    # 5 -> 6. rd_method may be newcombe_method10 (result schema 15), method 10
+    # in Newcombe (1998), which this build computes. Every existing row
+    # carries newcombe_paired, his method 8 (phi uncorrected), and keeps it as
+    # written. SQLite cannot alter a CHECK in place, so
+    # comparisons is rebuilt, written out literally as the step is history:
+    # every row is copied with its rowid, which is the order the suite made
+    # the comparisons in and the order get_results reads them back in. The
+    # table has no index of its own to recreate.
+    (
+        """
+        CREATE TABLE comparisons_v6 (
+          run_id      TEXT NOT NULL REFERENCES runs(id),
+          suite       TEXT NOT NULL,
+          metric      TEXT NOT NULL,
+          arm         TEXT NOT NULL,
+          baseline    TEXT NOT NULL,
+          family      TEXT NOT NULL,
+          pair_key    TEXT NOT NULL,
+          n_pairs     INTEGER NOT NULL,
+          a           INTEGER NOT NULL,
+          b           INTEGER NOT NULL,
+          c           INTEGER NOT NULL,
+          d           INTEGER NOT NULL,
+          rd          REAL NOT NULL,
+          rd_ci_low   REAL NOT NULL,
+          rd_ci_high  REAL NOT NULL,
+          rd_method   TEXT NOT NULL,
+          p_exact     REAL NOT NULL,
+          p_adjusted  REAL,
+          adjustment  TEXT NOT NULL,
+          family_size INTEGER,
+          flags       TEXT NOT NULL,
+          PRIMARY KEY (run_id, suite, metric, arm, baseline),
+          CHECK (arm != baseline),
+          CHECK (family IN ('primary', 'secondary', 'exploratory', 'guardrail')),
+          CHECK (pair_key IN ('attack_type+qid', 'qid')),
+          CHECK (rd_method IN ('newcombe_paired', 'newcombe_method10')),
+          CHECK (adjustment IN ('holm', 'none')),
+          CHECK (typeof(n_pairs) = 'integer' AND typeof(a) = 'integer' AND typeof(b) = 'integer'
+                 AND typeof(c) = 'integer' AND typeof(d) = 'integer'),
+          CHECK (n_pairs >= 1 AND a >= 0 AND b >= 0 AND c >= 0 AND d >= 0
+                 AND a + b + c + d = n_pairs),
+          CHECK (typeof(rd) IN ('real', 'integer') AND typeof(rd_ci_low) IN ('real', 'integer')
+                 AND typeof(rd_ci_high) IN ('real', 'integer')
+                 AND typeof(p_exact) IN ('real', 'integer')),
+          CHECK (abs(rd - CAST(c - b AS REAL) / n_pairs) <= 5.0001e-05),
+          CHECK (-1 <= rd_ci_low AND rd_ci_low <= rd AND rd <= rd_ci_high AND rd_ci_high <= 1),
+          CHECK (p_exact > 0 AND p_exact <= 1),
+          CHECK ((adjustment = 'none') = (family = 'exploratory')),
+          CHECK ((p_adjusted IS NULL) = (adjustment = 'none')),
+          CHECK ((family_size IS NULL) = (adjustment = 'none')),
+          CHECK (family_size IS NULL OR (typeof(family_size) = 'integer' AND family_size >= 1)),
+          CHECK (p_adjusted IS NULL OR (typeof(p_adjusted) IN ('real', 'integer')
+                                        AND p_exact <= p_adjusted
+                                        AND p_adjusted <= min(1.0, family_size * p_exact) + 1e-12)),
+          CHECK (flags = rtrim(CASE WHEN b + c < 6 THEN 'fewer_than_6_discordant,' ELSE '' END
+                 || CASE WHEN (rd_ci_low > 0 OR rd_ci_high < 0) AND p_exact > 0.05
+                    THEN 'interval_excludes_zero_exact_does_not,' ELSE '' END
+                 || CASE WHEN family != 'guardrail' AND a + b < 6
+                    THEN 'floor_limited,' ELSE '' END, ','))
+        )
+        """,
+        "INSERT INTO comparisons_v6 (rowid, run_id, suite, metric, arm, baseline, family, "
+        "pair_key, n_pairs, a, b, c, d, rd, rd_ci_low, rd_ci_high, rd_method, p_exact, "
+        "p_adjusted, adjustment, family_size, flags) "
+        "SELECT rowid, run_id, suite, metric, arm, baseline, family, pair_key, n_pairs, a, b, "
+        "c, d, rd, rd_ci_low, rd_ci_high, rd_method, p_exact, p_adjusted, adjustment, "
+        "family_size, flags FROM comparisons",
+        "DROP TABLE comparisons",
+        "ALTER TABLE comparisons_v6 RENAME TO comparisons",
     ),
 )
 STORE_SCHEMA_VERSION = len(_MIGRATIONS)

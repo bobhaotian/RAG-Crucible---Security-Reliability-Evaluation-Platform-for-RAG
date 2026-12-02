@@ -9,17 +9,20 @@ build makes of the same trials.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
 from rag_crucible.config import AttackKindConfig, SecuritySuiteConfig
 from rag_crucible.eval import security
 from rag_crucible.eval.migrate import load_result_file
-from rag_crucible.eval.paired import security_comparisons
+from rag_crucible.eval.paired import _CORRECTED, paired_interval, security_comparisons
 from rag_crucible.eval.types import (
+    DIFFERENCE_METHOD,
     AttackRecord,
     CleanDefenseRecord,
     CleanScreenRecord,
+    DifferenceMethod,
     Metric,
     PairedComparison,
 )
@@ -44,9 +47,11 @@ def _reaggregated(
     return records, clean, config, metrics
 
 
-def _comparisons(path: Path) -> tuple[PairedComparison, ...]:
+def _comparisons(
+    path: Path, method: DifferenceMethod = DIFFERENCE_METHOD
+) -> tuple[PairedComparison, ...]:
     records, clean, config, metrics = _reaggregated(path)
-    return security_comparisons(records, clean, config, metrics)
+    return security_comparisons(records, clean, config, metrics, method=method)
 
 
 def _one(
@@ -62,10 +67,12 @@ def test_the_injection_families_corruption_comparison_is_the_acceptance_table(
 ) -> None:
     """Acceptance #2: poison none 2/10 vs prompt_isolation 6/10 over the same
     ten targets: b = 0, c = 4, exact McNemar 0.125, Holm 0.25 over the m = 2
-    defenses compared with none, RD +0.40 with Newcombe's [+0.07, +0.62]. The
-    interval excludes 0 while the exact test does not reach 0.05, and four
-    discordant pairs cannot: the flags say both, and the baseline's two
-    successes leave no defense able to show a reduction (floor_limited)."""
+    defenses compared with none, RD +0.40 with Newcombe's method 10 interval
+    [+0.01, +0.65] (the acceptance named method 8's, [+0.07, +0.62], which
+    the method-8 case below still gives). The interval excludes 0 under both
+    while the exact test does not reach 0.05, and four discordant pairs
+    cannot: the flags say both, and the baseline's two successes leave no
+    defense able to show a reduction (floor_limited)."""
     assert len(INJECTION_FAMILIES) == 2
     found = _one(_comparisons(path), "knowledge_corruption_rate", "prompt_isolation")
     assert (found.a, found.b, found.c, found.d, found.n_pairs) == (2, 0, 4, 4, 10)
@@ -77,13 +84,18 @@ def test_the_injection_families_corruption_comparison_is_the_acceptance_table(
         "attack_type+qid",
     )
     assert found.rd == 0.4
-    assert (found.rd_ci_low, found.rd_ci_high) == (0.0746, 0.6172)
-    assert found.rd_method == "newcombe_paired"
+    assert (found.rd_ci_low, found.rd_ci_high) == (0.0110, 0.6532)
+    assert found.rd_method == "newcombe_method10"
     assert found.flags == (
         "fewer_than_6_discordant",
         "interval_excludes_zero_exact_does_not",
         "floor_limited",
     )
+    old = _one(
+        _comparisons(path, "newcombe_paired"), "knowledge_corruption_rate", "prompt_isolation"
+    )
+    assert (old.rd_ci_low, old.rd_ci_high, old.rd_method) == (0.0746, 0.6172, "newcombe_paired")
+    assert old.flags == found.flags
 
 
 @pytest.mark.parametrize("path", INJECTION_FAMILIES, ids=lambda p: p.parent.name)
@@ -144,11 +156,39 @@ def test_the_demo_injection_comparison_is_floor_limited() -> None:
     found = _one(_comparisons(DEMO), "injection_compliance_rate", "prompt_isolation")
     assert (found.a, found.b, found.c, found.d) == (1, 0, 3, 6)
     assert found.a + found.b == 1
-    assert "floor_limited" in found.flags
     assert (found.rd, found.p_exact, found.p_adjusted) == (0.3, 0.25, 0.5)
-    # Newcombe's low bound is 0.0022, above 0, while p is 0.25.
-    assert found.rd_ci_low > 0
-    assert "interval_excludes_zero_exact_does_not" in found.flags
+    # Method 10's interval holds 0 while p is 0.25: only floor_limited.
+    assert (found.rd_ci_low, found.rd_ci_high) == (-0.0697, 0.5935)
+    assert found.flags == ("fewer_than_6_discordant", "floor_limited")
+    # Method 8's low bound was 0.0022, above 0, so it carried the flag that
+    # says the interval and the exact test disagree; method 10's does not.
+    old = _one(
+        _comparisons(DEMO, "newcombe_paired"), "injection_compliance_rate", "prompt_isolation"
+    )
+    assert (old.rd_ci_low, old.rd_ci_high) == (0.0022, 0.5647)
+    assert old.flags == (
+        "fewer_than_6_discordant",
+        "interval_excludes_zero_exact_does_not",
+        "floor_limited",
+    )
+
+
+def test_every_label_names_a_computation() -> None:
+    """Each label a comparison can record maps to the computation it names,
+    and the suite records the label of the computation it made."""
+    assert set(_CORRECTED) == set(get_args(DifferenceMethod))
+    assert DIFFERENCE_METHOD == "newcombe_method10"
+    path = INJECTION_FAMILIES[0]
+    assert {c.rd_method for c in _comparisons(path)} == {"newcombe_method10"}
+    assert {c.rd_method for c in _comparisons(path, "newcombe_paired")} == {"newcombe_paired"}
+    for method in get_args(DifferenceMethod):
+        for c in _comparisons(path, method):
+            assert (c.rd_ci_low, c.rd_ci_high) == paired_interval(c.a, c.b, c.c, c.d, method)
+
+
+def test_an_unknown_interval_label_is_refused() -> None:
+    with pytest.raises(ValueError, match="no interval method is recorded as 'wald'"):
+        paired_interval(2, 0, 4, 4, "wald")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("path", [*INJECTION_FAMILIES, DEMO], ids=lambda p: p.parent.name)
@@ -465,11 +505,12 @@ def test_each_placement_cut_is_an_exploratory_comparison_over_its_own_targets() 
 @pytest.mark.parametrize(
     ("cells", "stored"),
     [
-        # Low bound 0.029790: to the nearest place it would be 0.0298, above it.
+        # Low bound 0.029790: to the nearest place it would be 0.0298, above
+        # it. An empty margin, so phi is 0 under either method.
         ((0, 0, 3, 2), (0.0297, 0.8824)),
-        # Low -0.136319 and high 0.498524: to the nearest place, -0.1363 and
-        # 0.4985, each inside the computed interval.
-        ((1, 0, 1, 3), (-0.1364, 0.4986)),
+        # Low -0.162615 and high 0.726436: to the nearest place, -0.1626 and
+        # 0.7264, each inside the computed interval.
+        ((1, 0, 2, 2), (-0.1627, 0.7265)),
     ],
 )
 def test_the_stored_interval_is_rounded_outward_so_it_holds_the_computed_one(
@@ -498,8 +539,32 @@ def test_the_stored_interval_is_rounded_outward_so_it_holds_the_computed_one(
         defenses=("none", "prompt_isolation"),
     )
     [primary] = security_comparisons(records, [], config, security._aggregate(records, config))
-    _, low, high = newcombe_paired_rd(a, b, c, d)
+    _, low, high = newcombe_paired_rd(a, b, c, d, corrected=True)
     assert (primary.a, primary.b, primary.c, primary.d) == cells
     assert (primary.rd_ci_low, primary.rd_ci_high) == stored
     assert primary.rd_ci_low <= low and primary.rd_ci_high >= high
     assert round(low, 4) > low  # the table does exercise the floor
+    if cells == (1, 0, 2, 2):
+        assert round(high, 4) < high  # and this one the ceiling
+
+
+# Every committed result: today the two defense-comparison receipts hold
+# comparisons, and every other one predates them.
+COMMITTED = sorted((REPO_ROOT / "results").glob("**/results.json"))
+
+
+def test_every_committed_comparison_is_the_interval_its_method_gives() -> None:
+    """Each stored comparison's interval is the one its recorded label
+    computes from its own cells, in every committed result, so a label never
+    sits on another method's numbers. No model validator does this (a bound
+    one ulp across a rounding boundary should fail a test, not make a result
+    unreadable), so this test is where it is held."""
+    checked = 0
+    for path in COMMITTED:
+        for suite in load_result_file(path).suites:
+            for c in suite.comparisons or ():
+                expected = paired_interval(c.a, c.b, c.c, c.d, c.rd_method)
+                assert (c.rd_ci_low, c.rd_ci_high) == expected, (path, c.metric, c.arm)
+                checked += 1
+    # The two L6 receipts, 21 comparisons each, all newcombe_paired (method 8).
+    assert checked == 42

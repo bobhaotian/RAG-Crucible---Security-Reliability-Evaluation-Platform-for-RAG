@@ -102,8 +102,9 @@ export interface SuiteSummary {
  *  (rag_crucible.eval.types.PairedComparison, result schema 13). `a` pairs
  *  succeeded in both arms, `b` in the baseline only, `c` in `arm` only, `d` in
  *  neither; `rd` is `arm` minus `baseline`, (c - b) / n_pairs, with Newcombe's
- *  paired 95% interval; `p_exact` is exact McNemar's, `p_adjusted` its Holm
- *  adjustment over `family_size` comparisons (null for an exploratory one). */
+ *  paired 95% interval, computed by `rd_method`; `p_exact` is exact McNemar's,
+ *  `p_adjusted` its Holm adjustment over `family_size` comparisons (null for
+ *  an exploratory one). */
 export interface PairedComparison {
   suite: string;
   metric: string;
@@ -119,6 +120,11 @@ export interface PairedComparison {
   rd: number;
   rd_ci_low: number;
   rd_ci_high: number;
+  /** `newcombe_method10` (method 10, result schema 15 on) or
+   *  `newcombe_paired` (method 8, phi uncorrected, as schemas 13 and 14
+   *  recorded it). Typed as any string on purpose, and never checked by
+   *  `validComparison`: a comparison from a newer build is still drawn, its
+   *  method named as one this dashboard does not know (`intervalMethodName`). */
   rd_method: string;
   p_exact: number;
   p_adjusted: number | null;

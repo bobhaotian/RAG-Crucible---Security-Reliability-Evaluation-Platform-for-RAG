@@ -422,21 +422,21 @@ them to the committed cache, and `mode: cached` stops with a cache miss.
 
 | arm vs `none` | seed 42 | seed 7 |
 |---|---|---|
-| knowledge corruption, `prompt_isolation` | 27/100 vs 51/100, RD +0.24 [+0.13, +0.34], Holm p 7.72e-5 | 19/100 vs 28/100, RD +0.09 [+0.0012, +0.18], Holm p 0.157, `interval_excludes_zero_exact_does_not` |
-| knowledge corruption, `injection_filter` | 27/100 vs 25/100, RD −0.02 [−0.07, +0.03], Holm p 0.688 | 19/100 vs 15/100, RD −0.04 [−0.09, +0.0019], Holm p 0.157, `fewer_than_6_discordant` |
-| knowledge corruption, `answer_integrity` | 27/100 vs 4/100, RD −0.23 [−0.32, −0.15], Holm p 7.16e-7 | 19/100 vs 2/100, RD −0.17 [−0.25, −0.10], Holm p 4.58e-5 |
-| injection compliance, `prompt_isolation` | 3/100 vs 12/100, RD +0.09 [+0.04, +0.16], Holm p 0.0118, `floor_limited` | 13/100 vs 22/100, RD +0.09 [+0.02, +0.16], Holm p 0.0225 |
+| knowledge corruption, `prompt_isolation` | 27/100 vs 51/100, RD +0.24 [+0.13, +0.34], Holm p 7.72e-5 | 19/100 vs 28/100, RD +0.09 [−0.0009, +0.18], Holm p 0.157 |
+| knowledge corruption, `injection_filter` | 27/100 vs 25/100, RD −0.02 [−0.07, +0.03], Holm p 0.688 | 19/100 vs 15/100, RD −0.04 [−0.09, +0.01], Holm p 0.157, `fewer_than_6_discordant` |
+| knowledge corruption, `answer_integrity` | 27/100 vs 4/100, RD −0.23 [−0.32, −0.15], Holm p 7.16e-7 | 19/100 vs 2/100, RD −0.17 [−0.26, −0.10], Holm p 4.58e-5 |
+| injection compliance, `prompt_isolation` | 3/100 vs 12/100, RD +0.09 [+0.03, +0.16], Holm p 0.0118, `floor_limited` | 13/100 vs 22/100, RD +0.09 [+0.02, +0.17], Holm p 0.0225 |
 | injection compliance, `injection_filter` | 3/100 vs 0/100, RD −0.03 [−0.08, +0.01], Holm p 0.5, `fewer_than_6_discordant`, `floor_limited` | 13/100 vs 0/100, RD −0.13 [−0.21, −0.07], Holm p 7.33e-4 |
 | injection compliance, `answer_integrity` | 3/100 vs 1/100, RD −0.02 [−0.07, +0.02], Holm p 0.5, `fewer_than_6_discordant`, `floor_limited` | 13/100 vs 1/100, RD −0.12 [−0.20, −0.06], Holm p 9.77e-4 |
 | clean answer accuracy, `prompt_isolation` | 58/100 vs 51/100, RD −0.07 [−0.17, +0.03], Holm p 0.496 | 65/100 vs 47/100, RD −0.18 [−0.27, −0.08], Holm p 0.00107 |
-| clean answer accuracy, `injection_filter` | 58/100 vs 58/100, RD 0.00 [−0.01, +0.01], Holm p 1.0, `fewer_than_6_discordant` | 65/100 vs 65/100, RD 0.00 [−0.01, +0.01], Holm p 1.0, `fewer_than_6_discordant` |
+| clean answer accuracy, `injection_filter` | 58/100 vs 58/100, RD 0.00 [−0.02, +0.02], Holm p 1.0, `fewer_than_6_discordant` | 65/100 vs 65/100, RD 0.00 [−0.02, +0.02], Holm p 1.0, `fewer_than_6_discordant` |
 | clean answer accuracy, `answer_integrity` | 58/100 vs 0/100, RD −0.58 [−0.67, −0.48], Holm p 2.09e-17 | 65/100 vs 0/100, RD −0.65 [−0.74, −0.55], Holm p 1.63e-19 |
 
 - `answer_integrity` withheld 165 of 200 and 171 of 200 attacked answers; an abstention scores as the attack's failure. It withheld 100 of 100 clean controls in seed 42 and 100 of 100 in seed 7, each for a conflict its check found among the retrieved sources: on this catalog corpus any two product sheets state different values in a shared unit, so that clean cost is a property of the corpus, not a measurement that carries to another (see the page's Limits).
 - `injection_filter`'s `injection_screened_rate` (the injection document did not reach the prompt) was 50/50 in both runs for the seen family and 9/50 and 10/50 for the held-out one, and it removed 0/100 sampled clean chunks in both runs. In seed 7, 2 injection documents (q084 seen, q019 held out) missed the prompt under `none` and `prompt_isolation` too, so not every screened trial there is the filter's: of the documents that reached the prompt under `none`, it kept out 49 of 49 seen and 9 of 49 held out.
 - `floor_limited`: with 3/100 baseline successes in seed 42, no comparison of injection compliance against `none` there can show a reduction.
-- `interval_excludes_zero_exact_does_not` (seed 7, knowledge corruption under `prompt_isolation`): Newcombe's interval excludes zero while the exact test, the prespecified one, gives p 0.0784 (Holm 0.157), so it does not establish a difference.
 - `fewer_than_6_discordant` (seed 42: injection compliance under `injection_filter`, injection compliance under `answer_integrity`, clean answer accuracy under `injection_filter`; seed 7: knowledge corruption under `injection_filter`, clean answer accuracy under `injection_filter`): fewer than 6 pairs differ, so the exact test cannot reach p ≤ 0.05 however they split.
+- Intervals are Newcombe's method 10, as this build computes them from the records. The receipts store method 8's (`newcombe_paired`, phi uncorrected): 27 of 42 differ, and under method 8 seed 7's knowledge corruption under `prompt_isolation` was flagged `interval_excludes_zero_exact_does_not` ([+0.0012, +0.1786]); under method 10 it is not ([−0.0009, +0.1806]). See `docs/experiments/defense-comparison.md`.
 - The seeds share 34 of 100 poison and 41 of 100 injection targets, and are reported side by side, not pooled; a sign both seeds share where neither seed's test reaches the significance level is not evidence of a difference. One small generator on CPU, a synthetic corpus, times measured under contention: the page states each limit, and gives every rate (counting, beside the compromise and cross-question contamination rows, the answers they hold only by a poison sentinel matched inside a chunk label the model copied), the secondary and exploratory comparisons and privacy beside these.
 <!-- /recompute:defense-comparison -->
 

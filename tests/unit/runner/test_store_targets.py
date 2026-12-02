@@ -40,7 +40,7 @@ def _version_4_store(path: Path) -> None:
 
 
 def test_store_version_5_adds_three_columns() -> None:
-    assert STORE_SCHEMA_VERSION == 5
+    assert STORE_SCHEMA_VERSION == 6  # version 6 widens comparisons.rd_method
     assert len(store_module._MIGRATIONS[4]) == 3
 
 

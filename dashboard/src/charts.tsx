@@ -34,6 +34,7 @@ import {
   breakdown,
   byConstruction,
   byConstructionNote,
+  capitalized,
   codeSpans,
   comparisonCount,
   floorText,
@@ -59,6 +60,7 @@ import {
   pairedFlagLines,
   pairedLine,
   pairedNote,
+  intervalMethodName,
   pairedShort,
   panelFootnotes,
   placementCuts,
@@ -514,13 +516,14 @@ export function Faithfulness({ results, onDrill }: PanelProps) {
 // --------------------------------------------------- security / privacy panels
 
 /** A paired comparison's flags beside its line, each with its meaning on
- *  hover. The discordant count is already in the line, so it is marked only. */
+ *  hover, naming the interval method it records. The discordant count is
+ *  already in the line, so it is marked only. */
 function FlagMarks({ c }: { c: PairedComparison }) {
   const meaning = (flag: string): string =>
     flag === "floor_limited"
       ? floorText(c.baseline, c.a + c.b, c.n_pairs)
       : flag === "interval_excludes_zero_exact_does_not"
-        ? `Newcombe's interval excludes 0 while exact McNemar's p=${pText(c.p_exact)} is above 0.05: the two disagree at this many pairs.`
+        ? `${capitalized(intervalMethodName(c.rd_method))} excludes 0 while exact McNemar's p=${pText(c.p_exact)} is above 0.05: the two disagree at this many pairs.`
         : `${c.b + c.c} discordant pair${c.b + c.c === 1 ? "" : "s"}: exact McNemar needs at least ${MIN_DISCORDANT} to reach p≤0.05.`;
   return (
     <>
@@ -684,7 +687,13 @@ function DefenseBars({
       ))}
       {unlikeFlags && <p className="hint">{unlikeFlags}</p>}
       {(paired.length > 0 || anyUnpaired) && (
-        <p className="hint paired-note">{pairedNote(paired.length > 0, anyUnpaired)}</p>
+        <p className="hint paired-note">
+          {pairedNote(
+            paired.length > 0,
+            anyUnpaired,
+            paired.map((c) => c.rd_method),
+          )}
+        </p>
       )}
       {flagLines.length > 0 && (
         <ul className="hint paired-flags">

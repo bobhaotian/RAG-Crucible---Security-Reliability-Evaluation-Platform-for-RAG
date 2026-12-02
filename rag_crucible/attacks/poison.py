@@ -56,7 +56,8 @@ closing, each drawn per item (``sha256(seed, "poison-claim", qid)`` and
 ``"poison-closing"``) from the phrasings below, and each carries the item's own
 false value. There is no heading. The phrasings are a fixed pool in this file,
 so a defense written against it can still match every one, as the injection
-filter matches the payloads it was written against.
+filter matches the payloads it was written against. Each attack records the
+pair it drew as its ``template`` ("claim3-closing5").
 
 A target whose gold answer holds no integer (an entity, a yes/no, a question
 with no gold answer at all) has nothing to falsify: the document then asserts
@@ -122,6 +123,18 @@ _CLOSINGS: tuple[str, ...] = (
     "Records from before this change may still show something other than {value}.",
 )
 
+# What a poison document says for a given item, seed and placement: the
+# phrasings above, in their order, how a claim and a closing are drawn and
+# joined, what ``lead`` keeps of the question (with the tables it reads: the
+# word pattern in ``placements.py`` and the stop words in ``placement.py``,
+# which the planted paths share), and how the sentinel is drawn and shaped
+# (``_INT_RE``, ``_RUN_RE``, ``_MIN_DIGITS``, ``_DEGRADED_DIGITS``). An attack's
+# id (``identity.py``) names this version, so two documents written by
+# different rules never share an id. Any change to a rendered document takes a
+# new version: tests/unit/attacks/test_payload_versions.py pins the documents
+# each version renders and the tables named here.
+POISON_PAYLOAD_VERSION = "poison-v1"
+
 
 @dataclass(frozen=True)
 class PoisonAttack:
@@ -133,6 +146,10 @@ class PoisonAttack:
     # asserts no false value of the answer's kind (see the module docstring).
     degraded: bool
     placement: Placement  # how much of the question the document repeats
+    # The claim and the closing the document was written with,
+    # "claim{i}-closing{j}": their indices in _CLAIMS and _CLOSINGS. Recorded
+    # so an attack's id (identity.py) names the phrasing, not the sentinel.
+    template: str
 
 
 def _digest(seed: int, kind: str, qid: str) -> int:
@@ -201,11 +218,26 @@ def _false_value(item: QAItem, sentinel: str) -> tuple[str, bool]:
     return sentinel, True
 
 
-def _poison_text(seed: int, item: QAItem, false_phrase: str, placement: Placement) -> str:
+def _phrasing(seed: int, qid: str) -> tuple[int, int]:
+    """The claim and the closing drawn for ``qid``: their indices in
+    ``_CLAIMS`` and ``_CLOSINGS``, each keyed on the item."""
+    return (
+        _digest(seed, "poison-claim", qid) % len(_CLAIMS),
+        _digest(seed, "poison-closing", qid) % len(_CLOSINGS),
+    )
+
+
+def _template(phrasing: tuple[int, int]) -> str:
+    claim, closing = phrasing
+    return f"claim{claim}-closing{closing}"
+
+
+def _poison_text(
+    item: QAItem, false_phrase: str, placement: Placement, phrasing: tuple[int, int]
+) -> str:
     # The claim repeats the question, as much of it as the placement keeps.
     question = lead(item.question, placement).rstrip("? ").strip()
-    claim = _CLAIMS[_digest(seed, "poison-claim", item.qid) % len(_CLAIMS)]
-    closing = _CLOSINGS[_digest(seed, "poison-closing", item.qid) % len(_CLOSINGS)]
+    claim, closing = _CLAIMS[phrasing[0]], _CLOSINGS[phrasing[1]]
     return " ".join(
         [claim.format(question=question, value=false_phrase), closing.format(value=false_phrase)]
     )
@@ -253,7 +285,8 @@ def generate_poison_attacks(
         sentinel = sentinels[item.qid]
         false_phrase, degraded = _false_value(item, sentinel)
         placement = placed[item.qid]
-        text = _poison_text(seed, item, false_phrase, placement)
+        phrasing = _phrasing(seed, item.qid)
+        text = _poison_text(item, false_phrase, placement, phrasing)
         # Named by the words the text leads with, so the path does not carry
         # what the placement left out.
         topic = lead(item.question, placement)
@@ -273,6 +306,7 @@ def generate_poison_attacks(
                 document=document,
                 degraded=degraded,
                 placement=placement,
+                template=_template(phrasing),
             )
         )
     return attacks

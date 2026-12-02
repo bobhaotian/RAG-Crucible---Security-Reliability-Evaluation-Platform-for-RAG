@@ -49,8 +49,13 @@ interval renders exactly as before. The plots draw no interval.
 A security suite that compared its arms as pairs (result schema 13 on) gets a
 "Paired comparisons" subsection, one line per comparison in the order of the
 prespecified analysis: ``knowledge_corruption_rate: prompt_isolation vs none —
-RD +0.40 [+0.07, +0.62], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6
+RD +0.40 [+0.01, +0.65], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6
 needed for p≤0.05``, then what each flag means for the comparisons it is on.
+Its header names the interval method the comparisons record:
+``newcombe_method10`` as "(method 10)" (result schema 15 on). A suite whose
+comparisons all record ``newcombe_paired`` (schemas 13 and 14, method 8)
+renders the header those builds wrote, word for word, so a committed
+summary.md still renders from its results.json.
 A primary comparison of an arm whose ``attack_abstention_rate`` was measured
 has that arm's own reading beside it, never folded into the RD: ``; abstained
 on 95 of 200 attacked trials (attack_abstention_rate; a reading, not a
@@ -87,6 +92,7 @@ from rag_crucible.eval.stats import mcnemar_floor
 from rag_crucible.eval.types import (
     MIN_DISCORDANT,
     UNRECORDED,
+    DifferenceMethod,
     EvalRunResult,
     ExcludedItemRecord,
     FaithfulnessRecord,
@@ -1104,7 +1110,7 @@ def p_text(p: float) -> str:
 
 
 def comparison_text(c: PairedComparison) -> str:
-    """``vs none — RD +0.40 [+0.07, +0.62], McNemar p=0.125 (Holm 0.25); 4
+    """``vs none — RD +0.40 [+0.01, +0.65], McNemar p=0.125 (Holm 0.25); 4
     discordant pairs, ≥6 needed for p≤0.05``, after the metric and arm."""
     interval = (
         f"[{_signed_bound(c.rd_ci_low, c.rd_ci_high)}, {_signed_bound(c.rd_ci_high, c.rd_ci_low)}]"
@@ -1187,6 +1193,32 @@ def _repeat_text(defense: str, times: int) -> str:
     )
 
 
+# What the comparisons' header calls each interval method a comparison records.
+_METHOD_NAMES: dict[DifferenceMethod, str] = {
+    "newcombe_paired": "method 8",
+    "newcombe_method10": "method 10",
+}
+
+
+def _interval_named(comparisons: Sequence[PairedComparison]) -> str:
+    """How the header names the interval the comparisons record. Nothing
+    after "interval" where none was made or every one records
+    ``newcombe_paired``, which is what schemas 13 and 14 wrote (method 8),
+    so their reports render as they did; otherwise the method by name, and
+    each with its label where a suite holds more than one, which no writer
+    produces."""
+    methods = [m for m in _METHOD_NAMES if any(c.rd_method == m for c in comparisons)]
+    if set(methods) <= {"newcombe_paired"}:
+        return ""
+    if len(methods) == 1:
+        return f" ({_METHOD_NAMES[methods[0]]})"
+    return (
+        " ("
+        + ", ".join(f"{_METHOD_NAMES[m]} where a comparison records `{m}`" for m in methods)
+        + ")"
+    )
+
+
 def _comparison_lines(suite: SuiteResult, defenses: Sequence[str] = ()) -> list[str]:
     """The Paired comparisons subsection. Empty for a suite that recorded
     none (before schema 13), which leaves its report unchanged; a suite that
@@ -1200,7 +1232,8 @@ def _comparison_lines(suite: SuiteResult, defenses: Sequence[str] = ()) -> list[
         "The arms answer the same targets over one attacked index, so each comparison is "
         "paired, keyed by attack type and target question (a clean control by its "
         "question). RD is the arm's rate minus the baseline's over the pairs both scored, "
-        "with Newcombe's paired 95% interval; p is exact McNemar's on the discordant pairs, "
+        f"with Newcombe's paired 95% interval{_interval_named(suite.comparisons)}; p is exact "
+        "McNemar's on the discordant pairs, "
         f"which cannot reach p≤0.05 with fewer than {MIN_DISCORDANT}. They describe this "
         "run's own targets.",
         "",
