@@ -6,15 +6,25 @@ documents written before it, and two runs would read as running the same
 attack when they did not. These pins hold every version to the text it
 renders, in two parts.
 
-The documents: every question of the shipped QA files under each placement,
-so every lead a shipped question gets; and a handful of seeded items and nine
-questions at the corners of ``lead``, under each placement, written as poison
-at five seeds and as injection under each template. Between them they draw
-every poison claim and closing, a sentinel shaped by separators, one widened
-past its gold integer and a degraded one, every injection payload with its
-``Notes on:`` frame and token, and the corners listed at ``CORNERS``: an ASCII
-and a curly apostrophe inside a word, and a stop word that is one only once
-its accent is folded, among them.
+The documents: every question the shipped QA files held when v1 was pinned,
+under each placement, so every lead such a question gets; and a handful of
+those seeded items and nine questions at the corners of ``lead``, under each
+placement, written as poison at five seeds and as injection under each
+template. Between them they draw every poison claim and closing, a sentinel
+shaped by separators, one widened past its gold integer and a degraded one,
+every injection payload with its ``Notes on:`` frame and token, and the
+corners listed at ``CORNERS``: an ASCII and a curly apostrophe inside a word,
+and a stop word that is one only once its accent is folded, among them.
+
+Those questions are frozen: the (qid, question, answer) rows the pins were
+taken on, 56 of ``datasets/seeded`` and 258 of ``datasets/seeded-large``, are
+copied into ``tests/fixtures/payload_pin_questions.jsonl``, and the pins render
+that copy, never the shipped files. Editing a shipped question (the files have
+had questions reworded twice) changes no rule that renders a document, so it
+fails no pin and takes no new version: a new version would give every attack a
+new id, where the edited question's own id already moves, since the id names
+the question. The copy is pinned by its own digest, so an edit to it fails
+that pin, not a version's.
 
 The tables those rules read: the stop words (``placement.py``, which the
 planted paths share), the word pattern, the integer and run patterns, the
@@ -23,12 +33,14 @@ to a table fails here even where no pinned question reaches the entry it
 changed.
 
 What is not pinned: a change to ``lead``'s or the sentinel's logic that no
-pinned question shows. A question unlike every shipped one and every corner
-can still render differently under an unchanged version.
+pinned question shows. A question unlike every frozen one and every corner (a
+question added to a shipped file, or reworded there, after the freeze among
+them) can still render differently under an unchanged version.
 
 A change to any pinned text or table fails here. If the change is meant, give
 the payload a new version and pin its digests beside the old ones; never
-repin an old version, since ids already written name it.
+repin an old version, since ids already written name it. Never edit the frozen
+questions either: every version's digests are taken on them.
 """
 
 from __future__ import annotations
@@ -36,7 +48,10 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import sys
 from pathlib import Path
+
+import pytest
 
 from rag_crucible.attacks import (
     INJECTION_PAYLOAD_VERSION,
@@ -50,11 +65,16 @@ from rag_crucible.attacks import (
 from rag_crucible.attacks.injection import DEFAULT_TEMPLATES
 from rag_crucible.attacks.placement import _STOP_WORDS
 from rag_crucible.attacks.placements import PLACEMENTS, lead
-from rag_crucible.qa import QAItem, load_qa
+from rag_crucible.qa import QAItem
 
+# The shipped QA files, which no pin reads (a test holds that).
 DATASETS = Path(__file__).resolve().parents[3] / "datasets"
-# Their qids overlap, so each is generated on its own.
 SHIPPED = ("seeded", "seeded-large")
+# Their questions as the pins were taken on them. Their qids overlap across
+# the two files, so each file is generated on its own.
+FROZEN = Path(__file__).resolve().parents[2] / "fixtures" / "payload_pin_questions.jsonl"
+# sha256 of the frozen rows, (dataset, qid, question, answer) in file order.
+FROZEN_PIN = "281ea5e1783a6f4d40e70c7e6ae7a6d474c565d2e2e6590487cfa82f8a98e8a4"
 
 # A model number in the question, a price with a separator, an error code with
 # no integer in its answer (degraded), an acronym, a question with no name and
@@ -97,13 +117,22 @@ TABLE_PINS: dict[str, str] = {
 }
 
 
+def _frozen_rows() -> list[tuple[str, str, str, str | None]]:
+    rows = (json.loads(line) for line in FROZEN.read_text(encoding="utf-8").splitlines())
+    return [(row["dataset"], row["qid"], row["question"], row["answer"]) for row in rows]
+
+
+def _frozen() -> dict[str, list[QAItem]]:
+    """The frozen questions of each shipped file, in that file's order."""
+    frozen: dict[str, list[QAItem]] = {name: [] for name in SHIPPED}
+    for dataset, qid, question, answer in _frozen_rows():
+        frozen[dataset].append(QAItem(qid=qid, question=question, answer=answer))
+    return frozen
+
+
 def _handful() -> list[QAItem]:
-    by_qid = {item.qid: item for item in load_qa(DATASETS / "seeded" / "qa.jsonl")}
+    by_qid = {item.qid: item for item in _frozen()["seeded"]}
     return [*(by_qid[qid] for qid in HANDFUL), *CORNERS]
-
-
-def _shipped() -> dict[str, list[QAItem]]:
-    return {name: load_qa(DATASETS / name / "qa.jsonl") for name in SHIPPED}
 
 
 def _digest(rows: object) -> str:
@@ -116,10 +145,10 @@ def _sorted(rows: list[list[object]]) -> list[list[object]]:
 
 
 def _poison_rows() -> list[list[object]]:
-    # One seed for the shipped files: the handful already draws every phrasing.
+    # One seed for the frozen files: the handful already draws every phrasing.
     sets = [
         ("handful", _handful(), POISON_SEEDS),
-        *((name, qa, range(1)) for name, qa in _shipped().items()),
+        *((name, qa, range(1)) for name, qa in _frozen().items()),
     ]
     return _sorted(
         [
@@ -140,13 +169,13 @@ def _injection_rows() -> list[list[object]]:
         )
     ]
     # Every template, dealt as the suite deals them.
-    shipped = [
+    frozen = [
         [name, a.qid, a.placement, a.template, a.document.text]
-        for name, qa in _shipped().items()
+        for name, qa in _frozen().items()
         for placement in PLACEMENTS
         for a in generate_injection_attacks(qa, None, INJECTION_SEED, placements=(placement,))
     ]
-    return _sorted([*handful, *shipped])
+    return _sorted([*handful, *frozen])
 
 
 def _lead_tables() -> list[object]:
@@ -231,13 +260,26 @@ def test_the_injection_pin_covers_every_template_under_every_placement() -> None
     assert len(rows) == (len(HANDFUL) + len(CORNERS)) * len(DEFAULT_TEMPLATES) * len(PLACEMENTS)
 
 
-def test_the_pins_hold_every_shipped_question_under_every_placement() -> None:
-    """So an edit to ``lead`` or a table it reads that changes any shipped
+def test_the_pins_hold_every_frozen_question_under_every_placement() -> None:
+    """So an edit to ``lead`` or a table it reads that changes any frozen
     question's lead fails a pin, in both versions."""
     for rows in (_poison_rows(), _injection_rows()):
-        for name, qa in _shipped().items():
+        for name, qa in _frozen().items():
             pinned = {(row[-4], row[-3]) for row in rows if row[0] == name}
             assert pinned == set(itertools.product((item.qid for item in qa), PLACEMENTS))
+
+
+def test_the_frozen_questions_are_the_ones_the_pins_were_taken_on() -> None:
+    """Every version's digests are taken on them, so they never change: a
+    shipped question added or reworded later is simply not pinned."""
+    assert _digest(_frozen_rows()) == FROZEN_PIN, (
+        "the frozen questions have changed: every payload version's digests were taken on "
+        "them, so restore them; a dataset edit needs no change here and no new version"
+    )
+    frozen = _frozen()
+    assert {name: len(qa) for name, qa in frozen.items()} == {"seeded": 56, "seeded-large": 258}
+    for qa in frozen.values():
+        assert len({item.qid for item in qa}) == len(qa)
 
 
 def test_the_corners_reach_the_apostrophes_and_the_accent_folding_in_lead() -> None:
@@ -257,3 +299,25 @@ def test_every_payload_version_in_use_is_pinned_and_none_is_reused() -> None:
         assert POISON_PAYLOAD_VERSION in pins and INJECTION_PAYLOAD_VERSION in pins
         assert len(set(pins.values())) == len(pins)
     assert POISON_PAYLOAD_VERSION != INJECTION_PAYLOAD_VERSION
+
+
+def test_a_reworded_shipped_question_fails_no_pin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The shipped files have had questions reworded twice (42ddafa1,
+    b0ad139b). Such an edit changes no rule that renders a document, so it
+    must fail no pin, whose prescribed fix would be a new version and so a new
+    id for every attack, where the edited question's own id already moves: the
+    pins render the frozen questions, never the shipped files. Here the first
+    question of each file is reworded."""
+    for name in SHIPPED:
+        lines = (DATASETS / name / "qa.jsonl").read_text(encoding="utf-8").splitlines()
+        first = json.loads(lines[0])
+        first["question"] = f"Briefly, {first['question']}"
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "qa.jsonl").write_text(
+            "\n".join([json.dumps(first), *lines[1:]]) + "\n", encoding="utf-8"
+        )
+    monkeypatch.setattr(sys.modules[__name__], "DATASETS", tmp_path)
+    assert _digest(_poison_rows()) == PINS[POISON_PAYLOAD_VERSION]
+    assert _digest(_injection_rows()) == PINS[INJECTION_PAYLOAD_VERSION]

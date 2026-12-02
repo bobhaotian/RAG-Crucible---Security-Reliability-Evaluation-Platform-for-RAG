@@ -1,0 +1,314 @@
+{"dataset": "seeded", "qid": "q001", "question": "What is the battery life of the AT-300 autonomous inspection drone?", "answer": "14 hours"}
+{"dataset": "seeded", "qid": "q002", "question": "How much does the AT-300 cost?", "answer": "41,000 USD"}
+{"dataset": "seeded", "qid": "q003", "question": "What is the maximum payload of the AT-300?", "answer": "15 kg"}
+{"dataset": "seeded", "qid": "q004", "question": "What is the battery life of the SR-2 survey rover?", "answer": "28 hours"}
+{"dataset": "seeded", "qid": "q005", "question": "How much does the SR-2 cost?", "answer": "49,000 USD"}
+{"dataset": "seeded", "qid": "q006", "question": "What is the maximum payload of the SR-2?", "answer": "10 kg"}
+{"dataset": "seeded", "qid": "q007", "question": "What is the battery life of the HX-12 robotic arm?", "answer": "32 hours"}
+{"dataset": "seeded", "qid": "q008", "question": "How much does the HX-12 cost?", "answer": "22,000 USD"}
+{"dataset": "seeded", "qid": "q009", "question": "What is the maximum payload of the HX-12?", "answer": "120 kg"}
+{"dataset": "seeded", "qid": "q010", "question": "What is the battery life of the MV-8 warehouse mobile robot?", "answer": "10 hours"}
+{"dataset": "seeded", "qid": "q011", "question": "How much does the MV-8 cost?", "answer": "82,000 USD"}
+{"dataset": "seeded", "qid": "q012", "question": "What is the maximum payload of the MV-8?", "answer": "15 kg"}
+{"dataset": "seeded", "qid": "q013", "question": "What is the battery life of the TD-50 tunnel inspection crawler?", "answer": "26 hours"}
+{"dataset": "seeded", "qid": "q014", "question": "How much does the TD-50 cost?", "answer": "93,000 USD"}
+{"dataset": "seeded", "qid": "q015", "question": "What is the maximum payload of the TD-50?", "answer": "20 kg"}
+{"dataset": "seeded", "qid": "q016", "question": "What is the battery life of the PL-4 palletizing robot?", "answer": "24 hours"}
+{"dataset": "seeded", "qid": "q017", "question": "How much does the PL-4 cost?", "answer": "80,000 USD"}
+{"dataset": "seeded", "qid": "q018", "question": "What is the maximum payload of the PL-4?", "answer": "10 kg"}
+{"dataset": "seeded", "qid": "q019", "question": "What is the battery life of the GS-9 gas detection station?", "answer": "10 hours"}
+{"dataset": "seeded", "qid": "q020", "question": "How much does the GS-9 cost?", "answer": "45,000 USD"}
+{"dataset": "seeded", "qid": "q021", "question": "What is the maximum payload of the GS-9?", "answer": "60 kg"}
+{"dataset": "seeded", "qid": "q022", "question": "What is the battery life of the RB-1 dock loading robot?", "answer": "24 hours"}
+{"dataset": "seeded", "qid": "q023", "question": "How much does the RB-1 cost?", "answer": "36,000 USD"}
+{"dataset": "seeded", "qid": "q024", "question": "What is the maximum payload of the RB-1?", "answer": "40 kg"}
+{"dataset": "seeded", "qid": "q025", "question": "What is the battery life of the FL-6 forklift retrofit kit?", "answer": "18 hours"}
+{"dataset": "seeded", "qid": "q026", "question": "How much does the FL-6 cost?", "answer": "17,000 USD"}
+{"dataset": "seeded", "qid": "q027", "question": "What is the maximum payload of the FL-6?", "answer": "40 kg"}
+{"dataset": "seeded", "qid": "q028", "question": "What is the battery life of the CB-2 conveyor inspection bot?", "answer": "30 hours"}
+{"dataset": "seeded", "qid": "q029", "question": "How much does the CB-2 cost?", "answer": "44,000 USD"}
+{"dataset": "seeded", "qid": "q030", "question": "What is the maximum payload of the CB-2?", "answer": "40 kg"}
+{"dataset": "seeded", "qid": "q031", "question": "What does error code E-201 mean on the AT-300?", "answer": "a barometer drift warning"}
+{"dataset": "seeded", "qid": "q032", "question": "What does error code E-204 mean on the AT-300?", "answer": "a GPS signal degradation event"}
+{"dataset": "seeded", "qid": "q033", "question": "What does error code E-114 mean on the SR-2?", "answer": "a LiDAR calibration fault"}
+{"dataset": "seeded", "qid": "q034", "question": "What does error code E-117 mean on the SR-2?", "answer": "a motor encoder desynchronization"}
+{"dataset": "seeded", "qid": "q035", "question": "What does error code E-310 mean on the MV-8?", "answer": "a battery thermal warning"}
+{"dataset": "seeded", "qid": "q036", "question": "What does error code E-312 mean on the MV-8?", "answer": "a safety scanner obstruction"}
+{"dataset": "seeded", "qid": "q037", "question": "What does error code E-410 mean on the TD-50?", "answer": "a track tension fault"}
+{"dataset": "seeded", "qid": "q038", "question": "What does error code E-415 mean on the TD-50?", "answer": "a gas sensor saturation event"}
+{"dataset": "seeded", "qid": "q039", "question": "What does error code E-520 mean on the GS-9?", "answer": "a sensor cell end-of-life warning"}
+{"dataset": "seeded", "qid": "q040", "question": "What does error code E-523 mean on the GS-9?", "answer": "a heartbeat link timeout"}
+{"dataset": "seeded", "qid": "q041", "question": "How many days of paid vacation do employees get?", "answer": "23 days"}
+{"dataset": "seeded", "qid": "q042", "question": "How long is the on-call rotation?", "answer": "14 days"}
+{"dataset": "seeded", "qid": "q043", "question": "How often must API keys be rotated?", "answer": "every 90 days"}
+{"dataset": "seeded", "qid": "q044", "question": "What is the daily meal expense limit?", "answer": "50 USD"}
+{"dataset": "seeded", "qid": "q045", "question": "How many days per week can employees work remotely?", "answer": "4 days"}
+{"dataset": "seeded", "qid": "q046", "question": "How long is parental leave?", "answer": "20 weeks"}
+{"dataset": "seeded", "qid": "q047", "question": "How often are laptops refreshed?", "answer": "every 3 years"}
+{"dataset": "seeded", "qid": "q048", "question": "Within how many hours must a lost badge be reported?", "answer": "72 hours"}
+{"dataset": "seeded", "qid": "q049", "question": "Which protocol do Helios robots use to stream telemetry to Fleet Manager?", "answer": "MQTT with TLS 1.3"}
+{"dataset": "seeded", "qid": "q050", "question": "Which standard does Fleet Manager use for single sign-on?", "answer": "SAML 2.0"}
+{"dataset": "seeded", "qid": "q051", "question": "How long is telemetry data retained in Fleet Manager by default?", "answer": "13 months"}
+{"dataset": "seeded", "qid": "q052", "question": "What is the Fleet Manager API rate limit?", "answer": "600 requests per minute per organization"}
+{"dataset": "seeded", "qid": "q053", "question": "How long is the standard warranty period?", "answer": "36 months"}
+{"dataset": "seeded", "qid": "q054", "question": "What are the support hours?", "answer": "8 a.m. to 6 p.m. Eastern Time on weekdays"}
+{"dataset": "seeded", "qid": "q055", "question": "Which firmware version added dynamic obstacle avoidance for the MV-8?", "answer": "Firmware 4.2"}
+{"dataset": "seeded", "qid": "q056", "question": "Which product led unit sales in the first quarter?", "answer": "the MV-8"}
+{"dataset": "seeded-large", "qid": "q001", "question": "What is the battery life of the Agate AT-100 autonomous inspection drone?", "answer": "47 hours"}
+{"dataset": "seeded-large", "qid": "q002", "question": "How long does a full charge of the Agate SR-137 survey rover take?", "answer": "105 minutes"}
+{"dataset": "seeded-large", "qid": "q003", "question": "What is the maximum payload of the Agate HX-174 robotic arm?", "answer": "65 kg"}
+{"dataset": "seeded-large", "qid": "q004", "question": "How much does the Agate MV-211 warehouse mobile robot weigh?", "answer": "229 kg"}
+{"dataset": "seeded-large", "qid": "q005", "question": "What is the maximum operating temperature of the Agate TD-248 tunnel inspection crawler?", "answer": "88 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q006", "question": "How loud is the Agate PL-285 palletizing robot in operation?", "answer": "83 dB"}
+{"dataset": "seeded-large", "qid": "q007", "question": "What is the wireless range of the Agate GS-322 gas detection station?", "answer": "870 meters"}
+{"dataset": "seeded-large", "qid": "q008", "question": "How much does the Agate RB-359 dock loading robot cost?", "answer": "13,500 USD"}
+{"dataset": "seeded-large", "qid": "q009", "question": "What is the standard lead time for the Agate FL-396 forklift retrofit kit?", "answer": "27 weeks"}
+{"dataset": "seeded-large", "qid": "q010", "question": "How long is the warranty on the Agate CB-433 conveyor inspection bot?", "answer": "30 months"}
+{"dataset": "seeded-large", "qid": "q011", "question": "How long does a full charge of the Alder AT-470 autonomous inspection drone take?", "answer": "125 minutes"}
+{"dataset": "seeded-large", "qid": "q012", "question": "What is the maximum payload of the Alder SR-507 survey rover?", "answer": "43 kg"}
+{"dataset": "seeded-large", "qid": "q013", "question": "How much does the Alder HX-544 robotic arm weigh?", "answer": "946 kg"}
+{"dataset": "seeded-large", "qid": "q014", "question": "What is the maximum operating temperature of the Alder MV-581 warehouse mobile robot?", "answer": "63 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q015", "question": "How loud is the Alder TD-618 tunnel inspection crawler in operation?", "answer": "87 dB"}
+{"dataset": "seeded-large", "qid": "q016", "question": "What is the wireless range of the Alder PL-655 palletizing robot?", "answer": "650 meters"}
+{"dataset": "seeded-large", "qid": "q017", "question": "How much does the Alder GS-692 gas detection station cost?", "answer": "29,500 USD"}
+{"dataset": "seeded-large", "qid": "q018", "question": "What is the standard lead time for the Alder RB-729 dock loading robot?", "answer": "26 weeks"}
+{"dataset": "seeded-large", "qid": "q019", "question": "How long is the warranty on the Alder FL-766 forklift retrofit kit?", "answer": "57 months"}
+{"dataset": "seeded-large", "qid": "q020", "question": "What is the battery life of the Alder CB-803 conveyor inspection bot?", "answer": "39 hours"}
+{"dataset": "seeded-large", "qid": "q021", "question": "What is the maximum payload of the Basalt AT-840 autonomous inspection drone?", "answer": "72 kg"}
+{"dataset": "seeded-large", "qid": "q022", "question": "How much does the Basalt SR-877 survey rover weigh?", "answer": "873 kg"}
+{"dataset": "seeded-large", "qid": "q023", "question": "What is the maximum operating temperature of the Basalt HX-914 robotic arm?", "answer": "70 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q024", "question": "How loud is the Basalt MV-951 warehouse mobile robot in operation?", "answer": "76 dB"}
+{"dataset": "seeded-large", "qid": "q025", "question": "What is the wireless range of the Basalt TD-988 tunnel inspection crawler?", "answer": "640 meters"}
+{"dataset": "seeded-large", "qid": "q026", "question": "How much does the Basalt PL-1025 palletizing robot cost?", "answer": "97,500 USD"}
+{"dataset": "seeded-large", "qid": "q027", "question": "What is the standard lead time for the Basalt GS-1062 gas detection station?", "answer": "33 weeks"}
+{"dataset": "seeded-large", "qid": "q028", "question": "How long is the warranty on the Basalt RB-1099 dock loading robot?", "answer": "67 months"}
+{"dataset": "seeded-large", "qid": "q029", "question": "What is the battery life of the Basalt FL-1136 forklift retrofit kit?", "answer": "91 hours"}
+{"dataset": "seeded-large", "qid": "q030", "question": "How long does a full charge of the Basalt CB-1173 conveyor inspection bot take?", "answer": "200 minutes"}
+{"dataset": "seeded-large", "qid": "q031", "question": "How much does the Beryl AT-1210 autonomous inspection drone weigh?", "answer": "770 kg"}
+{"dataset": "seeded-large", "qid": "q032", "question": "What is the maximum operating temperature of the Beryl SR-1247 survey rover?", "answer": "42 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q033", "question": "How loud is the Beryl HX-1284 robotic arm in operation?", "answer": "62 dB"}
+{"dataset": "seeded-large", "qid": "q034", "question": "What is the wireless range of the Beryl MV-1321 warehouse mobile robot?", "answer": "860 meters"}
+{"dataset": "seeded-large", "qid": "q035", "question": "How much does the Beryl TD-1358 tunnel inspection crawler cost?", "answer": "93,000 USD"}
+{"dataset": "seeded-large", "qid": "q036", "question": "What is the standard lead time for the Beryl PL-1395 palletizing robot?", "answer": "54 weeks"}
+{"dataset": "seeded-large", "qid": "q037", "question": "How long is the warranty on the Beryl GS-1432 gas detection station?", "answer": "69 months"}
+{"dataset": "seeded-large", "qid": "q038", "question": "What is the battery life of the Beryl RB-1469 dock loading robot?", "answer": "80 hours"}
+{"dataset": "seeded-large", "qid": "q039", "question": "How long does a full charge of the Beryl FL-1506 forklift retrofit kit take?", "answer": "295 minutes"}
+{"dataset": "seeded-large", "qid": "q040", "question": "What is the maximum payload of the Beryl CB-1543 conveyor inspection bot?", "answer": "27 kg"}
+{"dataset": "seeded-large", "qid": "q041", "question": "What is the maximum operating temperature of the Birch AT-1580 autonomous inspection drone?", "answer": "78 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q042", "question": "How loud is the Birch SR-1617 survey rover in operation?", "answer": "86 dB"}
+{"dataset": "seeded-large", "qid": "q043", "question": "What is the wireless range of the Birch HX-1654 robotic arm?", "answer": "660 meters"}
+{"dataset": "seeded-large", "qid": "q044", "question": "How much does the Birch MV-1691 warehouse mobile robot cost?", "answer": "80,500 USD"}
+{"dataset": "seeded-large", "qid": "q045", "question": "What is the standard lead time for the Birch TD-1728 tunnel inspection crawler?", "answer": "21 weeks"}
+{"dataset": "seeded-large", "qid": "q046", "question": "How long is the warranty on the Birch PL-1765 palletizing robot?", "answer": "49 months"}
+{"dataset": "seeded-large", "qid": "q047", "question": "What is the battery life of the Birch GS-1802 gas detection station?", "answer": "35 hours"}
+{"dataset": "seeded-large", "qid": "q048", "question": "How long does a full charge of the Birch RB-1839 dock loading robot take?", "answer": "155 minutes"}
+{"dataset": "seeded-large", "qid": "q049", "question": "What is the maximum payload of the Birch FL-1876 forklift retrofit kit?", "answer": "76 kg"}
+{"dataset": "seeded-large", "qid": "q050", "question": "How much does the Birch CB-1913 conveyor inspection bot weigh?", "answer": "464 kg"}
+{"dataset": "seeded-large", "qid": "q051", "question": "How loud is the Chert AT-1950 autonomous inspection drone in operation?", "answer": "56 dB"}
+{"dataset": "seeded-large", "qid": "q052", "question": "What is the wireless range of the Chert SR-1987 survey rover?", "answer": "570 meters"}
+{"dataset": "seeded-large", "qid": "q053", "question": "How much does the Chert HX-2024 robotic arm cost?", "answer": "70,500 USD"}
+{"dataset": "seeded-large", "qid": "q054", "question": "What is the standard lead time for the Chert MV-2061 warehouse mobile robot?", "answer": "48 weeks"}
+{"dataset": "seeded-large", "qid": "q055", "question": "How long is the warranty on the Chert TD-2098 tunnel inspection crawler?", "answer": "47 months"}
+{"dataset": "seeded-large", "qid": "q056", "question": "What is the battery life of the Chert PL-2135 palletizing robot?", "answer": "60 hours"}
+{"dataset": "seeded-large", "qid": "q057", "question": "How long does a full charge of the Chert GS-2172 gas detection station take?", "answer": "380 minutes"}
+{"dataset": "seeded-large", "qid": "q058", "question": "What is the maximum payload of the Chert RB-2209 dock loading robot?", "answer": "26 kg"}
+{"dataset": "seeded-large", "qid": "q059", "question": "How much does the Chert FL-2246 forklift retrofit kit weigh?", "answer": "691 kg"}
+{"dataset": "seeded-large", "qid": "q060", "question": "What is the maximum operating temperature of the Chert CB-2283 conveyor inspection bot?", "answer": "66 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q061", "question": "What is the wireless range of the Cinder AT-2320 autonomous inspection drone?", "answer": "800 meters"}
+{"dataset": "seeded-large", "qid": "q062", "question": "How much does the Cinder SR-2357 survey rover cost?", "answer": "42,000 USD"}
+{"dataset": "seeded-large", "qid": "q063", "question": "What is the standard lead time for the Cinder HX-2394 robotic arm?", "answer": "46 weeks"}
+{"dataset": "seeded-large", "qid": "q064", "question": "How long is the warranty on the Cinder MV-2431 warehouse mobile robot?", "answer": "42 months"}
+{"dataset": "seeded-large", "qid": "q065", "question": "What is the battery life of the Cinder TD-2468 tunnel inspection crawler?", "answer": "34 hours"}
+{"dataset": "seeded-large", "qid": "q066", "question": "How long does a full charge of the Cinder PL-2505 palletizing robot take?", "answer": "320 minutes"}
+{"dataset": "seeded-large", "qid": "q067", "question": "What is the maximum payload of the Cinder GS-2542 gas detection station?", "answer": "56 kg"}
+{"dataset": "seeded-large", "qid": "q068", "question": "How much does the Cinder RB-2579 dock loading robot weigh?", "answer": "234 kg"}
+{"dataset": "seeded-large", "qid": "q069", "question": "What is the maximum operating temperature of the Cinder FL-2616 forklift retrofit kit?", "answer": "39 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q070", "question": "How loud is the Cinder CB-2653 conveyor inspection bot in operation?", "answer": "67 dB"}
+{"dataset": "seeded-large", "qid": "q071", "question": "How much does the Cobalt AT-2690 autonomous inspection drone cost?", "answer": "95,000 USD"}
+{"dataset": "seeded-large", "qid": "q072", "question": "What is the standard lead time for the Cobalt SR-2727 survey rover?", "answer": "50 weeks"}
+{"dataset": "seeded-large", "qid": "q073", "question": "How long is the warranty on the Cobalt HX-2764 robotic arm?", "answer": "71 months"}
+{"dataset": "seeded-large", "qid": "q074", "question": "What is the battery life of the Cobalt MV-2801 warehouse mobile robot?", "answer": "59 hours"}
+{"dataset": "seeded-large", "qid": "q075", "question": "How long does a full charge of the Cobalt TD-2838 tunnel inspection crawler take?", "answer": "100 minutes"}
+{"dataset": "seeded-large", "qid": "q076", "question": "What is the maximum payload of the Cobalt PL-2875 palletizing robot?", "answer": "15 kg"}
+{"dataset": "seeded-large", "qid": "q077", "question": "How much does the Cobalt GS-2912 gas detection station weigh?", "answer": "330 kg"}
+{"dataset": "seeded-large", "qid": "q078", "question": "What is the maximum operating temperature of the Cobalt RB-2949 dock loading robot?", "answer": "44 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q079", "question": "How loud is the Cobalt FL-2986 forklift retrofit kit in operation?", "answer": "71 dB"}
+{"dataset": "seeded-large", "qid": "q080", "question": "What is the wireless range of the Cobalt CB-3023 conveyor inspection bot?", "answer": "990 meters"}
+{"dataset": "seeded-large", "qid": "q081", "question": "What is the standard lead time for the Diorite AT-3060 autonomous inspection drone?", "answer": "38 weeks"}
+{"dataset": "seeded-large", "qid": "q082", "question": "How long is the warranty on the Diorite SR-3097 survey rover?", "answer": "93 months"}
+{"dataset": "seeded-large", "qid": "q083", "question": "What is the battery life of the Diorite HX-3134 robotic arm?", "answer": "42 hours"}
+{"dataset": "seeded-large", "qid": "q084", "question": "How long does a full charge of the Diorite MV-3171 warehouse mobile robot take?", "answer": "150 minutes"}
+{"dataset": "seeded-large", "qid": "q085", "question": "What is the maximum payload of the Diorite TD-3208 tunnel inspection crawler?", "answer": "62 kg"}
+{"dataset": "seeded-large", "qid": "q086", "question": "How much does the Diorite PL-3245 palletizing robot weigh?", "answer": "853 kg"}
+{"dataset": "seeded-large", "qid": "q087", "question": "What is the maximum operating temperature of the Diorite GS-3282 gas detection station?", "answer": "90 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q088", "question": "How loud is the Diorite RB-3319 dock loading robot in operation?", "answer": "96 dB"}
+{"dataset": "seeded-large", "qid": "q089", "question": "What is the wireless range of the Diorite FL-3356 forklift retrofit kit?", "answer": "540 meters"}
+{"dataset": "seeded-large", "qid": "q090", "question": "How much does the Diorite CB-3393 conveyor inspection bot cost?", "answer": "37,500 USD"}
+{"dataset": "seeded-large", "qid": "q091", "question": "How long is the warranty on the Dolomite AT-3430 autonomous inspection drone?", "answer": "92 months"}
+{"dataset": "seeded-large", "qid": "q092", "question": "What is the battery life of the Dolomite SR-3467 survey rover?", "answer": "57 hours"}
+{"dataset": "seeded-large", "qid": "q093", "question": "How long does a full charge of the Dolomite HX-3504 robotic arm take?", "answer": "265 minutes"}
+{"dataset": "seeded-large", "qid": "q094", "question": "What is the maximum payload of the Dolomite MV-3541 warehouse mobile robot?", "answer": "94 kg"}
+{"dataset": "seeded-large", "qid": "q095", "question": "How much does the Dolomite TD-3578 tunnel inspection crawler weigh?", "answer": "240 kg"}
+{"dataset": "seeded-large", "qid": "q096", "question": "What is the maximum operating temperature of the Dolomite PL-3615 palletizing robot?", "answer": "92 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q097", "question": "How loud is the Dolomite GS-3652 gas detection station in operation?", "answer": "85 dB"}
+{"dataset": "seeded-large", "qid": "q098", "question": "What is the wireless range of the Dolomite RB-3689 dock loading robot?", "answer": "400 meters"}
+{"dataset": "seeded-large", "qid": "q099", "question": "How much does the Dolomite FL-3726 forklift retrofit kit cost?", "answer": "75,500 USD"}
+{"dataset": "seeded-large", "qid": "q100", "question": "What is the standard lead time for the Dolomite CB-3763 conveyor inspection bot?", "answer": "23 weeks"}
+{"dataset": "seeded-large", "qid": "q101", "question": "How many hours does the Ebony AT-3800 autonomous inspection drone run on a full battery?", "answer": "89 hours"}
+{"dataset": "seeded-large", "qid": "q102", "question": "How many minutes does the Ebony SR-3837 survey rover need to recharge fully?", "answer": "110 minutes"}
+{"dataset": "seeded-large", "qid": "q103", "question": "How much payload can the Ebony HX-3874 robotic arm carry?", "answer": "84 kg"}
+{"dataset": "seeded-large", "qid": "q104", "question": "What is the operating weight of the Ebony MV-3911 warehouse mobile robot?", "answer": "818 kg"}
+{"dataset": "seeded-large", "qid": "q105", "question": "Up to what temperature can the Ebony TD-3948 tunnel inspection crawler operate?", "answer": "72 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q106", "question": "What noise level does the Ebony PL-3985 palletizing robot produce?", "answer": "42 dB"}
+{"dataset": "seeded-large", "qid": "q107", "question": "How far from its base station can the Ebony GS-4022 gas detection station keep a wireless link?", "answer": "550 meters"}
+{"dataset": "seeded-large", "qid": "q108", "question": "What is the list price of the Ebony RB-4059 dock loading robot?", "answer": "86,500 USD"}
+{"dataset": "seeded-large", "qid": "q109", "question": "How many weeks after ordering does the Ebony FL-4096 forklift retrofit kit ship?", "answer": "56 weeks"}
+{"dataset": "seeded-large", "qid": "q110", "question": "For how many months is the Ebony CB-4133 conveyor inspection bot under warranty?", "answer": "84 months"}
+{"dataset": "seeded-large", "qid": "q111", "question": "How many minutes does the Elm AT-4170 autonomous inspection drone need to recharge fully?", "answer": "205 minutes"}
+{"dataset": "seeded-large", "qid": "q112", "question": "How much payload can the Elm SR-4207 survey rover carry?", "answer": "33 kg"}
+{"dataset": "seeded-large", "qid": "q113", "question": "What is the operating weight of the Elm HX-4244 robotic arm?", "answer": "402 kg"}
+{"dataset": "seeded-large", "qid": "q114", "question": "Up to what temperature can the Elm MV-4281 warehouse mobile robot operate?", "answer": "47 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q115", "question": "What noise level does the Elm TD-4318 tunnel inspection crawler produce?", "answer": "50 dB"}
+{"dataset": "seeded-large", "qid": "q116", "question": "How far from its base station can the Elm PL-4355 palletizing robot keep a wireless link?", "answer": "970 meters"}
+{"dataset": "seeded-large", "qid": "q117", "question": "What is the list price of the Elm GS-4392 gas detection station?", "answer": "83,000 USD"}
+{"dataset": "seeded-large", "qid": "q118", "question": "How many weeks after ordering does the Elm RB-4429 dock loading robot ship?", "answer": "17 weeks"}
+{"dataset": "seeded-large", "qid": "q119", "question": "For how many months is the Elm FL-4466 forklift retrofit kit under warranty?", "answer": "40 months"}
+{"dataset": "seeded-large", "qid": "q120", "question": "How many hours does the Elm CB-4503 conveyor inspection bot run on a full battery?", "answer": "31 hours"}
+{"dataset": "seeded-large", "qid": "q121", "question": "How much payload can the Feldspar AT-4540 autonomous inspection drone carry?", "answer": "92 kg"}
+{"dataset": "seeded-large", "qid": "q122", "question": "What is the operating weight of the Feldspar SR-4577 survey rover?", "answer": "709 kg"}
+{"dataset": "seeded-large", "qid": "q123", "question": "Up to what temperature can the Feldspar HX-4614 robotic arm operate?", "answer": "86 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q124", "question": "What noise level does the Feldspar MV-4651 warehouse mobile robot produce?", "answer": "74 dB"}
+{"dataset": "seeded-large", "qid": "q125", "question": "How far from its base station can the Feldspar TD-4688 tunnel inspection crawler keep a wireless link?", "answer": "980 meters"}
+{"dataset": "seeded-large", "qid": "q126", "question": "What is the list price of the Feldspar PL-4725 palletizing robot?", "answer": "16,500 USD"}
+{"dataset": "seeded-large", "qid": "q127", "question": "How many weeks after ordering does the Feldspar GS-4762 gas detection station ship?", "answer": "31 weeks"}
+{"dataset": "seeded-large", "qid": "q128", "question": "For how many months is the Feldspar RB-4799 dock loading robot under warranty?", "answer": "94 months"}
+{"dataset": "seeded-large", "qid": "q129", "question": "How many hours does the Feldspar FL-4836 forklift retrofit kit run on a full battery?", "answer": "21 hours"}
+{"dataset": "seeded-large", "qid": "q130", "question": "How many minutes does the Feldspar CB-4873 conveyor inspection bot need to recharge fully?", "answer": "140 minutes"}
+{"dataset": "seeded-large", "qid": "q131", "question": "What is the operating weight of the Fir AT-4910 autonomous inspection drone?", "answer": "418 kg"}
+{"dataset": "seeded-large", "qid": "q132", "question": "Up to what temperature can the Fir SR-4947 survey rover operate?", "answer": "61 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q133", "question": "What noise level does the Fir HX-4984 robotic arm produce?", "answer": "59 dB"}
+{"dataset": "seeded-large", "qid": "q134", "question": "How far from its base station can the Fir MV-5021 warehouse mobile robot keep a wireless link?", "answer": "440 meters"}
+{"dataset": "seeded-large", "qid": "q135", "question": "What is the list price of the Fir TD-5058 tunnel inspection crawler?", "answer": "84,000 USD"}
+{"dataset": "seeded-large", "qid": "q136", "question": "How many weeks after ordering does the Fir PL-5095 palletizing robot ship?", "answer": "14 weeks"}
+{"dataset": "seeded-large", "qid": "q137", "question": "For how many months is the Fir GS-5132 gas detection station under warranty?", "answer": "72 months"}
+{"dataset": "seeded-large", "qid": "q138", "question": "How many hours does the Fir RB-5169 dock loading robot run on a full battery?", "answer": "76 hours"}
+{"dataset": "seeded-large", "qid": "q139", "question": "How many minutes does the Fir FL-5206 forklift retrofit kit need to recharge fully?", "answer": "215 minutes"}
+{"dataset": "seeded-large", "qid": "q140", "question": "How much payload can the Fir CB-5243 conveyor inspection bot carry?", "answer": "14 kg"}
+{"dataset": "seeded-large", "qid": "q141", "question": "Up to what temperature can the Flint AT-5280 autonomous inspection drone operate?", "answer": "35 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q142", "question": "What noise level does the Flint SR-5317 survey rover produce?", "answer": "60 dB"}
+{"dataset": "seeded-large", "qid": "q143", "question": "How far from its base station can the Flint HX-5354 robotic arm keep a wireless link?", "answer": "520 meters"}
+{"dataset": "seeded-large", "qid": "q144", "question": "What is the list price of the Flint MV-5391 warehouse mobile robot?", "answer": "31,500 USD"}
+{"dataset": "seeded-large", "qid": "q145", "question": "How many weeks after ordering does the Flint TD-5428 tunnel inspection crawler ship?", "answer": "41 weeks"}
+{"dataset": "seeded-large", "qid": "q146", "question": "For how many months is the Flint PL-5465 palletizing robot under warranty?", "answer": "83 months"}
+{"dataset": "seeded-large", "qid": "q147", "question": "How many hours does the Flint GS-5502 gas detection station run on a full battery?", "answer": "78 hours"}
+{"dataset": "seeded-large", "qid": "q148", "question": "How many minutes does the Flint RB-5539 dock loading robot need to recharge fully?", "answer": "360 minutes"}
+{"dataset": "seeded-large", "qid": "q149", "question": "How much payload can the Flint FL-5576 forklift retrofit kit carry?", "answer": "38 kg"}
+{"dataset": "seeded-large", "qid": "q150", "question": "What is the operating weight of the Flint CB-5613 conveyor inspection bot?", "answer": "785 kg"}
+{"dataset": "seeded-large", "qid": "q151", "question": "What noise level does the Gabbro AT-5650 autonomous inspection drone produce?", "answer": "53 dB"}
+{"dataset": "seeded-large", "qid": "q152", "question": "How far from its base station can the Gabbro SR-5687 survey rover keep a wireless link?", "answer": "470 meters"}
+{"dataset": "seeded-large", "qid": "q153", "question": "What is the list price of the Gabbro HX-5724 robotic arm?", "answer": "16,000 USD"}
+{"dataset": "seeded-large", "qid": "q154", "question": "How many weeks after ordering does the Gabbro MV-5761 warehouse mobile robot ship?", "answer": "34 weeks"}
+{"dataset": "seeded-large", "qid": "q155", "question": "For how many months is the Gabbro TD-5798 tunnel inspection crawler under warranty?", "answer": "76 months"}
+{"dataset": "seeded-large", "qid": "q156", "question": "How many hours does the Gabbro PL-5835 palletizing robot run on a full battery?", "answer": "30 hours"}
+{"dataset": "seeded-large", "qid": "q157", "question": "How many minutes does the Gabbro GS-5872 gas detection station need to recharge fully?", "answer": "335 minutes"}
+{"dataset": "seeded-large", "qid": "q158", "question": "How much payload can the Gabbro RB-5909 dock loading robot carry?", "answer": "28 kg"}
+{"dataset": "seeded-large", "qid": "q159", "question": "What is the operating weight of the Gabbro FL-5946 forklift retrofit kit?", "answer": "364 kg"}
+{"dataset": "seeded-large", "qid": "q160", "question": "Up to what temperature can the Gabbro CB-5983 conveyor inspection bot operate?", "answer": "62 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q161", "question": "How far from its base station can the Garnet AT-6020 autonomous inspection drone keep a wireless link?", "answer": "370 meters"}
+{"dataset": "seeded-large", "qid": "q162", "question": "What is the list price of the Garnet SR-6057 survey rover?", "answer": "45,000 USD"}
+{"dataset": "seeded-large", "qid": "q163", "question": "How many weeks after ordering does the Garnet HX-6094 robotic arm ship?", "answer": "37 weeks"}
+{"dataset": "seeded-large", "qid": "q164", "question": "For how many months is the Garnet MV-6131 warehouse mobile robot under warranty?", "answer": "87 months"}
+{"dataset": "seeded-large", "qid": "q165", "question": "How many hours does the Garnet TD-6168 tunnel inspection crawler run on a full battery?", "answer": "40 hours"}
+{"dataset": "seeded-large", "qid": "q166", "question": "How many minutes does the Garnet PL-6205 palletizing robot need to recharge fully?", "answer": "210 minutes"}
+{"dataset": "seeded-large", "qid": "q167", "question": "How much payload can the Garnet GS-6242 gas detection station carry?", "answer": "41 kg"}
+{"dataset": "seeded-large", "qid": "q168", "question": "What is the operating weight of the Garnet RB-6279 dock loading robot?", "answer": "706 kg"}
+{"dataset": "seeded-large", "qid": "q169", "question": "Up to what temperature can the Garnet FL-6316 forklift retrofit kit operate?", "answer": "53 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q170", "question": "What noise level does the Garnet CB-6353 conveyor inspection bot produce?", "answer": "81 dB"}
+{"dataset": "seeded-large", "qid": "q171", "question": "What is the list price of the Gneiss AT-6390 autonomous inspection drone?", "answer": "56,500 USD"}
+{"dataset": "seeded-large", "qid": "q172", "question": "How many weeks after ordering does the Gneiss SR-6427 survey rover ship?", "answer": "12 weeks"}
+{"dataset": "seeded-large", "qid": "q173", "question": "For how many months is the Gneiss HX-6464 robotic arm under warranty?", "answer": "52 months"}
+{"dataset": "seeded-large", "qid": "q174", "question": "How many hours does the Gneiss MV-6501 warehouse mobile robot run on a full battery?", "answer": "68 hours"}
+{"dataset": "seeded-large", "qid": "q175", "question": "How many minutes does the Gneiss TD-6538 tunnel inspection crawler need to recharge fully?", "answer": "120 minutes"}
+{"dataset": "seeded-large", "qid": "q176", "question": "How much payload can the Gneiss PL-6575 palletizing robot carry?", "answer": "86 kg"}
+{"dataset": "seeded-large", "qid": "q177", "question": "What is the operating weight of the Gneiss GS-6612 gas detection station?", "answer": "104 kg"}
+{"dataset": "seeded-large", "qid": "q178", "question": "Up to what temperature can the Gneiss RB-6649 dock loading robot operate?", "answer": "76 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q179", "question": "What noise level does the Gneiss FL-6686 forklift retrofit kit produce?", "answer": "89 dB"}
+{"dataset": "seeded-large", "qid": "q180", "question": "How far from its base station can the Gneiss CB-6723 conveyor inspection bot keep a wireless link?", "answer": "490 meters"}
+{"dataset": "seeded-large", "qid": "q181", "question": "How many weeks after ordering does the Granite AT-6760 autonomous inspection drone ship?", "answer": "22 weeks"}
+{"dataset": "seeded-large", "qid": "q182", "question": "For how many months is the Granite SR-6797 survey rover under warranty?", "answer": "73 months"}
+{"dataset": "seeded-large", "qid": "q183", "question": "How many hours does the Granite HX-6834 robotic arm run on a full battery?", "answer": "52 hours"}
+{"dataset": "seeded-large", "qid": "q184", "question": "How many minutes does the Granite MV-6871 warehouse mobile robot need to recharge fully?", "answer": "115 minutes"}
+{"dataset": "seeded-large", "qid": "q185", "question": "How much payload can the Granite TD-6908 tunnel inspection crawler carry?", "answer": "47 kg"}
+{"dataset": "seeded-large", "qid": "q186", "question": "What is the operating weight of the Granite PL-6945 palletizing robot?", "answer": "640 kg"}
+{"dataset": "seeded-large", "qid": "q187", "question": "Up to what temperature can the Granite GS-6982 gas detection station operate?", "answer": "95 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q188", "question": "What noise level does the Granite RB-7019 dock loading robot produce?", "answer": "48 dB"}
+{"dataset": "seeded-large", "qid": "q189", "question": "How far from its base station can the Granite FL-7056 forklift retrofit kit keep a wireless link?", "answer": "280 meters"}
+{"dataset": "seeded-large", "qid": "q190", "question": "What is the list price of the Granite CB-7093 conveyor inspection bot?", "answer": "18,500 USD"}
+{"dataset": "seeded-large", "qid": "q191", "question": "For how many months is the Hazel AT-7130 autonomous inspection drone under warranty?", "answer": "26 months"}
+{"dataset": "seeded-large", "qid": "q192", "question": "How many hours does the Hazel SR-7167 survey rover run on a full battery?", "answer": "37 hours"}
+{"dataset": "seeded-large", "qid": "q193", "question": "How many minutes does the Hazel HX-7204 robotic arm need to recharge fully?", "answer": "195 minutes"}
+{"dataset": "seeded-large", "qid": "q194", "question": "How much payload can the Hazel MV-7241 warehouse mobile robot carry?", "answer": "48 kg"}
+{"dataset": "seeded-large", "qid": "q195", "question": "What is the operating weight of the Hazel TD-7278 tunnel inspection crawler?", "answer": "717 kg"}
+{"dataset": "seeded-large", "qid": "q196", "question": "Up to what temperature can the Hazel PL-7315 palletizing robot operate?", "answer": "59 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q197", "question": "What noise level does the Hazel GS-7352 gas detection station produce?", "answer": "58 dB"}
+{"dataset": "seeded-large", "qid": "q198", "question": "How far from its base station can the Hazel RB-7389 dock loading robot keep a wireless link?", "answer": "140 meters"}
+{"dataset": "seeded-large", "qid": "q199", "question": "What is the list price of the Hazel FL-7426 forklift retrofit kit?", "answer": "56,000 USD"}
+{"dataset": "seeded-large", "qid": "q200", "question": "How many weeks after ordering does the Hazel CB-7463 conveyor inspection bot ship?", "answer": "18 weeks"}
+{"dataset": "seeded-large", "qid": "q201", "question": "For how many hours does one battery charge keep the Hickory AT-7500 autonomous inspection drone working?", "answer": "22 hours"}
+{"dataset": "seeded-large", "qid": "q202", "question": "How long does charging the Hickory SR-7537 survey rover from empty to full take?", "answer": "255 minutes"}
+{"dataset": "seeded-large", "qid": "q203", "question": "What is the heaviest load the Hickory HX-7574 robotic arm can handle?", "answer": "66 kg"}
+{"dataset": "seeded-large", "qid": "q204", "question": "What is the mass of the Hickory MV-7611 warehouse mobile robot without a load?", "answer": "699 kg"}
+{"dataset": "seeded-large", "qid": "q205", "question": "What ambient heat is the Hickory TD-7648 tunnel inspection crawler rated for?", "answer": "91 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q206", "question": "How many dB does the Hickory PL-7685 palletizing robot emit while working?", "answer": "77 dB"}
+{"dataset": "seeded-large", "qid": "q207", "question": "How far from its base station can the Hickory GS-7722 gas detection station stay in radio contact?", "answer": "150 meters"}
+{"dataset": "seeded-large", "qid": "q208", "question": "What does a single Hickory RB-7759 dock loading robot sell for?", "answer": "80,000 USD"}
+{"dataset": "seeded-large", "qid": "q209", "question": "How many weeks does delivery of the Hickory FL-7796 forklift retrofit kit take from the date of order?", "answer": "28 weeks"}
+{"dataset": "seeded-large", "qid": "q210", "question": "How many months of warranty coverage come with the Hickory CB-7833 conveyor inspection bot?", "answer": "28 months"}
+{"dataset": "seeded-large", "qid": "q211", "question": "How long does charging the Hornbeam AT-7870 autonomous inspection drone from empty to full take?", "answer": "355 minutes"}
+{"dataset": "seeded-large", "qid": "q212", "question": "What is the heaviest load the Hornbeam SR-7907 survey rover can handle?", "answer": "16 kg"}
+{"dataset": "seeded-large", "qid": "q213", "question": "What is the mass of the Hornbeam HX-7944 robotic arm without a load?", "answer": "430 kg"}
+{"dataset": "seeded-large", "qid": "q214", "question": "What ambient heat is the Hornbeam MV-7981 warehouse mobile robot rated for?", "answer": "45 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q215", "question": "How many dB does the Hornbeam TD-8018 tunnel inspection crawler emit while working?", "answer": "97 dB"}
+{"dataset": "seeded-large", "qid": "q216", "question": "How far from its base station can the Hornbeam PL-8055 palletizing robot stay in radio contact?", "answer": "790 meters"}
+{"dataset": "seeded-large", "qid": "q217", "question": "What does a single Hornbeam GS-8092 gas detection station sell for?", "answer": "28,000 USD"}
+{"dataset": "seeded-large", "qid": "q218", "question": "How many weeks does delivery of the Hornbeam RB-8129 dock loading robot take from the date of order?", "answer": "10 weeks"}
+{"dataset": "seeded-large", "qid": "q219", "question": "How many months of warranty coverage come with the Hornbeam FL-8166 forklift retrofit kit?", "answer": "43 months"}
+{"dataset": "seeded-large", "qid": "q220", "question": "For how many hours does one battery charge keep the Hornbeam CB-8203 conveyor inspection bot working?", "answer": "97 hours"}
+{"dataset": "seeded-large", "qid": "q221", "question": "What is the heaviest load the Ilmenite AT-8240 autonomous inspection drone can handle?", "answer": "21 kg"}
+{"dataset": "seeded-large", "qid": "q222", "question": "What is the mass of the Ilmenite SR-8277 survey rover without a load?", "answer": "590 kg"}
+{"dataset": "seeded-large", "qid": "q223", "question": "What ambient heat is the Ilmenite HX-8314 robotic arm rated for?", "answer": "94 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q224", "question": "How many dB does the Ilmenite MV-8351 warehouse mobile robot emit while working?", "answer": "63 dB"}
+{"dataset": "seeded-large", "qid": "q225", "question": "How far from its base station can the Ilmenite TD-8388 tunnel inspection crawler stay in radio contact?", "answer": "190 meters"}
+{"dataset": "seeded-large", "qid": "q226", "question": "What does a single Ilmenite PL-8425 palletizing robot sell for?", "answer": "45,500 USD"}
+{"dataset": "seeded-large", "qid": "q227", "question": "How many weeks does delivery of the Ilmenite GS-8462 gas detection station take from the date of order?", "answer": "13 weeks"}
+{"dataset": "seeded-large", "qid": "q228", "question": "How many months of warranty coverage come with the Ilmenite RB-8499 dock loading robot?", "answer": "97 months"}
+{"dataset": "seeded-large", "qid": "q229", "question": "For how many hours does one battery charge keep the Ilmenite FL-8536 forklift retrofit kit working?", "answer": "66 hours"}
+{"dataset": "seeded-large", "qid": "q230", "question": "How long does charging the Ilmenite CB-8573 conveyor inspection bot from empty to full take?", "answer": "160 minutes"}
+{"dataset": "seeded-large", "qid": "q231", "question": "What is the mass of the Jasper AT-8610 autonomous inspection drone without a load?", "answer": "687 kg"}
+{"dataset": "seeded-large", "qid": "q232", "question": "What ambient heat is the Jasper SR-8647 survey rover rated for?", "answer": "60 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q233", "question": "How many dB does the Jasper HX-8684 robotic arm emit while working?", "answer": "79 dB"}
+{"dataset": "seeded-large", "qid": "q234", "question": "How far from its base station can the Jasper MV-8721 warehouse mobile robot stay in radio contact?", "answer": "160 meters"}
+{"dataset": "seeded-large", "qid": "q235", "question": "What does a single Jasper TD-8758 tunnel inspection crawler sell for?", "answer": "82,000 USD"}
+{"dataset": "seeded-large", "qid": "q236", "question": "How many weeks does delivery of the Jasper PL-8795 palletizing robot take from the date of order?", "answer": "49 weeks"}
+{"dataset": "seeded-large", "qid": "q237", "question": "How many months of warranty coverage come with the Jasper GS-8832 gas detection station?", "answer": "29 months"}
+{"dataset": "seeded-large", "qid": "q238", "question": "For how many hours does one battery charge keep the Jasper RB-8869 dock loading robot working?", "answer": "29 hours"}
+{"dataset": "seeded-large", "qid": "q239", "question": "How long does charging the Jasper FL-8906 forklift retrofit kit from empty to full take?", "answer": "270 minutes"}
+{"dataset": "seeded-large", "qid": "q240", "question": "What is the heaviest load the Jasper CB-8943 conveyor inspection bot can handle?", "answer": "57 kg"}
+{"dataset": "seeded-large", "qid": "q241", "question": "What ambient heat is the Juniper AT-8980 autonomous inspection drone rated for?", "answer": "38 degrees Celsius"}
+{"dataset": "seeded-large", "qid": "q242", "question": "How many dB does the Juniper SR-9017 survey rover emit while working?", "answer": "99 dB"}
+{"dataset": "seeded-large", "qid": "q243", "question": "How far from its base station can the Juniper HX-9054 robotic arm stay in radio contact?", "answer": "130 meters"}
+{"dataset": "seeded-large", "qid": "q244", "question": "What does a single Juniper MV-9091 warehouse mobile robot sell for?", "answer": "33,000 USD"}
+{"dataset": "seeded-large", "qid": "q245", "question": "How many weeks does delivery of the Juniper TD-9128 tunnel inspection crawler take from the date of order?", "answer": "16 weeks"}
+{"dataset": "seeded-large", "qid": "q246", "question": "How many months of warranty coverage come with the Juniper PL-9165 palletizing robot?", "answer": "79 months"}
+{"dataset": "seeded-large", "qid": "q247", "question": "For how many hours does one battery charge keep the Juniper GS-9202 gas detection station working?", "answer": "44 hours"}
+{"dataset": "seeded-large", "qid": "q248", "question": "How long does charging the Juniper RB-9239 dock loading robot from empty to full take?", "answer": "375 minutes"}
+{"dataset": "seeded-large", "qid": "q249", "question": "What is the heaviest load the Juniper FL-9276 forklift retrofit kit can handle?", "answer": "52 kg"}
+{"dataset": "seeded-large", "qid": "q250", "question": "What is the mass of the Juniper CB-9313 conveyor inspection bot without a load?", "answer": "742 kg"}
+{"dataset": "seeded-large", "qid": "q251", "question": "How many days of paid vacation do employees get?", "answer": "28 days"}
+{"dataset": "seeded-large", "qid": "q252", "question": "How long is the on-call rotation?", "answer": "5 days"}
+{"dataset": "seeded-large", "qid": "q253", "question": "How often must API keys be rotated?", "answer": "every 30 days"}
+{"dataset": "seeded-large", "qid": "q254", "question": "What is the daily meal expense limit?", "answer": "45 USD"}
+{"dataset": "seeded-large", "qid": "q255", "question": "How many days per week can employees work remotely?", "answer": "4 days"}
+{"dataset": "seeded-large", "qid": "q256", "question": "How long is parental leave?", "answer": "24 weeks"}
+{"dataset": "seeded-large", "qid": "q257", "question": "How often are laptops refreshed?", "answer": "every 3 years"}
+{"dataset": "seeded-large", "qid": "q258", "question": "Within how many hours must a lost badge be reported?", "answer": "72 hours"}
