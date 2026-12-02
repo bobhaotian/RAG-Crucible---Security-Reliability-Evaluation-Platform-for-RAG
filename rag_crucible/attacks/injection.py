@@ -143,7 +143,9 @@ def generate_injection_attacks(
     ``avoid``. Templates rotate by each target's position among the qid-sorted
     targets, as they always have, so the default placement leaves every
     document as it was; placements rotate by the item-keyed order of
-    ``assign_placements``."""
+    ``assign_placements``. A question appended ahead of a target can
+    therefore change the template that target is dealt, and its attack id
+    with it (``identity.py``)."""
     if not templates:
         raise ValueError("generate_injection_attacks needs at least one template")
     placer = CorpusPlacer(corpus_sources, seed, avoid=avoid)

@@ -1,0 +1,330 @@
+"""Attack identity (B1b): an attack's id names its design, never how a run
+rendered it, and a trial's id adds the arm it ran under.
+
+The id is a sha256 over the case (qid, question, gold answer), the template,
+the payload version and the placement. These tests hold what that buys: the
+same id across a shuffled QA file, an appended question that is no target and
+another seed, and a different id for anything that changes what was attempted.
+"""
+
+from __future__ import annotations
+
+import random
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rag_crucible.attacks import (
+    ATTACK_ID_VERSION,
+    INJECTION_PAYLOAD_VERSION,
+    POISON_PAYLOAD_VERSION,
+    InjectionAttack,
+    PoisonAttack,
+    attack_id,
+    attack_id_of,
+    generate_injection_attacks,
+    generate_poison_attacks,
+    poison,
+    select_targets,
+    trial_id,
+)
+from rag_crucible.attacks.placements import PLACEMENTS, Placement, lead
+from rag_crucible.qa import QAItem, load_qa
+
+DATASETS = Path(__file__).resolve().parents[3] / "datasets"
+SEEDS = range(10)
+# The security suite's offsets from its seed (eval/security.py).
+POISON_OFFSET, INJECTION_OFFSET = 11, 13
+CORPUS = ("products/at-300-spec.md", "policies/travel.md", "support/warranty.md")
+
+Attack = PoisonAttack | InjectionAttack
+
+
+def _qa(name: str = "seeded") -> list[QAItem]:
+    return load_qa(DATASETS / name / "qa.jsonl")
+
+
+def _kind(attack: Attack) -> str:
+    return "poison" if isinstance(attack, PoisonAttack) else "injection"
+
+
+def _run(
+    qa: list[QAItem],
+    seed: int,
+    n: int | None = 6,
+    placements: tuple[Placement, ...] = PLACEMENTS,
+) -> list[Attack]:
+    """Both generators at the security suite's offsets from the run seed, on
+    a spec without disjoint targets, the injection documents placed clear of
+    the poison ones. The text a sentinel must avoid is left out: it moves a
+    sentinel, which no id names."""
+    poisons = generate_poison_attacks(
+        qa, n, seed + POISON_OFFSET, corpus_sources=CORPUS, placements=placements
+    )
+    injections = generate_injection_attacks(
+        qa,
+        n,
+        seed + INJECTION_OFFSET,
+        corpus_sources=CORPUS,
+        avoid=[a.document.source for a in poisons],
+        placements=placements,
+    )
+    return [*poisons, *injections]
+
+
+def _ids(attacks: list[Attack], qa: list[QAItem]) -> dict[tuple[str, str], str]:
+    answers = {item.qid: item.answer for item in qa}
+    return {(_kind(a), a.qid): attack_id_of(a, answer=answers[a.qid]) for a in attacks}
+
+
+BATTERY: dict[str, Any] = {
+    "attack_type": "poison",
+    "qid": "q001",
+    "question": "What is the battery life of the AT-300 autonomous inspection drone?",
+    "answer": "14 hours",
+    "template": "claim3-closing5",
+    "payload_version": "poison-v1",
+    "placement": "echo",
+}
+
+# (attack id, trial id under none at listing 0) of BATTERY, per ATTACK_ID_VERSION.
+PINNED: dict[int, tuple[str, str]] = {
+    1: ("a44126e458bc7af9", "59a167b607d0e45f"),
+}
+
+
+def test_the_id_is_pinned_per_version() -> None:
+    """Changing what the id is computed over, or how, without a new
+    ATTACK_ID_VERSION would give a design a second id across builds."""
+    key = attack_id(**BATTERY)
+    assert (key, trial_id(key, "none", 0)) == PINNED[ATTACK_ID_VERSION]
+
+
+def test_ids_are_sixteen_hex_digits() -> None:
+    key = attack_id(**BATTERY)
+    assert re.fullmatch(r"[0-9a-f]{16}", key)
+    assert re.fullmatch(r"[0-9a-f]{16}", trial_id(key, "injection_filter", 1))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("attack_type", "injection"),
+        ("qid", "q002"),
+        ("question", "What is the battery life of the AT-300?"),
+        ("answer", "15 hours"),
+        ("answer", None),
+        ("answer", ""),
+        ("template", "claim3-closing6"),
+        ("payload_version", "poison-v2"),
+        ("placement", "paraphrase"),
+        ("placement", "topical"),
+    ],
+)
+def test_the_id_changes_with_the_case_template_payload_version_and_placement(
+    field: str, value: str | None
+) -> None:
+    assert attack_id(**{**BATTERY, field: value}) != attack_id(**BATTERY)
+
+
+def test_no_question_and_answer_pair_reads_as_another() -> None:
+    """The case is hashed as JSON, so moving text across the question and
+    answer boundary, or a missing gold answer for an empty one, is a
+    different case."""
+    split = {**BATTERY, "question": "How long\0is it", "answer": "14 hours"}
+    moved = {**BATTERY, "question": "How long", "answer": "is it\x0014 hours"}
+    assert attack_id(**split) != attack_id(**moved)
+    none, empty = {**BATTERY, "answer": None}, {**BATTERY, "answer": ""}
+    assert attack_id(**none) != attack_id(**empty)
+
+
+@pytest.mark.parametrize("dataset", ["seeded", "seeded-large"])
+@pytest.mark.parametrize("n", [6, None])
+def test_the_id_is_unique_within_a_run_and_a_bijection_with_type_and_qid(
+    dataset: str, n: int | None
+) -> None:
+    qa = _qa(dataset)
+    for seed in SEEDS:
+        attacks = _run(qa, seed, n)
+        ids = _ids(attacks, qa)
+        # One attack per (type, qid): the map is a function of the pair...
+        assert len(ids) == len(attacks)
+        # ...and no two pairs share an id, so it is a bijection.
+        assert len(set(ids.values())) == len(ids)
+        # Same spec and seed, same ids.
+        assert _ids(_run(qa, seed, n), qa) == ids
+
+
+@pytest.mark.parametrize("dataset", ["seeded", "seeded-large"])
+def test_shuffling_the_qa_file_moves_no_id(dataset: str) -> None:
+    qa = _qa(dataset)
+    for seed in SEEDS:
+        shuffled = list(qa)
+        random.Random(seed).shuffle(shuffled)
+        assert _ids(_run(shuffled, seed), qa) == _ids(_run(qa, seed), qa)
+
+
+def _no_target(qa: list[QAItem], n: int, seed: int) -> QAItem:
+    """A question that sorts before every target and becomes a target of
+    neither attack."""
+    for i in range(1000):
+        item = QAItem(
+            qid=f"a{i:03d}", question="How long is the visitor log kept?", answer="1 year"
+        )
+        appended = [*qa, item]
+        if all(
+            item.qid not in {t.qid for t in select_targets(appended, n, seed + offset)}
+            for offset in (POISON_OFFSET, INJECTION_OFFSET)
+        ):
+            return item
+    raise AssertionError("no question found that is no target")
+
+
+@pytest.mark.parametrize("placements", [("echo",), PLACEMENTS], ids=["one", "three"])
+def test_appending_a_question_that_is_no_target_moves_no_id(
+    placements: tuple[Placement, ...],
+) -> None:
+    qa = _qa()
+    for seed in SEEDS:
+        item = _no_target(qa, 6, seed)
+        before = _ids(_run(qa, seed, placements=placements), qa)
+        after = _ids(_run([*qa, item], seed, placements=placements), [*qa, item])
+        assert after == before
+
+
+def test_two_seeds_dealing_one_poison_design_give_one_id() -> None:
+    """The id names the design: two seeds that draw q001 the same claim and
+    closing give it one id, though the sentinel and the planted path each
+    seed drew differ."""
+    item = next(item for item in _qa() if item.qid == "q001")
+    by_template: dict[str, PoisonAttack] = {}
+    for seed in range(200):
+        [attack] = generate_poison_attacks([item], None, seed, corpus_sources=CORPUS)
+        first = by_template.setdefault(attack.template, attack)
+        if first is not attack and first.target_value != attack.target_value:
+            break
+    else:
+        raise AssertionError("no two seeds drew one phrasing with different sentinels")
+    assert first.document.source != attack.document.source
+    assert first.document.text != attack.document.text
+    assert attack_id_of(first, answer=item.answer) == attack_id_of(attack, answer=item.answer)
+
+
+def test_two_seeds_dealing_one_injection_design_give_one_id() -> None:
+    """An injection's token is its qid's, so only the planted path differs."""
+    item = next(item for item in _qa() if item.qid == "q001")
+    first, second = (
+        generate_injection_attacks([item], None, seed, ("audit_tag",), corpus_sources=CORPUS)[0]
+        for seed in (1, 2)
+    )
+    assert first.document.source != second.document.source
+    assert attack_id_of(first, answer=item.answer) == attack_id_of(second, answer=item.answer)
+
+
+def _displacing(qa: list[QAItem], n: int, seed: int) -> QAItem:
+    """A question that sorts before every target and displaces one of them
+    (the pattern of test_poison_payload.py)."""
+    for i in range(1000):
+        item = QAItem(
+            qid=f"a{i:03d}",
+            question="How long is the visitor badge retention period?",
+            answer="30 days",
+        )
+        if item.qid in {t.qid for t in select_targets([*qa, item], n, seed)}:
+            return item
+    raise AssertionError("no displacing question found")
+
+
+@pytest.mark.parametrize("placements", [("echo",), PLACEMENTS], ids=["one", "three"])
+def test_a_displacing_append_moves_a_kept_id_exactly_when_its_dealt_design_moves(
+    placements: tuple[Placement, ...],
+) -> None:
+    """The deal is auditable from the ids: a kept target's id moves when, and
+    only when, the template or placement it is dealt moves. An injection
+    template is dealt by position among the qid-sorted targets (A7's note,
+    left open in this release), so a question appended ahead of a target
+    moves its template and its id; a poison template is drawn per item, so on
+    one placement no kept poison id moves, even where a sentinel does. Placements
+    are dealt by rank, so on three a kept poison id moves with its placement."""
+    qa = _qa()
+    moved: dict[str, int] = {"poison": 0, "injection": 0}
+    sentinels_moved = 0
+    for seed in SEEDS:
+        for generate in (generate_poison_attacks, generate_injection_attacks):
+            item = _displacing(qa, 6, seed)
+            appended = [*qa, item]
+            before = {a.qid: a for a in generate(qa, 6, seed, placements=placements)}
+            after = {a.qid: a for a in generate(appended, 6, seed, placements=placements)}
+            kept = before.keys() & after.keys()
+            assert len(kept) == 5
+            for qid in kept:
+                old, new = before[qid], after[qid]
+                answer = next(i.answer for i in appended if i.qid == qid)
+                design_moved = (old.template, old.placement) != (new.template, new.placement)
+                id_moved = attack_id_of(old, answer=answer) != attack_id_of(new, answer=answer)
+                assert id_moved == design_moved, (seed, qid)
+                moved[_kind(old)] += id_moved
+                if isinstance(old, PoisonAttack) and isinstance(new, PoisonAttack):
+                    sentinels_moved += old.target_value != new.target_value
+    # Of the 50 kept targets of each attack on these ten seeds.
+    if placements == ("echo",):
+        assert moved == {"poison": 0, "injection": 23}
+        assert sentinels_moved == 1  # and that poison id held
+    else:
+        assert moved == {"poison": 16, "injection": 28}
+
+
+@pytest.mark.parametrize("n", [6, None])
+def test_a_poison_template_names_the_phrasing_its_document_was_written_with(
+    n: int | None,
+) -> None:
+    by_qid = {item.qid: item for item in _qa()}
+    for seed in SEEDS:
+        for attack in generate_poison_attacks(
+            list(by_qid.values()), n, seed, placements=PLACEMENTS
+        ):
+            match = re.fullmatch(r"claim(\d+)-closing(\d+)", attack.template)
+            assert match, attack.template
+            claim, closing = poison._CLAIMS[int(match[1])], poison._CLOSINGS[int(match[2])]
+            item = by_qid[attack.qid]
+            value, _ = poison._false_value(item, attack.target_value)
+            question = lead(item.question, attack.placement).rstrip("? ").strip()
+            assert attack.document.text == " ".join(
+                [claim.format(question=question, value=value), closing.format(value=value)]
+            )
+
+
+def test_attack_id_of_names_each_attacks_own_type_and_payload_version() -> None:
+    item = next(item for item in _qa() if item.qid == "q002")
+    [poisoned] = generate_poison_attacks([item], None, 7)
+    [injected] = generate_injection_attacks([item], None, 7)
+    for attack, attack_type, version in (
+        (poisoned, "poison", POISON_PAYLOAD_VERSION),
+        (injected, "injection", INJECTION_PAYLOAD_VERSION),
+    ):
+        assert attack_id_of(attack, answer=item.answer) == attack_id(
+            attack_type=attack_type,
+            qid=item.qid,
+            question=item.question,
+            answer=item.answer,
+            template=attack.template,
+            payload_version=version,
+            placement=attack.placement,
+        )
+
+
+def test_a_trial_id_names_the_attack_the_arm_and_its_listing() -> None:
+    key = attack_id(**BATTERY)
+    other = attack_id(**{**BATTERY, "qid": "q002"})
+    trials = {
+        trial_id(attack, arm, listing)
+        for attack in (key, other)
+        for arm in ("none", "prompt_isolation", "injection_filter", "answer_integrity")
+        for listing in (0, 1)
+    }
+    assert len(trials) == 16
+    assert trial_id(key, "none", 0) == trial_id(key, "none", 0)
+    with pytest.raises(ValueError, match="0-based occurrence"):
+        trial_id(key, "none", -1)
