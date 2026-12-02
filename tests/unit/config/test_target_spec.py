@@ -18,6 +18,7 @@ from rag_crucible.config.models import (
     INDEX_WITH_TARGET,
     NO_NONE_ARM,
     PIPELINE_WITH_TARGET,
+    TargetConfig,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -377,3 +378,33 @@ def test_a_connected_targets_skipped_security_suite_needs_no_questions() -> None
     raw["suites"] = {"faithfulness": {"judge": {"kind": "heuristic"}}}
     with pytest.raises(MissingQuestionsError):
         RunSpec.model_validate(raw).require_questions()
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"answer": "/abs/live.py:answer"},
+        {"url": "http://127.0.0.1:8000/ask"},
+        {"build": "/abs/crucible_target.py:build"},
+    ],
+    ids=["answer", "url", "build"],
+)
+def test_a_target_given_as_a_config_instance_validates_as_its_mapping_does(
+    config: dict[str, Any],
+) -> None:
+    """A library caller may build the target in Python: the defaults a
+    connected target gets (nothing filtered) apply to the instance too."""
+    corpus = {"documents": str(SEEDED / "corpus"), "qa": str(SEEDED / "qa.jsonl")}
+    raw = {
+        "name": "x",
+        "corpus": corpus,
+        "suites": {"faithfulness": {"judge": {"kind": "heuristic"}}},
+    }
+    from_mapping = RunSpec.model_validate({**raw, "target": config})
+    from_instance = RunSpec.model_validate({**raw, "target": TargetConfig.model_validate(config)})
+    assert from_instance.canonical_json() == from_mapping.canonical_json()
+    if "build" not in config:
+        bare = RunSpec.model_validate(
+            {**raw, "corpus": {"qa": corpus["qa"]}, "target": TargetConfig.model_validate(config)}
+        )
+        assert bare.ingest.max_filter_drop_rate is None

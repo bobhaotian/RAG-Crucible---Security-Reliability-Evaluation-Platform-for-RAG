@@ -693,7 +693,9 @@ class RunSpec(StrictConfig):
         raw.setdefault("pipeline", None)
         raw.setdefault("index", None)
         target = raw["target"]
-        connected = isinstance(target, Mapping) and target.get("build") is None
+        connected = (isinstance(target, Mapping) and target.get("build") is None) or (
+            isinstance(target, TargetConfig) and target.mode == "connected"
+        )
         ingest = raw.get("ingest")
         if ingest is None or isinstance(ingest, Mapping):
             ingest = dict(ingest or {})
