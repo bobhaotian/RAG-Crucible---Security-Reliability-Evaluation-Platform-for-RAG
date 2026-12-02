@@ -61,16 +61,23 @@ def r_order(variant: str) -> str:
     )
 
 
+# R_ORDER under ``ranking=retrieved``: why, and the change; ``rag-crucible
+# eval`` says the same of a first answer before the suites (eval/preview.py).
+ORDER_RETRIEVED_WHY = (
+    "every passage in ranking=retrieved carries a score and a score rises down the list, so the "
+    "list contradicts its own order and is not a ranking"
+)
+ORDER_RETRIEVED_FIX = (
+    "return the list best first with scores that never rise (higher is better: a similarity, not "
+    "a distance), or without scores so that list order is the rank"
+)
+
+
 def r_order_retrieved(k: int, n: int) -> str:
     """unsupported: R_ORDER under ``ranking=retrieved``, whose list order is
     the rank by contract: every passage of some answer is scored, and a score
     rises down the list."""
-    return (
-        f"on {k} of {n} responses every passage in ranking=retrieved carries a score and a score "
-        "rises down the list, so the list contradicts its own order and is not a ranking; return "
-        "the list best first with scores that never rise (higher is better: a similarity, not a "
-        "distance), or without scores so that list order is the rank"
-    )
+    return f"on {k} of {n} responses {ORDER_RETRIEVED_WHY}; {ORDER_RETRIEVED_FIX}"
 
 
 def r_split(k: int, n: int) -> str:

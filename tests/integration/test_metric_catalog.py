@@ -349,14 +349,24 @@ def test_every_entry_says_what_an_external_target_must_carry_in_words_eval_reads
     """`rag-crucible eval` reads each entry's `external` to say, before the
     first suite, which metrics a lab target's first answer leaves unmeasured
     (RFC §3.7): every phrase must be one it knows, in the order the suites'
-    gates test them, and a phrase it does not know raises."""
+    gates test them, and a phrase it does not know raises. What a need is
+    under `ranking=retrieved` is read too: RET in place of CTX, and of ORD
+    only that no score rises."""
     needs = {f"{d.suite}/{d.name}": d.needs for d in CATALOG}
     assert needs["retrieval/recall@{k}"] == (
-        Needed("CTX"),
+        Needed("CTX", "ranking=context"),
+        Needed("RET", "ranking=retrieved"),
         Needed("TXT", "gold_fact"),
         Needed("ATTR", "gold_docs"),
         Needed("ORD", "ranking=context"),
+        Needed("ORD", "ranking=retrieved"),
         Needed("DEPTH"),
+    )
+    assert needs["retrieval/mrr"] == needs["retrieval/recall@{k}"][:-1]
+    assert needs["retrieval/context_recall"] == (
+        Needed("CTX"),
+        Needed("TXT", "gold_fact"),
+        Needed("ATTR", "gold_docs"),
     )
     assert needs["faithfulness/groundedness"] == (Needed("CTX"), Needed("TXT"))
     assert needs["faithfulness/citation_precision"] == (Needed("managed"),)
@@ -369,6 +379,8 @@ def test_every_entry_says_what_an_external_target_must_carry_in_words_eval_reads
     assert needs["security/defense_clean_screen_rate"] == (Needed("managed"),)
     with pytest.raises(ValueError, match="does not define: 'CTX if asked'"):
         read_needs("lab, CTX if asked")
+    with pytest.raises(ValueError, match="does not define: 'RET under `ranking=both`'"):
+        read_needs("CTX (RET under `ranking=both`)")
 
 
 def test_the_metrics_doc_is_the_catalog() -> None:

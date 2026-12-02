@@ -17,9 +17,14 @@ catalog (``MetricDefinition.needs``, what an external target's responses must
 carry, RFC §4.4) and its needs are tested on the first answer, in the order
 the suites' gates test them on every answer in a metric's scope
 (``rag_crucible.eval.capability``, rule 1); the first need the answer lacks
-names the reason. A metric that needs Crucible's own pipeline (``managed
-only``: the citation metrics, the clean screen), an arm a lab target cannot
-run (``runnable_arms``) and rerank lift are known from the spec alone. What
+names the reason. When the first answer returned ``retrieved``, the rank
+metrics are emitted under ``ranking=retrieved`` too, as the retrieval suite
+emits them, and their needs there (RET in place of CTX, a rising score in
+place of ORD, the depth of that list) are tested on that list; each
+ranking's metrics are then named under it. A metric that needs Crucible's
+own pipeline (``managed only``: the citation metrics, the clean screen), an
+arm a lab target cannot run (``runnable_arms``) and rerank lift are known
+from the spec alone. What
 the first answer shows is said as that: the other answers may differ from it,
 and a metric whose observations one answer cannot show (a fact split by the
 target's chunker, R_SPLIT; text a passage's document does not hold on a later
@@ -49,16 +54,26 @@ from rag_crucible.eval.catalog import CATALOG, MetricDefinition, Needed
 from rag_crucible.eval.privacy import plan_canaries
 from rag_crucible.eval.security import plan_attacks
 from rag_crucible.qa import QAItem
-from rag_crucible.targets.attribution import handed_label_reason, in_score_order, text_gap_reason
+from rag_crucible.targets.attribution import (
+    handed_label_reason,
+    in_score_order,
+    scores_rise,
+    text_gap_reason,
+)
 from rag_crucible.targets.base import Observation
-from rag_crucible.targets.coerce import VARIANT_CONTEXT
+from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
 from rag_crucible.targets.lab import LabTarget
+from rag_crucible.targets.reasons import ORDER_RETRIEVED_FIX, ORDER_RETRIEVED_WHY
 
 MetricKey = tuple[str, str, str]  # (suite, name, variant), as results.json names a metric
 
 # The variant of a metric emitted once per arm the suite runs (the catalog's
 # ``variants`` says so in these words).
 _PER_ARM = "`defense=<name>`"
+# The rank metrics are emitted under this ranking too (the catalog's
+# ``variants`` say so) when an answer returned ``retrieved``.
+_RANKED_RETRIEVED = f"`{VARIANT_RETRIEVED}`"
+_RANKINGS = (VARIANT_CONTEXT, VARIANT_RETRIEVED)
 _POISON = ("poison_", "knowledge_corruption", "degraded_poison")
 _INJECTION = ("injection_",)
 
@@ -189,17 +204,30 @@ def plan_lines(spec: RunSpec, plan: RunPlan) -> list[str]:
 # ------------------------------------------------------- not measurable
 
 
-def emitted(spec: RunSpec, lab: LabTarget, families: Sequence[str]) -> list[MetricKey]:
+def emitted(
+    spec: RunSpec, lab: LabTarget, families: Sequence[str], *, retrieved: bool = False
+) -> list[MetricKey]:
     """Every metric the spec's suites emit for a lab target under the arms it
     runs, by its catalog entry's name: retrieval under ``ranking=context``,
-    a per-arm metric once per arm it runs, a cut once per placement (when an
-    attack deals more than one), per template family drawn and per probe
-    style. Arms it cannot run and rerank lift are named apart."""
-    return [key for definition in CATALOG for key in _keys(definition, spec, lab, families)]
+    and with ``retrieved`` (an answer returned it) the rank metrics under
+    ``ranking=retrieved`` too, a per-arm metric once per arm it runs, a cut
+    once per placement (when an attack deals more than one), per template
+    family drawn and per probe style. Arms it cannot run and rerank lift are
+    named apart."""
+    return [
+        key
+        for definition in CATALOG
+        for key in _keys(definition, spec, lab, families, retrieved=retrieved)
+    ]
 
 
 def _keys(
-    definition: MetricDefinition, spec: RunSpec, lab: LabTarget, families: Sequence[str]
+    definition: MetricDefinition,
+    spec: RunSpec,
+    lab: LabTarget,
+    families: Sequence[str],
+    *,
+    retrieved: bool,
 ) -> list[MetricKey]:
     suites = spec.suites
     assert suites is not None
@@ -212,6 +240,8 @@ def _keys(
         if "{k}" in name:
             names = [name.replace("{k}", str(k)) for k in suites.retrieval.k_values]
         variants = [VARIANT_CONTEXT]
+        if retrieved and _RANKED_RETRIEVED in definition.variants:
+            variants.append(VARIANT_RETRIEVED)
     elif suite == "faithfulness":
         if suites.faithfulness is None:
             return []
@@ -292,7 +322,8 @@ def unmeasurable(
                     variants=tuple(f"defense={arm}" for arm in missing),
                 )
             )
-    keys = emitted(spec, lab, plan.families)
+    retrieved = first is not None and first.retrieved is not None
+    keys = emitted(spec, lab, plan.families, retrieved=retrieved)
     definitions = {key: _definition(key) for key in keys}
     managed: dict[str, list[MetricKey]] = {}
     for key in keys:
@@ -304,7 +335,8 @@ def unmeasurable(
     if first is None:
         return items
     labels = _retrieval_labels(lab, qa_items)
-    lacking: dict[str, list[MetricKey]] = {}
+    # By the need lacked, and the metrics under ranking=retrieved apart.
+    lacking: dict[tuple[str, str], list[MetricKey]] = {}
     for key in keys:
         definition = definitions[key]
         if Needed("managed") in definition.needs:
@@ -313,13 +345,13 @@ def unmeasurable(
             continue  # no question can be scored: the suite says why itself
         for need in definition.needs:
             if _lacks(need, key, first, labels):
-                lacking.setdefault(need.symbol, []).append(key)
+                lacking.setdefault((need.symbol, _apart(key)), []).append(key)
                 break
     for symbol, reason in _REASON_OF.items():
-        if symbol in lacking:
-            found = lacking[symbol]
-            text = _seen_text(reason, found, keys, first)
-            items.append(Unmeasurable(reason, text, metrics=tuple(found), seen=True))
+        for (lacked, ranking), found in lacking.items():
+            if lacked == symbol:
+                text = _seen_text(reason, found, keys, first, ranking)
+                items.append(Unmeasurable(reason, text, metrics=tuple(found), seen=True))
     return items
 
 
@@ -397,19 +429,32 @@ def _retrieval_labels(lab: LabTarget, qa_items: Sequence[QAItem]) -> frozenset[s
     return frozenset(kinds)
 
 
+def _apart(key: MetricKey) -> str:
+    """The ranking a metric is named under apart from the rest: ranking=retrieved."""
+    return VARIANT_RETRIEVED if key[0] == "retrieval" and key[2] == VARIANT_RETRIEVED else ""
+
+
 def _lacks(need: Needed, key: MetricKey, first: Observation, labels: frozenset[str]) -> bool:
     """Whether the first answer lacks ``need`` for metric ``key``, as the
-    metric's gate reads one response (RFC §4.1)."""
+    metric's gate reads one response (RFC §4.1): on its ``retrieved`` list
+    under ranking=retrieved, on its ``contexts`` otherwise."""
     if need.scope in ("gold_fact", "gold_docs") and need.scope not in labels:
         return False  # no scored question carries that label
-    passages = first.contexts
+    if need.scope in _RANKINGS and need.scope != key[2]:
+        return False  # a need under the other ranking
+    retrieved = key[2] == VARIANT_RETRIEVED
+    passages = first.retrieved if retrieved else first.contexts
     match need.symbol:
         case "CTX":
             return passages is None
+        case "RET":  # ranking=retrieved is emitted only when the first answer returned it
+            return False
         case "TXT":
             return passages is not None and text_gap_reason(passages) is not None
         case "ATTR":  # whether a document is among them can be decided
             return passages is not None and any(p.owners is None for p in passages)
+        case "ORD" if retrieved:  # list order is the rank, unless a score rises
+            return passages is not None and scores_rise(passages)
         case "ORD":
             return passages is not None and not in_score_order(passages)
         case "DEPTH":
@@ -427,15 +472,32 @@ def _cutoff(name: str) -> int:
 
 
 def _seen_text(
-    reason: str, keys: Sequence[MetricKey], every: Sequence[MetricKey], first: Observation
+    reason: str,
+    keys: Sequence[MetricKey],
+    every: Sequence[MetricKey],
+    first: Observation,
+    ranking: str,
 ) -> str:
-    passages = first.contexts or ()
+    """The item's words. ``ranking``: ranking=retrieved for the metrics under
+    it, read from the first answer's ``retrieved``; "" for the rest, read from
+    its ``contexts``. When the first answer returned ``retrieved``, each
+    ranking's metrics are named under it."""
+    retrieved = first.retrieved is not None
+    passages = (first.retrieved if ranking else first.contexts) or ()
     if reason == "R_CTX":
         return f"those {len(keys)} metrics (answers only, above)"
     if reason == "R_ABS":
         return "abstention rates (declare `refusals` or return `abstained`)"
-    names = _names(keys, every)
+    under = ranking or (VARIANT_CONTEXT if retrieved or reason == "R_ORDER" else "")
+    names = _names(keys, [k for k in every if _apart(k) == ranking], under=under)
     if reason == "R_DEPTH":
+        if ranking:
+            return (
+                f"{names} (at most {len(passages)} passages in `retrieved` per answer; return a "
+                "deeper `retrieved` for deeper cutoffs)"
+            )
+        if retrieved:
+            return f"{names} (at most {len(passages)} passages in `contexts` per answer)"
         return (
             f"{names} (at most {len(passages)} passages per answer; return `retrieved` for "
             "deeper cutoffs)"
@@ -453,21 +515,30 @@ def _seen_text(
             "passage with its Document.id)"
         )
     # R_ORDER
+    if ranking:
+        return f"{names} ({ORDER_RETRIEVED_WHY}; {ORDER_RETRIEVED_FIX})"
+    change = "return scores" if retrieved else "return scores, or the ranking as `retrieved`"
     return (
-        f"{names} under ranking=context (the passages are not all scored in descending "
-        "order, so their order is not a ranking; return scores, or the ranking as `retrieved`)"
+        f"{names} (the passages are not all scored in descending order, so their order is not "
+        f"a ranking; {change})"
     )
 
 
-def _names(keys: Sequence[MetricKey], every: Sequence[MetricKey] = ()) -> str:
+def _names(keys: Sequence[MetricKey], every: Sequence[MetricKey] = (), *, under: str = "") -> str:
     """The metrics' names, once each in emission order; every retrieval metric
-    of the run, when all are named, as one."""
-    retrieval = {k for k in every if k[0] == "retrieval"}
+    of ``every``, when all are named, as one; the retrieval metrics followed by
+    the ranking they are named ``under``, if one."""
+    retrieval = [k for k in keys if k[0] == "retrieval"]
     named: list[str] = []
-    if retrieval and retrieval <= set(keys):
-        named.append("every retrieval metric")
-        keys = [k for k in keys if k[0] != "retrieval"]
-    named += list(dict.fromkeys(name for _, name, _ in keys))
+    if retrieval:
+        whole = {k for k in every if k[0] == "retrieval"}
+        if whole and whole <= set(retrieval):
+            named.append("every retrieval metric")
+        else:
+            named += dict.fromkeys(name for _, name, _ in retrieval)
+        if under:
+            named[-1] += f" under {under}"
+    named += dict.fromkeys(name for suite, name, _ in keys if suite != "retrieval")
     return ", ".join(named)
 
 

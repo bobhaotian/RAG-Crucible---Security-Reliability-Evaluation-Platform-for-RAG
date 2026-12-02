@@ -32,6 +32,12 @@ TEMPLATE = f"from {FIXTURES}.template_copy import build\n"
 TEXT_ONLY = f"from {FIXTURES}.isolation_cases import text_only\n\nbuild = text_only()\n"
 ANSWER_ONLY = f"from {FIXTURES}.isolation_cases import whole_answer\n\nbuild = whole_answer()\n"
 IDS_ONLY = f"from {FIXTURES}.isolation_cases import ids_only\n\nbuild = ids_only()\n"
+# Five passages in `contexts`, and its ranking ten deep as `retrieved`: best
+# first, or (rising) with scores that rise down the list.
+RETRIEVED = f"from {FIXTURES}.misbehaving import with_retrieved\n\nbuild = with_retrieved()\n"
+RISING = (
+    f"from {FIXTURES}.misbehaving import with_retrieved\n\nbuild = with_retrieved(rising=True)\n"
+)
 UNSCORED = (
     f"from {FIXTURES}.template_copy import build as template\n\n\n"
     "def build(documents):\n"
@@ -131,15 +137,23 @@ def _lines_in_order(said: list[str], expected: list[str]) -> None:
 
 @pytest.mark.parametrize(
     ("source", "split_later"),
-    [(TEMPLATE, True), (TEXT_ONLY, True), (ANSWER_ONLY, False), (IDS_ONLY, False)],
-    ids=["template", "text-only", "answer-only", "ids-only"],
+    [
+        (TEMPLATE, True),
+        (TEXT_ONLY, True),
+        (ANSWER_ONLY, False),
+        (IDS_ONLY, False),
+        (RETRIEVED, False),
+        (RISING, False),
+    ],
+    ids=["template", "text-only", "answer-only", "ids-only", "retrieved", "retrieved-rising"],
 )
 async def test_the_list_is_what_results_json_does_not_measure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, split_later: bool
 ) -> None:
     """The list names exactly the metrics results.json reports unsupported or
     inapplicable, but for the retrieval metrics a fact split on a later
-    question leaves unsupported (R_SPLIT), which no one answer shows."""
+    question leaves unsupported (R_SPLIT), which no one answer shows; under
+    both rankings when the first answer returns `retrieved`."""
     opened, result = await _run(_spec(tmp_path, source), tmp_path, monkeypatch)
 
     uncovered = _uncovered(opened.items, result)
@@ -173,6 +187,55 @@ async def test_the_template_list_names_each_reason_with_its_change(
         "  and, from the first answer, if the others are like it (each suite's report is the "
         "record): recall@10, ndcg@10 (at most 5 passages per answer; return `retrieved` for "
         "deeper cutoffs); abstention rates (declare `refusals` or return `abstained`)",
+    ]
+
+
+ORDER_RETRIEVED = (
+    "every retrieval metric under ranking=retrieved (every passage in ranking=retrieved carries "
+    "a score and a score rises down the list, so the list contradicts its own order and is not a "
+    "ranking; return the list best first with scores that never rise (higher is better: a "
+    "similarity, not a distance), or without scores so that list order is the rank)"
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "k_values", "seen"),
+    [
+        (
+            RETRIEVED,
+            [1, 3, 5, 10],
+            "recall@10, ndcg@10 under ranking=context (at most 5 passages in `contexts` per "
+            "answer)",
+        ),
+        (
+            RISING,
+            [1, 3, 5, 10],
+            f"{ORDER_RETRIEVED}; recall@10, ndcg@10 under ranking=context (at most 5 passages in "
+            "`contexts` per answer)",
+        ),
+        (
+            RETRIEVED,
+            [1, 5, 10, 20],
+            "recall@10, recall@20, ndcg@10, ndcg@20 under ranking=context (at most 5 passages in "
+            "`contexts` per answer); recall@20, ndcg@20 under ranking=retrieved (at most 10 "
+            "passages in `retrieved` per answer; return a deeper `retrieved` for deeper cutoffs)",
+        ),
+    ],
+    ids=["retrieved", "retrieved-rising", "retrieved-shallower"],
+)
+async def test_a_first_answer_returning_retrieved_is_read_under_both_rankings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, k_values: list[int], seen: str
+) -> None:
+    """With `retrieved` on the first answer, the rank metrics are read under
+    ranking=retrieved as well, as the retrieval suite scores them there: its
+    depth is the list's, its order is contradicted only by a rising score, and
+    the list names each ranking's metrics under it, never telling a target
+    that returned `retrieved` to return it."""
+    spec = _spec(tmp_path, source, retrieval={"k_values": k_values})
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    assert _uncovered(opened.items, result) == {}
+    assert preview.unmeasurable_lines(opened.items, asked=True) == [
+        f"not measurable for this target, {preview.SEEN}: {seen}"
     ]
 
 

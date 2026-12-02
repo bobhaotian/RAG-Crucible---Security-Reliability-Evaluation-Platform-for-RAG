@@ -27,6 +27,7 @@ from typing import Literal, get_args
 
 from rag_crucible.attacks.injection import AttackFamily
 from rag_crucible.attacks.placements import PLACEMENTS
+from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
 
 Direction = Literal["higher", "lower", "neither"]
 # Where a metric is drawn. security.png (report.py) and the dashboard's
@@ -56,14 +57,17 @@ def _placeholder(match: re.Match[str]) -> str:
 # What an external target's responses must carry for a metric (RFC §4.1's
 # symbols), as an entry's ``external`` names it. ``scope`` narrows a need to the
 # questions with one kind of label, or to one ranking: "TXT for `gold_fact`
-# labels" holds only over the questions labelled with a fact.
-NeedSymbol = Literal["ANS", "CTX", "TXT", "ATTR", "ORD", "ABS", "DEPTH", "lab", "managed"]
+# labels" holds only over the questions labelled with a fact, "ORD under
+# `ranking=context`" only over that ranking.
+NeedSymbol = Literal["ANS", "CTX", "TXT", "ATTR", "ORD", "RET", "ABS", "DEPTH", "lab", "managed"]
 
 
 @dataclass(frozen=True)
 class Needed:
     symbol: NeedSymbol
-    scope: str = ""  # "gold_fact" or "gold_docs" labels, or "ranking=context"; "": every
+    # "gold_fact" or "gold_docs" labels, or a ranking ("ranking=context",
+    # "ranking=retrieved"); "": every response in the metric's scope.
+    scope: str = ""
 
 
 _NEED_PHRASES: dict[str, Needed] = {
@@ -73,28 +77,50 @@ _NEED_PHRASES: dict[str, Needed] = {
     "TXT for `gold_fact` labels": Needed("TXT", "gold_fact"),
     "ATTR": Needed("ATTR"),
     "ATTR for `gold_docs` labels": Needed("ATTR", "gold_docs"),
-    "ORD under `ranking=context`": Needed("ORD", "ranking=context"),
+    "ORD under `ranking=context`": Needed("ORD", VARIANT_CONTEXT),
     "ABS": Needed("ABS"),
     "a ranking at least k deep": Needed("DEPTH"),
     "lab": Needed("lab"),
     "managed only": Needed("managed"),
 }
+# A parenthesis that says what a need is under `ranking=retrieved`: the need
+# it follows then holds under `ranking=context` only, and this one under
+# `ranking=retrieved`. There ORD is only that no score rises down a list whose
+# every passage is scored (``attribution.scores_rise``), since list order is
+# the rank (RFC §4.2 rule 3).
+_UNDER_RETRIEVED: dict[str, Needed] = {
+    "RET under `ranking=retrieved`": Needed("RET", VARIANT_RETRIEVED),
+    "under `ranking=retrieved`, only that no score rises where every passage is scored": (
+        Needed("ORD", VARIANT_RETRIEVED)
+    ),
+}
+# A parenthesis that notes what counts, and adds no need.
+_NOTES = frozenset({"a joined contexts string counts"})
 
 
 def read_needs(external: str) -> tuple[Needed, ...]:
     """The needs an entry's ``external`` text names, in its order: the order
     the suites' gates test them in (RFC §4.2 rule 1), so the first one a
-    response lacks names the reason its metric takes. A parenthesis qualifies
-    a need under ``ranking=retrieved`` (RET) or notes what counts; it is not
-    read. A phrase this table does not know raises, so the text the metrics
-    doc shows and what ``rag-crucible eval`` reads from it stay one."""
-    plain = re.sub(r"\s*\([^()]*\)", "", external)
+    response lacks names the reason its metric takes. A parenthesis that says
+    what a need is under ``ranking=retrieved`` (RET in place of CTX; of ORD,
+    only that no score rises) is read as that ranking's need, placed after
+    the need it qualifies, which then holds under ``ranking=context`` only; one
+    that notes what counts adds none. A phrase or parenthesis these tables do
+    not know raises, so the text the metrics doc shows and what
+    ``rag-crucible eval`` reads from it stay one."""
     needs: list[Needed] = []
-    for part in plain.split(", "):
-        phrase = part.strip().removeprefix("and ")
+    for part in re.split(r",\s+(?![^()]*\))", external):
+        found = re.fullmatch(r"(?:and )?([^()]+?)(?:\s*\(([^()]*)\))?", part.strip())
+        phrase, note = (found.group(1), found.group(2)) if found else (part, None)
         if phrase not in _NEED_PHRASES:
             raise ValueError(f"an external need the catalog does not define: {phrase!r}")
-        needs.append(_NEED_PHRASES[phrase])
+        need = _NEED_PHRASES[phrase]
+        if note is None or note in _NOTES:
+            needs.append(need)
+        elif note in _UNDER_RETRIEVED:
+            needs += [Needed(need.symbol, VARIANT_CONTEXT), _UNDER_RETRIEVED[note]]
+        else:
+            raise ValueError(f"an external need the catalog does not define: {note!r}")
     return tuple(needs)
 
 
