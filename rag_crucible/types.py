@@ -14,8 +14,22 @@ re-indexing.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def keeps_model_schema(fn: _F) -> _F:
+    """For a wrap ``model_serializer`` that only leaves out keys: hide its
+    return annotation from pydantic, which would otherwise publish that
+    annotation (``dict[str, Any]``) as the model's serialized JSON schema, in
+    place of its fields (the API's OpenAPI document reads it). Type checkers
+    still read the annotation in the source."""
+    fn.__annotations__.pop("return", None)
+    return fn
 
 
 class StrictModel(BaseModel):

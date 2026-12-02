@@ -431,7 +431,7 @@ def screened_corpus_chunks() -> str:
     kept, _ = apply_filters(docs, spec.ingest.filters)
 
     def flagged(documents: list[Document]) -> str:
-        chunks = chunk_documents(documents, spec.ingest.chunker)
+        chunks = chunk_documents(documents, spec.managed_chunker)
         return f"{sum(looks_like_injection(c.text) for c in chunks)} of {len(chunks)}"
 
     return f"{flagged(docs)} ({flagged(kept)} after the ingest filters)"

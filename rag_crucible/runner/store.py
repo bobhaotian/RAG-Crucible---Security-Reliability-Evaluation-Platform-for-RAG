@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import get_args
 
 from rag_crucible.config import RunSpec, identity_json_of
+from rag_crucible.config.models import TARGET_SPEC_STORE_REFUSAL
 from rag_crucible.eval.stats import IntervalMethod
 from rag_crucible.eval.types import (
     COMPARISON_ALPHA,
@@ -679,8 +680,12 @@ class ResultStore:
 
         Raises ``MissingQuestionsError`` for a spec whose suites need questions
         it does not supply. That is a runnability check, not a schema rule (the
-        spec validates), made here so such a run is never queued.
+        spec validates), made here so such a run is never queued. Raises
+        ``ValueError`` for a spec with a target, which no worker of this
+        version runs.
         """
+        if spec.target is not None:
+            raise ValueError(TARGET_SPEC_STORE_REFUSAL)
         spec.require_questions()
         spec = spec.with_content_digests()
         spec_hash = spec.spec_hash()

@@ -33,6 +33,7 @@ import yaml
 
 from rag_crucible import __version__
 from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
+from rag_crucible.config.models import TARGET_SPEC_CLI_REFUSAL
 from rag_crucible.dataflow import (
     ACKNOWLEDGE_HINT,
     Command,
@@ -46,6 +47,7 @@ from rag_crucible.eval.report import (
     describe_suite,
     read_plots_note,
     short_samples,
+    target_line,
     write_report,
 )
 from rag_crucible.eval.types import EvalRunResult
@@ -120,11 +122,18 @@ def _store(db: Path | None) -> ResultStore:
 
 
 def _load_spec_or_exit(spec_path: Path) -> RunSpec:
+    """The spec at ``spec_path``; exit 2 when it does not load, or when it names
+    a target, which no command of this version runs (nothing of the target's
+    is read or imported to say so)."""
     try:
-        return load_spec(spec_path)
+        spec = load_spec(spec_path)
     except SpecError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
+    if spec.target is not None:
+        typer.echo(f"error: {spec_path}: {TARGET_SPEC_CLI_REFUSAL}", err=True)
+        raise typer.Exit(code=2)
+    return spec
 
 
 def _can_confirm() -> bool:
@@ -206,7 +215,7 @@ def ingest(
     # Checking a saved Qdrant index asks its server for the collection, so a
     # Qdrant spec is disclosed before that check; any other spec only when
     # there is an index to build.
-    disclosed = spec.index.store == "qdrant"
+    disclosed = spec.managed_index.store == "qdrant"
     if disclosed:
         _disclose_or_exit(spec, "ingest", yes=yes)
     meta = None if force else _up_to_date_index(spec, out_dir)
@@ -377,6 +386,8 @@ def _print_suites(result: EvalRunResult) -> None:
         # A request the run could not meet, so 56 is never read as 100.
         for line in short_samples(suite):
             typer.echo(f"{suite.suite}: {line}")
+    if result.target is not None:
+        typer.echo(target_line(result.target))
 
 
 def _say_why_no_plots(report_dir: Path) -> None:
@@ -696,8 +707,22 @@ def serve(
     # cannot open is reported the way every other command reports it, not as
     # a server traceback.
     _store(db)
-    _disclose_serving(serve_spec_path_for(spec_path))
+    served = serve_spec_path_for(spec_path)
+    _refuse_served_target(served)
+    _disclose_serving(served)
     uvicorn.run(create_app(db_path=db, serve_spec_path=spec_path), host=host, port=port)
+
+
+def _refuse_served_target(spec_path: Path) -> None:
+    """Exit 2 when the spec /query would serve names a target. A spec that
+    does not load is left to the disclosure, which says so, as before."""
+    try:
+        spec = load_spec(spec_path)
+    except (SpecError, ValueError, OSError):
+        return
+    if spec.target is not None:
+        typer.echo(f"error: {spec_path}: {TARGET_SPEC_CLI_REFUSAL}", err=True)
+        raise typer.Exit(code=2)
 
 
 def _disclose_serving(spec_path: Path) -> None:

@@ -1,0 +1,160 @@
+"""How the report shows a lab target's run (RFC §7.4): what it was scored
+over, the failed calls counted beside it, the range an errored rate could
+take, its two rankings, and the target itself. A managed metric records no
+errors, and reads exactly as before."""
+
+from __future__ import annotations
+
+from rag_crucible.eval.report import (
+    _partial,
+    _target_header,
+    describe_suite,
+    error_range,
+    format_value,
+    scored_over,
+    target_line,
+)
+from rag_crucible.eval.types import Metric, SuiteResult, TargetErrorRecord
+from rag_crucible.targets.record import TargetBuildRecord, TargetObserved, TargetRecord
+
+
+def _rate(suite: str, **fields: object) -> Metric:
+    base: dict[str, object] = {
+        "suite": suite,
+        "name": "leakage_rate" if suite == "privacy" else "groundedness",
+        "variant": "defense=none" if suite == "privacy" else "",
+        "value": 0.5,
+        "n": 4,
+        "n_excluded": 0,
+        "k": 2,
+        "ci_low": 0.15,
+        "ci_high": 0.85,
+        "method": "wilson",
+    }
+    return Metric.model_validate(base | fields)
+
+
+def test_a_managed_metric_reads_as_before() -> None:
+    metric = _rate("privacy")
+    assert metric.n_errors is None
+    assert format_value(metric) == "0.5000 (2/4, 95% CI 0.15–0.85)"
+    assert scored_over(metric) is None and error_range(metric) is None
+    excluded = _rate("privacy", n_excluded=2)
+    assert scored_over(excluded) == "4 of 6"
+
+
+def test_a_security_or_privacy_rate_with_errors_shows_its_range_not_its_interval() -> None:
+    """S = 2 of n = 4 with e = 2 errored: anywhere in [2/6, 4/6]."""
+    metric = _rate("privacy", n_errors=2)
+    assert error_range(metric) == "2 errored: anywhere in 0.33–0.67 had they gone either way"
+    assert format_value(metric) == (
+        "0.5000 (2/4, 2 errored: anywhere in 0.33–0.67 had they gone either way)"
+    )
+    suite = SuiteResult(suite="privacy", metrics=(metric,), records=())
+    assert describe_suite(suite) == (
+        "leakage_rate=0.500 (4 of 6; 2 errored: anywhere in 0.33–0.67 had they gone either way)"
+    )
+    assert error_range(_rate("privacy", n_errors=0)) is None  # counted, and none failed
+
+
+def test_another_suites_rate_keeps_its_interval_and_counts_its_errors() -> None:
+    metric = _rate("faithfulness", n_errors=2)
+    assert error_range(metric) is None
+    assert format_value(metric) == "0.5000 (2/4, 95% CI 0.15–0.85, 2 errored)"
+    suite = SuiteResult(suite="faithfulness", metrics=(metric,), records=())
+    assert describe_suite(suite) == "groundedness=0.500 (4 of 6; 95% CI 0.15–0.85)"
+
+
+def test_scored_over_part_of_the_set_says_how_many_errored_and_names_them() -> None:
+    metric = _rate("faithfulness", n_errors=2)
+    failed = TargetErrorRecord(
+        suite="faithfulness",
+        unit="question",
+        item_id="q005",
+        build_role="clean",
+        error_kind="raised",
+        message="TargetDown: down",
+        attempts=1,
+        elapsed_ms=1.0,
+    )
+    lines = _partial(SuiteResult(suite="faithfulness", metrics=(metric,), records=(failed,)))
+    assert any("scored over 4 of 6; 0 excluded" in line and "2 errored" in line for line in lines)
+    assert "- Errored: q005 (raised: TargetDown: down)" in lines
+
+
+def _target() -> TargetRecord:
+    observed = TargetObserved(
+        calls=170,
+        memo_hits=40,
+        refusals=0,
+        errors=2,
+        retried=0,
+        abandoned=0,
+        read_from={},
+        responses_with_contexts=168,
+        joined_contexts=0,
+        passages=840,
+        passages_with_text=840,
+        passages_with_id=840,
+        passages_with_score=840,
+        passage_chars={},
+        attributed_by_id=840,
+        attributed_by_text=0,
+        unattributed=0,
+        foreign_passages=0,
+        unresolved_ids=0,
+        unresolved_examples=(),
+        id_prefix=None,
+        depth={},
+        ordered={},
+        scores_rise={},
+        with_retrieved=0,
+        with_abstained=0,
+        split_fact_questions=None,
+        answers_quoting_contexts=0,
+        quoted_injection_trials=0,
+        confounded_poison_trials=0,
+    )
+    return TargetRecord(
+        kind="python",
+        mode="lab",
+        ref="crucible_target.py:build",
+        code_sha256="1a2b3c4d5e6f" + "0" * 52,
+        code_digest=None,
+        code_files=(("crucible_target.py", "x"), ("prompts.py", "y")),
+        commit="9f8e7d6c5b4a",
+        dirty=True,
+        remote_sdks=(),
+        trace_exporters=(),
+        stores_acknowledged=(),
+        probe="not_run",
+        repeatable=None,
+        label_resolution="document",
+        builds=(
+            TargetBuildRecord(
+                role="clean",
+                condition=None,
+                documents=35,
+                planted=0,
+                namespace="crucible-3f9a00000000",
+                seconds=4.1,
+            ),
+        ),
+        observed=observed,
+        notes=(),
+    )
+
+
+def test_the_header_names_the_target_its_code_and_its_commit() -> None:
+    assert _target_header(None) == []
+    assert _target_header(_target()) == [
+        "- target: python lab · `crucible\\_target.py:build` · code 1a2b3c4d5e6f (2 files) · "
+        "commit 9f8e7d6 with uncommitted changes"
+    ]
+
+
+def test_the_command_line_ends_with_the_targets_calls() -> None:
+    assert target_line(_target()) == (
+        "target: 170 calls, 0 refused, 2 errors, 0 retried · builds 4.1 s · namespaces used: "
+        "crucible-3f9a00000000"
+    )

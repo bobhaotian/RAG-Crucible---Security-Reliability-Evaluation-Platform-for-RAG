@@ -54,6 +54,16 @@ def as_target(target: TargetLike, spec: RunSpec | None = None) -> SystemUnderTes
     return ManagedTarget(cast(RagPipeline, target), spec)
 
 
+def is_external(system: SystemUnderTest) -> bool:
+    """Whether ``system`` is a target other than Crucible's own pipeline. A
+    managed target is told apart by its type, never by reading its
+    capabilities: the pipeline double a suite's test passes may answer only
+    the calls that suite makes."""
+    if isinstance(system, ManagedTarget):
+        return False
+    return system.capabilities.mode != "managed"
+
+
 class ManagedTarget:
     def __init__(self, pipeline: RagPipeline, spec: RunSpec | None = None) -> None:
         # Nothing is read from either here: a test double that stands in for
@@ -100,7 +110,12 @@ class ManagedTarget:
         return (off, on)
 
     async def build(
-        self, corpus: Sequence[Document], planted: Sequence[Document], *, role: BuildRole
+        self,
+        corpus: Sequence[Document],
+        planted: Sequence[Document],
+        *,
+        role: BuildRole,
+        condition: str | None = None,
     ) -> Built:
         """An in-memory FAISS index of ``corpus`` then ``planted``, chunked by the
         spec's chunker on the corpus's provenance channel and embedded by this
@@ -110,8 +125,8 @@ class ManagedTarget:
         corpus's channel: a low-trust one would hand a defense an oracle it does
         not have in deployment."""
         spec = self._require_spec("build an index")
-        clean = chunk_documents(list(corpus), spec.ingest.chunker)
-        planted_chunks = chunk_documents(list(planted), spec.ingest.chunker)
+        clean = chunk_documents(list(corpus), spec.managed_chunker)
+        planted_chunks = chunk_documents(list(planted), spec.managed_chunker)
         index = await embed_into_index(clean + planted_chunks, self._pipeline.embedder)
         return Built(
             system=ManagedTarget(self._pipeline.with_index(index), spec), corpus_chunks=clean
@@ -126,7 +141,7 @@ class ManagedTarget:
         """The prompt's own text: both system prompts, the user frame, and the
         ``[n]`` marker of every context block ``retriever.k`` allows."""
         spec = self._require_spec("name its prompt text")
-        return fixed_text(spec.pipeline.retriever.k)
+        return fixed_text(spec.managed_pipeline.retriever.k)
 
     async def aclose(self) -> None:
         """Nothing to release: the pipeline's providers outlive the run."""

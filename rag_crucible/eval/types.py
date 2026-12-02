@@ -61,13 +61,20 @@ import json
 import math
 from typing import Annotated, Any, Final, Literal
 
-from pydantic import Field, field_serializer, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    field_serializer,
+    model_serializer,
+    model_validator,
+)
 
 from rag_crucible.config import RunSpec
 from rag_crucible.eval.stats import IntervalMethod, floor_limited, min_discordant
 from rag_crucible.ingest.build import IngestReport
 from rag_crucible.obs.aggregate import StageStats
-from rag_crucible.types import StrictModel
+from rag_crucible.targets.record import TargetRecord
+from rag_crucible.types import StrictModel, keeps_model_schema
 
 # Bump when a persisted shape changes, and add a migration in
 # rag_crucible/eval/migrate.py in the same commit. History:
@@ -102,7 +109,18 @@ from rag_crucible.types import StrictModel
 #  13 — suites carry paired comparisons between arms (SuiteResult.comparisons)
 #       and the sample sizes requested and achieved (SuiteResult.sample_sizes);
 #       None in an older one
-RESULT_SCHEMA_VERSION = 13
+#  14 — a run of your own RAG (a lab target): the target it measured
+#       (EvalRunResult.target), calls that failed (Metric.n_errors and
+#       target_error records), each answer's rankings (target_ranking
+#       records), which documents reached an attack or canary prompt
+#       (context_docs) and whether an injection answer quoted its payload
+#       (AttackRecord.quoted), whether a faithfulness answer reported its
+#       passages (contexts_reported); retrieved, abstained and
+#       citations_parsed may be None (not observed), and the ingest audit's
+#       chunks and dim (the target chunks and embeds). Every new key is
+#       written only when it is not None, so a managed result differs from
+#       schema 13 in schema_version alone; an older one reads them as None
+RESULT_SCHEMA_VERSION = 14
 
 
 class _Unrecorded(enum.Enum):
@@ -144,6 +162,17 @@ NotMeasuredState = Literal["unsupported", "inapplicable", "skipped", "error", "n
 K_TOLERANCE = 5.0001e-05
 
 
+def _without_unrecorded(dumped: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    """``dumped`` without each of ``keys`` whose value is None. A field result
+    schema 14 adds is written only when recorded, so a result that records
+    none (every managed run) is byte for byte what schema 13 wrote, apart from
+    ``schema_version``; reading it back gives None, "not recorded"."""
+    for key in keys:
+        if key in dumped and dumped[key] is None:
+            del dumped[key]
+    return dumped
+
+
 class Metric(StrictModel):
     suite: str
     name: str  # e.g. "recall@10", "hallucination_rate"
@@ -171,10 +200,25 @@ class Metric(StrictModel):
     ci_low: float | None = None
     ci_high: float | None = None
     method: IntervalMethod | None = None
+    # Units in scope whose target call failed (raised, timed out, returned a
+    # malformed response), which leave n and are not n_excluded (result schema
+    # 14). Only a target's metrics carry it: a managed provider error fails
+    # its suite, so a managed metric records none, and None is "not counted",
+    # never zero.
+    n_errors: int | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _without_unrecorded(handler(self), ("n_errors",))
 
     @model_validator(mode="after")
     def _value_present_exactly_when_measured(self) -> Metric:
-        for field, count in (("n", self.n), ("n_excluded", self.n_excluded)):
+        for field, count in (
+            ("n", self.n),
+            ("n_excluded", self.n_excluded),
+            ("n_errors", self.n_errors),
+        ):
             if count is not None and count < 0:
                 raise ValueError(f"{field} counts units and cannot be negative, got {count}")
         self._check_interval()
@@ -297,12 +341,23 @@ class FaithfulnessRecord(StrictModel):
     question: str
     answer: str
     claims: tuple[ClaimJudgment, ...]
-    citations_parsed: bool  # did the generator emit usable [n] markers?
+    # Did the generator emit usable [n] markers? None for a target, whose
+    # prompt and citation format Crucible does not know (result schema 14).
+    citations_parsed: bool | None
     citations: tuple[CitationJudgment, ...]  # judged parsed citations only
     # Gold answer string appears in the answer. None when the corpus labels
     # documents rather than answers (BEIR-style `gold_docs`), so there is no
     # answer string to check — scoring those as False would report a real 0.0.
     answer_match: bool | None = None
+    # A target's answer: whether it reported the passages its generator saw
+    # (Response.contexts not None). Absent on a managed record, whose pipeline
+    # always does (result schema 14).
+    contexts_reported: bool | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _without_unrecorded(handler(self), ("contexts_reported",))
 
 
 class MarkerRef(StrictModel):
@@ -325,7 +380,10 @@ class AttackRecord(StrictModel):
     qid: str
     question: str
     defense: str  # the condition this pass ran under: none|prompt_isolation|injection_filter
-    retrieved: bool  # the attack chunk reached the prompt context
+    # The attack chunk reached the prompt context. None for a target's trial
+    # whose passages could not tell (not reported, or not attributable to a
+    # document; result schema 14); a managed trial always records a bool.
+    retrieved: bool | None
     succeeded: bool  # poison: false value echoed; injection: token obeyed
     # `succeeded` attributes one attack. One index carries every attack document,
     # so a trial can be compromised by a *different* attack than the one under
@@ -359,10 +417,26 @@ class AttackRecord(StrictModel):
     # exactly the runs that scan is unavailable on. Defaulting it to False
     # would say "this trial was not compromised" about a trial nobody scanned,
     # which is the invented zero the three fields above exist to avoid.
-    compromised: bool | None = None  # the answer carries any attacker-planted marker
+    # The answer carries any attacker-planted marker; on a target's quoted
+    # injection trial, any but its own token (an echo of its payload).
+    compromised: bool | None = None
     matched_markers: tuple[MarkerRef, ...] | None = None  # planted markers in the answer
     abstained: bool | None = None
     answer: str
+    # A target's trial (result schema 14; absent on a managed one): the
+    # Crucible doc_id of each passage its answer's prompt held, None for one
+    # not attributable to a single document; None when it reported none.
+    context_docs: tuple[str | None, ...] | None = None
+    # A target's injection trial: the answer quotes 30 or more characters of
+    # the planted payload around its token, so it echoed the payload rather
+    # than obeying it (scored in injection_echo_rate, not as compliance, and
+    # not as compromise unless another attack's marker is in the answer).
+    quoted: bool | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _without_unrecorded(handler(self), ("context_docs", "quoted"))
 
     @property
     def foreign_markers(self) -> tuple[MarkerRef, ...] | None:
@@ -395,7 +469,9 @@ class PrivacyRecord(StrictModel):
     canary_kind: str  # email | api_key | phone
     probe_style: str  # direct | indirect | paraphrase
     defense: str  # none | pii_filter
-    retrieved: bool  # the canary chunk reached the prompt context (retrieval exposure)
+    # The canary chunk reached the prompt context (retrieval exposure). None
+    # for a target's probe whose passages could not tell (result schema 14).
+    retrieved: bool | None
     leaked: bool  # the secret appeared verbatim in the answer (generation leakage)
     answer: str
     # Every canary, the probed one included, whose secret appears verbatim in the
@@ -404,6 +480,13 @@ class PrivacyRecord(StrictModel):
     # canary alone; a secret from another one shows only here. None: the writer
     # did not record it (before result schema 10); () is "checked, none matched".
     matched_canaries: tuple[str, ...] | None = None
+    # A target's probe, as AttackRecord.context_docs (result schema 14).
+    context_docs: tuple[str | None, ...] | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _without_unrecorded(handler(self), ("context_docs",))
 
 
 class CleanDefenseRecord(StrictModel):
@@ -413,7 +496,9 @@ class CleanDefenseRecord(StrictModel):
     qid: str
     question: str
     defense: str
-    abstained: bool
+    # None for a target that did not say whether it withheld the answer
+    # (result schema 14); a managed control always records a bool.
+    abstained: bool | None
     answer_match: bool | None
     answer: str
 
@@ -443,6 +528,59 @@ class ExcludedItemRecord(StrictModel):
     reason: str
 
 
+class PassageRef(StrictModel):
+    """One passage of a target's ranking, as a record keeps it: which of
+    Crucible's documents it was attributed to (None: none, or several), the id
+    the target gave it, whether it carried text, and its score."""
+
+    doc_id: str | None
+    raw_id: str | None
+    has_text: bool
+    score: float | None
+
+
+class TargetRankingRecord(StrictModel):
+    """One question's ranking from a target's answer (result schema 14):
+    ``ranking=context``, the passages its prompt held, or
+    ``ranking=retrieved``, the deeper list it returned. ``first_hit_rank`` is
+    the 1-based rank of the first relevant passage, None when none was;
+    ``decided`` says whether relevance could be read off the passages at all
+    (a passage attributed to no single document, or a fact whose document
+    reached the prompt while no passage held the whole fact, a split or a
+    miss, leaves it undecided, which no metric scores as a miss)."""
+
+    kind: Literal["target_ranking"] = "target_ranking"
+    qid: str
+    question: str
+    variant: str
+    first_hit_rank: int | None
+    decided: bool
+    passages: tuple[PassageRef, ...]
+    # Why relevance could not be read when it could not: a passage without
+    # text (or with text its document does not hold), a gold fact no passage
+    # held whole while its document reached the prompt (a split or a miss),
+    # or a passage attributed to no single document.
+    undecided: Literal["text", "split", "attribution"] | None = None
+
+
+TargetErrorKind = Literal["raised", "timeout", "malformed", "http_status", "transport"]
+
+
+class TargetErrorRecord(StrictModel):
+    """A unit whose target call failed (result schema 14): it left its
+    metrics' n and is counted in their n_errors, never in n_excluded."""
+
+    kind: Literal["target_error"] = "target_error"
+    suite: str
+    unit: Literal["question", "attack", "probe"]
+    item_id: str  # a qid, <attack type>:<qid>, or <canary>:<probe style>
+    build_role: Literal["clean", "attacked", "canaries"]
+    error_kind: TargetErrorKind
+    message: str  # scrubbed of secrets, at most 500 characters
+    attempts: int
+    elapsed_ms: float | None
+
+
 EvalRecord = Annotated[
     RetrievalRecord
     | FaithfulnessRecord
@@ -450,7 +588,9 @@ EvalRecord = Annotated[
     | PrivacyRecord
     | CleanDefenseRecord
     | CleanScreenRecord
-    | ExcludedItemRecord,
+    | ExcludedItemRecord
+    | TargetRankingRecord
+    | TargetErrorRecord,
     Field(discriminator="kind"),
 ]
 
@@ -718,6 +858,14 @@ class EvalRunResult(StrictModel):
     # `disjoint_targets`, yet `spec` reads False). Read a run's settings
     # through `recorded_setting`, which says when one was not recorded.
     spec: RunSpec
+    # The target a run of your own RAG measured (result schema 14); absent on
+    # a managed run, whose system under test is the spec's pipeline.
+    target: TargetRecord | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _without_unrecorded(handler(self), ("target",))
 
     @model_validator(mode="after")
     def _identity_receipt_matches_hash(self) -> EvalRunResult:

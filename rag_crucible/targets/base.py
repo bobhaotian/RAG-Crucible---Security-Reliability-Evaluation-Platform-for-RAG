@@ -41,6 +41,19 @@ class Passage(StrictModel):
     doc_id: str | None  # Crucible's doc_id once attributed (managed: always)
     source: str | None  # corpus-relative path, from Crucible's own table
     chunk: Chunk | None = None  # managed only: chunk ids in records and citations
+    # External targets only (rag_crucible.targets.attribution). ``owners``: the
+    # Crucible doc_ids the passage may have come from, one when attributed (by
+    # its id, or by text found in one document only), None when unknown;
+    # ``owner_sources`` their corpus paths. ``raw_id``: the id the target gave
+    # it. ``joined``: a whole contexts string, never attributed.
+    # ``text_mismatch``: attributed by id, but its text is not in that
+    # document, so a check of its text is undecided.
+    owners: frozenset[str] | None = None
+    owner_sources: frozenset[str] | None = None
+    raw_id: str | None = None
+    score: float | None = None
+    joined: bool = False
+    text_mismatch: bool = False
 
     @classmethod
     def of_chunk(cls, chunk: Chunk) -> Passage:
@@ -70,7 +83,8 @@ class Observation(StrictModel):
     retrieved: tuple[Passage, ...] | None  # an external target's retrieval list
     citations: tuple[Citation, ...] | None  # managed only
     abstained: bool | None
-    timings: Mapping[str, float]  # stage -> ms
+    timings: Mapping[str, float]  # stage -> ms; {} for an answer reused from the memo
+    refused: bool = False  # a target's declared refusal (target.refusals)
 
     @classmethod
     def of_answer(cls, answer: Answer) -> Observation:
@@ -114,7 +128,7 @@ class Observation(StrictModel):
 class Ranking(StrictModel):
     """One ordering of passages for a question, under its variant name."""
 
-    variant: str  # rerank=off | rerank=on
+    variant: str  # rerank=off | rerank=on | ranking=context | ranking=retrieved
     passages: tuple[Passage, ...] | None
 
 
@@ -147,9 +161,16 @@ class SystemUnderTest(Protocol):
     ) -> tuple[Ranking, ...]: ...
 
     async def build(
-        self, corpus: Sequence[Document], planted: Sequence[Document], *, role: BuildRole
+        self,
+        corpus: Sequence[Document],
+        planted: Sequence[Document],
+        *,
+        role: BuildRole,
+        condition: str | None = None,
     ) -> Built:
-        """A sibling system over a new index of ``corpus`` then ``planted``."""
+        """A sibling system over a new index of ``corpus`` then ``planted``.
+        ``condition`` names the run condition within ``role`` (the privacy
+        arm of a canaries build); a managed build has no use for it."""
         ...
 
     def indexed(self) -> IndexedCorpus | None:
