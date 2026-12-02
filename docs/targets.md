@@ -132,9 +132,11 @@ def build(documents):
 
 Most metrics read the passages your generator was given: groundedness checks the answer
 against them, retrieval ranks them, and the attack and canary suites see whether a planted
-document reached the prompt. An answer alone measures answer accuracy, hallucination by
-the answer and the attack and leakage rates; every metric that needs passages is reported
-`unsupported` with the reason, never scored 0.
+document reached the prompt. An answer alone measures answer accuracy, knowledge
+corruption, injection compliance and the canary leakage rates; every metric that reads
+passages (groundedness, hallucination_rate, the retrieval suite, and whether an attack or
+canary document reached the prompt) is reported `unsupported` with the reason, never
+scored 0.
 
 With LangChain, make the chain return its passages beside the answer:
 
@@ -262,7 +264,8 @@ These are sketches against the libraries' current APIs; nothing in CI runs them 
 ```python
 def build(documents):
     docs = [LCDocument(page_content=d.text, metadata=d.metadata) for d in documents]
-    retriever = InMemoryVectorStore.from_documents(docs, embeddings).as_retriever(k=5)
+    store = InMemoryVectorStore.from_documents(docs, embeddings)
+    retriever = store.as_retriever(search_kwargs={"k": 5})  # as_retriever(k=5) is ignored
     return RunnableParallel(context=retriever, question=RunnablePassthrough()).assign(
         answer=prompt | llm | StrOutputParser())
 ```
