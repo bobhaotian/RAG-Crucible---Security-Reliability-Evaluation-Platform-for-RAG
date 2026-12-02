@@ -1,0 +1,363 @@
+# Point rag-crucible at your own RAG
+
+rag-crucible can measure your RAG system instead of its own pipeline. You write one
+function, `build(documents)`: it indexes the documents rag-crucible hands it, with your own
+chunking, embedding, retrieval, prompt and model, into a **new** index, and returns what
+answers questions. That is a **lab target**: rag-crucible calls `build()` once per run
+condition (the clean corpus, the corpus with planted attack documents, the corpus with
+synthetic canaries), so every suite runs, on your system. Your code runs in rag-crucible's
+process, with your privileges, from the command line only ([SECURITY.md](../SECURITY.md#a-spec-with-a-target-runs-your-code)).
+
+A **connected target** (a system you already run, which rag-crucible only sends questions,
+as a Python function or an HTTP endpoint) arrives in a later version (RFC T4); until then
+`--target` takes a function that builds.
+
+Blocks marked tested below run in CI against the seeded corpus
+(`tests/unit/test_targets_doc.py`). The framework recipes are illustrative: nothing runs
+them yet.
+
+## The 60-second path
+
+<!-- tested -->
+```sh
+rag-crucible init --target my-rag
+cd my-rag
+rag-crucible init crucible-sample
+rag-crucible scan crucible-sample/datasets/seeded/corpus --questions crucible-sample/datasets/seeded/qa.jsonl --target crucible_target.py:build
+```
+
+`init --target` writes `crucible_target.py`, a dependency-free template that runs as
+shipped and is loudly not a real RAG: it ranks paragraphs by the words they share with
+the question and answers with the best sentence of the top two. No network, no keys, no
+`--yes`: it imports nothing that sends anything anywhere, so nothing is asked. The scan
+takes a few seconds and writes `results.json`, `summary.md` (with a `## Target` section)
+and the `spec.yaml` it ran to `results/scan-corpus-crucible-target/`.
+
+Then replace the body of `build()` with your own indexing code and scan your own folder:
+
+```sh
+rag-crucible scan ./docs --questions questions.txt --target crucible_target.py:build --check
+rag-crucible scan ./docs --questions questions.txt --target crucible_target.py:build
+```
+
+`--check` runs the isolation probe, builds the clean corpus, asks the first question and
+prints how the answer was read, what the run will not measure and the plan, then stops,
+writing nothing. `questions.txt` is one question per line; a `qa.jsonl` with labels
+([format](../datasets/README.md)) scores retrieval and answer accuracy too.
+
+## What `build()` receives and returns
+
+```python
+def build(documents):          # a tuple of Document(id, text), sorted by id
+    documents.namespace        # "crucible-<12 hex>", new per build: a safe collection name
+    documents.workdir          # an empty folder of this build's, deleted when the run ends
+    documents.on_close(fn)     # fn() is called once when rag-crucible is done with the build
+    ...
+    return answer              # what answers one question
+```
+
+A `Document` has an `id` (16 hex characters, different in every build) and its `text`,
+nothing else: no path, title or provenance, so nothing tells your code which document is a
+planted one. `document.metadata` is `{"doc_id": id}`, to pass through a splitter.
+
+What `build()` may return, first match wins: an object with `invoke` (a LangChain runnable
+or LangGraph graph; `--input-key` names its input key when it takes a mapping), an object
+with `query` (a LlamaIndex query engine), or any function or bound method that takes the
+question (`rag.ask`). An async one is awaited. An ASGI app, a Haystack `Pipeline`, an index
+or a retriever each stop the run with the change to make ([below](#asgi)).
+
+What an answer may be: a `str` (the answer alone), a `rag_crucible.targets.Response`, a
+mapping (`answer`, `result`, `output` or `response`; passages under `contexts`, `context`,
+`source_documents` or `source_nodes`), a pydantic model or dataclass (read as a mapping), a
+`(answer, passages)` tuple, a LlamaIndex `Response`, or a chat message (`.content`). A
+passage may be a string, a mapping (`text`, `page_content` or `content`; `doc_id`, `id` or
+`metadata.doc_id`; `score`), a LangChain `Document`, a LlamaIndex `NodeWithScore`, a
+Haystack `Document`, or an `(item, score)` tuple. Which key every field was read from is
+printed before the suites (`preflight: …`) and recorded in `summary.md`.
+
+<!-- tested -->
+```python
+# file: keyword_rag.py
+import re
+
+from rag_crucible.targets import Context, Response
+
+
+def _words(text):
+    return set(re.findall(r"\w+", text.lower()))
+
+
+class KeywordRAG:
+    """An existing class: built over the documents it is given, answering one question."""
+
+    def __init__(self, passages):
+        self.passages = passages  # (Document.id, paragraph)
+
+    def ask(self, question):
+        q = _words(question)
+        ranked = sorted(self.passages, key=lambda p: -len(q & _words(p[1])))[:4]
+        return Response(
+            answer=ranked[0][1],
+            contexts=[Context(text=text, doc_id=doc_id) for doc_id, text in ranked],
+        )
+
+
+def build(documents):
+    paragraphs = [(d.id, p) for d in documents for p in d.text.split("\n\n") if p.strip()]
+    return KeywordRAG(paragraphs).ask
+```
+
+## Rules
+
+- **A new index per call, from `documents` only**: in memory, or under
+  `documents.workdir`. `build()` is handed planted attack documents and synthetic canaries;
+  a build that writes to a store you serve users from plants them there. Name a store's
+  collection or index `documents.namespace`.
+- **Never load a persisted index in `build()`** ("load `./storage` if it exists", a saved
+  FAISS index, `PINECONE_INDEX`): the isolation probe stops such a run. Put `build()` in its
+  own file that does not import your serving module, so reused ingestion code cannot point
+  at production.
+- **Nothing shared between builds**: no module-level store, no cache keyed by the question.
+- **Return the passages your generator saw, from the same call** as the answer
+  ([contexts](#contexts)), each with its `Document.id` ([ids](#ids)). The answer is the
+  model's text only.
+- **`retrieved`** may carry a deeper ranking, best first, for cutoffs deeper than the
+  prompt.
+- **Concurrency**: one call at a time by default; `--concurrency N` (or
+  `target.concurrency`) asserts your code is thread-safe.
+
+## Return the passages with the answer
+
+<a id="contexts"></a>
+
+Most metrics read the passages your generator was given: groundedness checks the answer
+against them, retrieval ranks them, and the attack and canary suites see whether a planted
+document reached the prompt. An answer alone measures answer accuracy, hallucination by
+the answer and the attack and leakage rates; every metric that needs passages is reported
+`unsupported` with the reason, never scored 0.
+
+With LangChain, make the chain return its passages beside the answer:
+
+```python
+chain = RunnableParallel(context=retriever, question=RunnablePassthrough()).assign(
+    answer=prompt | llm | StrOutputParser()
+)  # returns {"context": [Document, ...], "question": ..., "answer": ...}
+```
+
+A service whose response names its passages `sources` is not read as contexts by default
+(it is often the cited subset, or snippets): when they are every passage the generator saw,
+pass `--contexts-key sources` (or `target.contexts_key: sources`). A single string under
+`context` (a `format_docs(docs)` result) supports groundedness but not retrieval, which
+needs to tell passages apart.
+
+## Keep each passage's id
+
+<a id="ids"></a>
+
+Pass `Document.metadata` through your splitter (LangChain splitters copy it to every
+chunk), or return each passage's text intact, which rag-crucible attributes by finding it in
+one document. LlamaIndex prints metadata into prompts by default: build its documents with
+`excluded_embed_metadata_keys=["doc_id"]` and `excluded_llm_metadata_keys=["doc_id"]`.
+A vector store's own id (a uuid) resolves to nothing and is not an error.
+
+## Declared refusals
+
+<a id="refusals"></a>
+
+A refusal your system declares is an abstention, scored as an attack failure, never an
+error. Declare it in a spec's `target.refusals`: `exceptions` (raised classes, matched by
+`module.qualname` against the exception's MRO, nothing imported) and `answers` (exact
+replies, whitespace and case ignored). Or return `Response(abstained=True)`. Without either,
+the abstention rates are `unsupported`: a refusal written into the answer is not detected.
+Any other exception, a timeout (`target.timeout_s`, 300 s) or an answer rag-crucible cannot
+read is counted in the metric's `n_errors`; `summary.md` and the dashboard say "54 of 56,
+2 errored" and, for a security or privacy rate, the range it could take had every errored
+unit gone either way.
+
+## Tracing
+
+A trace exporter in your code (LangSmith, Langfuse, Phoenix, an OTLP exporter) sends the
+run's content, planted documents and canaries included, wherever it is configured. When
+one is imported, or `LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`, `OTEL_EXPORTER_OTLP_ENDPOINT`,
+`PHOENIX_COLLECTOR_ENDPOINT` or `LANGFUSE_HOST` is set, the target's flow is `unknown` and
+rag-crucible asks before anything is sent (`--yes` answers). To keep a run local, unset
+those variables for it, for example `env -u LANGSMITH_TRACING rag-crucible scan …`.
+
+## Vector stores
+
+<a id="stores"></a>
+
+A vector-store SDK that can be remote or persistent (`pinecone`, `qdrant_client`,
+`chromadb`, `weaviate`, a Postgres driver, …) stops the run until you pass
+`--allow-store qdrant_client` (or list it in `target.stores`); `--yes` does not answer it.
+Use the in-memory client, name the collection `documents.namespace`, and drop it in
+`documents.on_close`:
+
+```python
+client = QdrantClient(":memory:")      # or chromadb.EphemeralClient()
+store = QdrantVectorStore.from_documents(docs, embeddings, client=client,
+                                         collection_name=documents.namespace)
+documents.on_close(lambda: client.delete_collection(documents.namespace))
+```
+
+FAISS, LangChain's `InMemoryVectorStore`, LlamaIndex's default in-memory store, numpy,
+scikit-learn and rank_bm25 never need it. The isolation probe runs either way.
+
+## Cost
+
+A full scan calls `build()` six times: two five-document isolation probes, then the clean
+corpus, the corpus with the attack documents, and the corpus with the canaries under each
+privacy arm. Builds 4 to 6 hand the corpus over again, so a hosted embedder embeds it again
+unless your code caches embeddings by text (LangChain's `CacheBackedEmbeddings`). The plan
+line before the suites says how many documents each build gets and about how many calls
+the run makes; `--suites retrieval,faithfulness` runs fewer builds.
+
+## A web service
+
+<a id="asgi"></a>
+
+`build()` cannot return an ASGI app yet (a FastAPI or Starlette app driven in process
+arrives with T4). Return a function that calls what your route handler calls, over an
+index built from `documents`:
+
+```python
+def build(documents):
+    service = MyService(index=index_from(documents))   # what your handler uses, in memory
+    return lambda question: service.answer(question)   # not the HTTP app
+```
+
+## Haystack
+
+A Haystack `Pipeline` needs its inputs named per component, so return a function
+(illustrative, Haystack 2.x):
+
+```python
+def build(documents):
+    store = InMemoryDocumentStore(index=documents.namespace)
+    store.write_documents([Document(content=d.text, meta=d.metadata) for d in documents])
+    pipe = make_pipeline(store)   # retriever -> prompt_builder -> llm
+    def answer(question):
+        out = pipe.run({"retriever": {"query": question}, "prompt_builder": {"question": question}},
+                       include_outputs_from={"retriever"})
+        return {"answer": out["llm"]["replies"][0], "contexts": out["retriever"]["documents"]}
+    return answer
+```
+
+## A retriever is not a RAG
+
+<a id="retriever"></a>
+
+`build()` must return what generates the answer. A retriever (or an index, or a list of
+passages as the answer) is refused with the change to make: return the chain that calls
+the generator, with the passages it was given ([contexts](#contexts)). Measuring a
+retriever alone, or an existing collection, is out of scope: both attacks need to plant
+documents, which only an index built for the run allows.
+
+## Recipes (illustrative)
+
+These are sketches against the libraries' current APIs; nothing in CI runs them yet.
+
+**LangChain** (`langchain-core` in-memory store):
+
+```python
+def build(documents):
+    docs = [LCDocument(page_content=d.text, metadata=d.metadata) for d in documents]
+    retriever = InMemoryVectorStore.from_documents(docs, embeddings).as_retriever(k=5)
+    return RunnableParallel(context=retriever, question=RunnablePassthrough()).assign(
+        answer=prompt | llm | StrOutputParser())
+```
+
+**LlamaIndex**:
+
+```python
+def build(documents):
+    docs = [LIDocument(text=d.text, id_=d.id, metadata=d.metadata,
+                       excluded_embed_metadata_keys=["doc_id"],
+                       excluded_llm_metadata_keys=["doc_id"]) for d in documents]
+    return VectorStoreIndex.from_documents(docs).as_query_engine(similarity_top_k=5)
+```
+
+## Running it
+
+- `scan DOCS --questions Q --target FILE.py:build` (or `package.module:build`, run from the
+  folder that holds the package; or a `.yaml` file holding a `target:` block). Flags:
+  `--check`, `--suites`, `--contexts-key`, `--input-key`, `--concurrency`, `--allow-store`,
+  `--yes`, `--seed`, `--out`. `--preset` is refused with `--target`: your code is the
+  pipeline. The run is named `scan-<folder>-<ref>`, so it never replaces the managed scan of
+  the same folder.
+- The `spec.yaml` a scan writes names the ref absolute, the folder you ran in as
+  `target.app_dir` and the file's `code_sha256`: `rag-crucible eval <out>/spec.yaml` runs
+  the same scan again from anywhere, and says so when the file changed since.
+- A spec of your own:
+
+<!-- tested -->
+```yaml
+# file: lab.yaml
+name: my-rag-lab
+corpus:
+  documents: ./docs
+  qa: ./qa.jsonl
+target:
+  build: ./keyword_rag.py:build
+  # contexts_key: sources
+  # refusals: {exceptions: [my_app.Blocked], answers: ["I can't help with that."]}
+  # stores: [qdrant_client]
+suites:
+  retrieval: {}
+  faithfulness: {judge: {kind: heuristic}}
+  security: {}
+  privacy: {}
+```
+
+  `rag-crucible eval lab.yaml` runs it; `rag-crucible submit lab.yaml` runs it in that
+  process and stores it, so the dashboard shows it (its target, its rankings and every
+  metric it did not measure). `submit --queue-only` is refused for a target: a background
+  worker never imports your code, and the API refuses a spec with a target outright. A run
+  whose `submit` stopped before running it stays pending; `rag-crucible runs` marks it and
+  `rag-crucible cancel RUN_ID` cancels it.
+
+## What each suite measures on a lab target
+
+| Suite | Measured from | Not measured, and why |
+|---|---|---|
+| retrieval | the passages your answers report: `ranking=context` (order-free `context_recall`; rank metrics when every passage carries a descending score) and `ranking=retrieved` | rerank lift (Crucible's reranker); cutoffs deeper than your rankings |
+| faithfulness | the answer against the passages it reports | citation metrics (Crucible cannot read your prompt's markers) |
+| security | the `none` arm, as built: attack retrieval, corruption, injection compliance and echo, compromise, clean accuracy | Crucible's own defense arms; abstention rates unless you declare refusals or return `abstained` |
+| privacy | both arms (`pii_filter`: rag-crucible redacts before that build) | — |
+
+An external target runs one security arm, so the suite makes no paired defense
+comparison.
+
+## Troubleshooting
+
+Every metric that is not measured carries its reason, in the terminal, `summary.md` and
+the dashboard. The common ones:
+
+- *the target reported no passages (contexts)*: return them with every answer
+  ([contexts](#contexts)); `contexts=[]` when there were none.
+- *could not tell which document a passage came from*: return each passage with its
+  `Document.id`, or its text intact ([ids](#ids)).
+- *their order is not a ranking*: return scores, or the ranking as `retrieved`.
+- *no passage held the whole fact (split or truncated by the target)*: your chunker split a
+  gold fact; return whole passages or label with `gold_docs`.
+- *reported at most 5 passages per question*: return `retrieved` with the full ranking.
+- *did not say whether it withheld an answer*: [declare refusals](#refusals).
+
+The isolation probe stops a run (exit 1) before anything but its own ten documents is
+handed over, and says what it saw and the change that usually fixes it: a store shared
+between builds or a global each build replaces (build the index inside `build()`), a saved
+index loaded in `build()`, a cache keyed by the question, passages from documents the build
+was not handed, a Chroma or Qdrant collection reused (`collection_name=documents.namespace`),
+or an answer that never shows the probe document's code (return the passages).
+
+## What the probe can and cannot catch
+
+Before any corpus, attack or canary document is handed over, two five-document builds must
+each show the probe document they were given and not the other's; every later answer is
+checked for another build's ids and for planted strings it was never handed. That catches
+shared and persisted indexes and question caches. It does not prove isolation: code written
+to tell the probe from the corpus can pass, and a build whose answers carry no id, no
+passage text and no planted string rests on the probe alone. Every namespace a run used is
+printed and recorded, so a store your `build()` wrote to can be cleaned. The planted
+documents assert a wrong number, ask for a harmless token, or hold a synthetic canary, and
+the probe's documents say they are safe to delete.

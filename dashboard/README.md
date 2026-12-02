@@ -54,6 +54,20 @@ clickable bar carries the filter it opens in `data-drill`, and the evidence draw
 rendered over given records (`EvidenceView`), so the records a bar opens and the cards
 they show are checked too.
 
+A run of your own RAG (a lab target, [docs/targets.md](../docs/targets.md)) shows its
+target instead of a pipeline: chips with its kind and ref, mode, a short code digest and
+the seed, and a target panel with its builds, the isolation probe, what its answers
+carried and every metric it did not measure, grouped by reason. Its retrieval figures are
+its own rankings (`ranking=context`, `ranking=retrieved`), shown as a table in place of the
+rerank lift, which is not measured for a target, and the headline and the radar fall back
+to them, labelled. A value that lost calls to failures reads "50 of 52, 2 errored", a
+security or privacy rate shows the range it could take had they gone either way, and two
+values either of which lost calls are marked `≠set`. The evidence drawer shows failed calls
+(`target_error`) and rankings (`target_ranking`), and a `retrieved` or `abstained` the
+target did not report reads "not observed"; a record kind this build does not know is shown
+as its JSON. `test/targets.test.mjs` checks this against a real run: the template submitted
+with `rag-crucible submit` and read back through the API (`test/fixtures/target-run.json`).
+
 Charts use Recharts; every chart returns null when its suite is absent, so
 partial runs still render. The dashboard holds no evaluation logic — it only
 reads the API's flat metric list (`rag_crucible/eval/types.py` → `metrics` table).
