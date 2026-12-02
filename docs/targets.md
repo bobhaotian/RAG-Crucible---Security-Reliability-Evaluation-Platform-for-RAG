@@ -257,11 +257,14 @@ rag-crucible cannot see (the report calls it the label-check copy). Without it, 
 retrieval suite is `skipped`: a label naming a document your system does not hold would
 otherwise score a miss. Faithfulness is measured either way.
 
-`examples/targets/http_service.py` serves the template's logic with the standard library,
-to try the HTTP path in a minute:
+`rag-crucible init --target` writes `http_service.py` beside the template: it serves the
+template's logic with the standard library, to try the HTTP path in a minute. From that
+folder:
 
 ```sh
-python examples/targets/http_service.py crucible-sample/datasets/seeded/corpus --port 8000
+rag-crucible init crucible-sample
+python http_service.py crucible-sample/datasets/seeded/corpus --port 8000   # leave it running
+# in a second terminal, in the same folder:
 rag-crucible scan --questions crucible-sample/datasets/seeded/qa.jsonl --target http://127.0.0.1:8000/ask
 ```
 

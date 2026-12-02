@@ -1642,8 +1642,8 @@ def init(
         bool,
         typer.Option(
             "--target",
-            help="Write DIR/crucible_target.py, the template your own RAG plugs into, "
-            "instead of copying the examples",
+            help="Write DIR/crucible_target.py, the template your own RAG plugs into, and "
+            "DIR/http_service.py, which serves it over HTTP, instead of copying the examples",
         ),
     ] = False,
 ) -> None:
@@ -1651,9 +1651,10 @@ def init(
 
     With --target, write DIR/crucible_target.py instead: a build() that runs as
     shipped, with no dependencies, for you to replace with your own indexing
-    code (docs/targets.md). Refuses to overwrite: if any of the files it would
-    write already exists, or a file stands where it needs a folder, it writes
-    nothing."""
+    code (docs/targets.md); and DIR/http_service.py beside it, which serves the
+    same logic over HTTP, to try a connected target. Refuses to overwrite: if
+    any of the files it would write already exists, or a file stands where it
+    needs a folder, it writes nothing."""
     if target:
         _init_target(directory if directory is not None else Path("."))
         return
@@ -1686,12 +1687,16 @@ _SAMPLE_DIR = "crucible-sample"
 def _init_target(directory: Path) -> None:
     """Write the target template into ``directory`` and say how to run it."""
     try:
-        written = write_template(directory)
+        written, service = write_template(directory)
     except ExamplesError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     except OSError as exc:
-        typer.echo(f"error: could not write {directory / TARGET_TEMPLATE_NAME}: {exc}", err=True)
+        typer.echo(
+            f"error: could not write {directory / TARGET_TEMPLATE_NAME}: {exc}; anything written "
+            f"before the error is left in {directory}",
+            err=True,
+        )
         raise typer.Exit(code=1) from exc
     here = directory.resolve() == Path.cwd().resolve()
     cd = "" if here else f"cd {shlex.quote(str(directory))} && "  # pasted into a shell
@@ -1701,6 +1706,10 @@ def _init_target(directory: Path) -> None:
     typer.echo(
         "  it runs as written (loudly not a real RAG); replace the body of build() with your "
         "own indexing code (docs/targets.md)"
+    )
+    typer.echo(
+        f"wrote {service}: the same logic served over HTTP, to try a connected target "
+        "(docs/targets.md#connected)"
     )
     typer.echo("scan your own documents with it:")
     typer.echo(f"  {cd}rag-crucible scan ./docs --questions questions.txt --target {ref}")

@@ -1,7 +1,8 @@
 """A RAG service over HTTP, as a connected target: the template's logic
 (crucible_target.py, beside this file) served by Python's standard library.
 
-Run it over a folder of documents, then point rag-crucible at it:
+`rag-crucible init --target` writes it beside crucible_target.py. Run it over a
+folder of documents, then point rag-crucible at it:
 
   python http_service.py ./docs --port 8000
   rag-crucible scan ./docs --questions qa.jsonl --target http://127.0.0.1:8000/ask

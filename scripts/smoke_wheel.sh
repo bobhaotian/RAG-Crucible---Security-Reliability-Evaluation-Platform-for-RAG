@@ -7,8 +7,8 @@
 # path: `init --target`, then `scan --target` of the shipped template on the
 # bundled sample, with no network, no keys and no --yes, in under 60 seconds;
 # and a connected HTTP target, the template served by the standard library on
-# 127.0.0.1 (examples/targets/http_service.py), which the base install asks
-# through httpx with no extra.
+# 127.0.0.1 (the http_service.py `init --target` writes beside it), which the
+# base install asks through httpx with no extra.
 #
 # Usage: scripts/smoke_wheel.sh dist/rag_crucible-*.whl
 # PYTHON picks the interpreter for the virtualenv (default: python3). The work
@@ -20,7 +20,6 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 wheel="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-examples="$(cd "$(dirname "$0")/../examples/targets" && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/rag-crucible-smoke.XXXXXX")"
 echo "smoke_wheel: working in $work"
 "${PYTHON:-python3}" -m venv "$work/venv"
@@ -74,8 +73,9 @@ grep -q "pip install 'rag-crucible\[local\]'" local.log
     test -f "$report/results.json"
     grep -q "^  code_sha256: [0-9a-f]\{64\}$" "$report/spec.yaml"
 
-    # A connected HTTP target: no folder, no --yes (loopback asks nothing).
-    cp "$examples/http_service.py" .
+    # A connected HTTP target: no folder, no --yes (loopback asks nothing). The
+    # service is the wheel's own copy, which init --target wrote.
+    test -f http_service.py
     "$bin/python" http_service.py sample/datasets/seeded/corpus --port 0 > service.log 2>&1 &
     service=$!
     trap 'kill "$service" 2> /dev/null || true' EXIT

@@ -32,7 +32,7 @@ from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.runner import ResultStore
 from rag_crucible.runner.worker import INTERRUPTED, execute_or_wait_for_run
-from rag_crucible.scaffold import TARGET_TEMPLATE_SOURCE
+from rag_crucible.scaffold import HTTP_SERVICE_SOURCE, TARGET_TEMPLATE_SOURCE
 
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
 
@@ -41,6 +41,7 @@ runner = CliRunner()
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEEDED = REPO_ROOT / "datasets" / "seeded"
 TEMPLATE = REPO_ROOT / TARGET_TEMPLATE_SOURCE
+SERVICE = REPO_ROOT / HTTP_SERVICE_SOURCE
 
 
 @pytest.fixture
@@ -89,8 +90,13 @@ def test_init_target_writes_the_template_and_says_how_to_run_it(workdir: Path) -
         "crucible-sample/datasets/seeded/corpus --questions "
         "crucible-sample/datasets/seeded/qa.jsonl --target crucible_target.py:build"
     ) in text
-    # Nothing but the template: init --target copies no examples.
-    assert sorted(p.name for p in (workdir / "t").iterdir()) == ["crucible_target.py"]
+    # The template and the service that serves it: init --target copies no examples.
+    assert sorted(p.name for p in (workdir / "t").iterdir()) == [
+        "crucible_target.py",
+        "http_service.py",
+    ]
+    assert (workdir / "t" / "http_service.py").read_bytes() == SERVICE.read_bytes()
+    assert "http_service.py: the same logic served over HTTP" in text
 
 
 def test_init_target_quotes_a_folder_name_the_shell_would_split(workdir: Path) -> None:
@@ -114,6 +120,12 @@ def test_init_target_defaults_to_the_current_directory_and_never_overwrites(
     assert again.exit_code == 2
     assert "already exists; refusing to overwrite it" in _flat(again.output)
     assert target.read_text(encoding="utf-8") == "# my own RAG\n"
+    # Either file there stops it, and nothing is written.
+    (workdir / "fresh").mkdir()
+    (workdir / "fresh" / "http_service.py").write_text("# mine\n", encoding="utf-8")
+    blocked = runner.invoke(app, ["init", "--target", "fresh"])
+    assert blocked.exit_code == 2, blocked.output
+    assert sorted(p.name for p in (workdir / "fresh").iterdir()) == ["http_service.py"]
 
 
 def test_init_target_refuses_a_file_where_its_folder_goes(workdir: Path) -> None:
