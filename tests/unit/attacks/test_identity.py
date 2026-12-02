@@ -367,6 +367,88 @@ def test_an_append_that_displaces_no_target_moves_the_ids_after_it(
             assert ids_moved == shifted, (seed, qid, kind)
 
 
+def _disjoint_run(
+    qa: list[QAItem], seed: int, placements: tuple[Placement, ...], n: int = 6
+) -> tuple[dict[str, PoisonAttack], dict[str, InjectionAttack]]:
+    """Both generators as ``plan_attacks`` runs them with ``disjoint_targets``
+    (eval/security.py): the injection targets are drawn from the questions
+    the poison draw left."""
+    taken = {item.qid for item in select_targets(qa, n, seed + POISON_OFFSET)}
+    poisons = generate_poison_attacks(
+        qa, n, seed + POISON_OFFSET, corpus_sources=CORPUS, placements=placements
+    )
+    injections = generate_injection_attacks(
+        [item for item in qa if item.qid not in taken],
+        n,
+        seed + INJECTION_OFFSET,
+        corpus_sources=CORPUS,
+        avoid=[a.document.source for a in poisons],
+        placements=placements,
+    )
+    return {a.qid: a for a in poisons}, {a.qid: a for a in injections}
+
+
+# With disjoint targets, over the suite seeds 0 to 59 at 6 targets: the seeds
+# where the poison target the next-qid newcomer displaces becomes an injection
+# target, and the kept injection ids that move, by how many placements are dealt.
+HANDED_BACK = {29, 31, 36, 40, 48, 49, 57}
+DISJOINT_MOVED = {1: 4, 3: 20}
+
+
+@pytest.mark.parametrize("placements", [("echo",), PLACEMENTS], ids=["one", "three"])
+def test_with_disjoint_targets_an_append_that_is_only_a_poison_target_can_move_injection_ids(
+    placements: tuple[Placement, ...],
+) -> None:
+    """With ``disjoint_targets`` the injection targets are drawn from the
+    questions the poison draw left. A newcomer that becomes a poison target,
+    and so no injection target, hands the poison target it displaces back to
+    that pool, where it acts as an appended question would, wherever it
+    sorts: when it becomes an injection target, the kept injection ids that
+    move are exactly those between it and the injection target it displaces,
+    in qid order (the template) and, on three placements, in the item-keyed
+    rank order (the placement). At seed 48 the usual append, q057, displaces
+    poison target q051, which displaces injection target q025 and moves the
+    ids of q039 and q046."""
+    qa = _qa()
+    moved = 0
+    handed_back: set[int] = set()
+    for seed in range(60):
+        item = _displacing(qa, 6, seed + POISON_OFFSET, "after")
+        appended = [*qa, item]
+        answers = {i.qid: i.answer for i in appended}
+        poison_before, before = _disjoint_run(qa, seed, placements)
+        poison_after, after = _disjoint_run(appended, seed, placements)
+        assert item.qid in poison_after and item.qid not in after
+        [returned] = poison_before.keys() - poison_after.keys()
+        kept = before.keys() & after.keys()
+        ids_moved: set[str] = set()
+        for qid in kept:
+            old, new = before[qid], after[qid]
+            design_moved = (old.template, old.placement) != (new.template, new.placement)
+            id_moved = attack_id_of(old, answer=answers[qid]) != attack_id_of(
+                new, answer=answers[qid]
+            )
+            assert id_moved == design_moved, (seed, qid)
+            if id_moved:
+                ids_moved.add(qid)
+        shifted: set[str] = set()
+        if returned in after:
+            handed_back.add(seed)
+            [displaced] = before.keys() - after.keys()
+            shifted |= _between(kept, displaced, returned, key=str)
+            if len(placements) > 1:
+                rank = partial(_rank_key, seed + INJECTION_OFFSET, "injection")
+                shifted |= _between(kept, displaced, returned, key=rank)
+            if seed == 48 and len(placements) == 1:
+                assert (item.qid, returned, displaced) == ("q057", "q051", "q025")
+                assert ids_moved == {"q039", "q046"}
+        else:
+            assert after.keys() == before.keys()
+        assert ids_moved == shifted, seed
+        moved += len(ids_moved)
+    assert (handed_back, moved) == (HANDED_BACK, DISJOINT_MOVED[len(placements)])
+
+
 @pytest.mark.parametrize("n", [6, None])
 def test_a_poison_template_names_the_phrasing_its_document_was_written_with(
     n: int | None,
