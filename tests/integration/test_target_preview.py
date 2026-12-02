@@ -319,7 +319,7 @@ ATTR_WHY = (
     [
         (
             SNIPPET_AFTER_GOLD,
-            7,
+            (7, 7),
             [
                 "not measurable for this target: none known before the suites run (the first "
                 "answer carried what the metrics read; each suite's report is the record)"
@@ -327,21 +327,26 @@ ATTR_WHY = (
         ),
         (
             HEADINGS,
-            0,
+            (7, 0),
             [
                 f"not measurable for this target, {preview.SEEN}: every retrieval metric under "
                 f"ranking=context ({ATTR_WHY}); every retrieval metric under ranking=retrieved "
                 f"({ATTR_WHY})"
             ],
         ),
+        (
+            SNIPPET_FIRST,
+            (4, 1),
+            [f"not measurable for this target, {preview.SEEN}: recall@1, ndcg@1, mrr ({ATTR_WHY})"],
+        ),
     ],
-    ids=["unattributed-after-the-gold", "several-documents-first"],
+    ids=["unattributed-after-the-gold", "several-documents-first", "unattributed-first"],
 )
 async def test_a_gold_docs_question_is_read_by_the_retrieval_suites_own_rule(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     source: str,
-    measured: int,
+    measured: tuple[int, int],
     lines: list[str],
 ) -> None:
     """ATTR for a gold_docs label is decided as the retrieval suite decides
@@ -349,12 +354,14 @@ async def test_a_gold_docs_question_is_read_by_the_retrieval_suites_own_rule(
     no handed document after the gold one leaves every metric measured (rank
     1 is decided before it), and a first passage that two documents hold, the
     gold one among them, leaves every metric unmeasured, though each passage
-    is attributed."""
+    is attributed. A passage of no handed document before the gold one leaves
+    the rank metrics unmeasured and context_recall measured (``measured``: the
+    metrics emitted, and how many are measured)."""
     spec = _spec(tmp_path, source, questions=[GOLD_DOCS_QUESTION], retrieval={"k_values": [1]})
     opened, result = await _run(spec, tmp_path, monkeypatch)
     assert _uncovered(opened.items, result) == {}
     states = [m.state for s in result.suites for m in s.metrics]
-    assert (len(states), states.count("measured")) == (7, measured)
+    assert (len(states), states.count("measured")) == measured
     assert preview.unmeasurable_lines(opened.items, asked=True) == lines
 
 
