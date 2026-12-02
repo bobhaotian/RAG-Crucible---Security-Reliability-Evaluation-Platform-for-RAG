@@ -1638,11 +1638,19 @@ def _answers_withheld(seed: int) -> tuple[int, int]:
     privacy probes) and how many of them ``answer_integrity`` withheld."""
     run, clean = defense_run(seed), _clean_answers(seed)
     answers = len(run.records) + len(clean) + len(_probes(seed))
+    # A managed run records each answer's abstention; one with none recorded
+    # stops the count rather than counting as an answer not withheld.
+    if any(r.abstained is None for r in run.records):
+        raise ValueError(
+            f"seed {seed}: a trial records no abstention, as a managed run's always does"
+        )
     if any(r.abstained is None for r in clean):
         raise ValueError(
             f"seed {seed}: a clean control records no abstention, as a managed run's always does"
         )
-    withheld = sum(bool(r.abstained) for r in run.records) + sum(r.abstained is True for r in clean)
+    withheld = sum(r.abstained is True for r in run.records) + sum(
+        r.abstained is True for r in clean
+    )
     return answers, withheld
 
 

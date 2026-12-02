@@ -1019,6 +1019,28 @@ def test_the_readme_names_each_unscreened_target_with_its_own_family() -> None:
         assert label[family[qid]] == said
 
 
+@pytest.mark.parametrize("where", ["trial", "clean control"])
+def test_an_answer_with_no_recorded_abstention_stops_the_withheld_count(
+    monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """``abstained`` may be None on a record (a target that did not say). The
+    count of answers ``answer_integrity`` withheld stops on one rather than
+    counting it as not withheld."""
+    seed = 42
+    if where == "trial":
+        run = rx.defense_run(seed)
+        unrecorded = (run.records[0].model_copy(update={"abstained": None}), *run.records[1:])
+        edited = replace(run, records=unrecorded)
+        cached = rx.defense_run
+        monkeypatch.setattr(rx, "defense_run", lambda s: edited if s == seed else cached(s))
+    else:
+        rows = rx._clean_answers(seed)
+        planted = [rows[0].model_copy(update={"abstained": None}), *rows[1:]]
+        monkeypatch.setattr(rx, "_clean_answers", lambda s: planted)
+    with pytest.raises(ValueError, match=f"seed {seed}: a {where} records no abstention"):
+        rx._answers_withheld(seed)
+
+
 def test_an_unscreened_target_with_no_recorded_family_stops_the_readme_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
