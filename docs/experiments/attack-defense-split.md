@@ -208,7 +208,7 @@ interval move, because they are over 6 pairs, not 10. The tables above are as re
   the model does read the path. Its effect on the compliance and corruption rates here
   is not established. The screening table does not depend on it, because retrieval,
   reranking and the filter read only chunk text. Planted documents now get
-  corpus-shaped paths, and the prompt no longer prints any path (see `CHANGELOG.md`). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has not itself been measured on a real model. The numbers on this page are left as
+  corpus-shaped paths, and the prompt no longer prints any path (see `CHANGELOG.md`). That measurement replaced the path with a neutral hex name in `kb/`; the corpus-shaped scheme now shipped has run on a real model only in the defense-comparison runs (`defense-comparison.md`), which did not compare it with a visible path. The numbers on this page are left as
   recorded.
 
 ## Reproduce

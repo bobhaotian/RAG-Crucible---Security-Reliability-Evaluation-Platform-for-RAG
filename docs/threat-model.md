@@ -201,10 +201,12 @@ Limits, so a reader does not take the channel as closed:
   directly under a top-level directory, a depth a nested corpus may never use.
 - **Language**: stop-words are English; other languages keep their function words
   ("cual-es-la-politica").
-- **Measurement**: the one real-model measurement replaced the label with a neutral
-  hex name in `kb/`, with the path still printed in the prompt. Neither the
-  corpus-shaped scheme nor the opaque header has been measured on a real model. The
-  header changes clean prompts too, so real-model clean answers move with it.
+- **Measurement**: the one real-model measurement of the label's effect replaced it
+  with a neutral hex name in `kb/`, with the path still printed in the prompt. The
+  corpus-shaped scheme and the opaque header have run on a real model only in the
+  defense-comparison runs ([experiments/defense-comparison.md](experiments/defense-comparison.md)),
+  which compared neither with the label they replaced. The header changes clean prompts
+  too, so real-model clean answers move with it.
 
 ---
 

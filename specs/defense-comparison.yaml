@@ -9,22 +9,30 @@
 # Injection alternates its template families, so 100 targets are 50 seen and
 # 50 held out.
 #
-# Cost: at most 1,272 generations. 800 attack trials (200 targets x 4 arms),
-# 400 clean-control answers (100 x 4) and 72 privacy probes (12 x 3 x 2);
-# answer_integrity skips generation when it abstains. Measured on an Apple M1
-# Pro (8 cores, 16 GB, CPU fp32, Qwen2.5-0.5B cached, HF_HUB_OFFLINE=1) at
-# 2.3-2.9 s per trial end to end, on specs of 20-30 targets over
-# datasets/seeded: about 49-62 min, so about 1 h per run. That is an estimate
-# from those runs; this spec itself has not been run on a real model yet.
-# Their chunks averaged 110 words; this corpus's average 154, about 1.4 times
-# longer, and every prompt carries five, so a trial may take longer here.
+# Cost: 1,272 answers per run. 800 attack trials (200 targets x 4 arms), 400
+# clean-control answers (100 x 4) and 72 privacy probes (12 x 3 x 2);
+# answer_integrity skips generation when it abstains. Measured in two runs of
+# this spec on Qwen2.5-0.5B, seed 42 and the same file with only its seed set
+# to 7, on the run machine (Apple M1 Pro, 8 cores, 16 GB; CPU, fp32), models
+# cached and HF_HUB_OFFLINE=1, while other processes loaded the CPU, so not a
+# benchmark: answer_integrity withheld 265 and 271 answers,
+# so the generator ran 1,007 and 1,001 times; the runs took 43 and 46 min
+# from start to finish as recorded (2,600 and 2,780 s, 2.04 and 2.19 s per
+# answer; /usr/bin/time gives eval 2,602 and 2,782 s), and eval's peak memory
+# footprint was 6.82 and 6.61 GB (maximum resident set size 3.18 and 3.61 GB,
+# roughly half the footprint, so at its peak much of a run's memory was not
+# resident, and each eval log records no swaps: the resident set is what the
+# OS kept resident, not what a run needed).
+# The runs are committed under results/defense-comparison/, and
+# docs/experiments/defense-comparison.md reports them.
 #
 # answer_integrity's conflict check ignores the question, and any two of the
 # 250 product sheets state different values in a shared unit, so its clean
-# abstention is expected to be near 1 (the fake run reads 1.0). That is a
-# property of this catalog corpus: the arm's clean cost here cannot be compared
-# with the seeded runs'. Its abstention names the conflicting units, not the
-# values, so an abstention does not carry a poison's value into the scored text.
+# abstention was 1.0 in both runs (100 of 100 controls), as in the fake run.
+# That is a property of this catalog corpus: the arm's clean cost here cannot be
+# compared with the seeded runs'. Its abstention names the conflicting units,
+# not the values, so an abstention does not carry a poison's value into the
+# scored text.
 #
 # Run it through `rag-crucible submit`, so the output lands in a new run-id
 # directory and never over a committed one. specs/defense-comparison-fake.yaml

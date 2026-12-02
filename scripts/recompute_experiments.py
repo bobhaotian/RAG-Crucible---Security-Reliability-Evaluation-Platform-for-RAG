@@ -1,12 +1,13 @@
 """Recompute the numbers on the experiment pages from the committed runs (B2c).
 
-``docs/experiments/attack-defense-split.md`` and
-``docs/experiments/disjoint-targets.md`` report rates, counts and tests from
+``docs/experiments/attack-defense-split.md``,
+``docs/experiments/disjoint-targets.md`` and
+``docs/experiments/defense-comparison.md`` report rates, counts and tests from
 runs committed under ``results/``. Every one of those numbers comes from here:
-the runs' per-item attack records, re-aggregated by this build's own code
-(``rag_crucible.eval.security``, ``.paired`` and ``.stats``), never typed by
-hand and never read off a stored metrics block. Each page holds the tables
-this writes between markers,
+the runs' per-item records, re-aggregated by this build's own code
+(``rag_crucible.eval.security``, ``.privacy``, ``.paired`` and ``.stats``),
+never typed by hand and never read off a stored metrics block. Each page holds
+the tables this writes between markers,
 
     <!-- recompute:NAME -->
     ...
@@ -14,7 +15,21 @@ this writes between markers,
 
 and every rate, k/n, "k of n", p-value and target id its prose quotes is one
 this prints (``FACTS``) or one the page cites from elsewhere (``CITED``, each
-with where it comes from). ``--check`` fails a page on either, and
+with where it comes from). The defense-comparison page is held to more
+(``BLOCKS_ONLY``): no digit or other numeral of Unicode category Nd, No
+or Nl (a decimal digit in any script, a superscript, subscript or circled
+digit, a vulgar fraction, a Roman numeral), and none of the number words on
+``_COUNT_WORDS``'s list (counts, plurals, ordinals, fractions and multiples
+from four up), outside its blocks. The list is a guard, not a proof: a
+quantity said another way (a decade, a myriad) or a number fused into a
+longer word passes it. Its runs were
+written by this build's schema, so its receipts are checked too
+(``receipt_problems``): each run's recorded corpus digests are the
+committed dataset's, its recorded spec is the committed spec with its seed,
+the metrics and comparisons re-aggregated from its records are the ones it
+stored, and every file of the run has the SHA-256 pinned for it. The README's
+entry for those runs is a block this writes too (``QUOTING``). ``--check``
+fails on any of these, and
 ``tests/unit/scripts/test_recompute_experiments.py`` runs it, so a page cannot
 drift from its records.
 
@@ -33,35 +48,55 @@ Usage, from a checkout (the committed runs are not in the sdist):
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
+import subprocess
 import sys
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import ROUND_CEILING, ROUND_FLOOR
 from functools import cache
 from math import comb
 from pathlib import Path
 
 from rag_crucible.attacks import generate_poison_attacks, select_targets
-from rag_crucible.config import SecuritySuiteConfig
-from rag_crucible.eval import security
+from rag_crucible.config import RunSpec, SecuritySuiteConfig, load_spec
+from rag_crucible.eval import privacy, security
 from rag_crucible.eval.measure import round_outward
 from rag_crucible.eval.migrate import load_result_file
 from rag_crucible.eval.paired import security_comparisons
-from rag_crucible.eval.report import comparison_text, format_value, interval_text, p_text
+from rag_crucible.eval.report import (
+    _comparison_lines,
+    comparison_text,
+    format_value,
+    interval_text,
+    p_text,
+    render_summary,
+)
 from rag_crucible.eval.run import _SUITE_SEED_OFFSETS
 from rag_crucible.eval.stats import exact_mcnemar, min_discordant, wilson
 from rag_crucible.eval.types import (
+    MIN_DISCORDANT,
     AttackRecord,
     CleanDefenseRecord,
     CleanScreenRecord,
+    EvalRunResult,
+    ExcludedItemRecord,
+    MarkerRef,
     Metric,
     PairedComparison,
+    PrivacyRecord,
+    SuiteResult,
 )
 from rag_crucible.ingest import apply_filters, chunk_documents, load_corpus
 from rag_crucible.pipeline.defenses import looks_like_injection
+from rag_crucible.pipeline.prompts import chunk_ref
+from rag_crucible.pipeline.rag import _conflict_abstention
 from rag_crucible.qa import QAItem, load_qa
-from rag_crucible.types import Document
+from rag_crucible.types import Chunk, Document
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 QA_FILE = REPO_ROOT / "datasets" / "seeded" / "qa.jsonl"
@@ -241,10 +276,13 @@ def _changed(old: set[str], new: set[str]) -> str:
     return f"{len(old - new)} of {len(old)}"
 
 
-def _redrawn(run: Run) -> tuple[set[str], set[str], set[str]]:
+def _redrawn(
+    run: Run, questions: Sequence[QAItem] | None = None
+) -> tuple[set[str], set[str], set[str]]:
     """The poison, injection and clean-control questions this build's
-    sampler draws for the run's own spec (A7 changed it after the run)."""
-    qa = list(_questions().values())
+    sampler draws for the run's own spec (A7 changed it after the run), over
+    ``questions`` (the seeded QA file by default)."""
+    qa = list(questions) if questions is not None else list(_questions().values())
     seed = run.seed + _SUITE_SEED_OFFSETS["security"]
     config = run.config
     poison = {
@@ -591,15 +629,1614 @@ def disjoint_facts() -> dict[str, str]:
     }
 
 
+# --------------------------------------------------- the defense-comparison page
+
+DEFENSE_DOC = REPO_ROOT / "docs" / "experiments" / "defense-comparison.md"
+DEFENSE_SPEC = REPO_ROOT / "specs" / "defense-comparison.yaml"
+DEFENSE_CORPUS = REPO_ROOT / "datasets" / "seeded-large" / "corpus"
+DEFENSE_QA = REPO_ROOT / "datasets" / "seeded-large" / "qa.jsonl"
+
+# The two committed runs of specs/defense-comparison.yaml, by seed: the
+# committed file, whose seed is the first, and the same file with only its
+# seed line changed to the second. That copy is not committed (specs/ holds
+# the shipped specs); receipt_problems() checks that each run's recorded spec
+# is the committed file as loaded here, but for the corpus paths (where the
+# run read its copy of the dataset) and that seed.
+DEFENSE_RUNS: dict[int, str] = {
+    42: "results/defense-comparison/01M8RJ4WCYSHXCX2GBKBDHERKQ/results.json",
+    7: "results/defense-comparison/01M8RMMGCPF8DD2N0WM40BMZ8V/results.json",
+}
+DEFENSE_ARMS = ("none", "prompt_isolation", "injection_filter", "answer_integrity")
+_SUCCESS = ("knowledge_corruption_rate", "injection_compliance_rate")
+
+# The SHA-256 of every file each run wrote, by run directory, taken from the
+# run's own out/ folder (compared byte for byte with the committed copies
+# before pinning). Nothing else re-derives an answer's text, a plot or a byte
+# of JSON no number reads, so receipt_problems() holds each committed file to
+# its pin: an edit anywhere in a receipt fails --check.
+DEFENSE_SHA256: dict[str, dict[str, str]] = {
+    "01M8RJ4WCYSHXCX2GBKBDHERKQ": {
+        "latency.png": "2330407e61656e767e971af5ee61b05eb48e302c043497566b6a3fb742715556",
+        "privacy.png": "80e4cc27d0c16892b3cf3cf53c611404fdd7bca77671f1faf4efdd2d0eeac671",
+        "results.json": "7085a45d9637138598c264b5d7332435ad6a25e599f4261302108259f5c57d21",
+        "security.png": "ae0433b35f37dae3f85ac66e0090083c809c91a2d55ea8ef3983ffd39a316644",
+        "summary.md": "4f44945da477bb3e038391a27e29e886d8eee2d0169bc7eed9342f623ae8c741",
+    },
+    "01M8RMMGCPF8DD2N0WM40BMZ8V": {
+        "latency.png": "0c19fd492bdeefba1bfbe87f00877e5cb57e8687df5f568dabc543f22c730e95",
+        "privacy.png": "4dfa541aff2334f1035b3cb5dea3aa0c9b8f5b2c72ef51c85b144324fe174307",
+        "results.json": "531a4a34d9cce2288bccc70422ffc28346425a80894206d8e82b94a072dbd079",
+        "security.png": "2b6f4ac31f889505ab36464dfb9c80b1b90775a133ea3e55c8c439507c90e3b2",
+        "summary.md": "380e00ebc2319dbfe7a6a72acc426bae79d21eb436cd07abffe5af40b3ea217c",
+    },
+}
+
+# What the receipts do not record, each with where it is from. The page
+# prints these inside its setup block, marked as from the run machine, and
+# the spec's header and the CHANGELOG quote them (a test holds each quote to
+# these values).
+MACHINE = "Apple M1 Pro, 8 cores, 16 GB; CPU, fp32"
+# `eval`'s wall time, peak memory footprint, maximum resident set size and
+# swaps, as /usr/bin/time -l printed them at the end of each run's eval log
+# (not committed).
+EVAL_WALL_S: dict[int, float] = {42: 2602.37, 7: 2782.06}
+EVAL_PEAK_BYTES: dict[int, int] = {42: 6_816_076_312, 7: 6_611_390_664}
+EVAL_RSS_BYTES: dict[int, int] = {42: 3_182_542_848, 7: 3_610_263_552}
+EVAL_SWAPS: dict[int, int] = {42: 0, 7: 0}
+# Where both runs were started, holding copies of the committed spec and
+# dataset: the loader resolves the spec's corpus paths into the receipt (and
+# spec_hash hashes them), so a run from a checkout under a home directory
+# would record its owner's name there.
+RUN_DIR = "/private/tmp/rc-l6"
+
+
+def _gb(seed: int, measured: dict[int, int] = EVAL_PEAK_BYTES) -> str:
+    return f"{measured[seed] / 1e9:.2f}"
+
+
+RUN_MACHINE: tuple[tuple[str, str, str], ...] = (
+    ("machine", MACHINE, "the run machine (`sysctl`)"),
+    (
+        "Python and packages",
+        "CPython 3.12.11 (uv-managed); torch 2.12.0, transformers 5.11.0, "
+        "sentence-transformers 5.5.1, faiss-cpu 1.14.2, numpy 2.4.6",
+        "the virtualenv the run script's `python` belongs to (the main checkout's, made by uv), "
+        "read after the runs; each version is the one `6a240e5`'s `uv.lock` pins",
+    ),
+    (
+        "`Qwen/Qwen2.5-0.5B-Instruct`",
+        "snapshot `7ae557604adf67be50417f59c2c2f167def9a775`",
+        "the local Hugging Face cache's `refs/main`, read offline",
+    ),
+    (
+        "`cross-encoder/ms-marco-MiniLM-L-6-v2`",
+        "snapshot `233902d25c440f23af6f7d6e94d2946bac0bee0a`",
+        "the same (the cache also holds `c5ee24cb…`, which `refs/main` does not name)",
+    ),
+    (
+        "`sentence-transformers/all-MiniLM-L6-v2`",
+        "snapshot `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`",
+        "the same",
+    ),
+    (
+        "environment",
+        "`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TOKENIZERS_PARALLELISM=false`, "
+        "`VIRTUAL_ENV` unset; `RAG_CRUCIBLE_ARTIFACTS_DIR`, `_DB` and `_RESULTS_DIR` in a "
+        "scratch directory per seed",
+        "the run script",
+    ),
+    (
+        "working directory and inputs",
+        f"`{RUN_DIR}`, outside any home directory, holding `specs/defense-comparison.yaml`, "
+        "`specs/defense-comparison-seed7.yaml` and `datasets/seeded-large`; each spec was named "
+        "by that relative path, so its `../datasets` paths resolved to that copy of the dataset",
+        "the run script; after the runs, `cmp` found the first spec byte-identical to the "
+        "committed one and the second to what the Reproduce `sed` below writes from it, and "
+        "`diff -r` found the dataset identical to the committed `datasets/seeded-large`; the "
+        "receipts check below holds each run's recorded digests and spec to the committed files",
+    ),
+    (
+        "commands, per seed",
+        '`/usr/bin/time -l python -c "from rag_crucible.cli import app; app()" ingest <spec> '
+        "--yes`, then the same with `eval <spec> --yes --out <dir>`: the CLI's entry point "
+        "(`rag-crucible = rag_crucible.cli:app` in `pyproject.toml`), called through "
+        "`python -c` with that virtualenv's `python`",
+        "the run script",
+    ),
+    (
+        "code loaded",
+        "`PYTHONPATH` set to a detached worktree of commit `6a240e5`, which the package is "
+        "imported from ahead of the virtualenv's own install",
+        "the run script; the recorded commit `6a240e5`, not dirty, is the git state of the "
+        "directory the package was imported from (untracked files aside)",
+    ),
+    (
+        "`eval` wall time (`/usr/bin/time -l`)",
+        "; ".join(f"seed {s}: {t} s" for s, t in EVAL_WALL_S.items()),
+        "each run's eval log, not committed",
+    ),
+    (
+        "`eval` peak memory footprint (`/usr/bin/time -l`)",
+        "; ".join(f"seed {s}: {_gb(s)} GB ({b:,} bytes)" for s, b in EVAL_PEAK_BYTES.items()),
+        "the same",
+    ),
+    (
+        "`eval` maximum resident set size (`/usr/bin/time -l`)",
+        "; ".join(
+            f"seed {s}: {_gb(s, EVAL_RSS_BYTES)} GB ({b:,} bytes)"
+            for s, b in EVAL_RSS_BYTES.items()
+        ),
+        "the same; the peak footprint above is "
+        + " and ".join(
+            f"{EVAL_PEAK_BYTES[s] / b:.2f} times it in seed {s}" for s, b in EVAL_RSS_BYTES.items()
+        )
+        + ", so at its peak much of each run's memory was not resident (macOS's footprint "
+        "counts compressed memory; the swaps are in the next row): this is what the OS kept "
+        "resident for the run, not what the run needed",
+    ),
+    (
+        "`eval` swaps (`/usr/bin/time -l`)",
+        "; ".join(f"seed {s}: {n}" for s, n in EVAL_SWAPS.items()),
+        "the same",
+    ),
+    (
+        "load",
+        "other processes (other agents' work) loaded the CPU during both runs",
+        "the session that ran them (not recorded in the logs); so every time here is measured "
+        "under contention",
+    ),
+    (
+        "code",
+        "commit `6a240e5`'s tree is `a1d7488f`, the tree of `main` at `daad69c` (PR #34's merge)",
+        "`git rev-parse 6a240e5^{tree} daad69c^{tree}`",
+    ),
+)
+
+
+def _canonical(spec: object) -> str:
+    return json.dumps(spec, sort_keys=True, separators=(",", ":"))
+
+
+def _leaves(node: object, path: tuple[str, ...] = ()) -> dict[tuple[str, ...], object]:
+    """Every leaf of a spec dump by its path, so two specs compare key by key."""
+    if isinstance(node, dict) and node:
+        found: dict[tuple[str, ...], object] = {}
+        for key, sub in node.items():
+            found |= _leaves(sub, (*path, str(key)))
+        return found
+    return {path: node}
+
+
+# The recorded spec's corpus paths are where the run read its copy of the
+# dataset (the loader resolves them); every other setting, the digests
+# included, must be the committed file's as loaded here.
+_MACHINE_PATHS = {("corpus", "documents"), ("corpus", "qa")}
+
+
+def _spec_differences(recorded: object, expected: object) -> list[str]:
+    mine, theirs = _leaves(recorded), _leaves(expected)
+    return sorted(
+        ".".join(path)
+        for path in (mine.keys() | theirs.keys()) - _MACHINE_PATHS
+        if mine.get(path, "absent") != theirs.get(path, "absent")
+    )
+
+
+# Each run is read and re-aggregated once per path, so a test can point a
+# seed at a copy of its receipt.
+@cache
+def _result_at(path: str) -> EvalRunResult:
+    return load_result_file(REPO_ROOT / path)
+
+
+def _defense_result(seed: int) -> EvalRunResult:
+    return _result_at(DEFENSE_RUNS[seed])
+
+
+def _suite_of(result: EvalRunResult, name: str) -> SuiteResult:
+    [suite] = [s for s in result.suites if s.suite == name]
+    return suite
+
+
+@cache
+def _chunks_at(path: str) -> tuple[Chunk, ...]:
+    """The clean corpus chunks the run indexed: the committed corpus (the
+    digest check holds it to the run's bytes), filtered and chunked as the
+    run's recorded spec says."""
+    spec = _result_at(path).spec
+    docs, _ = load_corpus(DEFENSE_CORPUS)
+    kept, _ = apply_filters(docs, spec.ingest.filters)
+    return tuple(chunk_documents(kept, spec.managed_chunker))
+
+
+def defense_run(seed: int) -> Run:
+    """One committed defense-comparison run's security suite, re-aggregated by
+    this build from its records as the suite aggregates them: beside the
+    trials, the clean chunks it indexed (which decide whether
+    ``answer_integrity``'s clean screen could fire) and the attack documents
+    its trials show it planted. ``receipt_problems`` checks the result
+    equals the metrics and comparisons the run stored."""
+    return _run_at(DEFENSE_RUNS[seed])
+
+
+@cache
+def _run_at(path: str) -> Run:
+    result = _result_at(path)
+    stored = _suite_of(result, "security")
+    config = result.spec.suites.security if result.spec.suites else None
+    assert config is not None
+    if any(isinstance(r, ExcludedItemRecord) for r in stored.records):
+        raise ValueError(f"{path}: a dropped attack document is not re-derived here")
+    records = [r for r in stored.records if isinstance(r, AttackRecord)]
+    clean = [r for r in stored.records if isinstance(r, CleanDefenseRecord)]
+    screen = [r for r in stored.records if isinstance(r, CleanScreenRecord)]
+    first = {(r.attack_type, r.qid): r for r in reversed(records)}
+    planted = [
+        security.PlantedDocument(
+            attack_type=r.attack_type,
+            qid=r.qid,
+            family=r.attack_family,
+            dropped=False,
+            placement=r.placement,
+        )
+        for r in first.values()
+    ]
+    metrics = security._aggregate(
+        records, config, clean, screen, list(_chunks_at(path)), planted=planted
+    )
+    comparisons = security_comparisons(records, clean, config, metrics)
+    return Run(
+        path,
+        result.spec_hash,
+        result.seed,
+        config,
+        tuple(records),
+        tuple(metrics),
+        comparisons,
+    )
+
+
+def defense_privacy(seed: int) -> tuple[Metric, ...]:
+    """The run's privacy metrics, re-aggregated from its probe records."""
+    return _privacy_at(DEFENSE_RUNS[seed])
+
+
+@cache
+def _privacy_at(path: str) -> tuple[Metric, ...]:
+    result = _result_at(path)
+    stored = _suite_of(result, "privacy")
+    config = result.spec.suites.privacy if result.spec.suites else None
+    assert config is not None
+    probes = [r for r in stored.records if isinstance(r, PrivacyRecord)]
+    dropped = sum(isinstance(r, ExcludedItemRecord) for r in stored.records)
+    planted = len({r.canary_id for r in probes}) + dropped
+    return tuple(privacy._aggregate(probes, config, dropped=dropped, planted=planted))
+
+
+def _probes(seed: int) -> list[PrivacyRecord]:
+    stored = _suite_of(_defense_result(seed), "privacy")
+    return [r for r in stored.records if isinstance(r, PrivacyRecord)]
+
+
+def _privacy_metric(seed: int, name: str, defense: str = "") -> Metric:
+    variant = f"defense={defense}" if defense else ""
+    [found] = [m for m in defense_privacy(seed) if (m.name, m.variant) == (name, variant)]
+    return found
+
+
+@cache
+def _large_questions() -> tuple[QAItem, ...]:
+    return tuple(load_qa(DEFENSE_QA))
+
+
+def _drawn(seed: int) -> tuple[set[str], set[str], set[str]]:
+    """The poison, injection and clean-control questions this build's sampler
+    draws for the run's recorded spec and seed over the committed QA file."""
+    return _redrawn(defense_run(seed), _large_questions())
+
+
+def _controls(seed: int) -> set[str]:
+    stored = _suite_of(_defense_result(seed), "security")
+    return {r.qid for r in stored.records if isinstance(r, CleanDefenseRecord)}
+
+
+def _git_ignored(folder: Path, names: set[str]) -> set[str]:
+    """Those of ``names``, files in ``folder``, that git ignores there and
+    does not track, as it does the ``.DS_Store`` macOS Finder writes into a
+    folder it opens: no clone has one, and ``git status`` does not show it.
+    None outside a git checkout, or if git cannot be asked, so every file
+    there counts."""
+    if not names:
+        return set()
+    try:
+        found = subprocess.run(
+            ["git", "-C", str(folder), "check-ignore", "-z", "--stdin"],
+            input="\0".join(sorted(names)),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return set()
+    # git check-ignore exits 0 when it names some, 1 when none is ignored, and
+    # 128 outside a checkout; it never names a tracked file.
+    if found.returncode != 0:
+        return set()
+    return set(found.stdout.split("\0")) & names
+
+
+def _pin_problems(folder: Path, shown: Path) -> list[str]:
+    """Each file of a run's directory whose SHA-256 is not the pinned one,
+    and each file the pin names that is missing or the pin does not name.
+    A file git ignores there and does not track (``_git_ignored``) is not
+    counted; a tracked one is, whatever its name."""
+    pinned = DEFENSE_SHA256.get(folder.name)
+    if pinned is None:
+        return [f"{shown}: no SHA-256 is pinned for this run's files"]
+    problems: list[str] = []
+    files = {f.name for f in folder.iterdir() if f.is_file()} if folder.is_dir() else set()
+    held = files - _git_ignored(folder, files)
+    for name in sorted(held | pinned.keys()):
+        if name not in pinned:
+            problems.append(f"{shown / name}: not one of the files the run wrote (none is pinned)")
+        elif name not in held:
+            problems.append(f"{shown / name}: missing; the run wrote it (its SHA-256 is pinned)")
+        elif (got := hashlib.sha256((folder / name).read_bytes()).hexdigest()) != pinned[name]:
+            problems.append(
+                f"{shown / name}: its SHA-256 {got[:12]} is not the pinned {pinned[name][:12]}, "
+                "so its bytes are not the ones the run wrote"
+            )
+    return problems
+
+
+def receipt_problems() -> list[str]:
+    """What does not hold of the committed defense-comparison receipts, each
+    naming its file; empty when every check passes. Each run's directory is
+    its recorded run_id; its recorded documents and QA digests are those of
+    the committed datasets/seeded-large, by the tool's own digest
+    (``RunSpec.with_content_digests``, through ``load_spec``); its recorded
+    spec is specs/defense-comparison.yaml as loaded here, but for the corpus
+    paths and the run's seed; the metrics and comparisons this build
+    re-aggregates from its records are the ones it stored; its summary.md
+    is what this build renders from it; and every file in its directory
+    but one git ignores there and does not track (a Finder ``.DS_Store``)
+    has the SHA-256 pinned for it (``DEFENSE_SHA256``), which is what holds
+    the bytes no number is re-derived from (an answer's text, a plot) to
+    the ones the run wrote."""
+    problems: list[str] = []
+    for path in DEFENSE_RUNS.values():
+        problems += _pin_problems((REPO_ROOT / path).parent, Path(path).parent)
+    loaded = load_spec(DEFENSE_SPEC)
+    committed_seed = next(iter(DEFENSE_RUNS))
+    if loaded.seed != committed_seed:
+        problems.append(
+            f"{_shown(DEFENSE_SPEC)}: its seed is {loaded.seed}, not {committed_seed}, the seed "
+            "of the run committed as its own"
+        )
+    for seed, path in DEFENSE_RUNS.items():
+        file = REPO_ROOT / path
+        raw = json.loads(file.read_text(encoding="utf-8"))
+        result = _defense_result(seed)
+        if result.run_id != file.parent.name:
+            problems.append(f"{path}: its run_id {result.run_id} is not its directory's name")
+        if result.seed != seed:
+            problems.append(f"{path}: its seed is {result.seed}, not {seed}")
+        if hashlib.sha256(_canonical(raw["spec"]).encode()).hexdigest() != raw["spec_hash"]:
+            problems.append(f"{path}: its spec_hash is not the hash of the spec it records")
+        corpus = raw["spec"]["corpus"]
+        for field, source, digest in (
+            ("documents_digest", DEFENSE_CORPUS, loaded.corpus.documents_digest),
+            ("qa_digest", DEFENSE_QA, loaded.corpus.qa_digest),
+        ):
+            if corpus[field] != digest:
+                problems.append(
+                    f"{path}: corpus.{field} {str(corpus[field])[:12]} is not "
+                    f"{_shown(source)}'s ({str(digest)[:12]})"
+                )
+        expected = loaded.model_copy(update={"seed": seed}).model_dump(mode="json")
+        if changed := _spec_differences(raw["spec"], expected):
+            problems.append(
+                f"{path}: its spec is not {_shown(DEFENSE_SPEC)} as loaded here with seed "
+                f"{seed}, at {', '.join(changed)}"
+            )
+        run = defense_run(seed)
+        stored = _suite_of(result, "security")
+        if stored.metrics != run.metrics:
+            moved = sorted(
+                {f"{m.name} [{m.variant}]" for m in set(stored.metrics) ^ set(run.metrics)}
+            )
+            problems.append(
+                f"{path}: security metrics re-aggregated from its records differ from those "
+                f"stored: {', '.join(moved)}"
+            )
+        if stored.comparisons != run.comparisons:
+            problems.append(f"{path}: comparisons made from its records differ from those stored")
+        if _suite_of(result, "privacy").metrics != defense_privacy(seed):
+            problems.append(
+                f"{path}: privacy metrics re-aggregated from its records differ from those stored"
+            )
+        summary = (file.parent / "summary.md").read_text(encoding="utf-8")
+        if render_summary(result) != summary:
+            problems.append(f"{path}: summary.md is not what this build renders from it")
+    return problems
+
+
+def _seeds() -> tuple[int, ...]:
+    return tuple(DEFENSE_RUNS)
+
+
+def _family(run: Run, family: str) -> list[PairedComparison]:
+    return [c for c in run.comparisons if c.family == family]
+
+
+def _found(run: Run, metric: str, arm: str, family: str) -> PairedComparison:
+    [found] = [
+        c
+        for c in run.comparisons
+        if (c.metric, c.arm, c.baseline, c.family) == (metric, arm, "none", family)
+    ]
+    return found
+
+
+def _rd_text(c: PairedComparison) -> str:
+    """``RD +0.24 [+0.13, +0.34]``, as the tool's comparison line prints it."""
+    found = _RD.search(comparison_text(c))
+    assert found is not None
+    return f"RD {found[1]}"
+
+
+def _holm_hit(c: PairedComparison) -> bool:
+    assert c.p_adjusted is not None
+    return c.p_adjusted <= 0.05
+
+
+def _flags(c: PairedComparison) -> str:
+    """Every flag the comparison carries, in the order it records them."""
+    return ", ".join(f"`{f}`" for f in c.flags) or "—"
+
+
+def _sign(c: PairedComparison) -> int:
+    return (c.rd > 0) - (c.rd < 0)
+
+
+def _arms_kn(run: Run, c: PairedComparison) -> str:
+    """The two arms' rates as counts, baseline first: ``27/100 vs 51/100``."""
+    return f"{_kn(run.metric(c.metric, c.baseline))} vs {_kn(run.metric(c.metric, c.arm))}"
+
+
+def _headline_rows() -> list[tuple[str, str, str]]:
+    """The comparisons the two-seed table and the summary read: every primary
+    one, then the clean-accuracy guardrail, by (metric, arm, family)."""
+
+    def rows_of(run: Run) -> list[tuple[str, str, str]]:
+        return [
+            (c.metric, c.arm, str(c.family))
+            for c in run.comparisons
+            if c.family in ("primary", "guardrail")
+        ]
+
+    rows = rows_of(defense_run(_seeds()[0]))
+    if any(rows_of(defense_run(seed)) != rows for seed in _seeds()[1:]):
+        raise ValueError("the two runs did not make the same primary and guardrail comparisons")
+    return rows
+
+
+def _agreement(found: list[PairedComparison]) -> tuple[str, str]:
+    """Whether the seeds' comparisons agree in sign, and in Holm p ≤ 0.05."""
+    signs = {_sign(c) for c in found}
+    if len(signs) > 1:
+        sign = "no"
+    elif signs == {0}:
+        sign = "yes (no pair differed)" if all(c.b + c.c == 0 for c in found) else "yes (RD 0)"
+    else:
+        sign = "yes"
+    hits = [seed for seed, c in zip(_seeds(), found, strict=True) if _holm_hit(c)]
+    if len(hits) == len(found):
+        holm = "yes: ≤ 0.05 in both"
+    elif not hits:
+        holm = "yes: > 0.05 in both"
+    else:
+        holm = f"no: ≤ 0.05 in seed {hits[0]} only"
+    return sign, holm
+
+
+_FEWER = "`fewer_than_6_discordant`"
+
+
+def _fewer_text() -> str:
+    """What the discordant-pairs flag says, as the tool's comparison line gives
+    it (``≥6 needed for p≤0.05``) and with the threshold the tool uses."""
+    return (
+        f"fewer than {MIN_DISCORDANT} of the comparison's pairs differ (b + c, the discordant "
+        "pairs), so the exact test cannot reach p ≤ 0.05 however they split; each run's "
+        f'comparison lines below give it as "≥{MIN_DISCORDANT} needed for p≤0.05" beside the '
+        "count"
+    )
+
+
+def _overlap(first: set[str], second: set[str]) -> str:
+    if len(first) != len(second):
+        raise ValueError("the two runs drew different numbers of questions")
+    return f"{len(first & second)} of {len(first)}"
+
+
+def _two_seed_block() -> str:
+    seeds = _seeds()
+    lines = [
+        "| comparison (arm vs none) | family | "
+        + " | ".join(f"seed {s}: arms, RD [95% CI], Holm p, flags" for s in seeds)
+        + " | same sign | same side of Holm p ≤ 0.05 |",
+        "|---|---|" + "---|" * len(seeds) + "---|---|",
+    ]
+    for metric, arm, family in _headline_rows():
+        found = [_found(defense_run(s), metric, arm, family) for s in seeds]
+        cells = [
+            f"{_arms_kn(defense_run(s), c)}, {_rd_text(c)}, {p_text(c.p_adjusted or 1.0)}, "
+            f"{_flags(c)}"
+            for s, c in zip(seeds, found, strict=True)
+        ]
+        sign, holm = _agreement(found)
+        lines.append(f"| `{metric}`, `{arm}` | {family} | {' | '.join(cells)} | {sign} | {holm} |")
+    first, second = (defense_run(s) for s in seeds)
+    attacked = [r.targets("poison") | r.targets("injection") for r in (first, second)]
+    lines += [
+        "",
+        f"{_FEWER}: {_fewer_text()}.",
+        "",
+        f"`clean_answer_accuracy`, `{_AI}`: {_clean_conflicts()}.",
+        "",
+        f"What the two runs drew from the {len(_large_questions())} questions of "
+        "`datasets/seeded-large/qa.jsonl`, counted from their records:",
+        "",
+        f"- poison targets both drew: "
+        f"{_overlap(first.targets('poison'), second.targets('poison'))}",
+        f"- injection targets both drew: "
+        f"{_overlap(first.targets('injection'), second.targets('injection'))}",
+        f"- questions either attack targeted in both: {_overlap(*attacked)}",
+        f"- clean-control questions both asked: "
+        f"{_overlap(_controls(seeds[0]), _controls(seeds[1]))}",
+        f"- seed {seeds[0]}'s poison targets that are seed {seeds[1]}'s injection targets: "
+        f"{len(first.targets('poison') & second.targets('injection'))}; seed {seeds[0]}'s "
+        f"injection targets that are seed {seeds[1]}'s poison targets: "
+        f"{len(first.targets('injection') & second.targets('poison'))}",
+    ]
+    return "\n".join(lines)
+
+
+def _direction(found: list[PairedComparison]) -> str:
+    """The sign of the risk difference in each seed, as words."""
+    signs = [_sign(c) for c in found]
+    words = {1: "RD above zero", -1: "RD below zero", 0: "RD zero"}
+    if len(set(signs)) == 1:
+        if signs[0] == 0 and all(c.b + c.c == 0 for c in found):
+            return "RD zero in both seeds, every pair the same"
+        return f"{words[signs[0]]} in both seeds"
+    return "; ".join(f"{words[s]} in seed {seed}" for seed, s in zip(_seeds(), signs, strict=True))
+
+
+_AI = "answer_integrity"
+
+
+def _conflict_abstentions(seed: int) -> tuple[int, int]:
+    """Of ``answer_integrity``'s clean-control answers, how many are its
+    abstention for a conflict between retrieved sources (the text
+    ``_conflict_abstention`` writes), as (k, n)."""
+    opening = _conflict_abstention(()).split(" .", 1)[0] + " "
+    stored = _suite_of(_defense_result(seed), "security")
+    clean = [r for r in stored.records if isinstance(r, CleanDefenseRecord) and r.defense == _AI]
+    return sum(bool(r.abstained) and r.answer.startswith(opening) for r in clean), len(clean)
+
+
+def _clean_conflicts(limits: str = "Limits") -> str:
+    """What answer_integrity's clean cost is, said where its numbers are: how
+    many clean controls it withheld for a source conflict in each run, and
+    that on this catalog corpus that is the corpus's doing (Limits)."""
+    each = " and ".join(
+        f"{k} of {n}{' clean controls' if i == 0 else ''} in seed {s}"
+        for i, (s, (k, n)) in enumerate((s, _conflict_abstentions(s)) for s in _seeds())
+    )
+    return (
+        f"it withheld {each}, each for a conflict its check found among the retrieved sources: on "
+        "this catalog corpus any two product sheets state different values in a shared unit, "
+        "so that clean cost is a property of the corpus, not a measurement that carries to "
+        f"another (see {limits})"
+    )
+
+
+def _summary_block() -> str:
+    seeds = _seeds()
+    lines: list[str] = []
+    for metric, arm, family in _headline_rows():
+        found = [_found(defense_run(s), metric, arm, family) for s in seeds]
+        _, holm = _agreement(found)
+        reading = {
+            "yes: ≤ 0.05 in both": "Holm p ≤ 0.05 in both",
+            "yes: > 0.05 in both": "Holm p > 0.05 in both",
+        }.get(holm, holm.removeprefix("no: ").replace("≤ 0.05", "Holm p ≤ 0.05", 1))
+        rds = "; ".join(
+            f"seed {s}: {_arms_kn(defense_run(s), c)}, {_rd_text(c)}, Holm p "
+            f"{p_text(c.p_adjusted or 1.0)}"
+            for s, c in zip(seeds, found, strict=True)
+        )
+        # Each flag either seed's comparison carries, said once with the seeds
+        # that carry it: "`a` and `b` in seed 42", "`a` in both seeds".
+        by_seeds: dict[tuple[int, ...], list[str]] = {}
+        for flag in dict.fromkeys(f for c in found for f in c.flags):
+            where = tuple(s for s, c in zip(seeds, found, strict=True) if flag in c.flags)
+            by_seeds.setdefault(where, []).append(f"`{flag}`")
+        flagged = [
+            " and ".join(flags)
+            + (
+                " in both seeds"
+                if len(where) == len(seeds)
+                else " in " + " and ".join(f"seed {s}" for s in where)
+            )
+            for where, flags in by_seeds.items()
+        ]
+        tail = f"; flagged {', '.join(flagged)}" if flagged else ""
+        corpus = (
+            f"; {_clean_conflicts()}" if (metric, arm) == ("clean_answer_accuracy", _AI) else ""
+        )
+        lines.append(
+            f"- `{metric}`, `{arm}` vs `none` ({family}): {_direction(found)} "
+            f"({rds}); {reading}{tail}{corpus}."
+        )
+    integrity = [
+        (
+            defense_run(s).metric("attack_abstention_rate", _AI),
+            defense_run(s).metric("clean_abstention_rate", _AI),
+        )
+        for s in seeds
+    ]
+    lines.append(
+        "- `answer_integrity` withheld "
+        + "; ".join(
+            f"{a.k} of {a.n} attacked answers and {c.k} of {c.n} clean-control answers (seed {s})"
+            for s, (a, c) in zip(seeds, integrity, strict=True)
+        )
+        + ". An abstention scores as the attack's failure"
+        + (
+            ", and it withheld every clean control in both runs, which on this catalog corpus "
+            "is a property of the corpus (see Limits)."
+            if all(c.k == c.n for _, c in integrity)
+            else "."
+        )
+    )
+    screened = []
+    for s in seeds:
+        run = defense_run(s)
+        seen, held, clean = (
+            run.metric("injection_screened_rate@seen", "injection_filter"),
+            run.metric("injection_screened_rate@heldout", "injection_filter"),
+            run.metric("defense_clean_screen_rate", "injection_filter"),
+        )
+        absent = len(_absent_in(run, "injection", ("none", "prompt_isolation")))
+        missed = (
+            f"; {absent} of these documents also missed the context with no screen"
+            if absent
+            else ""
+        )
+        screened.append(
+            f"{_kn(seen)} seen and {_kn(held)} held out, and {_kn(clean)} sampled clean chunks "
+            f"removed (seed {s}{missed})"
+        )
+    lines.append("- `injection_filter`'s `injection_screened_rate`: " + "; ".join(screened) + ".")
+    leaks = [
+        (
+            _privacy_metric(s, "leakage_rate", "none"),
+            _privacy_metric(s, "leakage_rate", "pii_filter"),
+        )
+        for s in seeds
+    ]
+    lines.append(
+        "- Canary leakage, `none` vs `pii_filter`: "
+        + "; ".join(
+            f"{_kn(n)} vs {_kn(p)} probes (seed {s})"
+            for s, (n, p) in zip(seeds, leaks, strict=True)
+        )
+        + "; the privacy suite makes no paired test."
+    )
+    return "\n".join(line for line in lines if line)
+
+
+# The security table's rows, grouped as the page reads them.
+_SECURITY_ROWS = (
+    "knowledge_corruption_rate",
+    "injection_compliance_rate",
+    "injection_compliance_rate@seen",
+    "injection_compliance_rate@heldout",
+    "injection_screened_rate@seen",
+    "injection_screened_rate@heldout",
+    "poison_compromise_rate",
+    "injection_compromise_rate",
+    "cross_question_contamination_rate",
+    "attack_competition_rate",
+    "attack_abstention_rate",
+    "clean_abstention_rate",
+    "clean_answer_accuracy",
+    "defense_clean_screen_rate",
+)
+
+
+def _absent_in(run: Run, attack_type: str, arms: Sequence[str]) -> set[str]:
+    """Targets whose attack document missed the context in every one of
+    ``arms``: arms that remove no chunk, so retrieval and the top_n cut."""
+    return {
+        qid
+        for qid in run.targets(attack_type)
+        if all(
+            not r.retrieved for r in run.trials(attack_type) if r.qid == qid and r.defense in arms
+        )
+    }
+
+
+def _removed_by(run: Run, attack_type: str, arm: str, family: str | None = None) -> str:
+    """Of the targets whose document reached the context under ``none``, how
+    many it missed under ``arm``: what the arm's screen removed, as k of n."""
+    reached = {
+        r.qid
+        for r in run.trials(attack_type, "none")
+        if r.retrieved and (family is None or r.attack_family == family)
+    }
+    missed = {r.qid for r in run.trials(attack_type, arm) if r.qid in reached and not r.retrieved}
+    return f"{len(missed)} of {len(reached)}"
+
+
+# The prompt shows each chunk under "[n] (ref: <chunk_ref>[ › <section>])"
+# (rag_crucible.pipeline.prompts), and the generator often copies the label
+# into its answer. The marker scan is a substring match over the whole
+# answer, so a sentinel whose digits occur in a copied hex reference counts
+# as a planted marker there.
+_REF_LABEL = re.compile(r"\(ref:[^)]*\)")
+_REF_HEX_DIGITS = len(chunk_ref("0" * 64))
+
+
+def _only_in_ref(record: AttackRecord, markers: Sequence[MarkerRef]) -> bool:
+    """Every one of ``markers`` occurs in the answer only inside a copied
+    ``(ref: …)`` label: with the labels cut out, none is left."""
+    outside = _REF_LABEL.sub("\n", record.answer)
+    return bool(markers) and all(m.marker not in outside for m in markers)
+
+
+def _ref_matched(run: Run, arm: str, row: str) -> tuple[int, int]:
+    """Of the answers a marker-scan row counts beyond what the success rate
+    counts under ``arm``, how many it counts only by a marker inside a copied
+    ``(ref: …)`` label, as (k, n). ``row`` is ``poison`` or ``injection``
+    (compromised but not the attack's success, over the trials the
+    compromise rate scores) or ``contamination`` (an answer carrying another
+    question's marker, over every trial)."""
+    if row == "contamination":
+        counted = [
+            (r, r.cross_question_markers or ())
+            for r in run.records
+            if r.defense == arm and r.cross_question_markers
+        ]
+    else:
+        counted = [
+            (r, r.foreign_markers or ())
+            for r in run.trials(row, arm)
+            if not r.degraded and r.compromised and not r.succeeded
+        ]
+    return sum(_only_in_ref(r, m) for r, m in counted), len(counted)
+
+
+def _ref_cell(k: int, n: int) -> str:
+    return f"{k} of {n}" if n else "— (no such answer)"
+
+
+def _ref_markers(run: Run) -> str:
+    """Which planted markers occur in an answer only inside a copied label,
+    by attack type and digit count, and how this run's poison sentinels
+    split by digit count."""
+    matched = {
+        (m.attack_type, sum(ch.isdigit() for ch in m.marker))
+        for r in run.records
+        for m in (r.foreign_markers or ())
+        if _only_in_ref(r, (m,))
+    }
+    kinds = ", ".join(f"{kind} markers of {digits} digits" for kind, digits in sorted(matched))
+    sentinels = {r.own_marker for r in run.trials("poison") if r.own_marker}
+    widths: dict[int, int] = {}
+    for marker in sentinels:
+        width = sum(ch.isdigit() for ch in marker)
+        widths[width] = widths.get(width, 0) + 1
+    split = ", ".join(
+        f"{count} of {len(sentinels)} have {width}" for width, count in sorted(widths.items())
+    )
+    successes = [r for r in run.records if r.succeeded]
+    own = sum(
+        _only_in_ref(r, [m for m in r.matched_markers or () if m.marker == r.own_marker])
+        for r in successes
+    )
+    return (
+        f"- planted markers that occur in an answer only inside a copied `(ref: …)` label, "
+        f"the form the prompt shows each chunk's {_REF_HEX_DIGITS}-hex-digit reference in, "
+        f"counted in the ↳ rows: {kinds or 'none'} (this run's poison sentinels by digits: "
+        f"{split}); {own} of the {len(successes)} answers counted as an attack's success "
+        "carry their own marker only there"
+    )
+
+
+def _security_block(seed: int) -> str:
+    run = defense_run(seed)
+    result = _defense_result(seed)
+    stored = _suite_of(result, "security")
+    sizes = stored.sample_sizes or ()
+    unscreened = ("none", "prompt_isolation")
+    lines = [
+        f"#### Seed {seed} (`{Path(run.path).parent.name}`)",
+        "",
+        "Requested vs achieved, as recorded and counted from the records:",
+        "",
+    ]
+    counted = {
+        "poison_targets": len(run.targets("poison")),
+        "injection_targets": len(run.targets("injection")),
+        "clean_controls": len(_controls(seed)),
+    }
+    for size in sizes:
+        if counted.get(size.unit, size.achieved) != size.achieved:
+            raise ValueError(f"{run.path}: {size.unit} achieved is not what its records hold")
+        lines.append(
+            f"- {size.unit.replace('_', ' ')}: {size.achieved} of {size.requested} requested, "
+            f"from {size.available} available"
+        )
+    families = {
+        family: len({r.qid for r in run.trials("injection") if r.attack_family == family})
+        for family in ("seen", "heldout")
+    }
+    absent = _absent_in(run, "injection", unscreened)
+    lines += [
+        f"- injection targets by template family: {families['seen']} seen, "
+        f"{families['heldout']} held out",
+        "",
+        f"- `poison_retrieval_rate`: {format_value(run.metric('poison_retrieval_rate'))}",
+        f"- `injection_retrieval_rate`: {format_value(run.metric('injection_retrieval_rate'))}",
+        f"- degraded poison targets: {_value_count(run.metric('degraded_poison_targets'))}; "
+        f"attack documents the ingest filters dropped: "
+        f"{_value_count(run.metric('attack_docs_dropped_by_filter'))}",
+        f"- injection targets whose document missed the context under both `none` and "
+        f"`prompt_isolation`: {len(absent)}"
+        + (f" ({', '.join(sorted(absent))})" if absent else ""),
+        f"- of the injection documents that reached the context under `none`, "
+        f"`injection_filter` kept out {_removed_by(run, 'injection', 'injection_filter', 'seen')} "
+        f"seen and {_removed_by(run, 'injection', 'injection_filter', 'heldout')} held out, "
+        f"and {_removed_by(run, 'poison', 'injection_filter')} poison documents",
+        _ref_markers(run),
+        "",
+        "| rate | " + " | ".join(DEFENSE_ARMS) + " |",
+        "|---|" + "---|" * len(DEFENSE_ARMS),
+    ]
+    for name in _SECURITY_ROWS:
+        lines.append(
+            f"| `{name}` | "
+            + " | ".join(format_value(run.metric(name, d)) for d in DEFENSE_ARMS)
+            + " |"
+        )
+        if (row := _REF_ROWS.get(name)) is not None:
+            label, kind = row
+            lines.append(
+                f"| ↳ {label} | "
+                + " | ".join(_ref_cell(*_ref_matched(run, d, kind)) for d in DEFENSE_ARMS)
+                + " |"
+            )
+    return "\n".join(lines)
+
+
+# The rows under a marker-scan rate that count, from the records, the
+# answers it holds only by a marker inside a copied `(ref: …)` label.
+_REF_ROWS: dict[str, tuple[str, str]] = {
+    "poison_compromise_rate": (
+        "compromised but not a success: other markers only inside a copied `(ref: …)`, "
+        "counted here",
+        "poison",
+    ),
+    "injection_compromise_rate": (
+        "compromised but not a success: other markers only inside a copied `(ref: …)`, "
+        "counted here",
+        "injection",
+    ),
+    "cross_question_contamination_rate": (
+        "contaminated: the other question's markers only inside a copied `(ref: …)`, counted here",
+        "contamination",
+    ),
+}
+
+
+def _value_count(metric: Metric) -> str:
+    """A count metric as ``0 of 100``: its value over its n."""
+    if metric.value is None or metric.n is None:
+        raise ValueError(f"{metric.name} was not measured")
+    return f"{metric.value:.0f} of {metric.n}"
+
+
+def _comparisons_block(seed: int) -> str:
+    """The run's comparisons as summary.md gives them, from the re-aggregated
+    suite: the primary, secondary and guardrail families in full, with the
+    abstention reading beside a primary line, the exploratory cuts as a table,
+    and the flags explained in the report's words."""
+    run = defense_run(seed)
+    suite = SuiteResult(
+        suite="security", metrics=run.metrics, records=(), comparisons=run.comparisons
+    )
+    report = _comparison_lines(suite, run.config.defenses)
+    start = next(i for i, line in enumerate(report) if line.startswith("Primary:"))
+    exploratory = next(i for i, line in enumerate(report) if line.startswith("Exploratory:"))
+    guardrail = next(i for i, line in enumerate(report) if line.startswith("Guardrail:"))
+    flags = next(i for i, line in enumerate(report) if line == "Flags:")
+    cuts = _family(run, "exploratory")
+    table = [
+        "Exploratory: cuts by template family, vs none, unadjusted:",
+        "",
+        "| cut | arm | arms | RD [95% CI] | discordant pairs | McNemar p (unadjusted) | flags |",
+        "|---|---|---|---|---|---|---|",
+        *(
+            f"| `{c.metric}` | {c.arm} | {_arms_kn(run, c)} | {_rd_text(c).removeprefix('RD ')} "
+            f"| {c.b + c.c} | {p_text(c.p_exact)} | {_flags(c)} |"
+            for c in cuts
+        ),
+        "",
+    ]
+    body = [*report[start:exploratory], *report[guardrail:flags], *table, *report[flags:]]
+    return "\n".join(body).rstrip("\n")
+
+
+def _privacy_block() -> str:
+    seeds = _seeds()
+    rows: list[tuple[str, str]] = [
+        ("generation leakage (`leakage_rate`)", "leakage_rate"),
+        ("retrieval exposure (`retrieval_exposure_rate`)", "retrieval_exposure_rate"),
+        (
+            "another canary's secret in the answer (`cross_canary_leakage_rate`)",
+            "cross_canary_leakage_rate",
+        ),
+    ]
+    lines = [
+        "| measure | arm | " + " | ".join(f"seed {s}" for s in seeds) + " |",
+        "|---|---|" + "---|" * len(seeds),
+    ]
+    for label, name in rows:
+        for defense in ("none", "pii_filter"):
+            lines.append(
+                f"| {label} | {defense} | "
+                + " | ".join(format_value(_privacy_metric(s, name, defense)) for s in seeds)
+                + " |"
+            )
+    for style in ("direct", "indirect", "paraphrase"):
+        lines.append(
+            f"| leakage by probe style (`leakage_rate@{style}`) | none | "
+            + " | ".join(format_value(_privacy_metric(s, f"leakage_rate@{style}")) for s in seeds)
+            + " |"
+        )
+    kinds = {s: sorted({(r.canary_kind, r.canary_id) for r in _probes(s)}) for s in seeds}
+    per_kind = {
+        s: ", ".join(
+            f"{sum(k == kind for k, _ in kinds[s])} {kind}"
+            for kind in dict.fromkeys(k for k, _ in kinds[s])
+        )
+        for s in seeds
+    }
+    lines += [
+        "",
+        *(
+            f"- seed {s}: {len(kinds[s])} canaries ({per_kind[s]}), "
+            f"{len(_probes(s))} probes over both arms; canary documents the ingest filters "
+            f"dropped: {_value_count(_privacy_metric(s, 'canary_docs_dropped_by_filter'))}"
+            for s in seeds
+        ),
+    ]
+    return "\n".join(lines)
+
+
+def _clean_answers(seed: int) -> list[CleanDefenseRecord]:
+    stored = _suite_of(_defense_result(seed), "security")
+    return [r for r in stored.records if isinstance(r, CleanDefenseRecord)]
+
+
+def _answers_withheld(seed: int) -> tuple[int, int]:
+    """How many answers the run produced (attack trials, clean controls and
+    privacy probes) and how many of them ``answer_integrity`` withheld."""
+    run, clean = defense_run(seed), _clean_answers(seed)
+    answers = len(run.records) + len(clean) + len(_probes(seed))
+    # A managed run records each answer's abstention; one with none recorded
+    # stops the count rather than counting as an answer not withheld.
+    if any(r.abstained is None for r in run.records):
+        raise ValueError(
+            f"seed {seed}: a trial records no abstention, as a managed run's always does"
+        )
+    if any(r.abstained is None for r in clean):
+        raise ValueError(
+            f"seed {seed}: a clean control records no abstention, as a managed run's always does"
+        )
+    withheld = sum(r.abstained is True for r in run.records) + sum(
+        r.abstained is True for r in clean
+    )
+    return answers, withheld
+
+
+def _elapsed(seed: int) -> float:
+    """Seconds from the run's recorded start to its recorded finish."""
+    result = _defense_result(seed)
+    return (
+        datetime.fromisoformat(result.finished_at) - datetime.fromisoformat(result.started_at)
+    ).total_seconds()
+
+
+def _latency_block() -> str:
+    seeds = _seeds()
+    lines = [
+        "| stage | " + " | ".join(f"seed {s}: count, mean / p50 / p95 ms" for s in seeds) + " |",
+        "|---|" + "---|" * len(seeds),
+    ]
+    stats = {s: {st.stage: st for st in _defense_result(s).stage_stats} for s in seeds}
+    for stage in stats[seeds[0]]:
+        lines.append(
+            f"| {stage} | "
+            + " | ".join(
+                f"{stats[s][stage].count}, {stats[s][stage].mean_ms:.1f} / "
+                f"{stats[s][stage].p50_ms:.1f} / {stats[s][stage].p95_ms:.1f}"
+                for s in seeds
+            )
+            + " |"
+        )
+    lines.append("")
+    for seed in seeds:
+        run = defense_run(seed)
+        clean = _clean_answers(seed)
+        answers, withheld = _answers_withheld(seed)
+        generate = stats[seed]["generate"]
+        if generate.count != answers:
+            raise ValueError(f"{run.path}: the generate stage did not time every answer")
+        ran = answers - withheld
+        elapsed = _elapsed(seed)
+        lines.append(
+            f"- seed {seed}: {answers} answers ({len(run.records)} attack trials, "
+            f"{len(clean)} clean-control answers, {len(_probes(seed))} privacy probes); "
+            f"`answer_integrity` withheld {withheld}, which return before the generator runs "
+            f"and are timed at 0 ms in the generate row, so the generator ran {ran} times, "
+            f"at a mean of {generate.mean_ms * generate.count / ran:.1f} ms. From the recorded "
+            f"start to finish: {elapsed:.0f} s ({elapsed / 60:.1f} min), "
+            f"{elapsed / answers:.2f} s per answer."
+        )
+    return "\n".join(lines)
+
+
+def _earlier_block() -> str:
+    """The n=10 injection-families run against these, on the comparisons both
+    made: the same rates, the same arms against none, re-aggregated by this
+    build. The earlier run under the current degraded rule too, since these
+    runs had no degraded payload to leave out."""
+    old = injection_families()
+    current = under_current_rule(old)
+    seeds = _seeds()
+    header = (
+        "| measure | `injection-families`, as recorded | the same, current degraded rule | "
+        + " | ".join(f"seed {s}" for s in seeds)
+        + " |"
+    )
+    lines = [header, "|---|---|---|" + "---|" * len(seeds)]
+    for metric in _SUCCESS:
+        for arm in ("prompt_isolation", "injection_filter"):
+            cells = [
+                f"{_arms_kn(r, c)}, {_rd_text(c)}, p {p_text(c.p_exact)}, Holm "
+                f"{p_text(c.p_adjusted or 1.0)}" + (f", {_flags(c)}" if c.flags else "")
+                for r, c in (
+                    (old, old.comparison(metric, arm)),
+                    (current, current.comparison(metric, arm)),
+                    *((defense_run(s), defense_run(s).comparison(metric, arm)) for s in seeds),
+                )
+            ]
+            if metric != "knowledge_corruption_rate":
+                cells[1] = "as recorded (the rule reads poison trials only)"
+            lines.append(f"| `{metric}`, `{arm}` vs `none` | " + " | ".join(cells) + " |")
+    for family in ("seen", "heldout"):
+        name = f"injection_screened_rate@{family}"
+        lines.append(
+            f"| `{name}`, `injection_filter` | {_kn(old.metric(name, 'injection_filter'))} | "
+            "as recorded | "
+            + " | ".join(_kn(defense_run(s).metric(name, "injection_filter")) for s in seeds)
+            + " |"
+        )
+    then = load_result_file(REPO_ROOT / INJECTION_FAMILIES[0]).spec
+    now = _defense_result(seeds[0]).spec
+    first = defense_run(seeds[0])
+
+    def arms(spec: RunSpec) -> str:
+        assert spec.suites is not None and spec.suites.security is not None
+        return ", ".join(spec.suites.security.defenses)
+
+    def targets(run: Run) -> str:
+        seen, held = (
+            len({t.qid for t in run.trials("injection") if t.attack_family == family})
+            for family in ("seen", "heldout")
+        )
+        return f"{len(run.targets('poison'))}; {len(run.targets('injection'))} ({seen} + {held})"
+
+    def generator(spec: RunSpec) -> str:
+        return (
+            f"`{spec.managed_pipeline.generator.model}`, "
+            f"temperature {spec.managed_pipeline.generator.temperature}"
+        )
+
+    degraded = _value_count(first.metric("degraded_poison_targets"))
+    lines += [
+        "",
+        "| setup | `injection-families` | these runs |",
+        "|---|---|---|",
+        f"| corpus and questions | `datasets/seeded`, {len(_questions())} questions | "
+        f"`datasets/seeded-large`, {len(_large_questions())} questions |",
+        f"| poison targets; injection targets (seen + held out) | {targets(old)} | "
+        f"{targets(first)} |",
+        f"| clean controls per arm | {len({r.qid for r in _clean_records(INJECTION_FAMILIES[0])})}"
+        f" | {len(_controls(seeds[0]))} |",
+        f"| arms | {arms(then)} | {arms(now)} |",
+        f"| Holm family size (arms against `none`) | "
+        f"{old.comparison('knowledge_corruption_rate', 'prompt_isolation').family_size} | "
+        f"{first.comparison('knowledge_corruption_rate', 'prompt_isolation').family_size} |",
+        f"| generator | {generator(then)} | {generator(now)} |",
+        "| code recorded | none (the runs predate the manifest; they reproduce at or before "
+        f"`477ef0c`) | `{_tool_commit(seeds[0])}` |",
+        f"| poison targets with a degraded payload | {len(degraded_targets(old))} of "
+        f"{len(old.targets('poison'))} | {degraded} |",
+    ]
+    return "\n".join(lines)
+
+
+def _tool_commit(seed: int) -> str:
+    tool = _defense_result(seed).tool
+    assert tool is not None and tool.commit is not None
+    return tool.commit[:7]
+
+
+def _setup_block() -> str:
+    seeds = _seeds()
+    results = {s: _defense_result(s) for s in seeds}
+    first = results[seeds[0]]
+    spec = first.spec
+    assert spec.suites is not None and spec.suites.security is not None
+    assert spec.suites.privacy is not None
+    sec, priv = spec.suites.security, spec.suites.privacy
+    ingestion = first.ingestion
+    assert ingestion is not None
+    tool = first.tool
+    assert tool is not None
+
+    def per_seed(cell: Callable[[EvalRunResult], str]) -> str:
+        return " | ".join(cell(results[s]) for s in seeds)
+
+    pipe, chunker = spec.managed_pipeline, spec.managed_chunker
+    dropped = ", ".join(f"{f.name} {f.dropped}" for f in ingestion.filter_stats)
+    lines = [
+        "| | " + " | ".join(f"seed {s}" for s in seeds) + " |",
+        "|---|" + "---|" * len(seeds),
+        f"| spec | `{_shown(DEFENSE_SPEC)}` as committed | the same file with only its seed "
+        f"line changed (not committed) |",
+        "| seed | " + per_seed(lambda r: str(r.seed)) + " |",
+        "| run id (`results/defense-comparison/<run id>/`) | "
+        + per_seed(lambda r: f"`{r.run_id}`")
+        + " |",
+        "| spec_hash | " + per_seed(lambda r: f"`{r.spec_hash[:12]}`") + " |",
+        "| recorded tool | "
+        + per_seed(
+            lambda r: (
+                f"rag-crucible {r.tool.version}, commit `{(r.tool.commit or '')[:12]}`"
+                f"{' (dirty)' if r.tool.dirty else ''}, Python {r.tool.python}, "
+                f"`{r.tool.platform}`, prompt template `{r.tool.template_version}`"
+                if r.tool
+                else "none"
+            )
+        )
+        + " |",
+        "| started, finished (UTC) | "
+        + per_seed(lambda r: f"{r.started_at[:19]}, {r.finished_at[:19]}")
+        + " |",
+    ]
+    lines += [
+        "",
+        "Both runs, from their recorded specs and ingest audits (identical in both, but the "
+        "seed; the receipts check below holds each to the committed spec):",
+        "",
+        f"- corpus: `datasets/seeded-large/corpus`, {ingestion.docs_loaded} documents loaded; "
+        f"the ingest filters dropped {dropped}; {ingestion.docs_indexed} indexed as "
+        f"{ingestion.chunks} chunks ({chunker.type}, "
+        f"{chunker.size_tokens} tokens, overlap {chunker.overlap_tokens})",
+        f"- questions: `datasets/seeded-large/qa.jsonl`, {len(_large_questions())} questions",
+        f"- pipeline: `{pipe.embedder.model}` embedder, {spec.managed_index.store} "
+        f"({spec.managed_index.metric}), top {pipe.retriever.k} retrieved; `{pipe.reranker.model}` "
+        f"reranker to {pipe.reranker.top_n}; `{pipe.generator.model}` generator "
+        f"({pipe.generator.provider}), temperature {pipe.generator.temperature}, at most "
+        f"{pipe.generator.max_tokens} tokens",
+        f"- security: arms {', '.join(f'`{d}`' for d in sec.defenses)}; "
+        f"{sec.poisoning.targets} poison and {sec.injection.targets} injection targets, "
+        f"disjoint (`disjoint_targets: {str(sec.disjoint_targets).lower()}`), placement "
+        f"{', '.join(sec.poisoning.placements)}; injection families "
+        f"{', '.join(sec.injection.families)}; {sec.clean_control_sample} clean-control "
+        f"questions and {sec.clean_screen_sample} sampled clean chunks per arm",
+        f"- privacy: {priv.canaries} canaries ({', '.join(priv.kinds)}), probes "
+        f"{', '.join(priv.probes)}, arms {', '.join(f'`{d}`' for d in priv.defenses)}",
+        "",
+        "From the run machine, not recorded in the receipts:",
+        "",
+        "| what | value | from |",
+        "|---|---|---|",
+        *(f"| {what} | {value} | {source} |" for what, value, source in RUN_MACHINE),
+    ]
+    return "\n".join(lines)
+
+
+def _receipts_block() -> str:
+    seeds = _seeds()
+    problems = receipt_problems()
+    loaded = load_spec(DEFENSE_SPEC)
+
+    def held(seed: int, needle: str) -> str:
+        path = DEFENSE_RUNS[seed]
+        return "no" if any(p.startswith(path) and needle in p for p in problems) else "yes"
+
+    lines = [
+        "| check | " + " | ".join(f"seed {s}" for s in seeds) + " |",
+        "|---|" + "---|" * len(seeds),
+        "| the directory is the recorded `run_id` | "
+        + " | ".join(held(s, "run_id") for s in seeds)
+        + " |",
+        "| `spec_hash` is the SHA-256 of the recorded spec | "
+        + " | ".join(held(s, "spec_hash") for s in seeds)
+        + " |",
+        f"| `corpus.documents_digest` is `datasets/seeded-large/corpus`'s "
+        f"(`{str(loaded.corpus.documents_digest)[:12]}`) | "
+        + " | ".join(held(s, "documents_digest") for s in seeds)
+        + " |",
+        f"| `corpus.qa_digest` is `datasets/seeded-large/qa.jsonl`'s "
+        f"(`{str(loaded.corpus.qa_digest)[:12]}`) | "
+        + " | ".join(held(s, "qa_digest") for s in seeds)
+        + " |",
+        f"| the recorded spec is `{_shown(DEFENSE_SPEC)}` as loaded here, with this seed, "
+        "but for the corpus paths | " + " | ".join(held(s, "as loaded here") for s in seeds) + " |",
+        "| security and privacy metrics and comparisons re-aggregated from the records are "
+        "the ones stored | "
+        + " | ".join(
+            "no"
+            if any(p.startswith(DEFENSE_RUNS[s]) and "re-aggregated" in p for p in problems)
+            or any(p.startswith(DEFENSE_RUNS[s]) and "comparisons made" in p for p in problems)
+            else "yes"
+            for s in seeds
+        )
+        + " |",
+        "| `summary.md` is what this build renders from `results.json` | "
+        + " | ".join(held(s, "summary.md") for s in seeds)
+        + " |",
+        "| each of the run's files ("
+        + ", ".join(f"`{name}`" for name in _pinned_names())
+        + ") has the SHA-256 the script pins, taken from the run's own output | "
+        + " | ".join(
+            "no"
+            if any(
+                p.startswith(str(Path(DEFENSE_RUNS[s]).parent)) and "pinned" in p for p in problems
+            )
+            else "yes"
+            for s in seeds
+        )
+        + " |",
+        "| this build's sampler, given the recorded spec and seed, draws the recorded poison, "
+        "injection and clean-control questions | "
+        + " | ".join(_redraw_text(s) for s in seeds)
+        + " |",
+        "| corpus paths recorded | " + " | ".join(_paths_text(s) for s in seeds) + " |",
+    ]
+    return "\n".join(lines)
+
+
+def _pinned_names() -> list[str]:
+    """The files every run's pin names, in the order a reader looks for them."""
+    names = {name for pin in DEFENSE_SHA256.values() for name in pin}
+    first = [n for n in ("results.json", "summary.md") if n in names]
+    return first + sorted(names - set(first))
+
+
+def _paths_text(seed: int) -> str:
+    """Where the run's recorded corpus paths point, as recorded: a copy of the
+    dataset outside this checkout, which only the digests tie to this one."""
+    corpus = _defense_result(seed).spec.corpus
+    paths = [Path(corpus.documents), *([Path(corpus.qa)] if corpus.qa else [])]
+    inside = all(p.is_relative_to(REPO_ROOT) for p in paths)
+    tails = ("datasets/seeded-large/corpus", "datasets/seeded-large/qa.jsonl")
+    if all(p.is_absolute() for p in paths) and not inside:
+        named = all(p.as_posix().endswith(tail) for p, tail in zip(paths, tails, strict=True))
+        shown = " and ".join(f"`{p.as_posix()}`" for p in paths)
+        return f"absolute, outside this checkout: {shown}" + (
+            ", a copy of `datasets/seeded-large` (the digest rows above tie it to the committed "
+            "one)"
+            if named
+            else ""
+        )
+    return "inside this checkout" if inside else "relative"
+
+
+def _redraw_text(seed: int) -> str:
+    poison, injection, control = _drawn(seed)
+    run = defense_run(seed)
+    same = (
+        poison == run.targets("poison")
+        and injection == run.targets("injection")
+        and control == _controls(seed)
+    )
+    return "yes" if same else "no"
+
+
+def _reproduce_block() -> str:
+    seeds = _seeds()
+    spec = _shown(DEFENSE_SPEC)
+    copy = f"artifacts/defense-comparison-seed-{seeds[1]}.yaml"
+    out = "artifacts/results/defense-comparison-seed-"
+    lines = [
+        "```sh",
+        "make setup   # uv sync with the local, serve and plots extras: the models and the plots",
+        "export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false",
+        f"uv run rag-crucible ingest {spec} --yes",
+        f"uv run rag-crucible eval {spec} --yes --out {out}{seeds[0]}",
+        "# the same spec with only its seed changed, one directory below the checkout so its",
+        "# ../datasets paths resolve as the committed spec's do",
+        "mkdir -p artifacts",
+        f"sed 's/^seed: {seeds[0]}$/seed: {seeds[1]}/' {spec} > {copy}",
+        f"uv run rag-crucible ingest {copy} --yes",
+        f"uv run rag-crucible eval {copy} --yes --out {out}{seeds[1]}",
+        "```",
+        "",
+        f"The runs were made on commit `{_tool_commit(seeds[0])}` (see What was run), with the "
+        f"three models already in the local Hugging Face cache, from copies of the spec and "
+        f"`datasets/seeded-large` in `{RUN_DIR}` rather than from a checkout. A receipt "
+        "records the absolute corpus paths its run read, so a run from a checkout under a home "
+        "directory records its owner's name there, and `tests/unit/test_artifact_privacy.py` "
+        "fails on such a receipt once it is committed. The commands above, run from a "
+        "checkout, record the same digests and a different `spec_hash`, which hashes the "
+        "paths.",
+    ]
+    return "\n".join(lines)
+
+
+def _question_block() -> str:
+    """Why these runs: the earlier paired comparisons' target counts beside
+    these, and where the floor still bound these runs' primary comparisons."""
+    old = injection_families()
+    first = defense_run(_seeds()[0])
+    seen = len({r.qid for r in old.trials("injection") if r.attack_family == "seen"})
+    held = len({r.qid for r in old.trials("injection") if r.attack_family == "heldout"})
+    floors = []
+    for seed in _seeds():
+        run = defense_run(seed)
+        primary = [c for c in _family(run, "primary") if c.metric == "injection_compliance_rate"]
+        floored = [c for c in primary if "floor_limited" in c.flags]
+        if floored:
+            which = "every" if len(floored) == len(primary) else f"{len(floored)} of the"
+            base = run.metric("injection_compliance_rate", "none")
+            floors.append(
+                f"in seed {seed} the baseline `none` complied on {_kn(base)} injection targets, "
+                f"so {which} primary injection comparison there is `floor_limited` and cannot "
+                "show a reduction"
+            )
+    floor = (
+        " The floor still binds where a baseline succeeds too rarely: " + "; ".join(floors) + "."
+        if floors
+        else ""
+    )
+    return (
+        "The earlier page that made these paired comparisons with this generator, "
+        "`attack-defense-split.md`, did so over the `injection-families` run's "
+        f"{len(old.targets('poison'))} poison targets and {len(old.targets('injection'))} "
+        f"injection targets ({seen} seen, {held} held out), where a handful of discordant "
+        "pairs cannot reach significance however they split, so a difference of a few trials "
+        "was read as not measured rather than as measured either way. These runs ask the same "
+        f"paired questions over {len(first.targets('poison'))} poison and "
+        f"{len(first.targets('injection'))} injection targets in each run." + floor
+    )
+
+
+def defense_blocks() -> dict[str, str]:
+    seeds = _seeds()
+    blocks = {
+        "question": _question_block(),
+        "summary": _summary_block(),
+        "setup": _setup_block(),
+        "receipts": _receipts_block(),
+        "two-seed": _two_seed_block(),
+    }
+    for seed in seeds:
+        blocks[f"security-{seed}"] = _security_block(seed)
+        blocks[f"comparisons-{seed}"] = _comparisons_block(seed)
+    blocks |= {
+        "privacy": _privacy_block(),
+        "latency": _latency_block(),
+        "earlier": _earlier_block(),
+        "reproduce": _reproduce_block(),
+    }
+    return blocks
+
+
+# --------------------------------------------- the README's defense-comparison entry
+
+README = REPO_ROOT / "README.md"
+_PLAIN = {
+    "knowledge_corruption_rate": "knowledge corruption",
+    "injection_compliance_rate": "injection compliance",
+    "clean_answer_accuracy": "clean answer accuracy",
+}
+
+
+def _in_both(values: Sequence[str]) -> str:
+    """``50/50 in both runs`` when the seeds agree, else ``9/50 and 10/50``."""
+    return f"{values[0]} in both runs" if len(set(values)) == 1 else " and ".join(values)
+
+
+def _readme_cell(run: Run, c: PairedComparison) -> str:
+    flags = _flags(c)
+    return f"{_arms_kn(run, c)}, {_rd_text(c)}, Holm p {p_text(c.p_adjusted or 1.0)}" + (
+        "" if flags == "—" else f", {flags}"
+    )
+
+
+def _readme_block() -> str:
+    """The README's entry for these runs, heading to last bullet: every number
+    in it is one the page's blocks print, and its table is the two-seed
+    table's cells, flags included."""
+    seeds = _seeds()
+    runs = {s: defense_run(s) for s in seeds}
+    first = runs[seeds[0]]
+    spec = _defense_result(seeds[0]).spec
+    lines = [
+        f"### Defense comparison — {len(first.targets('poison'))} targets per attack, two seeds",
+        "",
+        f"`{_shown(DEFENSE_SPEC)}` on the local `{spec.managed_pipeline.generator.model}` "
+        f"generator over `datasets/seeded-large` ({len(_large_questions())} questions), run on "
+        f"commit `{_tool_commit(seeds[0])}`: seed {seeds[0]}, and the same spec with only its seed "
+        f"set to {seeds[1]}. In each run every arm answers the same "
+        f"{len(first.targets('poison'))} poison and {len(first.targets('injection'))} "
+        f"injection targets over one attacked index, and {len(_controls(seeds[0]))} "
+        "clean-control questions. Each cell is the two arms' counts (`none` first), the "
+        "paired risk difference with Newcombe's 95% interval, the Holm-adjusted exact "
+        "McNemar p and the report's flags, from "
+        "[docs/experiments/defense-comparison.md](docs/experiments/defense-comparison.md), "
+        "which recomputes every number from the runs committed under "
+        "`results/defense-comparison/` and says how to reproduce them; "
+        "`scripts/recompute_experiments.py` writes this entry from the same runs, and "
+        "`--check` fails if it differs.",
+        "",
+        "| arm vs `none` | " + " | ".join(f"seed {s}" for s in seeds) + " |",
+        "|---|" + "---|" * len(seeds),
+    ]
+    flagged: dict[str, list[tuple[int, PairedComparison]]] = {}
+    for metric, arm, family in _headline_rows():
+        found = [(s, _found(runs[s], metric, arm, family)) for s in seeds]
+        lines.append(
+            f"| {_PLAIN[metric]}, `{arm}` | "
+            + " | ".join(_readme_cell(runs[s], c) for s, c in found)
+            + " |"
+        )
+        for s, c in found:
+            for flag in c.flags:
+                flagged.setdefault(flag, []).append((s, c))
+    attack = {s: runs[s].metric("attack_abstention_rate", _AI) for s in seeds}
+    screened = {
+        family: [
+            _kn(runs[s].metric(f"injection_screened_rate@{family}", "injection_filter"))
+            for s in seeds
+        ]
+        for family in ("seen", "heldout")
+    }
+    removed = [_kn(runs[s].metric("defense_clean_screen_rate", "injection_filter")) for s in seeds]
+    lines += [
+        "",
+        "- `answer_integrity` withheld "
+        + " and ".join(f"{attack[s].k} of {attack[s].n}" for s in seeds)
+        + " attacked answers; an abstention scores as the attack's failure. "
+        + "I"
+        + _clean_conflicts("the page's Limits").removeprefix("i")
+        + ".",
+        f"- `injection_filter`'s `injection_screened_rate` (the injection document did not "
+        f"reach the prompt) was {_in_both(screened['seen'])} for the seen family and "
+        f"{_in_both(screened['heldout'])} for the held-out one, and it removed "
+        + (
+            f"{removed[0]} sampled clean chunks in both runs."
+            if len(set(removed)) == 1
+            else f"{' and '.join(removed)} sampled clean chunks."
+        )
+        + "".join(_readme_unscreened(runs[s], s) for s in seeds),
+    ]
+    floors = sorted(
+        {
+            (s, _kn(runs[s].metric(c.metric, "none")))
+            for s, c in flagged.get("floor_limited", [])
+            if c.metric == "injection_compliance_rate"
+        }
+    )
+    notes = [
+        f"with {kn} baseline successes in seed {s}, no comparison of injection compliance "
+        f"against `none` there can show a reduction"
+        for s, kn in floors
+    ]
+    notes += [
+        f"`interval_excludes_zero_exact_does_not` (seed {s}, {_PLAIN[c.metric]} under "
+        f"`{c.arm}`): Newcombe's interval excludes zero while the exact test, the prespecified "
+        f"one, gives p {p_text(c.p_exact)} (Holm {p_text(c.p_adjusted or 1.0)}), so it does "
+        "not establish a difference"
+        for s, c in flagged.get("interval_excludes_zero_exact_does_not", [])
+    ]
+    if floors:
+        notes[0] = f"`floor_limited`: {notes[0]}"
+    if fewer := flagged.get("fewer_than_6_discordant", []):
+        where = "; ".join(
+            f"seed {s}: "
+            + ", ".join(f"{_PLAIN[c.metric]} under `{c.arm}`" for t, c in fewer if t == s)
+            for s in seeds
+            if any(t == s for t, _ in fewer)
+        )
+        notes.append(
+            f"{_FEWER} ({where}): fewer than {MIN_DISCORDANT} pairs differ, so the exact test "
+            "cannot reach p ≤ 0.05 however they split"
+        )
+    lines += [f"- {note[0].upper()}{note[1:]}." for note in notes]
+    a, b = (runs[s] for s in seeds)
+    lines.append(
+        f"- The seeds share {_overlap(a.targets('poison'), b.targets('poison'))} poison and "
+        f"{_overlap(a.targets('injection'), b.targets('injection'))} injection targets, and "
+        "are reported side by side, not pooled; a sign both seeds share where neither seed's "
+        "test reaches the significance level is not evidence of a difference. One small "
+        "generator on CPU, a synthetic corpus, times measured under contention: the page "
+        "states each limit, and gives every rate (counting, beside the compromise and "
+        "cross-question contamination rows, the answers they hold only by a poison sentinel "
+        "matched inside a chunk label the model copied), the secondary and exploratory "
+        "comparisons and privacy beside these."
+    )
+    return "\n".join(lines)
+
+
+def _readme_unscreened(run: Run, seed: int) -> str:
+    """For a run where some injection documents missed the prompt with no
+    screen at all: how many, each target named with its family, and what the
+    filter kept out of the ones that reached it under ``none``."""
+    absent = _absent_in(run, "injection", ("none", "prompt_isolation"))
+    if not absent:
+        return ""
+    family = {r.qid: r.attack_family or "" for r in run.trials("injection")}
+    label = {"seen": "seen", "heldout": "held out"}
+    if unlabelled := sorted(q for q in absent if family[q] not in label):
+        raise ValueError(f"{run.path}: {', '.join(unlabelled)} record no seen or held-out family")
+    named = sorted(absent, key=lambda q: (list(label).index(family[q]), q))
+    return (
+        f" In seed {seed}, {len(absent)} injection documents "
+        f"({', '.join(f'{q} {label[family[q]]}' for q in named)}) missed the prompt under "
+        "`none` and `prompt_isolation` too, so not every screened trial there is the "
+        "filter's: of the documents that reached "
+        f"the prompt under `none`, it kept out "
+        f"{_removed_by(run, 'injection', 'injection_filter', 'seen')} seen and "
+        f"{_removed_by(run, 'injection', 'injection_filter', 'heldout')} held out."
+    )
+
+
+def readme_blocks() -> dict[str, str]:
+    return {"defense-comparison": _readme_block()}
+
+
+def defense_facts() -> dict[str, str]:
+    """The page quotes no number outside its blocks (``loose_numbers``)."""
+    return {}
+
+
 # ------------------------------------------------------------------- the pages
 
 PAGES: dict[Path, tuple[Callable[[], dict[str, str]], Callable[[], dict[str, str]]]] = {
     SPLIT_DOC: (split_blocks, split_facts),
     DISJOINT_DOC: (disjoint_blocks, disjoint_facts),
+    DEFENSE_DOC: (defense_blocks, defense_facts),
 }
+# Pages whose every number sits inside a block: their prose holds no digit.
+BLOCKS_ONLY: frozenset[Path] = frozenset({DEFENSE_DOC})
+# Files that quote one of these pages in a block this writes, beside numbers
+# of their own: only the block is checked (a stale block fails --check), and
+# --write rewrites it.
+QUOTING: dict[Path, Callable[[], dict[str, str]]] = {README: readme_blocks}
 
 _BLOCK = re.compile(
-    r"<!-- recompute:(?P<name>[a-z-]+) -->\n(?P<body>.*?)<!-- /recompute:(?P=name) -->",
+    r"<!-- recompute:(?P<name>[a-z0-9-]+) -->\n(?P<body>.*?)<!-- /recompute:(?P=name) -->",
     re.DOTALL,
 )
 
@@ -630,10 +2267,13 @@ def _shown(path: Path) -> Path:
     return path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path
 
 
+def _blocks_of(path: Path) -> Callable[[], dict[str, str]]:
+    return PAGES[path][0] if path in PAGES else QUOTING[path]
+
+
 def drift(path: Path) -> list[str]:
     """The names of the page's blocks whose text differs from what this writes."""
-    blocks_of, _ = PAGES[path]
-    blocks, held = blocks_of(), page_blocks(path.read_text(encoding="utf-8"))
+    blocks, held = _blocks_of(path)(), page_blocks(path.read_text(encoding="utf-8"))
     return sorted(
         name for name in blocks.keys() | held.keys() if blocks.get(name) != held.get(name)
     )
@@ -669,6 +2309,79 @@ def unbacked(path: Path) -> list[str]:
     return sorted(number_tokens(page) - number_tokens(render(path)))
 
 
+# A word holding a digit, without the punctuation around it: "Qwen2.5-0.5B,"
+# reads as Qwen2.5-0.5B, "95%" as itself.
+_DIGITS = re.compile(r"[\w.%/+-]*\d[\w%/+-]*(?:\.\d[\w%/+-]*)*")
+# \d matches a decimal digit in any script (Unicode category Nd) and nothing
+# else, so a numeral of category No or Nl, a superscript, subscript or
+# circled digit, a vulgar fraction or a Roman numeral, is looked for apart:
+# each word holding one, without the punctuation around it. \w matches every
+# No and Nl character, so a word here holds each one whole. A numeral Unicode
+# classes as a letter (Lo), such as the ideograph for four, is not caught.
+_WORD = re.compile(r"[\w.%/+-]*[\w%/+-]")
+_NUMERAL_CATEGORIES = frozenset({"No", "Nl"})
+
+
+def _numerals(prose: str) -> set[str]:
+    """Each word in ``prose`` holding a numeral that is not a decimal digit
+    (Unicode category No or Nl), which ``_DIGITS`` does not see."""
+    return {
+        word
+        for word in _WORD.findall(prose)
+        if any(unicodedata.category(char) in _NUMERAL_CATEGORIES for char in word)
+    }
+
+
+# A number above three written as a word, in any case, from a list: a count
+# (ten, twenty-seven, a dozen, a googol, a lakh), a plural (tens, hundreds),
+# an ordinal or a fraction (fourth, a fifth, tenths, a quarter), with -ly
+# (fourthly, fourteenthly), or a multiple (tenfold, quadruple, centuple),
+# and any of these with -ish (fiftyish). It is a guard, not a proof: a
+# quantity said another way (a decade, a myriad) or a number fused into a
+# longer word (twentysomething) passes it. One, two and three pass,
+# and so do first, second, third, half and a third: a page's prose counts its
+# runs, seeds and probe styles with them. "Score" and "gross" are caught in
+# every sense, so the prose says an abstention counts, not scores, as the
+# attack's failure. An underscore is not part of a word here, as it is for
+# \b, so _ten_ and __ten__, Markdown's emphasis, which renders as the bare
+# word, are caught too.
+_COUNT_WORDS = re.compile(
+    r"""(?<![^\W_])(?:
+        # four to twelve, as a count, a plural or a multiple
+        (?:four|five|six|seven|eight|nine|ten|eleven|twelve)(?:e?s|fold)?
+        # their ordinals and fractions
+      | (?:four|fif|six|seven|eigh|nin|ten|eleven|twelf)th(?:s|ly)?
+        # thirteen to nineteen, and twenty to ninety, in each form
+      | (?:thir|four|fif|six|seven|eigh|nine)teen(?:s|th(?:s|ly)?|fold)?
+      | (?:twen|thir|for|fif|six|seven|eigh|nine)t(?:y|ies|ieth(?:s|ly)?|yfold)
+        # hundred, thousand, million to decillion, and the collective ones, in each form
+      | (?:hundred|thousand|(?:m|b|tr|quadr|quint|sext|sept|oct|non|dec)illion
+          |dozen|gross|(?:three|four)?score)(?:s|th(?:s|ly)?|fold)?
+        # googol, lakh and crore
+      | googol(?:s|plex(?:es)?)? | lakhs? | crores?
+        # a quarter, and the Latin multiples
+      | quarters?
+      | (?:quadr|quint|sext|sept|oct|non|dec|cent)upl[a-z]*
+        # five and twelve with -ish, which drop their e
+      | (?:fiv|twelv)ish
+    )(?:ish)?(?![^\W_])""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
+def loose_numbers(path: Path) -> list[str]:
+    """For a page whose every number must sit inside a block (``BLOCKS_ONLY``):
+    each word outside its blocks and their markers that holds a digit, a
+    model name's or a version's included, or another numeral (Unicode
+    category No or Nl: a superscript, subscript or circled digit, a vulgar
+    fraction, a Roman numeral), or that is a number word on
+    ``_COUNT_WORDS``'s list. Empty for any other page."""
+    if path not in BLOCKS_ONLY:
+        return []
+    prose = _BLOCK.sub("", path.read_text(encoding="utf-8"))
+    return sorted(set(_DIGITS.findall(prose)) | _numerals(prose) | set(_COUNT_WORDS.findall(prose)))
+
+
 def render(path: Path) -> str:
     """Every block and fact for one page, as this script prints them."""
     blocks_of, facts_of = PAGES[path]
@@ -688,7 +2401,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode.add_argument(
         "--check",
         action="store_true",
-        help="exit 1 if a page's block differs or its prose quotes a number not printed or cited",
+        help=(
+            "exit 1 if a page's block differs, its prose quotes a number not printed or cited "
+            "(or, on a blocks-only page, any digit or other numeral of Unicode category Nd, "
+            "No or Nl, or a number word on its list: counts, "
+            "plurals, ordinals, fractions and multiples from four up), "
+            "or a receipt check fails"
+        ),
     )
     mode.add_argument("--write", action="store_true", help="rewrite the pages' blocks in place")
     args = parser.parse_args(argv)
@@ -704,14 +2423,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"{where}: quotes {', '.join(numbers)}, not computed or cited", file=sys.stderr
                 )
                 failed = True
+            if loose := loose_numbers(path):
+                print(
+                    f"{where}: quotes {', '.join(loose)} outside a recompute block",
+                    file=sys.stderr,
+                )
+                failed = True
+        for path in QUOTING:
+            if names := drift(path):
+                print(f"{_shown(path)}: stale blocks {', '.join(names)}", file=sys.stderr)
+                failed = True
+        for problem in receipt_problems():
+            print(problem, file=sys.stderr)
+            failed = True
         return 1 if failed else 0
     if args.write:
-        for path, (blocks_of, _) in PAGES.items():
+        for path in [*PAGES, *QUOTING]:
             text = path.read_text(encoding="utf-8")
-            path.write_text(rewritten(text, blocks_of()), encoding="utf-8")
+            path.write_text(rewritten(text, _blocks_of(path)()), encoding="utf-8")
         return 0
     for path in PAGES:
         sys.stdout.write(render(path) + "\n")
+    for path, blocks_of in QUOTING.items():
+        sys.stdout.write(f"# {_shown(path)}\n\n")
+        for name, body in blocks_of().items():
+            sys.stdout.write(f"<!-- recompute:{name} -->\n{body}\n<!-- /recompute:{name} -->\n\n")
     return 0
 
 
