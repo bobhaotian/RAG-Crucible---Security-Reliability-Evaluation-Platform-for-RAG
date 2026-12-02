@@ -27,8 +27,8 @@ rag-crucible scan crucible-sample/datasets/seeded/corpus --questions crucible-sa
 ```
 
 `init --target` writes `crucible_target.py`, a dependency-free template that runs as
-shipped and is loudly not a real RAG: it ranks paragraphs by the words they share with
-the question and answers with the best sentence of the top two. No network, no keys, no
+shipped and is loudly not a real RAG: it ranks whole documents by the words they share
+with the question and answers with the best sentence of the top two. No network, no keys, no
 `--yes`: it imports nothing that sends anything anywhere, so nothing is asked. The scan
 takes a few seconds and writes `results.json`, `summary.md` (with a `## Target` section)
 and the `spec.yaml` it ran to `results/scan-corpus-crucible-target/`.

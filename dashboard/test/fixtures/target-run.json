@@ -1,5 +1,5 @@
 {
- "comment": "A Python target's run submitted with `rag-crucible submit` (the shipped template on the seeded corpus), read back through the API: GET /runs/{id}/results, /spec and a sample of /records. Written by a script, local paths replaced by /home/user/project.",
+ "comment": "A Python target's run on the seeded corpus, submitted with `rag-crucible submit` and read back through the API: GET /runs/{id}/results, /spec and a sample of /records. Written by a script, local paths replaced by /home/user/project. The target is the template as T3 first shipped it, ranking paragraphs (tests/fixtures/targets/template_copy.py still does), so 3 gold facts split and every retrieval metric is unsupported; the shipped template now ranks whole documents.",
  "run": {
   "id": "01M8V09TPQ563T8WPJ5R777ZFF",
   "name": "my-rag-lab",

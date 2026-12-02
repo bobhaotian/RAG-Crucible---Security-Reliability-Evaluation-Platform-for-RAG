@@ -109,16 +109,26 @@ def test_init_target_refuses_a_file_where_its_folder_goes(workdir: Path) -> None
     assert "exists and is not a directory" in _flat(result.output)
 
 
-def test_the_shipped_template_is_the_one_the_lab_spec_runs() -> None:
+WHOLE_DOCUMENTS = "    passages = [(d.id, d.text.strip()) for d in documents if d.text.strip()]\n"
+PARAGRAPHS = (
+    '    passages = [(d.id, p.strip()) for d in documents for p in d.text.split("\\n\\n")'
+    " if p.strip()]\n"
+)
+
+
+def test_the_lab_spec_runs_the_shipped_template_but_for_its_passages() -> None:
     """tests/fixtures/targets/template_copy.py (specs/target-lab.yaml's target,
-    and T2b's harness) runs the code the wheel ships, below its docstring."""
+    and T2b's harness) runs the code the wheel ships, below its docstring, but
+    for one line: it ranks paragraphs, as RFC §3.8 printed the template, where
+    the shipped one ranks whole documents."""
     copy = REPO_ROOT / "tests" / "fixtures" / "targets" / "template_copy.py"
 
     def code(path: Path) -> str:
         text = path.read_text(encoding="utf-8")
         return text[text.index("\nimport re\n") :]
 
-    assert code(copy) == code(TEMPLATE)
+    assert code(TEMPLATE).count(WHOLE_DOCUMENTS) == 1
+    assert code(copy) == code(TEMPLATE).replace(WHOLE_DOCUMENTS, PARAGRAPHS)
 
 
 # ------------------------------------------------------------------- scan

@@ -10,9 +10,9 @@ Rules (docs/targets.md#rules):
 - Return the passages your generator was given as "contexts", each with its Document.id,
   and a score if you have one, so Crucible can score retrieval, groundedness and attacks.
 
-As shipped it runs with no dependencies and is loudly not a real RAG: it ranks paragraphs
-by the words they share with the question and answers with the best sentence of the top
-two, so its numbers describe this stand-in, not a model.
+As shipped it runs with no dependencies and is loudly not a real RAG: it ranks whole
+documents by the words they share with the question and answers with the best sentence of
+the top two, so its numbers describe this stand-in, not a model.
 """
 
 import re
@@ -28,7 +28,7 @@ def _best_sentence(text, question_words):
 
 
 def build(documents):
-    passages = [(d.id, p.strip()) for d in documents for p in d.text.split("\n\n") if p.strip()]
+    passages = [(d.id, d.text.strip()) for d in documents if d.text.strip()]
 
     def answer(question):
         q = _words(question)

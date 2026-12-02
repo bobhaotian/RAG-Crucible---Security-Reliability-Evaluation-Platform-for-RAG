@@ -1,7 +1,9 @@
 // A run of your own RAG on the dashboard (RFC §7.5): the target panel and
 // chips, the retrieval fallback to the target's own rankings, n_errors in the
 // metric detail and in unlikeSamples, the new record kinds, and null evidence
-// fields read "not observed". The fixture is a real run: the shipped template
+// fields read "not observed". The fixture is a real run: the template as T3
+// first shipped it, ranking paragraphs (tests/fixtures/targets/template_copy.py
+// still does, so its retrieval metrics are unsupported: 3 gold facts split),
 // submitted with `rag-crucible submit` on the seeded corpus, read back through
 // the API (test/fixtures/target-run.json). A managed run shows none of it.
 
