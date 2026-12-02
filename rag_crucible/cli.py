@@ -1023,7 +1023,6 @@ def _scan_target(
     judged = (
         " · faithfulness judged by the heuristic judge (token containment, no model)"
         if "faithfulness" in suites
-        and (spec.target is None or spec.target.mode == "lab" or _asks(suites))
         else ""
     )
     assert spec.target is not None
@@ -1049,10 +1048,6 @@ def _scan_target(
     connected = ran.target is not None and ran.target.mode == "connected"
     header = _CONNECTED_SCAN_SPEC_HEADER if connected else _TARGET_SCAN_SPEC_HEADER
     _write_scan(result, ran, out_dir, header)
-
-
-def _asks(suites: Sequence[str]) -> bool:
-    return "faithfulness" in suites or "retrieval" in suites
 
 
 def _check_target(
