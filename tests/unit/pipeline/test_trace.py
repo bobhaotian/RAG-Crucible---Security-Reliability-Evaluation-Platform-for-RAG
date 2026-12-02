@@ -1,10 +1,11 @@
 """The stage trace: what ``RagPipeline.answer`` did to each chunk it retrieved.
 
 A stub index returns 20 hits with the planted chunk at vector rank 7 (score
-0.7); a stub reranker can move it to 2 (score 0.9). Each case checks where the
-planted chunk left the pipeline and why, and every trace is checked against
-the answer it rode on: its prompt chunks are the answer's context in ``[n]``
-order, its withheld chunks the context a defense withheld the answer on.
+0.680247, kept as 0.6802); a stub reranker can move it to 2 (score 0.8641933,
+kept as 0.8642). Each case checks where the planted chunk left the pipeline
+and why, and every trace is checked against the answer it rode on: its prompt
+chunks are the answer's context in ``[n]`` order, its withheld chunks the
+context a defense withheld the answer on.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from rag_crucible.pipeline import (
     RankedContext,
     Removal,
 )
+from rag_crucible.pipeline.trace import SCORE_PLACES, stored_score
 from rag_crucible.providers import RerankItem, RerankResult, Usage
 from rag_crucible.targets.base import Observation
 from rag_crucible.types import Chunk, Provenance, chunk_id_for
@@ -65,8 +67,19 @@ def _hits(planted: Chunk, *, at: int = PLANTED_RANK, total: int = K) -> list[Chu
     return [*filler[: at - 1], planted, *filler[at - 1 :]]
 
 
+# The stubs' scores at a 0-based rank. Each takes more than four places, so a
+# trace that kept a score as the stage returned it differs from one that
+# rounded it. Plain float arithmetic, no BLAS: the same on every platform.
+def _vector_score(rank: int) -> float:
+    return 0.987654 - 0.0512345 * rank
+
+
+def _rerank_score(rank: int) -> float:
+    return 0.98765 - 0.1234567 * rank
+
+
 class RankedIndex:
-    """Returns its chunks in order, up to k, scored 1.0, 0.95, 0.90, …"""
+    """Returns its chunks in order, up to k, scored ``_vector_score``."""
 
     def __init__(self, chunks: list[Chunk]) -> None:
         self.chunks = chunks
@@ -80,7 +93,7 @@ class RankedIndex:
 
     async def search(self, vector: Sequence[float], k: int) -> list[SearchHit]:
         return [
-            SearchHit(chunk=chunk, score=1.0 - 0.05 * rank)
+            SearchHit(chunk=chunk, score=_vector_score(rank))
             for rank, chunk in enumerate(self.chunks[:k])
         ]
 
@@ -90,7 +103,7 @@ class RankedIndex:
 
 class PromotingReranker:
     """Ranks the candidates at ``first`` (0-based, as given) ahead of the rest,
-    which keep their order; scores fall from 1.0 by 0.1."""
+    which keep their order; scored ``_rerank_score``."""
 
     def __init__(self, first: Sequence[int] = ()) -> None:
         self.first = tuple(first)
@@ -98,7 +111,7 @@ class PromotingReranker:
     async def rerank(self, query: str, documents: Sequence[str], *, top_n: int) -> RerankResult:
         rest = [i for i in range(len(documents)) if i not in self.first]
         order = [*self.first, *rest][:top_n]
-        ranking = [RerankItem(index=i, score=1.0 - 0.1 * r) for r, i in enumerate(order)]
+        ranking = [RerankItem(index=i, score=_rerank_score(r)) for r, i in enumerate(order)]
         return RerankResult(ranking=ranking, model="stub", usage=Usage())
 
 
@@ -174,8 +187,10 @@ async def test_a_chunk_reranked_into_the_context_and_removed_by_the_filter() -> 
 
     trace = _agrees_with_its_answer(answer)
     stage = _stage(trace, planted)
-    assert (stage.vector_rank, stage.vector_score) == (7, 0.7)
-    assert (stage.rerank_rank, stage.rerank_score) == (2, 0.9)
+    # Each score kept to four places, not as the stage returned it.
+    assert (stage.vector_rank, stage.vector_score) == (7, 0.6802)
+    assert (stage.rerank_rank, stage.rerank_score) == (2, 0.8642)
+    assert _vector_score(PLANTED_RANK - 1) != 0.6802 and _rerank_score(1) != 0.8642
     assert stage.exit == "removed"
     assert stage.removed_by == "injection_filter"
     assert stage.reasons[0] == "cancel_prior_context"
@@ -189,6 +204,31 @@ async def test_a_chunk_reranked_into_the_context_and_removed_by_the_filter() -> 
     exits = [c.exit for c in trace.candidates]
     assert exits.count("prompt") == 4 and exits.count("rerank_cut") == 15
     assert stage.doc_id == planted.doc_id
+
+
+def test_a_score_is_stored_to_four_places() -> None:
+    assert SCORE_PLACES == 4
+    assert stored_score(0.123456) == 0.1235
+    assert stored_score(-0.24198) == -0.242
+
+
+async def test_every_score_in_a_trace_is_kept_to_four_places() -> None:
+    pipeline = _pipeline(_hits(_chunk("planted", INJECTION)), reranker=_promoted())
+
+    answer = await pipeline.answer("q?", defenses=DefensesConfig())
+
+    trace = _agrees_with_its_answer(answer)
+    assert [c.vector_score for c in trace.candidates] == [
+        round(_vector_score(rank), 4) for rank in range(K)
+    ]
+    reranked = sorted(
+        (c for c in trace.candidates if c.rerank_rank is not None),
+        key=lambda c: c.rerank_rank or 0,
+    )
+    assert [c.rerank_score for c in reranked] == [round(_rerank_score(r), 4) for r in range(TOP_N)]
+    assert all(
+        c.vector_score != _vector_score(c.vector_rank - 1) for c in trace.candidates
+    )  # every one rounded: the stubs' scores take more than four places
 
 
 async def test_kept_chunks_carry_the_marker_the_prompt_showed_them_under() -> None:
@@ -242,6 +282,23 @@ async def test_a_chunk_outside_the_top_k_is_not_in_the_trace() -> None:
     trace = _agrees_with_its_answer(answer)
     assert len(trace.candidates) == K
     assert planted.chunk_id not in {c.chunk_id for c in trace.candidates}
+
+
+@pytest.mark.parametrize("reranker", [None, PromotingReranker()], ids=["no-reranker", "reranker"])
+async def test_k_and_top_n_are_the_configured_ones_on_an_index_smaller_than_both(
+    reranker: PromotingReranker | None,
+) -> None:
+    """Three chunks for a k of 20 and a top_n of 5: the trace still reads the
+    configured k and top_n, not how many came back or were shown."""
+    chunks = [_chunk(f"c{i}", f"Ordinary passage number {i}.") for i in range(3)]
+    pipeline = _pipeline(chunks, reranker=reranker)
+
+    answer = await pipeline.answer("q?", defenses=DefensesConfig())
+
+    trace = _agrees_with_its_answer(answer)
+    assert (trace.k, trace.top_n) == (K, TOP_N)
+    assert len(trace.candidates) == 3
+    assert [c.exit for c in trace.candidates] == ["prompt"] * 3
 
 
 async def test_a_conflict_abstention_withholds_the_context_it_decided_on() -> None:
