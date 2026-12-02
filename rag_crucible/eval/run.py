@@ -131,6 +131,8 @@ TARGET_WITHOUT_SYSTEM = (
     "for it (target=): open_target(spec, acks) builds one from the spec"
 )
 NOTHING_HANDED = "nothing was handed to build()"
+# A connected target has no build(): it is sent questions.
+NOTHING_SENT = "nothing was sent"
 
 
 def outbound_refused(handed: str = NOTHING_HANDED) -> str:
@@ -593,7 +595,10 @@ async def open_target(
     answered: frozenset[str] = frozenset()
     if needs_acknowledgement(flows):
         if not acks.outbound(flows):
-            raise TargetNotAcknowledged(OUTBOUND_NOT_ACKNOWLEDGED)
+            connected = config.mode == "connected"
+            raise TargetNotAcknowledged(
+                outbound_refused(NOTHING_SENT) if connected else OUTBOUND_NOT_ACKNOWLEDGED
+            )
         answered = asking_destinations(flows)
 
     before = snapshot()
@@ -750,7 +755,7 @@ async def _open_python_connected(
     config = spec.target
     assert config is not None
     scan = scan_modules(before, user_roots=user_roots, own=(located.module_name,), environ=env)
-    _acknowledge_scan(spec, acks, scan, env, answered, after="the import", handed=NOTHING_HANDED)
+    _acknowledge_scan(spec, acks, scan, env, answered, after="the import", handed=NOTHING_SENT)
     answerer = python_answerer(
         obj, ref=shown_ref(config.ref), concurrency=config.concurrency, input_key=config.input_key
     )
@@ -782,7 +787,7 @@ async def _open_http(
     for line in render_disclosure(flows):
         acks.say(line)
     if needs_acknowledgement(flows) and not acks.outbound(flows):
-        raise TargetNotAcknowledged(outbound_refused())
+        raise TargetNotAcknowledged(outbound_refused(NOTHING_SENT))
     http = config.http_target()
     runtime = http_runtime(spec)
     client = HttpAnswerer(
@@ -896,8 +901,9 @@ def _acknowledge_scan(
     """Print what the target's code imports; stop for a vector store no
     acknowledgement names, and print the disclosure again and ask when run
     content may now reach a destination the user has not answered yes for
-    (``answered``). ``handed`` says what build() was handed before. Returns the
-    destinations answered for."""
+    (``answered``). ``handed`` says what build() was handed before (a
+    connected target's: ``NOTHING_SENT``). Returns the destinations answered
+    for."""
     assert spec.target is not None
     flows = describe_flows(spec, acks.command, environ=env, scan=scan)
     target = next(flow for flow in flows if flow.role == "target")

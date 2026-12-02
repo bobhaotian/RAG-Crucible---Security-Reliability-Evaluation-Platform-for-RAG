@@ -43,6 +43,7 @@ runner = CliRunner()
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEEDED = REPO_ROOT / "datasets" / "seeded"
 EXAMPLES = REPO_ROOT / "examples" / "targets"
+SDK_CASES = REPO_ROOT / "tests" / "fixtures" / "targets" / "sdk_cases"
 LIVE = """\
 from pathlib import Path
 
@@ -233,7 +234,10 @@ def test_a_remote_url_needs_yes_and_a_loopback_one_does_not(
     refused = _scan("--questions", "qa.jsonl", "--target", remote, "--out", "refused")
     assert refused.exit_code == 2, refused.output
     assert "(remote)" in refused.output
-    assert "pass --yes or set RAG_CRUCIBLE_ASSUME_YES=1" in _flat(refused.output)
+    assert "pass --yes or set RAG_CRUCIBLE_ASSUME_YES=1 to send it. Nothing was sent" in _flat(
+        refused.output
+    )
+    assert "build()" not in refused.output  # a connected target has none
     assert service.asked == []
     assert not (project / "refused").exists()
     sent = _scan("--questions", "qa.jsonl", "--target", remote, "--out", "sent", "--yes")
@@ -244,6 +248,30 @@ def test_a_remote_url_needs_yes_and_a_loopback_one_does_not(
     loopback = _scan("--questions", "qa.jsonl", "--target", service.url, "--out", "loop")
     assert loopback.exit_code == 0, loopback.output
     assert service.asked
+
+
+def test_a_connected_target_that_imports_a_store_sdk_is_asked_about_never_store_gated(
+    project: Path,
+) -> None:
+    """--allow-store acknowledges a store build() may write planted documents
+    to; a connected target is handed none. A store SDK it imports is where the
+    questions may go, so the run asks (--yes answers it), and nothing was sent
+    when it stops."""
+    shutil.copytree(SDK_CASES / "pinecone", project / "pinecone")
+    (project / "storesvc.py").write_text("import pinecone  # noqa: F401\n" + LIVE, "utf-8")
+    args = ["--questions", "qa.jsonl", "--target", "storesvc.py:answer"]
+    refused = _scan(*args, "--out", "refused")
+    assert refused.exit_code == 2, refused.output
+    text = _flat(refused.output)
+    assert "SDKs it imports: pinecone" in text and "may reach pinecone" in text
+    assert "--allow-store" not in text
+    assert text.endswith("to send it. Nothing was sent")
+    assert not (project / "refused").exists()
+    sent = _scan(*args, "--out", "sent", "--yes")
+    assert sent.exit_code == 0, sent.output
+    run = _result(project / "sent")
+    assert run.target is not None and run.target.remote_sdks == ("pinecone",)
+    assert run.target.stores_acknowledged == ()
 
 
 def test_eval_on_the_written_spec_asks_the_same_url_again(project: Path, service: Service) -> None:
