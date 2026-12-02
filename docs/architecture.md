@@ -112,11 +112,18 @@ sequenceDiagram
     P->>G: generate(messages, params)
     G-->>P: text + usage
     P->>P: parse citation markers → Citation[]
-    P-->>C: Answer{text, citations, context, usage, timings}
+    P-->>C: Answer{text, citations, context, usage, timings, trace}
 ```
 
 Every stage is wrapped in a `StageTimer`; the `Answer` carries per-stage wall time and
 token usage, which the runner aggregates into p50/p95 per run.
+
+The `Answer` also carries a stage trace (`pipeline/trace.py`): for each chunk of the vector
+top-k, its vector and rerank rank and score, where it left (the rerank or `top_n` cut, a
+defense's removal with the patterns or reasons it matched, a withheld answer) or the `[n]`
+it was shown under. It is assembled from values each stage already returned, so no
+defense, prompt or generator receives anything new, and the API and `query` command do not
+print it.
 
 Defense toggles live in the prompt-build step (`prompt_isolation`) and between
 retrieval and prompt-build (`injection_filter` screens instructions;
@@ -223,7 +230,7 @@ Candidate       {chunk, score, rank}
    │  rerank(query, docs, top_n)   [optional]
 RankedContext   {candidates[top_n], rerank_applied}
    │  prompt build (+ defenses) → generate
-Answer          {text, citations[], context, usage, timings}
+Answer          {text, citations[], context, usage, timings, trace}
    │  eval suites
 EvalRecord      {kind, query_id, payload}      → records table
 Metric          {suite, name, variant, value?, state, reason?, n?, n_excluded?}  → metrics table
