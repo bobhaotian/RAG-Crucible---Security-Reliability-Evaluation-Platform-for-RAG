@@ -288,8 +288,11 @@ def test_method_8_gives_a_zero_width_interval_method_10_never_does() -> None:
     """Newcombe's section 6(c): methods 8 and 9, not 10, give a zero-width
     interval at 0 when no pair differs and a = d. In floating point method 8
     is exactly [0, 0] at (27, 0, 0, 27) but within 3e-9 of it elsewhere
-    ((10, 0, 0, 10) is about +-2.6e-9), so only that table is held to it."""
+    ((10, 0, 0, 10) is about +-2.6e-9), so only that table is held to it.
+    No pair differing is not enough: where a and d differ, method 8 is wide."""
     assert newcombe_paired_rd(27, 0, 0, 27, corrected=False) == (0.0, 0.0, 0.0)
+    _, low, high = newcombe_paired_rd(3, 0, 0, 1, corrected=False)
+    assert (round(low, 4), round(high, 4)) == (-0.2449, 0.2449)
     _, low, high = newcombe_paired_rd(27, 0, 0, 27, corrected=True)
     assert (round(low, 4), round(high, 4)) == (-0.0351, 0.0351)
     for table in _tables(20):

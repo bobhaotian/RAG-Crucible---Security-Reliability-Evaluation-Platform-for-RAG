@@ -171,7 +171,9 @@ def _without_unrecorded(dumped: dict[str, Any], keys: tuple[str, ...]) -> dict[s
     """``dumped`` without each of ``keys`` whose value is None. A field result
     schema 14 adds is written only when recorded, so a result that records
     none (every managed run) is byte for byte what schema 13 wrote, apart from
-    ``schema_version``; reading it back gives None, "not recorded"."""
+    ``schema_version`` and, from schema 15, its comparisons' intervals and
+    ``rd_method`` (method 10 for method 8); reading a field back gives None,
+    "not recorded"."""
     for key in keys:
         if key in dumped and dumped[key] is None:
             del dumped[key]
