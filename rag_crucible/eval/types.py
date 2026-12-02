@@ -172,8 +172,9 @@ def _without_unrecorded(dumped: dict[str, Any], keys: tuple[str, ...]) -> dict[s
     schema 14 adds is written only when recorded, so a result that records
     none (every managed run) is byte for byte what schema 13 wrote, apart from
     ``schema_version`` and, from schema 15, its comparisons' intervals and
-    ``rd_method`` (method 10 for method 8); reading a field back gives None,
-    "not recorded"."""
+    ``rd_method`` (method 10 for method 8) and, where method 10's wider
+    interval reaches 0, an ``interval_excludes_zero_exact_does_not`` flag it
+    no longer carries; reading a field back gives None, "not recorded"."""
     for key in keys:
         if key in dumped and dumped[key] is None:
             del dumped[key]

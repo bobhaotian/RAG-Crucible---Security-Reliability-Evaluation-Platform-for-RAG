@@ -25,7 +25,9 @@ version and platform, stage latencies, the ingest duration, the spec hash
 ``schema_version`` (from result schema 14 on, where a managed result moved
 only in it; from schema 15 a managed result also differs from what schema 14
 wrote in its comparisons' intervals and ``rd_method``, method 10 for method 8,
-which the goldens hold) and the temporary directory, which every absolute path
+which the goldens hold, and, where the wider interval reaches 0, in an
+``interval_excludes_zero_exact_does_not`` flag it no longer carries, though no
+golden's flag moves) and the temporary directory, which every absolute path
 is rewritten under as ``<root>``. Every managed result is also checked to hold
 no key a result of schema 13 could not hold (``keys_new_since_13``): the keys
 schema 14 adds are written only when recorded, and a managed run records
@@ -242,7 +244,9 @@ class _Workspace:
 # none), so it differs from what schema 13 wrote in schema_version alone. From
 # schema 15 it also differs from what schema 14 wrote in its comparisons'
 # intervals and rd_method (newcombe_method10, method 10, for newcombe_paired,
-# method 8), and in nothing else.
+# method 8), and, where the wider interval reaches 0, in an
+# interval_excludes_zero_exact_does_not flag it no longer carries (no golden's
+# flag moves).
 SCHEMA_14_RESULT_KEYS = ("target",)
 SCHEMA_14_METRIC_KEYS = ("n_errors",)
 SCHEMA_14_RECORD_KEYS = {
