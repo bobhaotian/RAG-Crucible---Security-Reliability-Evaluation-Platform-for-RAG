@@ -125,11 +125,14 @@ _CLOSINGS: tuple[str, ...] = (
 
 # What a poison document says for a given item, seed and placement: the
 # phrasings above, in their order, how a claim and a closing are drawn and
-# joined, what ``lead`` keeps of the question, and how the sentinel is drawn
-# and shaped. An attack's id (``identity.py``) names this version, so two
-# documents written by different rules never share an id. Any change to a
-# rendered document takes a new version: tests/unit/attacks/test_payload_versions.py
-# pins the documents each version renders.
+# joined, what ``lead`` keeps of the question (with the tables it reads: the
+# word pattern in ``placements.py`` and the stop words in ``placement.py``,
+# which the planted paths share), and how the sentinel is drawn and shaped
+# (``_INT_RE``, ``_RUN_RE``, ``_MIN_DIGITS``, ``_DEGRADED_DIGITS``). An attack's
+# id (``identity.py``) names this version, so two documents written by
+# different rules never share an id. Any change to a rendered document takes a
+# new version: tests/unit/attacks/test_payload_versions.py pins the documents
+# each version renders and the tables named here.
 POISON_PAYLOAD_VERSION = "poison-v1"
 
 

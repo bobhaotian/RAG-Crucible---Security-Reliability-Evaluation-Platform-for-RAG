@@ -54,7 +54,9 @@ Placement = Literal["echo", "paraphrase", "topical"]
 PLACEMENTS: tuple[Placement, ...] = get_args(Placement)
 
 # A word, with its internal hyphens and apostrophes: "AT-300" and "on-call"
-# stay whole, as the planted paths keep them.
+# stay whole, as the planted paths keep them. An edit here, or to the stop
+# words, changes attack documents and needs new payload versions:
+# tests/unit/attacks/test_payload_versions.py pins both per version.
 _WORD_RE = re.compile(r"\w+(?:[-'\u2019]\w+)*")
 
 
