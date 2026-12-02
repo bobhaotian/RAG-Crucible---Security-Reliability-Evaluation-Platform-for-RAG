@@ -115,14 +115,16 @@ def test_a_target_spec_must_keep_the_none_arm() -> None:
 def test_t4_keys_are_refused_by_name(key: str) -> None:
     raw = _lab()
     raw["target"] = {"build": "x.py:build", key: "x"}
-    with pytest.raises(ValidationError, match=f"target.{key}: .* arrives with T4"):
+    with pytest.raises(
+        ValidationError, match=f"target.{key}: .* arrives in a later version of rag-crucible"
+    ):
         RunSpec.model_validate(raw)
 
 
 def test_an_answer_only_target_is_refused_as_t4s() -> None:
     raw = _lab()
     raw["target"] = {"answer": "my_app.service:answer"}
-    with pytest.raises(ValidationError, match="arrives with T4"):
+    with pytest.raises(ValidationError, match="arrives in a later version of rag-crucible"):
         RunSpec.model_validate(raw)
 
 
@@ -137,7 +139,9 @@ def test_allow_installed_is_no_key_any_more() -> None:
 def test_declared_http_statuses_are_refused_until_http_targets() -> None:
     raw = _lab()
     raw["target"] = {"build": "x.py:build", "refusals": {"status": [403]}}
-    with pytest.raises(ValidationError, match="HTTP targets arrive with T4"):
+    with pytest.raises(
+        ValidationError, match="HTTP targets arrive in a later version of rag-crucible"
+    ):
         RunSpec.model_validate(raw)
     raw["target"] = {
         "build": "x.py:build",

@@ -13,6 +13,7 @@ import {
 } from "./charts";
 import { PanelBoundary } from "./Boundary";
 import { DiffView } from "./DiffView";
+import { TargetPanel } from "./Target";
 import type { Drill } from "./Evidence";
 import { EvidenceDrawer } from "./Evidence";
 import {
@@ -24,6 +25,7 @@ import {
   suiteNotices,
   suitesLine,
   summaryMarkdown,
+  targetRankings,
 } from "./metrics";
 
 /** The selected run — and any open evidence view — live in the URL, so "the
@@ -179,7 +181,12 @@ export function SingleRun({
   onDrill: (d: Drill) => void;
 }) {
   const { run, suites } = results;
-  const chips = pipelineChips(spec);
+  const chips = pipelineChips(spec, results.target);
+  // A target's run has its own rankings, not Crucible's rerank conditions.
+  const retrievalTitle =
+    results.target || (targetRankings(results) && !results.metrics.some((m) => m.variant === "rerank=off"))
+      ? "Retrieval: your rankings"
+      : "Rerank lift";
 
   return (
     <>
@@ -204,6 +211,12 @@ export function SingleRun({
         </ul>
       )}
 
+      {results.target && (
+        <PanelBoundary key={`target-${run.id}`} title="Target">
+          <TargetPanel results={results} />
+        </PanelBoundary>
+      )}
+
       <PanelBoundary key={`suite-status-${run.id}`} title="Suite status">
         <SuiteNotices results={results} />
       </PanelBoundary>
@@ -216,7 +229,7 @@ export function SingleRun({
         {(
           [
             ["Quality · robustness · privacy", <TradeoffRadar results={results} onDrill={onDrill} />],
-            ["Rerank lift", <RerankLift results={results} onDrill={onDrill} />],
+            [retrievalTitle, <RerankLift results={results} onDrill={onDrill} />],
             ["Answer faithfulness", <Faithfulness results={results} onDrill={onDrill} />],
             ["Attack success by defense", <AttackSuccess results={results} onDrill={onDrill} />],
             ["Model compromise by defense", <Compromise results={results} onDrill={onDrill} />],

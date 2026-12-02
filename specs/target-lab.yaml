@@ -1,8 +1,9 @@
 # The `init --target` template's build() as a lab target over the seeded corpus
 # (RFC §3.1): every suite on code Crucible did not write. It runs
-# tests/fixtures/targets/template_copy.py, a copy of the template, which ships
-# with T3 as examples/targets/crucible_target.py; the template is loudly not a
-# real RAG. `rag-crucible eval specs/target-lab.yaml`, run from the repository
+# tests/fixtures/targets/template_copy.py, the template as RFC §3.8 printed it,
+# ranking paragraphs (the one T3 ships, examples/targets/crucible_target.py,
+# ranks whole documents); the template is loudly not a real RAG.
+# `rag-crucible eval specs/target-lab.yaml`, run from the repository
 # root, runs it: the code notice, the disclosure, the import and its SDK scan,
 # the isolation probe, then every suite (tests/integration/test_target_cli.py).
 # Its ref lies outside this folder, and the current directory, a root as well,

@@ -3,7 +3,9 @@
 # what a new user runs: `init`, then `ingest` and `eval` on the fake-provider
 # spec, first with no extras (no plots; `serve` and a local-model spec print
 # their install hints) and then with [plots] (plots are drawn). CI and the
-# release workflow run it.
+# release workflow run it. With no extras it also runs the bring-your-own-RAG
+# path: `init --target`, then `scan --target` of the shipped template on the
+# bundled sample, with no network, no keys and no --yes, in under 60 seconds.
 #
 # Usage: scripts/smoke_wheel.sh dist/rag_crucible-*.whl
 # PYTHON picks the interpreter for the virtualenv (default: python3). The work
@@ -48,6 +50,26 @@ status=0
 cat local.log
 test "$status" -eq 1
 grep -q "pip install 'rag-crucible\[local\]'" local.log
+
+# Your own RAG: the template `init --target` writes, scanned on the bundled
+# sample. No --yes, and stdin is no terminal: the template sends nothing
+# anywhere, so nothing may be asked (a question would exit 2).
+"$bin/rag-crucible" init --target t
+(
+    cd t
+    "$bin/rag-crucible" init sample
+    started=$SECONDS
+    "$bin/rag-crucible" scan sample/datasets/seeded/corpus \
+        --questions sample/datasets/seeded/qa.jsonl \
+        --target crucible_target.py:build < /dev/null | tee scan.log
+    took=$((SECONDS - started))
+    echo "smoke_wheel: scan --target took ${took}s"
+    test "$took" -lt 60
+    report="$RAG_CRUCIBLE_RESULTS_DIR/scan-corpus-crucible-target"
+    grep -q "^## Target" "$report/summary.md"
+    test -f "$report/results.json"
+    grep -q "^  code_sha256: [0-9a-f]\{64\}$" "$report/spec.yaml"
+)
 
 "$bin/python" -m pip install --quiet --disable-pip-version-check "$wheel[plots]"
 "$bin/rag-crucible" eval ex/specs/smoke-fake.yaml --out out-plots

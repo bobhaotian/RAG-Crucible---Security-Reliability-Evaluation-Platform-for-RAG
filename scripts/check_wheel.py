@@ -1,5 +1,6 @@
 """Assert a built wheel ships only the rag_crucible package and one console
-script, and carries the examples `rag-crucible init` copies out.
+script, and carries the examples `rag-crucible init` copies out and the
+template `rag-crucible init --target` writes.
 
 The package was renamed because a published distribution (crucible-security)
 ships a top-level ``crucible/`` and a ``crucible`` entry point, and installing
@@ -31,6 +32,7 @@ REQUIRED_EXAMPLES = (
     f"{EXAMPLES}specs/injection-families.yaml",
     f"{EXAMPLES}datasets/seeded/qa.jsonl",
     f"{EXAMPLES}datasets/seeded/judgments.jsonl",
+    f"{EXAMPLES}targets/crucible_target.py",
 )
 CORPUS = f"{EXAMPLES}datasets/seeded/corpus/"
 
@@ -105,7 +107,10 @@ def main(argv: list[str]) -> int:
         if errors:
             failed = True
         else:
-            print(f"{arg}: ok (only {EXPECTED_PACKAGE}/, one entry point, examples bundled)")
+            print(
+                f"{arg}: ok (only {EXPECTED_PACKAGE}/, one entry point, examples and the "
+                "target template bundled)"
+            )
     return 1 if failed else 0
 
 

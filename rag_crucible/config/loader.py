@@ -25,9 +25,10 @@ def _file_ref_against(ref: object, base: Path) -> object:
     return f"{(base / left).resolve()}:{attr}"
 
 
-def _resolve_target(target: dict[str, object], base: Path) -> dict[str, object]:
-    """A target's file refs and ``app_dir``, relative to the spec's folder, made
-    absolute as corpus paths are. Nothing is read or imported."""
+def resolve_target_paths(target: dict[str, object], base: Path) -> dict[str, object]:
+    """A target's file refs and ``app_dir``, relative to the spec's folder (or the
+    folder of the YAML file ``scan --target`` names), made absolute as corpus
+    paths are. Nothing is read or imported."""
     resolved = dict(target)
     for key in ("build", "load"):
         if key in resolved:
@@ -60,7 +61,7 @@ def load_spec(path: Path) -> RunSpec:
         target = raw.get("target")
         if isinstance(target, dict):
             raw = dict(raw)
-            raw["target"] = _resolve_target(target, path.parent)
+            raw["target"] = resolve_target_paths(target, path.parent)
         suites = raw.get("suites")
         if isinstance(suites, dict):
             faithfulness = suites.get("faithfulness")

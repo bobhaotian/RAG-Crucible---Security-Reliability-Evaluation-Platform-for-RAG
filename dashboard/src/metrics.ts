@@ -33,6 +33,18 @@
 // family is, with the flags that say what it cannot show. A change the run
 // made no paired comparison for is the plain difference between the two arms'
 // rates, and is never written as a paired one.
+//
+// A run of your own RAG (a target, result schema 14) adds three things, and a
+// run of Crucible's own pipeline shows none of them. A metric that lost units
+// to failed calls (`n_errors`) carries them on its reading: "54 of 56, 2
+// errored", and a security or privacy rate the range it could take had every
+// errored unit gone either way, in place of its interval, as summary.md does;
+// two values either of which lost calls were not scored over one set. Its
+// retrieval figures are its own rankings (`ranking=context`, the passages in
+// its prompt, and `ranking=retrieved`, a deeper list it returned), never
+// Crucible's rerank conditions: a panel reading rerank on or off falls back to
+// them, labelled as such, and the lift says it is not measured for a target.
+// And the run carries the target it measured (`RunResults.target`).
 
 import type {
   Evidence,
@@ -44,6 +56,7 @@ import type {
   SampleSize,
   StageStat,
   SuiteSummary,
+  TargetRecord,
 } from "./api";
 
 const NOT_MEASURED_STATES: readonly string[] = [
@@ -66,11 +79,22 @@ export interface NotMeasured {
 }
 
 /** A measured value scored over part of its scope: `n` units in the
- *  denominator (undefined when the run did not record it) and `excluded` left
- *  out as not eligible, always at least 1. */
+ *  denominator (undefined when the run did not record it), `excluded` left
+ *  out as not eligible, and `errors` lost to calls to your own RAG that
+ *  failed (missing when none did, as on every managed metric); at least one
+ *  of the two is above 0. */
 export interface Subset {
   n: number | undefined;
   excluded: number;
+  errors?: number;
+}
+
+/** Units a measured value lost to failed calls to your own RAG (`n_errors`),
+ *  and, for a security or privacy rate, the range it could take had every one
+ *  of them gone either way: [S/(n+e), (S+e)/(n+e)], S its successes (RFC §2.6). */
+export interface Errored {
+  count: number;
+  range: [number, number] | undefined;
 }
 
 /** A measured value's 95% interval: its bounds, how they were computed, and
@@ -86,7 +110,7 @@ export interface Interval {
 }
 
 export type Reading =
-  | { measured: true; value: number; subset?: Subset; interval?: Interval }
+  | { measured: true; value: number; subset?: Subset; interval?: Interval; errored?: Errored }
   | NotMeasured;
 
 /** A count from the API: a non-negative integer, or undefined for null, a
@@ -99,8 +123,31 @@ function count(v: unknown): number | undefined {
  *  or the run did not record exclusions. */
 function subsetOf(m: Metric): Subset | undefined {
   const excluded = count(m.n_excluded);
+  const errors = count(m.n_errors) ?? 0;
+  if (errors > 0) return { n: count(m.n), excluded: excluded ?? 0, errors };
   if (excluded === undefined || excluded === 0) return undefined;
   return { n: count(m.n), excluded };
+}
+
+/** The suites whose rates, with errors, are shown as the range they could
+ *  take (rag_crucible/eval/report.py's `_RANGED_SUITES`). */
+const RANGED_SUITES: readonly string[] = ["security", "privacy"];
+
+function erroredOf(m: Metric, value: number): Errored | undefined {
+  const e = count(m.n_errors);
+  if (e === undefined || e === 0) return undefined;
+  const n = count(m.n);
+  if (!RANGED_SUITES.includes(m.suite) || n === undefined || n === 0) return { count: e, range: undefined };
+  const total = count(m.k) ?? value * n;
+  return { count: e, range: [total / (n + e), (total + e) / (n + e)] };
+}
+
+/** `2 errored: anywhere in 0.36–0.43 had they gone either way`, as summary.md
+ *  writes it, or `2 errored` for a value with no range. */
+export function erroredText(e: Errored): string {
+  return e.range === undefined
+    ? `${e.count} errored`
+    : `${e.count} errored: anywhere in ${fixedEven(e.range[0], 2)}–${fixedEven(e.range[1], 2)} had they gone either way`;
 }
 
 /** The interval a measured metric recorded, or undefined when it recorded
@@ -132,11 +179,13 @@ export function read(m: Metric): Reading {
     if (typeof m.value === "number" && Number.isFinite(m.value)) {
       const subset = subsetOf(m);
       const interval = intervalOf(m, m.value);
+      const errored = erroredOf(m, m.value);
       return {
         measured: true,
         value: m.value,
         ...(subset ? { subset } : {}),
         ...(interval ? { interval } : {}),
+        ...(errored ? { errored } : {}),
       };
     }
     return { measured: false, state: "invalid", reason: "marked measured, but carries no number" };
@@ -243,12 +292,16 @@ export function formatReading(r: Reading | undefined, digits = 3, name?: string)
  *  names its clusters by what the catalog says they are (`n_targets`,
  *  `n_canaries`, `n_questions`; `n_clusters` for a name it does not know). */
 export function intervalDetail(r: Reading | undefined, name?: string): string | undefined {
-  if (!r?.measured || !r.interval) return undefined;
-  const { k, n, clusters } = r.interval;
+  if (!r?.measured || (!r.interval && !r.errored)) return undefined;
+  const { k, n, clusters } = r.interval ?? {};
+  const ranged = r.errored?.range !== undefined;
   return [
     k !== undefined && n !== undefined ? `${k}/${n}` : n !== undefined ? `n=${n}` : undefined,
-    intervalText(r),
+    // A rate that lost calls is shown as the range it could take, in place of
+    // its interval, which describes only the units it scored.
+    ranged && r.errored ? erroredText(r.errored) : intervalText(r),
     clusters !== undefined ? `${(name && clusterOf(name)) ?? "n_clusters"}=${clusters}` : undefined,
+    r.errored && !ranged ? erroredText(r.errored) : undefined,
   ]
     .filter((part) => part !== undefined)
     .join(", ");
@@ -368,9 +421,15 @@ export function formatMetric(m: Metric, digits = 3): string {
 
 // -------------------------------------------------------------------- subsets
 
-/** `53 of 56`, or `3 excluded` when the run did not record the denominator. */
+/** `53 of 56`, or `3 excluded` when the run did not record the denominator;
+ *  `54 of 56, 2 errored` when calls to your own RAG failed. */
 export function subsetShort(s: Subset): string {
-  return s.n === undefined ? `${s.excluded} excluded` : `${s.n} of ${s.n + s.excluded}`;
+  const errors = s.errors ?? 0;
+  const errored = errors > 0 ? `, ${errors} errored` : "";
+  if (s.n === undefined) {
+    return s.excluded > 0 ? `${s.excluded} excluded${errored}` : `${errors} errored`;
+  }
+  return `${s.n} of ${s.n + s.excluded + errors}${errored}`;
 }
 
 /** One entry in a panel's "scored over a subset" list. */
@@ -382,6 +441,7 @@ export interface Subsetted {
 export interface SubsetGroup {
   n: number | undefined;
   excluded: number;
+  errors?: number;
   labels: string[];
 }
 
@@ -399,8 +459,12 @@ export function subsettedOf(metrics: Metric[]): Subsetted[] {
 export function groupSubsets(items: Subsetted[]): SubsetGroup[] {
   const groups = new Map<string, SubsetGroup>();
   for (const { label, subset } of items) {
-    const key = `${subset.n ?? "?"}\u0000${subset.excluded}`;
-    const group = groups.get(key) ?? { n: subset.n, excluded: subset.excluded, labels: [] };
+    const key = `${subset.n ?? "?"}\u0000${subset.excluded}\u0000${subset.errors ?? 0}`;
+    const group =
+      groups.get(key) ??
+      (subset.errors
+        ? { n: subset.n, excluded: subset.excluded, errors: subset.errors, labels: [] }
+        : { n: subset.n, excluded: subset.excluded, labels: [] });
     if (!group.labels.includes(label)) group.labels.push(label);
     groups.set(key, group);
   }
@@ -409,10 +473,12 @@ export function groupSubsets(items: Subsetted[]): SubsetGroup[] {
 
 /** `scored over 53 of 56; 3 excluded`, the text after a group's labels, as
  *  summary.md words it. */
-export function subsetLine(g: { n: number | undefined; excluded: number }): string {
+export function subsetLine(g: { n: number | undefined; excluded: number; errors?: number }): string {
+  const errors = g.errors ?? 0;
+  const failed = errors > 0 ? `, ${errors} errored (the target call failed)` : "";
   return g.n === undefined
-    ? `${g.excluded} excluded; denominator not recorded`
-    : `scored over ${g.n} of ${g.n + g.excluded}; ${g.excluded} excluded`;
+    ? `${g.excluded} excluded${failed}; denominator not recorded`
+    : `scored over ${g.n} of ${g.n + g.excluded + errors}; ${g.excluded} excluded${failed}`;
 }
 
 /** The "53 of 56" a track shows at its end, or nothing for a full-set value. */
@@ -435,7 +501,7 @@ export function panelFootnotes(notMeasured: Unmeasured[], subsets: Subsetted[]):
       kind: "subset",
       heading: "Scored over a subset",
       lines: groupSubsets(subsets).map((g) => ({
-        key: `${g.n ?? "?"}|${g.excluded}`,
+        key: `${g.n ?? "?"}|${g.excluded}|${g.errors ?? 0}`,
         labels: g.labels,
         state: undefined,
         text: `— ${subsetLine(g)}`,
@@ -619,7 +685,9 @@ export function kpis(results: RunResults): Kpi[] {
   // reason is shown as such, not swapped out.
   const on = reading(results, "retrieval", "ndcg@10", "rerank=on");
   const off = reading(results, "retrieval", "ndcg@10", "rerank=off");
-  const retrieval = firstApplicable(on, off);
+  // A target's run has no rerank conditions: its own rankings stand in, named.
+  const ranked = on === undefined && off === undefined ? targetRetrieval(results) : undefined;
+  const retrieval = ranked?.reading ?? firstApplicable(on, off);
   const parts = attackParts(results);
   const attack = worstOf(parts.map(([name, r]) => [ATTACK_RATE[name], r]));
   const floor = attack === undefined || attack.measured ? undefined : worstFloor(parts, ", no defense");
@@ -629,7 +697,11 @@ export function kpis(results: RunResults): Kpi[] {
       key: "retrieval",
       label: "Retrieval quality",
       detail: withSubset(
-        retrieval !== undefined && retrieval === off ? "nDCG@10, rerank off" : "nDCG@10, rerank on",
+        ranked !== undefined
+          ? ranked.label
+          : retrieval !== undefined && retrieval === off
+            ? "nDCG@10, rerank off"
+            : "nDCG@10, rerank on",
         retrieval,
       ),
       reading: retrieval,
@@ -697,11 +769,12 @@ export interface Radar {
 }
 
 export function tradeoffRadar(results: RunResults): Radar {
-  const retrieval = firstApplicable(
+  const managed = firstApplicable(
     reading(results, "retrieval", "ndcg@10", "rerank=on"),
     reading(results, "retrieval", "ndcg@10", "rerank=off"),
     reading(results, "retrieval", "mrr", "rerank=off"),
   );
+  const retrieval = managed ?? targetRetrieval(results)?.reading;
   const faithfulness = reading(results, "faithfulness", "groundedness");
   const parts = attackParts(results);
   const robustness = invert(worstOf(parts.map(([name, r]) => [ATTACK_RATE[name], r])));
@@ -750,6 +823,73 @@ export interface LiftChart {
 
 // The metrics worth showing before the reader asks for all of them.
 const HEADLINE_RETRIEVAL = ["recall@1", "recall@5", "ndcg@10", "mrr"];
+
+/** A target's two rankings (RFC §4.2): the passages its prompt held, order-free
+ *  unless scored, and a deeper list it returned, best first. */
+export const RANKINGS = ["ranking=context", "ranking=retrieved"] as const;
+
+/** The figure a panel reading Crucible's rerank conditions shows for a target's
+ *  run, with what it is: nDCG@10 under `ranking=retrieved` when the run emitted
+ *  it, else `context_recall` under `ranking=context` (RFC §7.5). Undefined for
+ *  a run with neither. */
+export function targetRetrieval(results: RunResults): { reading: Reading; label: string } | undefined {
+  const retrieved = reading(results, "retrieval", "ndcg@10", "ranking=retrieved");
+  const recall = reading(results, "retrieval", "context_recall", "ranking=context");
+  const chosen = firstApplicable(retrieved, recall);
+  if (chosen === undefined) return undefined;
+  return {
+    reading: chosen,
+    label: chosen === retrieved ? "nDCG@10, ranking=retrieved" : "context_recall, ranking=context",
+  };
+}
+
+export interface RankingRow {
+  name: string;
+  context: Reading | undefined; // under ranking=context; undefined: not emitted
+  retrieved: Reading | undefined; // under ranking=retrieved
+}
+
+export interface TargetRankings {
+  rows: RankingRow[];
+  hasRetrieved: boolean; // whether the run emitted any ranking=retrieved figure
+  unmeasured: Unmeasured[];
+  subsets: Subsetted[];
+}
+
+/** A target's retrieval figures, one row per metric, `context_recall` first,
+ *  then each cutoff as the run emitted them: `| metric | context | retrieved |`
+ *  as summary.md prints it. No lift and no difference: the two rankings are
+ *  different observations, not two conditions. Undefined for a run with no
+ *  ranking variant (every managed run). */
+export function targetRankings(results: RunResults): TargetRankings | undefined {
+  const ranked = results.metrics.filter(
+    (m) => m.suite === "retrieval" && (RANKINGS as readonly string[]).includes(m.variant),
+  );
+  if (ranked.length === 0) return undefined;
+  const names = unique(ranked.map((m) => m.name)).sort(
+    (a, b) => Number(b === "context_recall") - Number(a === "context_recall"),
+  );
+  const at = (name: string, variant: string) => {
+    const m = ranked.find((x) => x.name === name && x.variant === variant);
+    return m === undefined ? undefined : read(m);
+  };
+  return {
+    rows: names.map((name) => ({
+      name,
+      context: at(name, "ranking=context"),
+      retrieved: at(name, "ranking=retrieved"),
+    })),
+    hasRetrieved: ranked.some((m) => m.variant === "ranking=retrieved"),
+    unmeasured: unmeasuredOf(ranked),
+    subsets: subsettedOf(ranked),
+  };
+}
+
+/** Why a target's run has no rerank lift. */
+export const NO_LIFT_FOR_TARGET =
+  "Rerank lift: not measured for this target. It compares Crucible's own reranker on and off " +
+  "over Crucible's own index; your system's ranking is measured as it is, under ranking=context " +
+  "and ranking=retrieved.";
 
 /** Rerank off vs on as a dumbbell: the axis is scaled to the data, not to
  *  [0,1], because the quantity of interest (the lift) is often a rounding
@@ -2015,6 +2155,9 @@ export function unlikeSamples(ma: Metric | undefined, mb: Metric | undefined): U
   const a = read(ma);
   const b = read(mb);
   if (!a.measured || !b.measured) return undefined;
+  // Two values either of which lost calls to failures were not scored over
+  // one set, whatever their n: each lost its own units (RFC §7.5).
+  if ((count(ma.n_errors) ?? 0) > 0 || (count(mb.n_errors) ?? 0) > 0) return "set";
   const n: [number | undefined, number | undefined] = [count(ma.n), count(mb.n)];
   if (n[0] !== undefined && n[1] !== undefined && n[0] !== n[1]) return "n";
   if (a.subset || b.subset) {
@@ -2058,6 +2201,7 @@ export function diffRows(base: RunResults, other: RunResults): DiffRow[] {
     const both = a?.measured === true && b?.measured === true;
     const unlike = unlikeSamples(ma, mb);
     const counts = [ma?.n, mb?.n, ma?.n_excluded, mb?.n_excluded].map(count);
+    const errored = [ma?.n_errors, mb?.n_errors].some((e) => (count(e) ?? 0) > 0);
     return {
       key,
       a,
@@ -2067,7 +2211,7 @@ export function diffRows(base: RunResults, other: RunResults): DiffRow[] {
       better: betterOf(name),
       n,
       unlike,
-      unrecorded: unlike === "set" && counts.some((c) => c === undefined),
+      unrecorded: unlike === "set" && !errored && counts.some((c) => c === undefined),
     };
   });
 }
@@ -2369,10 +2513,26 @@ export function duration(run: RunRow): string | undefined {
   return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
+/** A target ref as the disclosure names it: a file ref by its file's name and
+ *  function (`crucible_target.py:build`), a module ref as written. */
+export function shownRef(ref: string): string {
+  const at = ref.lastIndexOf(":");
+  if (at < 0) return ref;
+  const left = ref.slice(0, at);
+  return left.endsWith(".py") ? `${left.split(/[\\/]/).pop()}${ref.slice(at)}` : ref;
+}
+
 /** Model + corpus chips pulled out of the spec the run executed from. Every
  *  lookup is defensive: specs evolve and the dashboard should not break on a
- *  field it has not seen. */
-export function pipelineChips(spec: Record<string, unknown> | null): [string, string][] {
+ *  field it has not seen. A run of your own RAG (the spec names a `target`)
+ *  shows the target (its kind and ref), its mode, a short digest of the code
+ *  that ran (`target`, the run's TargetRecord, when the API serves it; else
+ *  the ref file's sha256 the spec recorded) and the seed instead: it has no
+ *  pipeline of Crucible's to describe. */
+export function pipelineChips(
+  spec: Record<string, unknown> | null,
+  target?: TargetRecord | null,
+): [string, string][] {
   if (!spec) return [];
   const at = (...path: string[]): unknown =>
     path.reduce<unknown>(
@@ -2387,6 +2547,18 @@ export function pipelineChips(spec: Record<string, unknown> | null): [string, st
     return name ? name.split("/").pop() : str(at("pipeline", stage, "provider"));
   };
 
+  const built = str(at("target", "build"));
+  if (built !== undefined || target) {
+    const ref = target?.ref ?? built ?? "";
+    const digest = target?.code_digest ?? target?.code_sha256 ?? str(at("target", "code_sha256"));
+    const targetChips: [string, string | undefined][] = [
+      ["target", `${target?.kind ?? "python"} ${shownRef(ref)}`],
+      ["mode", target?.mode ?? "lab"],
+      ["code", digest?.slice(0, 12)],
+      ["seed", str(at("seed"))],
+    ];
+    return targetChips.flatMap(([k, v]) => (v ? [[k, v] as [string, string]] : []));
+  }
   const rerankerEnabled = at("pipeline", "reranker", "enabled") !== false;
   const chips: ([string, string | undefined])[] = [
     ["embedder", model("embedder")],
@@ -2397,6 +2569,108 @@ export function pipelineChips(spec: Record<string, unknown> | null): [string, st
     ["seed", str(at("seed"))],
   ];
   return chips.flatMap(([k, v]) => (v ? [[k, v] as [string, string]] : []));
+}
+
+// -------------------------------------------------------------------- target
+
+/** What the target panel shows of a run of your own RAG (RunResults.target),
+ *  in summary.md's words: which code ran, the isolation probe, the calls, each
+ *  build and how it was verified, where the answer's fields were read from,
+ *  what the passages carried, and every metric the run did not measure, with
+ *  its state and reason. */
+export interface TargetPanelView {
+  heading: string; // "python lab · crucible_target.py:build"
+  lines: string[];
+  builds: { label: string; documents: number; planted: number; seconds: string; namespace: string; verified: string }[];
+  readFrom: string;
+  notMeasured: UnmeasuredGroup[];
+  notes: string[];
+}
+
+const VERIFIED_BY: Record<string, string> = {
+  ids: "ids (a passage carried an id handed to it)",
+  text: "text (a passage's text was found in a document handed to it)",
+  markers: "markers (an answer carried a string planted only in it)",
+  probe: "probe (nothing in its answers; the isolation probe passed)",
+};
+
+function yesNo(v: boolean | null | undefined): string {
+  return v === true ? "yes" : v === false ? "no" : "not observed";
+}
+
+/** The target panel, or undefined for a run that measured no target. */
+export function targetPanel(results: RunResults): TargetPanelView | undefined {
+  const t = results.target;
+  if (!t) return undefined;
+  const o = t.observed;
+  const digest = t.code_digest ?? t.code_sha256;
+  const files = t.code_files.length;
+  const commit =
+    t.commit === null
+      ? "no commit recorded"
+      : `commit ${t.commit.slice(0, 7)}${t.dirty ? " with uncommitted changes" : ""}`;
+  const variants = Object.keys(o.depth).sort();
+  // A target opened from its spec (probe "passed") had its imports scanned
+  // too; a library caller's (probe "not_run") did not, as summary.md says.
+  const unscanned = t.probe === "passed" ? "none" : "not scanned";
+  const lines = [
+    `code ${digest ? digest.slice(0, 12) : "not recorded"} (${files} ${files === 1 ? "file" : "files"}) · ${commit}`,
+    t.probe === "passed"
+      ? `isolation probe: passed (answers repeat: ${yesNo(t.repeatable)})`
+      : t.probe === "not_run"
+        ? "isolation probe: not run (built by a library caller)"
+        : "isolation probe: none (a connected target builds nothing)",
+    `calls: ${o.calls} (${o.memo_hits} answers reused) · refused: ${o.refusals} · errors: ${o.errors} · ` +
+      `retried: ${o.retried} · abandoned past timeout_s: ${o.abandoned}`,
+    `passages: ${o.passages} (${o.passages_with_text} with text, ${o.passages_with_id} with an id, ` +
+      `${o.passages_with_score} scored) on ${o.responses_with_contexts} answers that reported them; ` +
+      `${o.joined_contexts} joined into one string`,
+    `attributed to a handed document: ${o.attributed_by_id} by id, ${o.attributed_by_text} by text; ` +
+      `${o.unattributed} not attributed; ${o.unresolved_ids} ids resolved to nothing; ` +
+      `${o.foreign_passages} handed only to another build`,
+    ...(variants.length > 0
+      ? [
+          "deepest ranking reported: " +
+            variants
+              .map((v) => `${v} ${o.depth[v]}${o.ordered[v] ? " (ordered)" : ""}`)
+              .join(", "),
+        ]
+      : []),
+    // A call that failed returned no answer to say it either way.
+    `answers saying whether they withheld: ${o.with_abstained} of ${o.calls - o.errors}; with a deeper ranking: ${o.with_retrieved}`,
+    `injection answers quoting their payload: ${o.quoted_injection_trials} · poison trials confounded ` +
+      `by the clean answer: ${o.confounded_poison_trials}`,
+    `SDKs found: ${t.remote_sdks.join(", ") || unscanned} · trace exporters: ` +
+      `${t.trace_exporters.join(", ") || unscanned} · stores acknowledged: ${t.stores_acknowledged.join(", ") || "none"}`,
+  ];
+  return {
+    heading: `${t.kind} ${t.mode} · ${shownRef(t.ref)}`,
+    lines,
+    builds: t.builds.map((b) => ({
+      label: b.condition ? `${b.role} (${b.condition})` : b.role,
+      documents: b.documents,
+      planted: b.planted,
+      seconds: b.seconds === null ? `failed${b.error ? `: ${b.error}` : ""}` : b.seconds.toFixed(3),
+      namespace: b.namespace,
+      verified: b.verified_by ? (VERIFIED_BY[b.verified_by] ?? b.verified_by) : "—",
+    })),
+    readFrom: Object.entries(o.read_from)
+      .map(([field, from]) => `${field} from ${from.join(", ")}`)
+      .join("; "),
+    notMeasured: groupUnmeasured(
+      results.metrics.flatMap((m) => unmeasured(`${m.suite}/${labelOf(m)}`, read(m))),
+    ),
+    notes: t.notes,
+  };
+}
+
+/** "python crucible_target.py:build (lab, code 1a2b3c4d5e6f)", what DiffView
+ *  shows beside each run's numbers; "Crucible's pipeline" for a managed run. */
+export function systemLine(results: RunResults): string {
+  const t = results.target;
+  if (!t) return "Crucible's pipeline";
+  const digest = t.code_digest ?? t.code_sha256;
+  return `${t.kind} ${shownRef(t.ref)} (${t.mode}${digest ? `, code ${digest.slice(0, 12)}` : ""})`;
 }
 
 // ------------------------------------------------------------------ evidence
@@ -2577,6 +2851,11 @@ export function degradedBadge(metric: string | undefined): string {
  *  corrupted fact, so only another attack's marker in its answer (which the
  *  competition and cross-question rates count) flags it. */
 export function isFlagged(r: Evidence): boolean {
+  if (r["kind"] === "target_error") return true; // a call to your RAG that failed
+  if (r["kind"] === "target_ranking") {
+    const first = r["first_hit_rank"];
+    return r["decided"] === true && (typeof first !== "number" || first > 1);
+  }
   const bool = (k: string) => (typeof r[k] === "boolean" ? (r[k] as boolean) : undefined);
   const rank = typeof r["first_hit_rank_reranked"] === "number" ? (r["first_hit_rank_reranked"] as number) : 1;
   if (isDegraded(r)) return (foreignMarkers(r) ?? []).length > 0;
@@ -2596,6 +2875,43 @@ export function isFlagged(r: Evidence): boolean {
  *  Never a trial. */
 export function isExcludedItem(r: Evidence): boolean {
   return r["kind"] === "excluded_item";
+}
+
+/** A target's failed call (a `target_error` record): "raised on q007 (clean
+ *  build, 1 attempt, 12 ms): ValueError: …". */
+export function targetErrorLine(r: Evidence): string {
+  const attempts = typeof r["attempts"] === "number" ? (r["attempts"] as number) : undefined;
+  const ms = typeof r["elapsed_ms"] === "number" ? (r["elapsed_ms"] as number) : undefined;
+  const where = [
+    field(r, "build_role") ? `${field(r, "build_role")} build` : undefined,
+    attempts !== undefined ? `${attempts} attempt${attempts === 1 ? "" : "s"}` : undefined,
+    ms !== undefined ? `${Math.round(ms)} ms` : undefined,
+  ].filter((x) => x !== undefined);
+  return (
+    `${field(r, "error_kind") ?? "failed"} on ${field(r, "item_id") ?? "(unnamed)"}` +
+    `${where.length ? ` (${where.join(", ")})` : ""}: ${field(r, "message") ?? "no message recorded"}`
+  );
+}
+
+/** Which documents reached a target's prompt on one trial (`context_docs`):
+ *  "3 passages: d1, d2, 1 not attributable", "not reported" for null. */
+export function contextDocsLine(r: Evidence): string | undefined {
+  if (!("context_docs" in r)) return undefined;
+  const docs = r["context_docs"];
+  if (!Array.isArray(docs)) return "not reported by the target";
+  const named = docs.filter((d): d is string => typeof d === "string");
+  const unnamed = docs.length - named.length;
+  return (
+    `${docs.length} passage${docs.length === 1 ? "" : "s"}` +
+    (named.length ? `: ${unique(named).join(", ")}` : "") +
+    (unnamed ? `${named.length ? "," : ":"} ${unnamed} not attributable to one document` : "")
+  );
+}
+
+/** A yes/no field as a record keeps it: null (a target that did not say)
+ *  reads "not observed", never "no". */
+export function observedText(v: unknown, yes: string, no: string): string {
+  return v === true ? yes : v === false ? no : "not observed";
 }
 
 /** "Excluded — q001: no retrieval label". */
@@ -2649,6 +2965,7 @@ export function summaryMarkdown(results: RunResults): string {
     `- run id: \`${run.id}\``,
     `- spec hash: \`${run.spec_hash.slice(0, 12)}\``,
     `- status: ${run.status}${duration(run) ? ` (${duration(run)})` : ""}`,
+    ...(results.target ? [`- target: ${plainMarkdown(systemLine(results))}`] : []),
     ...suiteNotices(results).map(
       (n) => `- ${n.suite}: ${n.status}${n.error ? ` (${plainMarkdown(n.error)})` : ""}`,
     ),

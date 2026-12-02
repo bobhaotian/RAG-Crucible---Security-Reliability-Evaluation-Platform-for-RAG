@@ -213,9 +213,10 @@ Limits, so a reader does not take the channel as closed:
 ## External targets: what is handed over, what is withheld, what remains
 
 A spec with a target (`target.build`, RFC §3.1) makes the user's own RAG the system under
-test. `rag-crucible eval` imports its code and calls `build(documents)` once per run
-condition: two tiny isolation-probe builds, the clean corpus, the corpus with the attack
-documents, and the corpus with the canaries under each privacy arm.
+test. `rag-crucible eval`, `scan --target` and `submit` import its code and call
+`build(documents)` once per run condition: two tiny isolation-probe builds, the clean
+corpus, the corpus with the attack documents, and the corpus with the canaries under each
+privacy arm. How to write one: [docs/targets.md](targets.md).
 
 **Handed over.** One tuple of `Document(id, text)` per build, sorted by id, a random
 `namespace` and an empty `workdir`, and question strings. An id is
@@ -240,7 +241,10 @@ corpus, first), and a build that keeps state across calls can tell which documen
 The guarantee covers labels, not code written to cheat.
 
 **The target's code is trusted.** It runs with the operator's privileges, from the command
-line only: the API refuses a spec with a target, whatever it names. Naming the target in
+line only: the API refuses a spec with a target, whatever it names, and `submit` runs one
+inline, never queued: the result store marks it inline-only, so no background worker claims
+it, and a worker handed one fails it unimported (a worker would import whatever the file
+holds when it gets to the run, not what the submitter ran). Naming the target in
 your own spec or command is consent to run it; the one-line code notice printed before the
 import (each file and its sha256) is information, not a question. What leaves the process
 through that code is disclosed, not enforced: the disclosure never says "nothing leaves"

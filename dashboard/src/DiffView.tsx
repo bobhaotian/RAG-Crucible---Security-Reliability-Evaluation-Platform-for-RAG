@@ -7,7 +7,7 @@ import type { RunResults, RunRow } from "./api";
 import { getResults } from "./api";
 import { PanelBoundary } from "./Boundary";
 import type { Reading } from "./metrics";
-import { diffCell, diffDelta, diffFootnote, diffRows } from "./metrics";
+import { diffCell, diffDelta, diffFootnote, diffRows, systemLine } from "./metrics";
 
 export function DiffView({ runs, baseId }: { runs: RunRow[]; baseId: string | null }) {
   const [otherId, setOtherId] = useState<string | null>(null);
@@ -52,8 +52,17 @@ export function DiffView({ runs, baseId }: { runs: RunRow[]; baseId: string | nu
 export function DiffTable({ base, other }: { base: RunResults; other: RunResults }) {
   const rows = diffRows(base, other);
   const footnote = diffFootnote(rows);
+  // A run of your own RAG says which system each column measured: rows pair
+  // only identical (suite, name, variant), so a managed rerank=off is never
+  // read against a target's ranking=context.
+  const systems = base.target || other.target;
   return (
     <>
+      {systems && (
+        <p className="hint diff-systems">
+          {base.run.name}: {systemLine(base)} · {other.run.name}: {systemLine(other)}
+        </p>
+      )}
       <div className="diff-scroll">
         <table className="diff">
           <thead>

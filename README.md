@@ -54,12 +54,12 @@ claim the judge rejected.
 Stated up front, because the project's credibility depends on it:
 
 - **It does not attach to your existing vector store, retriever, or deployed RAG
-  endpoint.** Today you bring a local corpus and Crucible builds its own index.
-  Qdrant support means "Crucible stores its own index in Qdrant," not "connect to
-  your collection." That is [P1-D](docs/ROADMAP.md) — deliberately sequenced *after*
-  making the managed mode trustworthy and runnable on any folder of documents, because
-  attaching to a live collection is a core refactor and a data-loss hazard, not an
-  adapter.
+  endpoint.** You bring a local corpus, and either Crucible builds its own index or
+  [your own RAG code builds one](#point-it-at-your-own-rag) from the documents Crucible
+  hands it, for this run. Qdrant support means "Crucible stores its own index in Qdrant,"
+  not "connect to your collection." Sending questions to a system you already run is the
+  next step of [P1-D](docs/ROADMAP.md); attaching to a live collection stays out, because
+  both attacks need to plant documents and the build path deletes collections.
 - **It never mutates a production index.** Attacks run in a run-owned sandbox.
 - **It does not recommend a defense.** It reports what each one prevents and costs
   on your data; the choice is yours. A tool that ranks defenses and also ships the
@@ -179,6 +179,37 @@ rag-crucible is not on PyPI yet. Until its first release, build the wheel from a
 | `local` | torch, sentence-transformers, transformers: `demo.yaml`, `injection-families.yaml` | a spec using the `local` provider stops before it runs with `pip install 'rag-crucible[local]'` |
 | `cohere`, `openai`, `qdrant` | the hosted providers and the Qdrant index | likewise for a spec that uses them |
 | `all` | every extra above, torch included | |
+
+## Point it at your own RAG
+
+Your own RAG system can be the pipeline under test: one function builds it from the
+documents rag-crucible hands over, and every suite runs on it, planted attack documents and
+canaries included. Sixty seconds, no keys, nothing downloaded:
+
+```sh
+pip install rag-crucible                       # in your app's environment (Python 3.11+)
+rag-crucible init --target my-rag && cd my-rag # writes crucible_target.py, a template that runs as is
+rag-crucible init crucible-sample              # the bundled sample corpus and questions
+rag-crucible scan crucible-sample/datasets/seeded/corpus --questions crucible-sample/datasets/seeded/qa.jsonl --target crucible_target.py:build
+```
+
+Then replace the body of `build(documents)` with your own indexing code (a new in-memory
+index per call, returning the answer and the passages its generator saw) and scan your own
+folder:
+
+```sh
+rag-crucible scan ./docs --questions questions.txt --target crucible_target.py:build --check   # read one answer, write nothing
+rag-crucible scan ./docs --questions questions.txt --target crucible_target.py:build
+```
+
+Before the suites it imports your code, checks what it imports, and runs an isolation probe:
+two tiny builds must each show their own document and not the other's, or nothing planted
+is handed over. A metric your answers cannot support (say, rank metrics without scores) is
+reported `unsupported` with what to return, never scored 0. The rules, the answer shapes it
+reads (plain dicts, LangChain, LlamaIndex) and what each suite measures:
+[docs/targets.md](docs/targets.md). Your code runs in rag-crucible's process with your
+privileges, from the command line only ([SECURITY.md](SECURITY.md#a-spec-with-a-target-runs-your-code)).
+Until the first PyPI release, install the wheel built from a checkout, as above.
 
 ## Scan your own documents
 
@@ -557,9 +588,11 @@ rather than a closed enum; then CI regression workflows, a plugin SDK, open-sour
 release readiness, and **P1-D** safe evaluation of existing RAG
 endpoints/retrievers/vector stores.
 
-The current supported product boundary is still **bring a corpus and spec (or, with
-`rag-crucible scan`, a corpus and questions) to Crucible's managed reference pipeline**. Existing user-owned collections, framework pipelines, and
-black-box RAG endpoints are roadmap items, not shipped compatibility claims.
+The current supported product boundary is **bring a corpus and spec (or, with
+`rag-crucible scan`, a corpus and questions) to Crucible's managed reference pipeline, or
+to your own RAG code as a lab target** ([Point it at your own RAG](#point-it-at-your-own-rag)).
+Existing user-owned collections and black-box RAG endpoints are roadmap items, not shipped
+compatibility claims.
 
 ## Run it as a service
 

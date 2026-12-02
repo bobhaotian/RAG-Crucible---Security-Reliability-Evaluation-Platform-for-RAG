@@ -196,6 +196,16 @@ def _shape(path: Path) -> dict[str, Any]:
 METRICS = "SELECT run_id, suite, name, variant, value FROM metrics ORDER BY 1, 2, 3, 4"
 RECORDS = "SELECT id, run_id, suite, kind, payload_json FROM records ORDER BY id"
 UNTOUCHED = ("runs", "suite_results", "stage_timings")
+# The columns every store's runs table has had; version 5 adds target_json and
+# inline_only after them.
+RUNS_COLUMNS = (
+    "id, name, spec_json, spec_hash, status, error, claimed_by, created_at, started_at, finished_at"
+)
+
+
+def _untouched(path: Path, table: str) -> list[tuple[Any, ...]]:
+    columns = RUNS_COLUMNS if table == "runs" else "*"
+    return _rows(path, f"SELECT {columns} FROM {table} ORDER BY 1, 2")
 
 
 def test_the_fixture_is_a_real_version_0_store(tmp_path: Path) -> None:
@@ -220,7 +230,7 @@ def test_a_legacy_store_is_upgraded_in_place_on_open(tmp_path: Path) -> None:
     run_id, raw = _legacy_store(path)
     metrics_before = _rows(path, METRICS)
     records_before = _rows(path, RECORDS)
-    untouched_before = {t: _rows(path, f"SELECT * FROM {t} ORDER BY 1, 2") for t in UNTOUCHED}
+    untouched_before = {t: _untouched(path, t) for t in UNTOUCHED}
 
     store = ResultStore(path)
 
@@ -239,7 +249,10 @@ def test_a_legacy_store_is_upgraded_in_place_on_open(tmp_path: Path) -> None:
     )
     assert records_after == [(*row, None) for row in records_before]
     for table, rows in untouched_before.items():
-        assert _rows(path, f"SELECT * FROM {table} ORDER BY 1, 2") == rows
+        assert _untouched(path, table) == rows
+    # A run stored before targets measured none and ran in any worker.
+    assert _rows(path, "SELECT target_json, inline_only FROM runs") == [(None, 0)]
+    assert _rows(path, "SELECT DISTINCT n_errors FROM metrics") == [(None,)]
 
     # The typed read side returns what the run recorded, each one measured.
     results = store.get_results(run_id)
@@ -592,7 +605,7 @@ def test_a_version_1_store_keeps_every_row_and_gains_unrecorded_counts(tmp_path:
     conn.close()
     assert after == before and len(after) > 1
     assert counts == [(None, None)]
-    assert version == STORE_SCHEMA_VERSION == 4
+    assert version == STORE_SCHEMA_VERSION == 5
 
 
 # --- version 3: every rate's interval -----------------------------------------
@@ -641,7 +654,7 @@ def test_a_version_2_store_keeps_every_row_and_gains_unrecorded_intervals(
 
     ResultStore(path)
 
-    assert _user_version(path) == STORE_SCHEMA_VERSION == 4
+    assert _user_version(path) == STORE_SCHEMA_VERSION == 5
     assert _rows(path, core) == before and len(before) > 2
     assert _rows(path, RECORDS) == records_before
     assert _rows(path, "SELECT DISTINCT k, n_clusters, ci_low, ci_high, method FROM metrics") == [

@@ -88,14 +88,20 @@ before any hosted or multi-user use ([docs/ROADMAP.md](docs/ROADMAP.md)).
 ## A spec with a target runs your code
 
 A spec with a target (`target.build`, your own RAG) runs Python code with your
-privileges: `rag-crucible eval` imports the file it names, in its own process, and calls
-its `build()` with the corpus, the planted attack documents and the synthetic canaries.
-It is accepted from the command line only: the API refuses such a spec whatever it
-names, and the result store does not take one yet. Naming the target in your own spec,
+privileges: `rag-crucible eval`, `scan --target` and `submit` import the file it names,
+in their own process, and call its `build()` with the corpus, the planted attack documents
+and the synthetic canaries. It is accepted from the command line only: the API refuses
+such a spec whatever it names (`POST /runs` answers 422 before anything reads it), and
+`submit` runs it inline, in the process that submitted it, never queued for a background
+worker: the store marks the run inline-only, no worker claims it, and a worker that is
+handed one fails it without importing anything. Naming the target in your own spec,
 or on your own command line, is your consent to run it, so there is no acknowledgement
-prompt; before the import, `eval` prints a one-line code notice naming each file it
+prompt; before the import, rag-crucible prints a one-line code notice naming each file it
 imports and its sha256, as information, and does not wait on it. Run a spec someone else
-wrote only if you would run its target's code yourself.
+wrote only if you would run its target's code yourself. A stored target run keeps what it
+recorded of the target (its ref, the digests of its code files, the namespaces its builds
+used) in the result store, which the API serves to anyone who can reach it: the API is
+trusted-local only ([above](#trusted-local-only)).
 
 What `eval` checks before it hands that code anything planted, and what it cannot:
 

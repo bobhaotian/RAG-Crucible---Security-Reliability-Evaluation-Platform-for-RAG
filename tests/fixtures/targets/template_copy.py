@@ -1,8 +1,12 @@
 """Your RAG system, as rag-crucible calls it.
 
-A copy of the `init --target` template (RFC §3.8), which ships with T3 as
-examples/targets/crucible_target.py. specs/target-lab.yaml and the T2b
-acceptance harness run this copy; loudly not a real RAG.
+The `init --target` template as RFC §3.8 printed it: it ranks paragraphs, so on
+the seeded corpus it splits 3 gold facts, and T2b's and T2c's tests of split
+facts (R_SPLIT) read them. specs/target-lab.yaml and the T2b acceptance harness
+run this copy; loudly not a real RAG. The template T3 ships
+(examples/targets/crucible_target.py) ranks whole documents instead, so that
+its retrieval suite is measured on the seeded corpus; that line is the only
+difference in their code.
 
 Replace the body of build() with your own indexing code, then run:
   rag-crucible scan ./docs --questions questions.txt --target crucible_target.py:build

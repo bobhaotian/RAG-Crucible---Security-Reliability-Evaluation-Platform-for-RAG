@@ -19,6 +19,9 @@ export interface RunRow {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  /** A Python target's run (store version 5): only the `submit` that queued
+   *  it runs it, so no worker will. Missing for every other run. */
+  inline_only?: boolean;
 }
 
 /** Why a metric does or does not carry a number (rag_crucible.eval.types.MetricState).
@@ -60,6 +63,10 @@ export interface Metric {
   ci_low?: number | null;
   ci_high?: number | null;
   method?: IntervalMethod | null;
+  /** Units in scope whose call to your own RAG failed (raised, timed out,
+   *  returned what Crucible cannot read): they left `n` and are not
+   *  `n_excluded`. Missing on every managed metric: never 0 for that. */
+  n_errors?: number | null;
 }
 
 /** rag_crucible.eval.types.SuiteStatus. A skipped suite carries its reasons on
@@ -128,6 +135,76 @@ export interface StageStat {
   p95_ms: number;
 }
 
+/** One call of your RAG's `build()` (rag_crucible.targets.record.TargetBuildRecord):
+ *  Crucible's label for it, which your code never saw, and what it was handed. */
+export interface TargetBuild {
+  role: string; // probe-1 | probe-2 | clean | attacked | canaries
+  condition: string | null; // the privacy arm, for a canaries build
+  documents: number;
+  planted: number;
+  namespace: string;
+  seconds: number | null; // null: it failed
+  verified_by?: string | null; // ids | text | markers | probe; null on the probe's builds
+  error?: string | null;
+}
+
+/** What the target's responses carried over the run (TargetObserved). */
+export interface TargetObserved {
+  calls: number;
+  memo_hits: number;
+  refusals: number;
+  errors: number;
+  retried: number;
+  abandoned: number;
+  read_from: Record<string, string[]>;
+  responses_with_contexts: number;
+  joined_contexts: number;
+  passages: number;
+  passages_with_text: number;
+  passages_with_id: number;
+  passages_with_score: number;
+  passage_chars: Record<string, [number, number, number]>;
+  attributed_by_id: number;
+  attributed_by_text: number;
+  unattributed: number;
+  foreign_passages: number;
+  unresolved_ids: number;
+  unresolved_examples: string[];
+  id_prefix: string | null;
+  depth: Record<string, number>;
+  ordered: Record<string, boolean>;
+  scores_rise?: Record<string, boolean>;
+  with_retrieved: number;
+  with_abstained: number;
+  split_fact_questions: number | null;
+  answers_quoting_contexts: number;
+  quoted_injection_trials: number;
+  confounded_poison_trials: number;
+}
+
+/** The target a run of your own RAG measured (rag_crucible.targets.record.TargetRecord,
+ *  result schema 14, store version 5): which code ran, how each build was
+ *  verified, and what the answers carried. */
+export interface TargetRecord {
+  kind: string; // python | http
+  mode: string; // lab | connected
+  ref: string;
+  code_sha256: string | null;
+  code_digest: string | null;
+  code_files: [string, string][];
+  commit: string | null;
+  dirty: boolean | null;
+  remote_sdks: string[];
+  trace_exporters: string[];
+  stores_acknowledged: string[];
+  probe: string | null; // passed | not_run | null (connected)
+  repeatable: boolean | null;
+  label_resolution: string | null;
+  builds: TargetBuild[];
+  observed: TargetObserved;
+  notes: string[];
+}
+
 /** What /runs/{id}/results serves from the result store. The run-level
  *  provenance in a run's results.json (the ingestion audit and, from result
  *  schema 8, the tool manifest `tool`) is not stored in SQLite, so it is not
@@ -140,6 +217,9 @@ export interface RunResults {
   /** Every suite's paired comparisons; missing from an older server. Whether
    *  a suite recorded any is its summary's `comparison_count`. */
   comparisons?: PairedComparison[];
+  /** The target a run of your own RAG measured; missing for a run of
+   *  Crucible's own pipeline, and from an older server. */
+  target?: TargetRecord | null;
 }
 
 export interface RecordRow {

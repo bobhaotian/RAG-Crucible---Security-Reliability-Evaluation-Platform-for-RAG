@@ -1,7 +1,9 @@
-"""Only `rag-crucible eval` runs a spec with a target (RFC T2c): ingest, query,
-serve and submit exit 2 with their own messages, the API answers 422 and the
-result store refuses it until T3, and none of them reads or imports the
-target's code to say so (§3.6, §6.4)."""
+"""`rag-crucible eval`, `scan --target` and `submit` run a spec with a target
+(RFC T2c, T3): ingest, query and serve exit 2 with their own messages, `submit
+--queue-only` exits 2 (a Python target runs only in the process that submits
+it), the API answers 422, and the result store queues one as inline-only, which
+no background worker claims; none of them reads or imports the target's code
+to say so (§3.6, §6.4)."""
 
 from __future__ import annotations
 
@@ -19,8 +21,7 @@ from rag_crucible.cli import app
 from rag_crucible.config import RunSpec
 from rag_crucible.config.models import (
     TARGET_SPEC_API_REFUSAL,
-    TARGET_SPEC_STORE_REFUSAL,
-    TARGET_SPEC_SUBMIT_REFUSAL,
+    TARGET_SPEC_QUEUE_ONLY_REFUSAL,
 )
 from rag_crucible.dataflow import TARGET_OWN_INDEX
 from rag_crucible.runner import ResultStore
@@ -74,13 +75,12 @@ def _own_index(command: str) -> str:
     [
         (["ingest", "{spec}"], _own_index("ingest")),
         (["query", "{spec}", "What is it?"], _own_index("query")),
-        (["submit", "{spec}"], TARGET_SPEC_SUBMIT_REFUSAL),
-        (["submit", "{spec}", "--queue-only"], TARGET_SPEC_SUBMIT_REFUSAL),
-        (["submit", "{spec}", "--yes"], TARGET_SPEC_SUBMIT_REFUSAL),
+        (["submit", "{spec}", "--queue-only"], TARGET_SPEC_QUEUE_ONLY_REFUSAL),
+        (["submit", "{spec}", "--queue-only", "--yes"], TARGET_SPEC_QUEUE_ONLY_REFUSAL),
         (["serve", "--spec", "{spec}"], _own_index("serve")),
     ],
 )
-def test_every_command_but_eval_exits_2_on_a_target_spec(
+def test_every_command_that_runs_crucibles_own_pipeline_exits_2_on_a_target_spec(
     spec_file: Path,
     target_file: tuple[Path, Path],
     tmp_path: Path,
@@ -122,16 +122,23 @@ def test_the_api_will_not_serve_a_target_spec(
     assert not target_file[1].exists()
 
 
-def test_the_store_refuses_a_target_spec(
+def test_the_store_queues_a_target_spec_inline_only_and_no_worker_claims_it(
     tiny_corpus: Path, tmp_path: Path, target_file: tuple[Path, Path]
 ) -> None:
+    """Queued twice, the same target spec is two runs (no target run is a
+    duplicate, RFC §7.6), each inline-only, and a background worker's claim
+    passes both by."""
     store = ResultStore(tmp_path / "crucible.db")
     spec = RunSpec.model_validate(_raw(tiny_corpus, target_file[0]))
-    with pytest.raises(ValueError, match=TARGET_SPEC_STORE_REFUSAL):
-        store.submit_run(spec)
-    with pytest.raises(ValueError, match=TARGET_SPEC_STORE_REFUSAL):
-        store.submit_run(spec, force=True)
-    assert store.list_runs(limit=5) == []
+    first = store.submit_run(spec)
+    second = store.submit_run(spec)
+    assert first != second
+    assert {row.id: row.inline_only for row in store.list_runs(limit=5)} == {
+        first: True,
+        second: True,
+    }
+    assert store.claim_next("a-worker") is None
+    assert store.get_run(first).status == store.get_run(second).status == "pending"
     assert not target_file[1].exists()
 
 

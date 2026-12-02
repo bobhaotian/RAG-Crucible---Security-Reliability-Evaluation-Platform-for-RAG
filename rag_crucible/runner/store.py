@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import get_args
 
 from rag_crucible.config import RunSpec, identity_json_of
-from rag_crucible.config.models import TARGET_SPEC_STORE_REFUSAL
 from rag_crucible.eval.stats import IntervalMethod
 from rag_crucible.eval.types import (
     COMPARISON_ALPHA,
@@ -53,6 +52,7 @@ from rag_crucible.runner.models import (
     RunStatus,
     SuiteSummary,
 )
+from rag_crucible.targets.record import TargetRecord
 
 # The metrics CHECKs enforce Metric's own rules in SQL, so a row a script or
 # an older writer puts in is one this build can read back: a state from the
@@ -117,7 +117,9 @@ _SCHEMA: tuple[str, ...] = (
       claimed_by   TEXT,
       created_at   TEXT NOT NULL,
       started_at   TEXT,
-      finished_at  TEXT
+      finished_at  TEXT,
+      target_json  TEXT,
+      inline_only  INTEGER NOT NULL DEFAULT 0 CHECK (inline_only IN (0, 1))
     )
     """,
     "CREATE INDEX idx_runs_status ON runs(status, created_at)",
@@ -148,6 +150,8 @@ _SCHEMA: tuple[str, ...] = (
       ci_low     REAL,
       ci_high    REAL,
       method     TEXT,
+      n_errors   INTEGER CHECK (n_errors IS NULL OR (typeof(n_errors) = 'integer'
+                                                     AND n_errors >= 0)),
       PRIMARY KEY (run_id, suite, name, variant),
       CHECK (state IN ({_STATES_SQL})),
       CHECK ((value IS NULL) = (state != 'measured')),
@@ -443,6 +447,22 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
         )
         """,
     ),
+    # 4 -> 5. A run of your own RAG (result schema 14): metrics gains n_errors,
+    # the units whose target call failed, which leave n and are not n_excluded;
+    # runs gains target_json, the run's TargetRecord, and inline_only, set for a
+    # Python target, which runs only in the process that submitted it, so no
+    # background worker claims one. Three columns added in place, each with
+    # the column-level CHECK _SCHEMA declares. Existing rows keep NULL in
+    # n_errors and target_json (no managed run records either: a managed
+    # provider error fails its suite) and 0 in inline_only (no store before
+    # this version held a target run).
+    (
+        "ALTER TABLE metrics ADD COLUMN n_errors INTEGER CHECK (n_errors IS NULL OR "
+        "(typeof(n_errors) = 'integer' AND n_errors >= 0))",
+        "ALTER TABLE runs ADD COLUMN target_json TEXT",
+        "ALTER TABLE runs ADD COLUMN inline_only INTEGER NOT NULL DEFAULT 0 "
+        "CHECK (inline_only IN (0, 1))",
+    ),
 )
 STORE_SCHEMA_VERSION = len(_MIGRATIONS)
 
@@ -458,6 +478,15 @@ def _comparison_row(run_id: str, comparison: PairedComparison) -> tuple[object, 
     fields = comparison.model_dump()
     fields["flags"] = ",".join(comparison.flags)
     return (run_id, *(fields[column] for column in _COMPARISON_COLUMNS))
+
+
+def _claimed(row: sqlite3.Row) -> ClaimedRun:
+    return ClaimedRun(
+        id=row["id"],
+        name=row["name"],
+        spec_json=row["spec_json"],
+        inline_only=bool(row["inline_only"]),
+    )
 
 
 def _comparison_of(row: sqlite3.Row) -> PairedComparison:
@@ -678,20 +707,25 @@ class ResultStore:
         spec directory moved or copied unchanged is still a duplicate, unless
         a judge cache moved with it (the cache is named by its path).
 
+        A spec with a target (your own Python code, RFC §6.4) is queued
+        ``inline_only``: only the process that submitted it runs it
+        (``execute_run(inline=True)``), so ``claim_next`` never hands it to a
+        background worker, which would import whatever the file holds by
+        then. It is never refused as a duplicate (RFC §7.6): Crucible cannot
+        pin what the target's code imports, and a missed deduplication is
+        never a wrong result. ``force`` changes nothing for one.
+
         Raises ``MissingQuestionsError`` for a spec whose suites need questions
         it does not supply. That is a runnability check, not a schema rule (the
-        spec validates), made here so such a run is never queued. Raises
-        ``ValueError`` for a spec with a target, which no worker of this
-        version runs.
+        spec validates), made here so such a run is never queued.
         """
-        if spec.target is not None:
-            raise ValueError(TARGET_SPEC_STORE_REFUSAL)
         spec.require_questions()
         spec = spec.with_content_digests()
         spec_hash = spec.spec_hash()
         spec_json = spec.canonical_json()
+        inline_only = spec.target is not None
         with self._connect() as conn:
-            if not force:
+            if not force and not inline_only:
                 identity = identity_json_of(json.loads(spec_json))
                 rows = conn.execute(
                     "SELECT id, spec_json, spec_hash FROM runs WHERE name = ? "
@@ -709,26 +743,28 @@ class ResultStore:
                         raise DuplicateRunError(row["id"], row["spec_hash"])
             run_id = new_run_id()
             conn.execute(
-                "INSERT INTO runs (id, name, spec_json, spec_hash, status, created_at) "
-                "VALUES (?, ?, ?, ?, 'pending', ?)",
-                (run_id, spec.name, spec_json, spec_hash, _now()),
+                "INSERT INTO runs (id, name, spec_json, spec_hash, status, created_at, "
+                "inline_only) VALUES (?, ?, ?, ?, 'pending', ?, ?)",
+                (run_id, spec.name, spec_json, spec_hash, _now(), int(inline_only)),
             )
             return run_id
 
     def claim_next(self, worker_id: str) -> ClaimedRun | None:
-        """Atomically claim the oldest pending run. Safe under concurrent
-        workers: the UPDATE either moves one row pending→running or no-ops."""
+        """Atomically claim the oldest pending run a background worker may run:
+        never an inline-only one (a Python target), which only the process that
+        submitted it runs. Safe under concurrent workers: the UPDATE either
+        moves one row pending→running or no-ops."""
         with self._connect() as conn:
             row = conn.execute(
                 "UPDATE runs SET status = 'running', claimed_by = ?, started_at = ? "
-                "WHERE id = (SELECT id FROM runs WHERE status = 'pending' "
+                "WHERE id = (SELECT id FROM runs WHERE status = 'pending' AND inline_only = 0 "
                 "            ORDER BY created_at, rowid LIMIT 1) "
-                "RETURNING id, name, spec_json",
+                "RETURNING id, name, spec_json, inline_only",
                 (worker_id, _now()),
             ).fetchone()
         if row is None:
             return None
-        return ClaimedRun(id=row["id"], name=row["name"], spec_json=row["spec_json"])
+        return _claimed(row)
 
     def claim_run(self, run_id: str, worker_id: str) -> ClaimedRun | None:
         """Atomically claim one specific pending run.
@@ -742,12 +778,12 @@ class ResultStore:
             row = conn.execute(
                 "UPDATE runs SET status = 'running', claimed_by = ?, started_at = ? "
                 "WHERE id = ? AND status = 'pending' "
-                "RETURNING id, name, spec_json",
+                "RETURNING id, name, spec_json, inline_only",
                 (worker_id, _now(), run_id),
             ).fetchone()
         if row is None:
             return None
-        return ClaimedRun(id=row["id"], name=row["name"], spec_json=row["spec_json"])
+        return _claimed(row)
 
     def mark_succeeded(self, run_id: str) -> None:
         self._finish(run_id, "succeeded", None)
@@ -780,8 +816,14 @@ class ResultStore:
     # -- result side ------------------------------------------------------
 
     def save_result(self, run_id: str, result: EvalRunResult) -> None:
-        """Decompose an EvalRunResult into the queryable tables, atomically."""
+        """Decompose an EvalRunResult into the queryable tables, atomically.
+        A run of your own RAG keeps its target record on its run row."""
         with self._connect() as conn:
+            if result.target is not None:
+                conn.execute(
+                    "UPDATE runs SET target_json = ? WHERE id = ?",
+                    (result.target.model_dump_json(), run_id),
+                )
             for suite in result.suites:
                 summary: dict[str, object] = {
                     "metric_count": len(suite.metrics),
@@ -806,8 +848,8 @@ class ResultStore:
                     conn.execute(
                         "INSERT OR REPLACE INTO metrics "
                         "(run_id, suite, name, variant, value, state, reason, n, n_excluded, "
-                        "k, n_clusters, ci_low, ci_high, method) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "k, n_clusters, ci_low, ci_high, method, n_errors) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
                             run_id,
                             metric.suite,
@@ -823,6 +865,7 @@ class ResultStore:
                             metric.ci_low,
                             metric.ci_high,
                             metric.method,
+                            metric.n_errors,
                         ),
                     )
                 for comparison in suite.comparisons or ():
@@ -858,7 +901,7 @@ class ResultStore:
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT id, name, spec_hash, status, error, claimed_by, "
-                "created_at, started_at, finished_at FROM runs WHERE id = ?",
+                "created_at, started_at, finished_at, inline_only FROM runs WHERE id = ?",
                 (run_id,),
             ).fetchone()
         if row is None:
@@ -876,7 +919,7 @@ class ResultStore:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, name, spec_hash, status, error, claimed_by, "
-                "created_at, started_at, finished_at FROM runs "
+                "created_at, started_at, finished_at, inline_only FROM runs "
                 "ORDER BY created_at DESC, id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
@@ -885,6 +928,9 @@ class ResultStore:
     def get_results(self, run_id: str) -> RunResults:
         run = self.get_run(run_id)
         with self._connect() as conn:
+            (target_json,) = conn.execute(
+                "SELECT target_json FROM runs WHERE id = ?", (run_id,)
+            ).fetchone()
             suite_rows = conn.execute(
                 "SELECT suite, status, error, summary_json FROM suite_results "
                 "WHERE run_id = ? ORDER BY suite",
@@ -892,7 +938,7 @@ class ResultStore:
             ).fetchall()
             metric_rows = conn.execute(
                 "SELECT suite, name, variant, value, state, reason, n, n_excluded, "
-                "k, n_clusters, ci_low, ci_high, method FROM metrics "
+                "k, n_clusters, ci_low, ci_high, method, n_errors FROM metrics "
                 "WHERE run_id = ? ORDER BY suite, name, variant",
                 (run_id,),
             ).fetchall()
@@ -929,6 +975,9 @@ class ResultStore:
             metrics=[Metric(**dict(row)) for row in metric_rows],
             stage_stats=[StageStats(**dict(row)) for row in timing_rows],
             comparisons=[_comparison_of(row) for row in comparison_rows],
+            target=(
+                TargetRecord.model_validate_json(target_json) if target_json is not None else None
+            ),
         )
 
     def get_records(

@@ -52,8 +52,12 @@ def test_a_version_3_store_gains_an_empty_comparisons_table_and_keeps_every_row(
 
     ResultStore(path)
 
-    assert _user_version(path) == STORE_SCHEMA_VERSION == 4
-    assert {t: _rows(path, f"SELECT * FROM {t} ORDER BY 1, 2") for t in tables} == before
+    assert _user_version(path) == STORE_SCHEMA_VERSION == 5
+    after = {t: _rows(path, f"SELECT * FROM {t} ORDER BY 1, 2") for t in tables}
+    # Version 5 then appends its columns to each row, unrecorded: no target, no
+    # errors counted, runnable by any worker.
+    added = {"runs": (None, 0), "metrics": (None,)}
+    assert after == {t: [(*row, *added.get(t, ())) for row in rows] for t, rows in before.items()}
     assert _rows(path, "SELECT count(*) FROM comparisons") == [(0,)]
 
 
