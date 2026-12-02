@@ -25,6 +25,7 @@ from typer.testing import CliRunner
 
 from rag_crucible.cli import app
 from rag_crucible.eval.migrate import load_result_json
+from rag_crucible.eval.run import CONNECTED_STORES
 from rag_crucible.eval.types import EvalRunResult, FaithfulnessRecord, TargetRankingRecord
 from rag_crucible.qa import load_qa
 from rag_crucible.targets.connected import ANSWER_CHARS
@@ -403,6 +404,54 @@ def test_scan_refuses_before_anything_is_sent(
         assert "no DOCS" not in result.output
     assert service.asked == []
     assert not (project / "out").exists()
+
+
+# A connected Python target that records its import and every question it is
+# asked, beside itself.
+RECORDING = """\
+from pathlib import Path
+
+from http_service import connect
+
+HERE = Path(__file__).parent
+(HERE / "imported.txt").write_text("imported", encoding="utf-8")
+_answer = connect(HERE / "docs")
+
+
+def answer(question):
+    with open(HERE / "asked.txt", "a", encoding="utf-8") as asked:
+        asked.write(question + "\\n")
+    return _answer(question)
+"""
+
+
+def test_allow_store_with_docs_and_a_typed_connected_ref_is_refused_after_its_import(
+    project: Path,
+) -> None:
+    """With DOCS, a typed ref is a lab or a connected target by its signature,
+    which is read after the import: the code notice and the disclosure are
+    printed and its module runs before it is known to be connected. Then
+    --allow-store, which answers a lab's store gate, is refused (exit 2) with
+    that one error line, before a question is sent or a run is stored."""
+    (project / "recording.py").write_text(RECORDING, encoding="utf-8")
+    ref = "recording.py:answer"
+    args = ["docs", "--questions", "qa.jsonl", "--target", ref]
+    result = _scan(*args, "--allow-store", "q", "--out", "out")
+    assert result.exit_code == 2, result.output
+    text = _flat(result.output)
+    assert "code: this run imports and runs Python code from ./recording.py" in text
+    assert "receives: depends on its signature, read after the import;" in text
+    assert text.endswith(f"error: {CONNECTED_STORES.format(ref=ref)}")
+    assert result.output.strip().splitlines()[-1].startswith("error: ")
+    assert "mode: " not in result.output  # refused before it is run as connected
+    assert (project / "imported.txt").exists()
+    assert not (project / "asked.txt").exists()
+    assert not (project / "out").exists()
+    # Without the flag the same scan runs and asks: the refusal is the flag's alone.
+    ran = _scan(*args, "--out", "ran")
+    assert ran.exit_code == 0, ran.output
+    assert (project / "asked.txt").exists()
+    assert (project / "ran" / "results.json").exists()
 
 
 # A connected spec's answer: and an HTTP spec's url:, for eval and submit.
