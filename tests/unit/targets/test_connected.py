@@ -234,6 +234,19 @@ async def test_with_documents_labels_resolve_against_the_corpus_copy() -> None:
     await target.aclose()
 
 
+async def test_the_corpus_copy_is_normalised_once_for_the_run() -> None:
+    """The retrieval suite reads the fact's holders once per question: the
+    copy is loaded and normalised once, not on every read."""
+    target = await _http(lambda request: _json({"answer": "x"}), documents=True)
+    first = target.documents()
+    assert first is not None and target.documents() is first
+    fact = "The AT-300 has a battery life of 14 hours."
+    holders = target.fact_holders(fact)
+    assert holders and target.fact_holders(fact) is holders
+    assert target.indexed() is not None and target.documents() is first
+    await target.aclose()
+
+
 async def test_answers_repeat_when_answer_and_passages_are_the_same() -> None:
     replies = iter([{"answer": "a", "contexts": ["x"]}, {"answer": "b", "contexts": ["x"]}])
     target = await _http(lambda request: _json(next(replies)))

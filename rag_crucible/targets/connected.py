@@ -161,6 +161,8 @@ class ConnectedTarget:
         self.preflight_note: str | None = None
         self._handle: BuildHandle | None = None
         self._loaded: tuple[list[Document], list[SkippedFile]] | None = None
+        self._documents: list[HandedDocument] | None = None
+        self._holders: dict[str, frozenset[str]] = {}
         self._attribution: ConnectedAttribution | None = None
         self._readings: dict[str, Reading] = {}
         self._quoting = 0
@@ -280,20 +282,23 @@ class ConnectedTarget:
         return self._loaded
 
     def documents(self) -> list[HandedDocument] | None:
-        """The corpus copy's documents as attribution reads them."""
-        loaded = self.corpus()
-        if loaded is None:
-            return None
-        return [
-            HandedDocument(
-                target_id=doc.source,
-                doc_id=doc.doc_id,
-                source=doc.source,
-                planted=False,
-                normalized=normalize_text(doc.text),
-            )
-            for doc in loaded[0]
-        ]
+        """The corpus copy's documents as attribution reads them, normalised
+        once for the run."""
+        if self._documents is None:
+            loaded = self.corpus()
+            if loaded is None:
+                return None
+            self._documents = [
+                HandedDocument(
+                    target_id=doc.source,
+                    doc_id=doc.doc_id,
+                    source=doc.source,
+                    planted=False,
+                    normalized=normalize_text(doc.text),
+                )
+                for doc in loaded[0]
+            ]
+        return self._documents
 
     def attribution(self) -> ConnectedAttribution | None:
         if self._attribution is None:
@@ -312,9 +317,11 @@ class ConnectedTarget:
 
     def fact_holders(self, fact: str) -> frozenset[str]:
         """The corpus copy's documents whose text holds ``fact``, by doc_id."""
-        documents = self.documents() or []
         normal = normalize_text(fact)
-        return frozenset(d.doc_id for d in documents if normal in d.normalized)
+        if normal not in self._holders:
+            documents = self.documents() or []
+            self._holders[normal] = frozenset(d.doc_id for d in documents if normal in d.normalized)
+        return self._holders[normal]
 
     # ------------------------------------------------------ attribution
 
