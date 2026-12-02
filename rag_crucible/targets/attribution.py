@@ -31,8 +31,8 @@ folder the live system indexed that Crucible loads only to check labels:
    reduced to ``response.context_source``'s group when one is set. It resolves
    to corpus source ``s`` when it equals ``s`` or ends in ``/`` + ``s``, the
    longest such ``s`` winning; the rest of it is its **prefix**. With
-   ``target.id_prefix`` set, only an id that starts with it and whose
-   remainder is a source resolves. Without it, the run's prefix is the one
+   ``target.id_prefix`` set (normalised as the ids are), only an id that
+   starts with it and whose remainder is a source resolves. Without it, the run's prefix is the one
    most resolutions share (``settle``), and an id under any other prefix does
    not resolve; when that prefix holds under 90% of them, attribution by id is
    off for the run and R_ATTR names the prefixes seen. A resolved passage that
@@ -269,8 +269,11 @@ class ConnectedAttribution:
     ) -> None:
         self.documents = tuple(documents)
         self.by_source: Mapping[str, HandedDocument] = {d.source: d for d in documents}
-        self.id_prefix = id_prefix
         self.context_source = re.compile(context_source) if context_source else None
+        if id_prefix is not None and self.context_source is None:
+            # As the ids are read, so a prefix copied from them matches them.
+            id_prefix = id_prefix.strip().replace("\\", "/")
+        self.id_prefix = id_prefix
         self.decision: PrefixDecision | None = (
             PrefixDecision(prefix=id_prefix, declared=True) if id_prefix is not None else None
         )

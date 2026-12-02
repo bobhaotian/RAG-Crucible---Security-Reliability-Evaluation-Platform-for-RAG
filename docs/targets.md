@@ -279,7 +279,8 @@ by text. An id is read as a path: a `#…` fragment, a `?…` query and a traili
 and `C:\kb\api.md` all resolve to `api.md` when the corpus has one, the longest matching
 path winning. The part before it is the id's prefix; one prefix holds for the run, the one
 nearly every id shares (90% or more), so `/data/other-team/README.md` never resolves to the
-corpus's own `README.md`. When ids sit under several prefixes, set `target.id_prefix`.
+corpus's own `README.md`. When ids sit under several prefixes, set `target.id_prefix`
+(as the ids show it: `C:\kb\` reads as `C:/kb/`).
 A passage resolved by id must hold text its document holds. Without an id that resolves,
 a passage of 200 normalised characters or more is matched by its text; a shorter one
 (a boilerplate line) is not. A passage left unmatched still counts as possibly part of

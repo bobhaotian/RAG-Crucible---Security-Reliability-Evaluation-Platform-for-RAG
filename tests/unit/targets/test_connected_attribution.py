@@ -160,6 +160,15 @@ def test_id_prefix_decides_and_only_ids_under_it_resolve() -> None:
     assert passage.owners == frozenset({"id-api.md"})
 
 
+@pytest.mark.parametrize("prefix", ["C:\\kb\\", " C:/kb/ ", "C:/kb/"])
+def test_id_prefix_is_normalised_as_the_ids_are(prefix: str) -> None:
+    """A prefix copied from the ids as they appear resolves them."""
+    attribution = _attribution(id_prefix=prefix)
+    found = attribution.resolution("C:\\kb\\api.md")
+    assert found is not None and (found.document.source, found.prefix) == ("api.md", "C:/kb/")
+    assert attribution.decision is not None and attribution.decision.prefix == "C:/kb/"
+
+
 def test_a_resolved_id_whose_text_is_not_in_its_document_does_not_resolve() -> None:
     attribution = _attribution(id_prefix="")
     passage = attribution.passage(_read("api.md", text="Text the document does not hold."))
