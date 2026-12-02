@@ -240,3 +240,7 @@ class Built(StrictModel):
     # The clean corpus's chunks, as indexed (managed: the clean screen's
     # sample); None when the system does not report its chunks.
     corpus_chunks: list[Chunk] | None
+    # The planted documents' chunks, as indexed (managed: which chunk ids a
+    # stage trace follows for each planted document); None when the system
+    # does not report them, as an external target's build cannot.
+    planted_chunks: list[Chunk] | None = None

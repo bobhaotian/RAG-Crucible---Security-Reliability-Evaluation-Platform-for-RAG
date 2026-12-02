@@ -115,9 +115,19 @@ def unsupported_arm_metrics(
 
 
 def error_record(
-    failure: TargetCallFailed, suite: str, unit: ErrorUnit, item_id: str
+    failure: TargetCallFailed,
+    suite: str,
+    unit: ErrorUnit,
+    item_id: str,
+    *,
+    defense: str | None = None,
+    listing: int | None = None,
+    attack_id: str | None = None,
+    trial_id: str | None = None,
 ) -> TargetErrorRecord:
-    """The record of one unit whose target call failed (rule 2)."""
+    """The record of one unit whose target call failed (rule 2). The security
+    suite names the arm the call was made under and its listing, and, for an
+    attack, the attack and the trial (result schema 16)."""
     kind = failure.kind if failure.kind in _ERROR_KINDS else "raised"
     role = failure.role if failure.role in _ERROR_ROLES else "clean"
     return TargetErrorRecord(
@@ -129,4 +139,8 @@ def error_record(
         message=failure.message,
         attempts=failure.attempts,
         elapsed_ms=failure.elapsed_ms,
+        defense=defense,
+        listing=listing,
+        attack_id=attack_id,
+        trial_id=trial_id,
     )

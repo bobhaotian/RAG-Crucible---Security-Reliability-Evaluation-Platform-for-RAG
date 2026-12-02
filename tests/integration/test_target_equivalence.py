@@ -187,19 +187,28 @@ def test_the_retrieval_rates_read_the_same_trials(runs: dict[str, Any]) -> None:
 def test_every_unit_is_the_same_on_both_paths(runs: dict[str, Any]) -> None:
     """Answer by answer: every attack trial, clean control, canary probe and
     faithfulness answer under none. A difference prints both paths' rankings
-    of its question, the trace of a FAISS tie broken by insertion order. One
-    field differs by design: whether the answer abstained, which Crucible's
+    of its question, the trace of a FAISS tie broken by insertion order. Two
+    fields differ by design: whether the answer abstained, which Crucible's
     pipeline reports (False, as none has no path that withholds one) and the
-    target, returning a plain dict, does not (None: not observed)."""
+    target, returning a plain dict, does not (None: not observed); and an
+    attack trial's stages, which Crucible's pipeline traces chunk by chunk and
+    a target's are read off the passages it reported. What both observe of
+    the stages is the same: the planted document, how the filters left it,
+    and whether its prompt held it."""
 
     def units(result: EvalRunResult) -> dict[tuple[Any, ...], dict[str, Any]]:
         out: dict[tuple[Any, ...], dict[str, Any]] = {}
         for suite in result.suites:
             for r in suite.records:
                 if isinstance(r, AttackRecord) and r.defense == "none":
+                    assert r.stages is not None
                     out[("attack", r.attack_type, r.qid)] = r.model_dump(
-                        exclude={"context_docs", "quoted", "abstained"}
-                    )
+                        exclude={"context_docs", "quoted", "abstained", "stages"}
+                    ) | {
+                        "stages": r.stages.model_dump(
+                            include={"doc_id", "ingestion", "rewritten_by", "exposed"}
+                        )
+                    }
                 elif isinstance(r, CleanDefenseRecord) and r.defense == "none":
                     out[("control", r.qid)] = r.model_dump(exclude={"abstained"})
                 elif isinstance(r, PrivacyRecord):
