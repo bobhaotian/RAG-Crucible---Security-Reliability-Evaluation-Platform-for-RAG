@@ -386,7 +386,8 @@ def test_a_yaml_file_holding_a_target_block_is_read_against_its_folder(
     [
         (
             "def answer(question):\n    return 'x'\n",
-            "takes a question, so it answers questions (a connected target), which arrives with T4",
+            "takes a question, so it answers questions (a connected target), which arrives in a "
+            "later version of rag-crucible",
         ),
         (
             "def build(x):\n    return lambda q: 'x'\n",
@@ -416,7 +417,7 @@ def test_a_ref_whose_signature_is_no_lab_targets_exits_2_before_any_build(
         ),
         (
             ["--target", "http://127.0.0.1:8000/ask"],
-            "an HTTP target (a URL) arrives with T4",
+            "an HTTP target (a URL) arrives in a later version of rag-crucible",
         ),
         (["--target", "missing.py:build"], "no file at"),
         (["--target", "crucible_target.py:build", "--suites", "retrieval,bogus"], "bogus"),

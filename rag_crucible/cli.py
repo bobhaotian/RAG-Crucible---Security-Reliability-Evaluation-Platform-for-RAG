@@ -814,8 +814,8 @@ def _target_block(
     block: dict[str, object]
     if ref.kind == "url":
         raise TargetLoadError(
-            f"{text}: an HTTP target (a URL) arrives with T4; this version runs a Python "
-            "function that builds your RAG from the documents it is given"
+            f"{text}: an HTTP target (a URL) arrives in a later version of rag-crucible; this "
+            "version runs a Python function that builds your RAG from the documents it is given"
         )
     if ref.kind == "spec":
         assert ref.path is not None

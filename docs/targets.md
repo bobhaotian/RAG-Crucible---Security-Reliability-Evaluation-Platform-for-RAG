@@ -9,8 +9,8 @@ synthetic canaries), so every suite runs, on your system. Your code runs in rag-
 process, with your privileges, from the command line only ([SECURITY.md](../SECURITY.md#a-spec-with-a-target-runs-your-code)).
 
 A **connected target** (a system you already run, which rag-crucible only sends questions,
-as a Python function or an HTTP endpoint) arrives in a later version (RFC T4); until then
-`--target` takes a function that builds.
+as a Python function or an HTTP endpoint) arrives in a later version of rag-crucible;
+until then `--target` takes a function that builds.
 
 Blocks marked tested below run in CI against the seeded corpus
 (`tests/unit/test_targets_doc.py`). The framework recipes are illustrative: nothing runs
@@ -216,8 +216,8 @@ the run makes; `--suites retrieval,faithfulness` runs fewer builds.
 
 <a id="asgi"></a>
 
-`build()` cannot return an ASGI app yet (a FastAPI or Starlette app driven in process
-arrives with T4). Return a function that calls what your route handler calls, over an
+`build()` cannot return an ASGI app: this version does not drive a FastAPI or Starlette
+app in process. Return a function that calls what your route handler calls, over an
 index built from `documents`:
 
 ```python

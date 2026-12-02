@@ -136,8 +136,9 @@ OUTBOUND_NOT_ACKNOWLEDGED = outbound_refused()
 
 CONNECTED_FROM_SCAN = (
     "{ref} takes a question, so it answers questions (a connected target), which arrives "
-    "with T4; this version runs lab targets: a function that takes the documents to index "
-    "(name its first parameter `documents`) and returns what answers questions"
+    "in a later version of rag-crucible; this version runs lab targets: a function that "
+    "takes the documents to index (name its first parameter `documents`) and returns what "
+    "answers questions"
 )
 
 
