@@ -710,6 +710,12 @@ def test_a_receipt_recording_two_interval_methods_fails_the_check_without_raisin
         "newcombe_paired), so its comparisons are not re-made here; the receipts check fails "
         "on it."
     ) in block
+    readme = rx.readme_blocks()["defense-comparison"]
+    assert (
+        "- A receipt's comparisons record more than one interval method; the page's receipts "
+        "check fails on it."
+    ) in readme
+    assert "The receipts store" not in readme
     assert rx.main(["--check"]) == 1
     assert message in capsys.readouterr().err
 
@@ -736,21 +742,48 @@ def test_method_10_intervals_under_the_method_8_label_fail_the_check(
 
 
 def test_a_receipt_that_stored_no_comparison_is_not_waved_through(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """No method recorded: the comparisons are re-made by this build's
-    method, which makes 21, so an empty list is a difference, not a pass."""
+    method, which makes 21, so an empty list is a difference, not a pass.
+    No message says the receipt records a method, and no count of differing
+    intervals is given for it: it stores none to compare."""
 
     def empty(security: dict[str, Any]) -> None:
         security["comparisons"] = []
 
     path = _receipt_with(tmp_path, monkeypatch, 7, empty)
     assert rx.recorded_methods(rx._defense_result(7)) == ()
-    assert (
-        f"{path}: comparisons made from its records by the interval method they record "
-        "(newcombe_method10) differ from those stored"
-    ) in rx.receipt_problems()
+    message = (
+        f"{path}: comparisons made from its records by this build's interval method "
+        "(newcombe_method10; they record none) differ from those stored"
+    )
+    problems = rx.receipt_problems()
+    assert message in problems
+    assert not any("by the interval method they record" in p for p in problems)
     assert _comparisons_row() == ["yes", "no"]
+
+    assert rx.interval_differences(7) is None
+    block = rx.defense_blocks()["interval-method"]
+    assert block.startswith(
+        "Seed 42's receipt records `newcombe_paired`, Newcombe's (1998) method 8, phi "
+        "uncorrected. Seed 7's receipt stores no comparisons. This build computes and records "
+        "`newcombe_method10`"
+    )
+    assert (
+        "- seed 7's receipt stores no comparisons, so none is compared here; the receipts "
+        "check fails on it."
+    ) in block
+    assert "| seed 42 | 21 | 13 of 21 | 0 of 21 |" in block
+    assert not any(line.startswith("| seed 7 ") for line in block.splitlines())
+    assert "seed 42 and seed 7" not in block
+    assert all(row[0] == "42" for row in _table_cells(block, "seed | family"))
+
+    readme = rx.readme_blocks()["defense-comparison"]
+    assert "- A receipt stores no comparisons; the page's receipts check fails on it." in readme
+    assert "The receipts store" not in readme
+    assert rx.main(["--check"]) == 1
+    assert message in capsys.readouterr().err
 
 
 def test_the_interval_method_block_lists_every_interval_and_flag_that_differs() -> None:

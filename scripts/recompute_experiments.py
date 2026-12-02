@@ -1033,8 +1033,9 @@ def receipt_problems() -> list[str]:
     paths and the run's seed; the metrics this build re-aggregates from its
     records are the ones it stored, and so are the comparisons it makes from
     them by the interval method the run records (``defense_run_as_stored``;
-    a run whose comparisons record more than one method is named, and none
-    is re-made); its summary.md
+    by this build's when it records none, which the message says; a run
+    whose comparisons record more than one method is named, and none is
+    re-made); its summary.md
     is what this build renders from it; and every file in its directory
     but one git ignores there and does not track (a Finder ``.DS_Store``)
     has the SHA-256 pinned for it (``DEFENSE_SHA256``), which is what holds
@@ -1096,9 +1097,13 @@ def receipt_problems() -> list[str]:
                 "cannot be checked against them"
             )
         elif stored.comparisons != as_stored.comparisons:
+            by = (
+                f"by the interval method they record ({as_stored.method})"
+                if recorded_methods(result)
+                else f"by this build's interval method ({as_stored.method}; they record none)"
+            )
             problems.append(
-                f"{path}: comparisons made from its records by the interval method they record "
-                f"({as_stored.method}) differ from those stored"
+                f"{path}: comparisons made from its records {by} differ from those stored"
             )
         if _suite_of(result, "privacy").metrics != defense_privacy(seed):
             problems.append(
@@ -2000,9 +2005,11 @@ def interval_differences(seed: int) -> list[tuple[PairedComparison, PairedCompar
     """Each of the run's comparisons whose interval or flags differ between
     the method its receipt records and this build's, as (stored, this build),
     in the order the suite made them; None when the receipt records more
-    than one method."""
+    than one method, or stores no comparisons where this build makes some:
+    it then has no interval by one method to set beside this build's, and
+    the receipts check fails on it."""
     stored = defense_run_as_stored(seed)
-    if stored is None:
+    if stored is None or (not recorded_methods(_defense_result(seed)) and stored.comparisons):
         return None
     now = {_key(c): c for c in defense_run(seed).comparisons}
     return [
@@ -2020,14 +2027,26 @@ def _flags_moved(old: PairedComparison, new: PairedComparison) -> str:
 def _interval_method_block() -> str:
     """Each receipt's interval method beside this build's, and every interval
     and flag that differs between them. Never raises: a receipt whose
-    comparisons record more than one method gets a sentence in place of its
-    rows, and the receipts check fails on it."""
+    comparisons record more than one method, or that stores none where this
+    build makes some, gets a sentence in place of its rows, and the receipts
+    check fails on it."""
     seeds = _seeds()
     differences = {s: interval_differences(s) for s in seeds}
-    recorded = sorted({m for s in seeds for m in recorded_methods(_defense_result(s))})
-    named = "; ".join(f"`{m}`, {_METHOD_TEXT[m]}" for m in recorded) or "no method"
+    recorded = {s: recorded_methods(_defense_result(s)) for s in seeds}
+
+    def named(methods: tuple[DifferenceMethod, ...]) -> str:
+        return "; ".join(f"`{m}`, {_METHOD_TEXT[m]}" for m in methods)
+
+    if len(set(recorded.values())) == 1 and recorded[seeds[0]]:
+        opening = f"The receipts' comparisons record {named(recorded[seeds[0]])}."
+    else:
+        opening = " ".join(
+            f"Seed {s}'s receipt "
+            + (f"records {named(methods)}." if methods else "stores no comparisons.")
+            for s, methods in recorded.items()
+        )
     lines = [
-        f"The receipts' comparisons record {named}. This build computes and records "
+        f"{opening} This build computes and records "
         f"`{DIFFERENCE_METHOD}`, {_METHOD_TEXT[DIFFERENCE_METHOD]}. The receipts check above "
         "re-makes each run's comparisons by the method it records; every interval elsewhere "
         "on this page is this build's. Method 10's interval holds method 8's on every table, "
@@ -2037,9 +2056,14 @@ def _interval_method_block() -> str:
         "",
     ]
     lines += [
-        f"- seed {s}'s receipt records more than one interval method "
-        f"({', '.join(recorded_methods(_defense_result(s)))}), so its comparisons are not "
-        "re-made here; the receipts check fails on it."
+        (
+            f"- seed {s}'s receipt records more than one interval method "
+            f"({', '.join(recorded[s])}), so its comparisons are not re-made here; the "
+            "receipts check fails on it."
+            if recorded[s]
+            else f"- seed {s}'s receipt stores no comparisons, so none is compared here; the "
+            "receipts check fails on it."
+        )
         for s in seeds
         if differences[s] is None
     ]
@@ -2369,14 +2393,20 @@ def _readme_interval_note() -> str:
     """The README's bullet on the interval method: this build's beside what
     the receipts store, how many intervals differ and each flag that moved,
     every number as the page's ``interval-method`` block prints it. Empty
-    when the receipts record this build's method or none."""
+    when the receipts record this build's method, or store no comparisons
+    and this build makes none; when a receipt has no interval by one method
+    to compare (``interval_differences``), a sentence that the receipts
+    check fails on it."""
     seeds = _seeds()
     differences = {s: interval_differences(s) for s in seeds}
-    if any(d is None for d in differences.values()):
-        return (
-            "- A receipt's comparisons record more than one interval method; the page's "
-            "receipts check fails on it."
-        )
+    if uncompared := [s for s in seeds if differences[s] is None]:
+        methods = [recorded_methods(_defense_result(s)) for s in uncompared]
+        reasons: list[str] = []
+        if any(len(m) > 1 for m in methods):
+            reasons.append("A receipt's comparisons record more than one interval method")
+        if any(not m for m in methods):
+            reasons.append("A receipt stores no comparisons")
+        return "\n".join(f"- {r}; the page's receipts check fails on it." for r in reasons)
     recorded = sorted({m for s in seeds for m in recorded_methods(_defense_result(s))})
     if recorded in ([], [DIFFERENCE_METHOD]):
         return ""
