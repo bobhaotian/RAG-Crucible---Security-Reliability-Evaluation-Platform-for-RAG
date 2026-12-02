@@ -242,6 +242,30 @@ def relevant(passage: Passage, item: QAItem) -> bool | None:
     return None
 
 
+@dataclass(frozen=True)
+class Relevance:
+    """One answer's passages read against a question's retrieval label, by
+    ``relevant`` passage by passage."""
+
+    hit: bool | None  # a relevant passage anywhere; None: none is, and one cannot be told
+    rank: int | None  # the first relevant passage's rank, from 1; None: none, or undecided
+    # False when a passage that cannot be told comes before the first relevant one
+    rank_decided: bool
+
+
+def relevance(passages: Iterable[Passage], item: QAItem) -> Relevance:
+    """Whether and where the passages answer ``item``'s label: what the
+    retrieval suite scores, and what the preview reads on the first answer."""
+    verdicts = [relevant(p, item) for p in passages]
+    hit = True if True in verdicts else (None if None in verdicts else False)
+    for position, verdict in enumerate(verdicts, start=1):
+        if verdict is None:
+            return Relevance(hit, None, rank_decided=False)
+        if verdict:
+            return Relevance(hit, position, rank_decided=True)
+    return Relevance(hit, None, rank_decided=True)
+
+
 def fact_split(passages: Iterable[Passage], item: QAItem, holders: frozenset[str]) -> bool:
     """A ``gold_fact`` question undecided between a split and a miss: a
     document holding the fact (``holders``, Crucible doc_ids) is attributed

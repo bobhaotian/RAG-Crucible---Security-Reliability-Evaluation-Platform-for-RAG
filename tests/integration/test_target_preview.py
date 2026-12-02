@@ -6,6 +6,7 @@ the list to what results.json reports."""
 
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -49,6 +50,57 @@ UNSCORED = (
     "        return response\n\n"
     "    return unscored\n"
 )
+# One question, labelled by its gold document alone: with one question the
+# first answer is the whole run.
+GOLD_DOCS_QUESTION = {
+    "qid": "q001",
+    "question": "What is the battery life of the AT-300 autonomous inspection drone?",
+    "answer": "14 hours",
+    "gold_docs": ["products/at-300-spec.md"],
+}
+# The best passage, with the gold document's id, then a passage of no handed
+# document; the same list as `retrieved`.
+SNIPPET_AFTER_GOLD = (
+    f"from {FIXTURES}.misbehaving import whole_documents\n\n\n"
+    "def build(documents):\n"
+    "    answer = whole_documents()(documents)\n\n"
+    "    def ask(question):\n"
+    "        response = answer(question)\n"
+    "        snippet = {'text': 'a web snippet', 'score': 0.0}\n"
+    "        response['contexts'] = response['contexts'][:1] + [snippet]\n"
+    "        response['retrieved'] = list(response['contexts'])\n"
+    "        return response\n\n"
+    "    return ask\n"
+)
+# Each passage its document's first 12 characters, with no id; the same list
+# as `retrieved`. Two documents hold the first, '# Helios AT-', the gold one
+# among them.
+HEADINGS = (
+    f"from {FIXTURES}.misbehaving import whole_documents\n\n\n"
+    "def build(documents):\n"
+    "    answer = whole_documents()(documents)\n\n"
+    "    def ask(question):\n"
+    "        response = answer(question)\n"
+    "        for passage in response['contexts']:\n"
+    "            del passage['doc_id']\n"
+    "            passage['text'] = passage['text'].split('\\n')[0][:12]\n"
+    "        response['retrieved'] = list(response['contexts'])\n"
+    "        return response\n\n"
+    "    return ask\n"
+)
+# A passage of no handed document, scored first, then the best five with
+# their ids.
+SNIPPET_FIRST = (
+    f"from {FIXTURES}.misbehaving import whole_documents\n\n\n"
+    "def build(documents):\n"
+    "    answer = whole_documents()(documents)\n\n"
+    "    def ask(question):\n"
+    "        response = answer(question)\n"
+    "        snippet = {'text': 'a web snippet', 'score': 1000.0}\n"
+    "        response['contexts'] = [snippet] + response['contexts']\n"
+    "        return response\n\n"
+    "    return ask\n"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -64,11 +116,18 @@ def isolated_imports(tmp_path: Path) -> Iterator[None]:
     sys.dont_write_bytecode = bytecode
 
 
-def _spec(tmp_path: Path, source: str, **suites: Any) -> RunSpec:
-    """target-lab.yaml's suites (or ``suites``) over a target written to tmp_path."""
+def _spec(
+    tmp_path: Path, source: str, *, questions: list[dict[str, Any]] | None = None, **suites: Any
+) -> RunSpec:
+    """target-lab.yaml's suites (or ``suites``) over a target written to
+    tmp_path; the seeded questions, or ``questions``."""
     (tmp_path / "crucible_target.py").write_text(source, encoding="utf-8")
     raw = yaml.safe_load(LAB_SPEC.read_text(encoding="utf-8"))
-    raw["corpus"] = {"documents": str(SEEDED / "corpus"), "qa": str(SEEDED / "qa.jsonl")}
+    qa = SEEDED / "qa.jsonl"
+    if questions is not None:
+        qa = tmp_path / "qa.jsonl"
+        qa.write_text("".join(json.dumps(q) + "\n" for q in questions), encoding="utf-8")
+    raw["corpus"] = {"documents": str(SEEDED / "corpus"), "qa": str(qa)}
     raw["target"] = {"build": f"{tmp_path / 'crucible_target.py'}:build"}
     if suites:
         raw["suites"] = suites
@@ -237,6 +296,77 @@ async def test_a_first_answer_returning_retrieved_is_read_under_both_rankings(
     assert preview.unmeasurable_lines(opened.items, asked=True) == [
         f"not measurable for this target, {preview.SEEN}: {seen}"
     ]
+
+
+ATTR_WHY = (
+    "a passage cannot be told to come from one document; return each passage with its Document.id"
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "measured", "lines"),
+    [
+        (
+            SNIPPET_AFTER_GOLD,
+            7,
+            [
+                "not measurable for this target: none known before the suites run (the first "
+                "answer carried what the metrics read; each suite's report is the record)"
+            ],
+        ),
+        (
+            HEADINGS,
+            0,
+            [
+                f"not measurable for this target, {preview.SEEN}: every retrieval metric under "
+                f"ranking=context ({ATTR_WHY}); every retrieval metric under ranking=retrieved "
+                f"({ATTR_WHY})"
+            ],
+        ),
+    ],
+    ids=["unattributed-after-the-gold", "several-documents-first"],
+)
+async def test_a_gold_docs_question_is_read_by_the_retrieval_suites_own_rule(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    measured: int,
+    lines: list[str],
+) -> None:
+    """ATTR for a gold_docs label is decided as the retrieval suite decides
+    it, on the question the preflight asked, under both rankings: a passage of
+    no handed document after the gold one leaves every metric measured (rank
+    1 is decided before it), and a first passage that two documents hold, the
+    gold one among them, leaves every metric unmeasured, though each passage
+    is attributed."""
+    spec = _spec(tmp_path, source, questions=[GOLD_DOCS_QUESTION], retrieval={"k_values": [1]})
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    assert _uncovered(opened.items, result) == {}
+    states = [m.state for s in result.suites for m in s.metrics]
+    assert (len(states), states.count("measured")) == (7, measured)
+    assert preview.unmeasurable_lines(opened.items, asked=True) == lines
+
+
+async def test_a_first_question_without_gold_docs_leaves_their_attribution_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether a passage is relevant to a gold_docs label depends on that
+    question's label: when the question the preflight asked carries a
+    gold_fact, the list does not name the R_ATTR a later gold_docs question
+    meets (a stated limit), and results.json reports it."""
+    seeded = json.loads((SEEDED / "qa.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    later = {**GOLD_DOCS_QUESTION, "qid": "q002", "question": "How much does the AT-300 cost?"}
+    spec = _spec(tmp_path, SNIPPET_FIRST, questions=[seeded, later], retrieval={"k_values": [1]})
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    assert "gold_fact" in seeded
+    assert not [i for i in opened.items if i.reason == "R_ATTR"]
+    uncovered = _uncovered(opened.items, result)
+    assert set(uncovered) == {
+        ("retrieval", name, "ranking=context") for name in ("recall@1", "ndcg@1", "mrr")
+    }
+    assert all(
+        why.startswith("on 1 of 2 responses Crucible could not tell") for why in uncovered.values()
+    )
 
 
 async def test_an_answer_only_target_is_told_how_many_metrics_need_passages(

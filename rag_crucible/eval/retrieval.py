@@ -71,7 +71,7 @@ from rag_crucible.targets.attribution import (
     fact_split,
     handed_label_reason,
     in_score_order,
-    relevant,
+    relevance,
     scores_rise,
     text_gap_reason,
 )
@@ -295,17 +295,8 @@ def _judge(passages: tuple[Passage, ...] | None, item: QAItem, holders: frozense
         return _Judged(False, None, False, None, None, False, False, False, 0, ())
     gap = text_gap_reason(passages) if item.gold_fact is not None else None
     split = gap is None and fact_split(passages, item, holders)
-    verdicts = [relevant(p, item) for p in passages]
-    hit: bool | None = True if True in verdicts else (None if None in verdicts else False)
-    rank: int | None = None
-    decided = True
-    for position, verdict in enumerate(verdicts, start=1):
-        if verdict is None:
-            decided = False
-            break
-        if verdict:
-            rank = position
-            break
+    found = relevance(passages, item)
+    hit, decided = found.hit, found.rank_decided
     if gap is not None or split:
         hit, decided = None, False
     return _Judged(
@@ -313,7 +304,7 @@ def _judge(passages: tuple[Passage, ...] | None, item: QAItem, holders: frozense
         text_gap=gap,
         split=split,
         hit=hit,
-        rank=rank if decided else None,
+        rank=found.rank if decided else None,
         rank_decided=decided,
         ordered=in_score_order(passages),
         rises=scores_rise(passages),

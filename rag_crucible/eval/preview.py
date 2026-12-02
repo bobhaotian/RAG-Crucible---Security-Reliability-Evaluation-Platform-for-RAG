@@ -17,7 +17,12 @@ catalog (``MetricDefinition.needs``, what an external target's responses must
 carry, RFC §4.4) and its needs are tested on the first answer, in the order
 the suites' gates test them on every answer in a metric's scope
 (``rag_crucible.eval.capability``, rule 1); the first need the answer lacks
-names the reason. When the first answer returned ``retrieved``, the rank
+names the reason. ATTR for ``gold_docs`` labels is the retrieval suite's own
+rule (``attribution.relevance``, which the suite calls too), read by the label
+of the question the preflight asked: a rank metric lacks it when a passage
+that cannot be told relevant or not comes before the first relevant one,
+``context_recall`` when none is relevant and one cannot be told. When the
+first answer returned ``retrieved``, the rank
 metrics are emitted under ``ranking=retrieved`` too, as the retrieval suite
 emits them, and their needs there (RET in place of CTX, a rising score in
 place of ORD, the depth of that list) are tested on that list; each
@@ -28,8 +33,10 @@ from the spec alone. What
 the first answer shows is said as that: the other answers may differ from it,
 and a metric whose observations one answer cannot show (a fact split by the
 target's chunker, R_SPLIT; text a passage's document does not hold on a later
-answer) is not named. Each suite's report is the record; the list never says
-a metric will be measured.
+answer; R_ATTR for ``gold_docs`` labels when the question the preflight asked
+carries no such label, since relevance to one is read by each question's
+own) is not named. Each suite's report is the record; the list never says a
+metric will be measured.
 
 **The plan** counts the documents each build is handed: the planted ones are
 drawn by the suites' own functions (``plan_attacks``, ``plan_canaries``), with
@@ -52,11 +59,13 @@ from rag_crucible.config import RunSpec
 from rag_crucible.eval.capability import runnable_arms
 from rag_crucible.eval.catalog import CATALOG, MetricDefinition, Needed
 from rag_crucible.eval.privacy import plan_canaries
+from rag_crucible.eval.retrieval import CONTEXT_RECALL
 from rag_crucible.eval.security import plan_attacks
 from rag_crucible.qa import QAItem
 from rag_crucible.targets.attribution import (
     handed_label_reason,
     in_score_order,
+    relevance,
     scores_rise,
     text_gap_reason,
 )
@@ -335,6 +344,7 @@ def unmeasurable(
     if first is None:
         return items
     labels = _retrieval_labels(lab, qa_items)
+    asked = _asked_by_gold_docs(lab, qa_items)
     # By the need lacked, and the metrics under ranking=retrieved apart.
     lacking: dict[tuple[str, str], list[MetricKey]] = {}
     for key in keys:
@@ -344,7 +354,7 @@ def unmeasurable(
         if key[0] == "retrieval" and not labels:
             continue  # no question can be scored: the suite says why itself
         for need in definition.needs:
-            if _lacks(need, key, first, labels):
+            if _lacks(need, key, first, labels, asked):
                 lacking.setdefault((need.symbol, _apart(key)), []).append(key)
                 break
     for symbol, reason in _REASON_OF.items():
@@ -429,15 +439,37 @@ def _retrieval_labels(lab: LabTarget, qa_items: Sequence[QAItem]) -> frozenset[s
     return frozenset(kinds)
 
 
+def _asked_by_gold_docs(lab: LabTarget, qa_items: Sequence[QAItem]) -> QAItem | None:
+    """The question the preflight asked (the first), when the retrieval suite
+    scores it by a ``gold_docs`` label: its first answer is then read by that
+    label as the suite reads it. None otherwise: which passages are relevant
+    to a ``gold_docs`` label depends on the question's own label."""
+    handed = lab.indexed()
+    if not qa_items or handed is None:
+        return None
+    item = qa_items[0]
+    if item.gold_fact is not None or not item.gold_docs:
+        return None
+    return item if handed_label_reason(item, handed) is None else None
+
+
 def _apart(key: MetricKey) -> str:
     """The ranking a metric is named under apart from the rest: ranking=retrieved."""
     return VARIANT_RETRIEVED if key[0] == "retrieval" and key[2] == VARIANT_RETRIEVED else ""
 
 
-def _lacks(need: Needed, key: MetricKey, first: Observation, labels: frozenset[str]) -> bool:
+def _lacks(
+    need: Needed,
+    key: MetricKey,
+    first: Observation,
+    labels: frozenset[str],
+    asked: QAItem | None,
+) -> bool:
     """Whether the first answer lacks ``need`` for metric ``key``, as the
     metric's gate reads one response (RFC §4.1): on its ``retrieved`` list
-    under ranking=retrieved, on its ``contexts`` otherwise."""
+    under ranking=retrieved, on its ``contexts`` otherwise. ``asked``: the
+    question it answered, when the retrieval suite scores it by a
+    ``gold_docs`` label."""
     if need.scope in ("gold_fact", "gold_docs") and need.scope not in labels:
         return False  # no scored question carries that label
     if need.scope in _RANKINGS and need.scope != key[2]:
@@ -451,6 +483,15 @@ def _lacks(need: Needed, key: MetricKey, first: Observation, labels: frozenset[s
             return False
         case "TXT":
             return passages is not None and text_gap_reason(passages) is not None
+        case "ATTR" if need.scope == "gold_docs":
+            # The retrieval suite's own rule, by the label of the question
+            # asked; another question's label cannot be read from this answer.
+            if passages is None or asked is None:
+                return False
+            found = relevance(passages, asked)
+            if key[1] == CONTEXT_RECALL:  # undecided: none relevant, one cannot be told
+                return found.hit is None
+            return not found.rank_decided  # one that cannot be told before the first relevant
         case "ATTR":  # whether a document is among them can be decided
             return passages is not None and any(p.owners is None for p in passages)
         case "ORD" if retrieved:  # list order is the rank, unless a score rises
