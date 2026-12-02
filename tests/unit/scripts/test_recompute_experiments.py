@@ -1048,6 +1048,13 @@ def test_an_unscreened_target_with_no_recorded_family_stops_the_readme_entry(
 # --- the CHANGELOG's bullet and the spec's header (review R1-2) ----------------
 
 
+def _written_at(run: str) -> int:
+    """The schema a committed run was written at, as its file says."""
+    version = json.loads((rx.REPO_ROOT / run).read_text(encoding="utf-8"))["schema_version"]
+    assert isinstance(version, int)
+    return version
+
+
 def _strip_fragments(text: str, fragments: list[str]) -> set[str]:
     """Each fragment must occur in ``text``; with each removed once, the words
     holding a digit that are left."""
@@ -1155,7 +1162,11 @@ def _changelog_fragments() -> list[str]:
         f"set size {rx._gb(s0, rx.EVAL_RSS_BYTES)} and {rx._gb(s1, rx.EVAL_RSS_BYTES)} GB",
         f"(`{Path(a.path).parent.name}` is seed {s0}, `{Path(b.path).parent.name}` seed {s1})",
         f"started instead from `{rx.RUN_DIR}`",
-        f"the current schema ({rx._defense_result(s0).schema_version})",
+        f"written at schema {_written_at(rx.DEFENSE_RUNS[s0])}; schema "
+        f"{rx._defense_result(s0).schema_version} (T2b)",
+        # The schema that added comparisons, where the read-back tests in
+        # test_migrate.py and test_report.py start.
+        "artifacts written at schema 13 or later",
         f"the seed-{s1} copy",
         "p ≤ 0.05",
     ]

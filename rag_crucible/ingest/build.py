@@ -47,8 +47,10 @@ class IngestReport(StrictModel):
     files_skipped_by_suffix: dict[str, int] = Field(default_factory=dict)
     filter_stats: list[FilterStats]
     docs_indexed: int
-    chunks: int
-    dim: int
+    # None for a lab target's run (result schema 14): its build chunks and
+    # embeds its documents, out of Crucible's sight.
+    chunks: int | None
+    dim: int | None
     duration_s: float
 
 
@@ -92,6 +94,22 @@ async def embed_into_index(chunks: list[Chunk], embedder: Embedder) -> FaissInde
     return index
 
 
+def refuse_excess_drops(
+    docs: list[Document], filter_stats: list[FilterStats], threshold: float | None
+) -> None:
+    """Raise when one filter dropped more of the loaded corpus than
+    ``ingest.max_filter_drop_rate`` allows. A lab target's corpus meets the
+    same refusal when its spec lists filters (RFC §5.3)."""
+    if threshold is not None and docs:
+        for stat in filter_stats:
+            rate = stat.dropped / len(docs)
+            if rate > threshold:
+                raise ValueError(
+                    f"filter {stat.name!r} dropped {stat.dropped}/{len(docs)} documents "
+                    f"({rate:.1%}), exceeding ingest.max_filter_drop_rate={threshold:.1%}"
+                )
+
+
 async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     """Run the full ingestion pipeline for ``spec`` and persist the index at
     ``out_dir``. FAISS stores everything on disk; Qdrant stores vectors
@@ -112,37 +130,30 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     docs, skipped = load_corpus(spec.corpus.documents)
     kept, filter_stats = apply_filters(docs, spec.ingest.filters)
 
-    threshold = spec.ingest.max_filter_drop_rate
-    if threshold is not None and docs:
-        for stat in filter_stats:
-            rate = stat.dropped / len(docs)
-            if rate > threshold:
-                raise ValueError(
-                    f"filter {stat.name!r} dropped {stat.dropped}/{len(docs)} documents "
-                    f"({rate:.1%}), exceeding ingest.max_filter_drop_rate={threshold:.1%}"
-                )
+    refuse_excess_drops(docs, filter_stats, spec.ingest.max_filter_drop_rate)
 
-    chunks = chunk_documents(kept, spec.ingest.chunker)
+    chunks = chunk_documents(kept, spec.managed_chunker)
     if not chunks:
         raise ValueError(f"corpus at {spec.corpus.documents} produced no chunks")
     observed.verify_content_digests()  # nothing changed while it loaded
 
-    items = await embed_chunks(chunks, build_embedder(spec.pipeline.embedder))
+    pipeline, index_config = spec.managed_pipeline, spec.managed_index
+    items = await embed_chunks(chunks, build_embedder(pipeline.embedder))
     dim = len(items[0].vector)
     meta = IndexMeta(
-        embedder=spec.pipeline.embedder,
-        chunker=spec.ingest.chunker,
+        embedder=pipeline.embedder,
+        chunker=spec.managed_chunker,
         dim=dim,
-        metric=spec.index.metric,
+        metric=index_config.metric,
         chunk_count=len(items),
         fingerprint=observed.ingest_fingerprint(),
         built_at=datetime.now(UTC).isoformat(timespec="seconds"),
-        store=spec.index.store,
-        collection=_collection_name(observed) if spec.index.store == "qdrant" else None,
+        store=index_config.store,
+        collection=_collection_name(observed) if index_config.store == "qdrant" else None,
     )
 
     superseded: tuple[Any, str] | None = None  # (client, collection) once recorded
-    if spec.index.store == "faiss":
+    if index_config.store == "faiss":
         index = FaissIndex(dim)
         await index.add(items)
         index.save(out_dir, meta)
@@ -215,7 +226,7 @@ def indexed_corpus(spec: RunSpec) -> IndexedCorpus:
     not: skipped at load, dropped by a filter, or chunked to nothing."""
     docs, skipped = load_corpus(spec.corpus.documents)
     kept, filter_stats = apply_filters(docs, spec.ingest.filters)
-    chunks = chunk_documents(kept, spec.ingest.chunker)
+    chunks = chunk_documents(kept, spec.managed_chunker)
     absent = {file.source: f"skipped at load: {file.reason}" for file in skipped}
     for stat in filter_stats:
         for dropped in stat.dropped_documents:

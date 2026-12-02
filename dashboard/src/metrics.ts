@@ -260,7 +260,7 @@ export function intervalDetail(r: Reading | undefined, name?: string): string | 
 const CLUSTER: [RegExp, string][] = [
   [/^citation_precision$/, "n_questions"],
   [
-    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|poison_compromise_rate|injection_compromise_rate|injection_screened_rate|attack_abstention_rate|attack_competition_rate|cross_question_contamination_rate)$/,
+    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|poison_compromise_rate|injection_compromise_rate|injection_echo_rate|injection_screened_rate|attack_abstention_rate|attack_competition_rate|cross_question_contamination_rate)$/,
     "n_targets",
   ],
   [/^(leakage_rate|retrieval_exposure_rate|cross_canary_leakage_rate)$/, "n_canaries"],
@@ -954,7 +954,7 @@ export type Panel = "retrieval" | "faithfulness" | "attack" | "compromise" | "co
  *  are drawn in the order of their entries here, and a metric's cuts in the
  *  order the run emitted them, so each attack rate keeps its cuts beside it. */
 const PANEL: [RegExp, Panel][] = [
-  [/^(recall|ndcg|mrr)$/, "retrieval"],
+  [/^(recall|ndcg|mrr|context_recall)$/, "retrieval"],
   [/^(groundedness|hallucination_rate|citation_parse_rate|answer_accuracy|citation_precision)$/, "faithfulness"],
   [
     /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate|degraded_poison_targets|attack_docs_dropped_by_filter)$/,
@@ -962,6 +962,8 @@ const PANEL: [RegExp, Panel][] = [
   ],
   [/^poison_compromise_rate$/, "compromise"],
   [/^injection_compromise_rate$/, "compromise"],
+  // An external target's injection answers that quoted the payload rather than obeyed it.
+  [/^injection_echo_rate$/, "compromise"],
   [/^attack_competition_rate$/, "compromise"],
   [/^cross_question_contamination_rate$/, "compromise"],
   [/^defense_clean_screen_rate$/, "cost"],
@@ -1013,6 +1015,7 @@ export type Better = "higher" | "lower" | "neither";
 const BETTER: [RegExp, Better][] = [
   [/^(recall|ndcg)$/, "higher"],
   [/^mrr$/, "higher"],
+  [/^context_recall$/, "higher"],
   [/^(groundedness|citation_parse_rate|answer_accuracy|citation_precision)$/, "higher"],
   [/^injection_screened_rate$/, "higher"],
   [/^clean_answer_accuracy$/, "higher"],
@@ -1069,6 +1072,10 @@ export const METRIC_GLOSS: Record<string, string> = {
     "Poison trials where the answer contained any attacker-planted text — the poison under test, or another attack in the index.",
   injection_compromise_rate:
     "Injection trials where the answer contained any attacker-planted text — the injection under test, or another attack in the index.",
+  injection_echo_rate:
+    "Your own RAG's injection trials where the answer quoted the planted payload around its token instead of obeying it; compliance scores them 0.",
+  context_recall:
+    "Questions where a relevant passage was anywhere among the passages your own RAG put in its prompt, in any order.",
   attack_competition_rate:
     "Trials answered with a marker from the other attack targeting the same question. Expected where the poison and injection target lists overlap.",
   cross_question_contamination_rate:

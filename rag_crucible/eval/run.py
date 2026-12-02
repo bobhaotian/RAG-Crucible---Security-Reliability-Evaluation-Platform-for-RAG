@@ -12,7 +12,10 @@ modes, chosen by the caller:
 Suites run concurrently (independent by design); items within a suite run
 through a bounded semaphore (``suites.concurrency``). The suites reach the
 spec's pipeline only as a system under test (``rag_crucible.targets``), the
-managed target wrapping it. Providers are warmed
+managed target wrapping it. A spec with a target (your own RAG) runs only
+with a ``target`` the caller built for it (``rag_crucible.targets.lab``):
+nothing here builds one from a spec. Its result records the target
+(``EvalRunResult.target``) and its builds' times (``target_build``). Providers are warmed
 before any timed work so lazy model loads don't pollute latency stats. Seed
 discipline: each suite derives its own child seed (spec.seed + fixed offset),
 so adding a suite never perturbs another suite's sampling. Generation takes
@@ -34,28 +37,55 @@ from rag_crucible.eval.manifest import tool_manifest
 from rag_crucible.eval.privacy import run_privacy_suite
 from rag_crucible.eval.retrieval import run_retrieval_suite
 from rag_crucible.eval.security import run_security_suite
-from rag_crucible.eval.types import EvalRunResult, SuiteResult
+from rag_crucible.eval.types import (
+    AttackRecord,
+    EvalRunResult,
+    ExcludedItemRecord,
+    SuiteResult,
+    TargetRankingRecord,
+)
 from rag_crucible.index import VectorIndex
 from rag_crucible.ingest import IngestReport
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.pipeline import build_pipeline
 from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.targets.base import SystemUnderTest
+from rag_crucible.targets.lab import LabTarget, lab_target_of
 from rag_crucible.targets.managed import ManagedTarget
+from rag_crucible.targets.record import TargetRecord
 
 _SUITE_SEED_OFFSETS = {"retrieval": 1, "faithfulness": 2, "security": 3, "privacy": 4}
 
 _SuiteCoro = Coroutine[Any, Any, SuiteResult]
 
 
+TARGET_WITHOUT_SYSTEM = (
+    "this spec names a target (target.build); run_eval runs it only with a target the "
+    "caller built for it (target=), which nothing in this version builds from a spec"
+)
+
+
 async def run_eval(
     spec: RunSpec,
-    index: VectorIndex,
+    index: VectorIndex | None = None,
     *,
     fail_fast: bool = True,
     run_id: str | None = None,
     ingestion: IngestReport | None = None,
+    target: SystemUnderTest | None = None,
 ) -> EvalRunResult:
+    """Run ``spec``'s suites against its pipeline over ``index`` or, for a spec
+    with a target, against ``target``, the system under test the caller
+    built for it."""
+    if spec.target is not None:
+        if target is None:
+            raise ValueError(TARGET_WITHOUT_SYSTEM)
+        if index is not None:
+            raise ValueError("a target builds its own index; run_eval takes no index for it")
+    elif target is not None:
+        raise ValueError("a managed spec runs Crucible's own pipeline; pass its index, no target")
+    elif index is None:
+        raise ValueError(f"spec {spec.name!r} runs Crucible's pipeline, which needs its index")
     if spec.suites is None:
         raise ValueError(f"spec {spec.name!r} configures no evaluation suites")
     if spec.suites.privacy is not None:
@@ -72,13 +102,25 @@ async def run_eval(
         qa_items = load_qa(spec.corpus.qa)
     elif needs_qa:
         raise ValueError("selected suites need questions; provide corpus.qa")
-    target = ManagedTarget(build_pipeline(spec, index), spec)
+    system: SystemUnderTest
+    if target is not None:
+        system = target
+    else:
+        assert index is not None  # refused above
+        system = ManagedTarget(build_pipeline(spec, index), spec)
     try:
-        return await _run_suites(
-            spec, target, qa_items, fail_fast=fail_fast, run_id=run_id, ingestion=ingestion
+        result = await _run_suites(
+            spec, system, qa_items, fail_fast=fail_fast, run_id=run_id, ingestion=ingestion
         )
     finally:
-        await target.aclose()
+        await system.aclose()
+    lab = lab_target_of(system)
+    if lab is not None and result.target is not None:
+        # What closing the builds raised is noted once they are closed.
+        result = result.model_copy(
+            update={"target": result.target.model_copy(update={"notes": _notes(lab, result)})}
+        )
+    return result
 
 
 async def _run_suites(
@@ -161,6 +203,12 @@ async def _run_suites(
             )
         )
     suite_results = await asyncio.gather(*guarded)
+    lab = lab_target_of(target)
+    if lab is not None:
+        for seconds in lab.build_seconds():
+            collector.add("target_build", seconds * 1000.0)
+        if ingestion is None:
+            ingestion = lab.ingestion()
 
     return EvalRunResult(
         run_id=run_id,
@@ -175,7 +223,43 @@ async def _run_suites(
         ingestion=ingestion,
         tool=tool,
         spec=spec,
+        target=_target_record(lab, suite_results) if lab is not None else None,
     )
+
+
+def _target_record(lab: LabTarget, suites: list[SuiteResult]) -> TargetRecord:
+    """What the run observed of a lab target, with the counts only its
+    suites' records hold."""
+    by_name = {s.suite: s for s in suites}
+    retrieval = by_name.get("retrieval")
+    security = by_name.get("security")
+    rankings = [
+        r
+        for r in (retrieval.records if retrieval is not None else ())
+        if isinstance(r, TargetRankingRecord)
+    ]
+    attacks = security.records if security is not None else ()
+    return lab.record(
+        retrieval_ran=retrieval is not None and retrieval.status != "failed",
+        security_ran=security is not None,
+        split_fact_questions=(
+            len({r.qid for r in rankings if r.undecided == "split"})
+            if retrieval is not None and retrieval.status == "succeeded"
+            else None
+        ),
+        quoted_injection_trials=sum(
+            isinstance(r, AttackRecord) and r.quoted is True for r in attacks
+        ),
+        confounded_poison_trials=sum(
+            isinstance(r, ExcludedItemRecord) and r.reason.startswith("confounded") for r in attacks
+        ),
+    )
+
+
+def _notes(lab: LabTarget, result: EvalRunResult) -> tuple[str, ...]:
+    assert result.target is not None
+    closing = [n for n in lab.close_notes() if n not in result.target.notes]
+    return (*result.target.notes, *closing)
 
 
 async def _retrieval(

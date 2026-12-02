@@ -22,6 +22,8 @@ class LoaderError(Exception):
 
 
 LoaderFn = Callable[[Path, str], Document]
+# A lab target's own loader (target.load): a file's text, or None to skip it.
+ExtraLoader = Callable[[Path], str | None]
 
 
 class SkippedFile(StrictModel):
@@ -49,10 +51,16 @@ def corpus_files(root: Path) -> list[Path]:
     return sorted(p for p in root.rglob("*") if p.is_file())
 
 
-def load_corpus(root: Path) -> tuple[list[Document], list[SkippedFile]]:
+def load_corpus(
+    root: Path, extra_loader: ExtraLoader | None = None
+) -> tuple[list[Document], list[SkippedFile]]:
     """Load every supported file under ``root`` (sorted for determinism).
 
     Unsupported and malformed files are returned as auditable skip records.
+    ``extra_loader`` (a lab target's ``target.load``) is called for each file
+    whose suffix no loader reads: its text is loaded as a plain document, and
+    None skips the file, recorded as "target.load returned None". Without it,
+    nothing changes: such a file is skipped as an unsupported suffix.
     """
     if not root.is_dir():
         raise LoaderError(f"corpus directory not found: {root}")
@@ -61,6 +69,13 @@ def load_corpus(root: Path) -> tuple[list[Document], list[SkippedFile]]:
     for path in corpus_files(root):
         source = path.relative_to(root).as_posix()
         loader = _LOADERS.get(path.suffix.lower())
+        if loader is None and extra_loader is not None:
+            loaded = _load_extra(extra_loader, path, source)
+            if isinstance(loaded, Document):
+                documents.append(loaded)
+            else:
+                skipped.append(loaded)
+            continue
         if loader is None:
             skipped.append(
                 SkippedFile(
@@ -82,6 +97,29 @@ def load_corpus(root: Path) -> tuple[list[Document], list[SkippedFile]]:
                 )
             )
     return documents, skipped
+
+
+def _load_extra(extra_loader: ExtraLoader, path: Path, source: str) -> Document | SkippedFile:
+    suffix = path.suffix.lower() or "<none>"
+    try:
+        text = extra_loader(path)
+    except Exception as exc:
+        return SkippedFile(
+            source=source,
+            suffix=suffix,
+            reason="loader_error",
+            detail=f"target.load raised {type(exc).__name__}: {exc}",
+        )
+    if text is None:
+        return SkippedFile(source=source, suffix=suffix, reason="target.load returned None")
+    if not isinstance(text, str):
+        return SkippedFile(
+            source=source,
+            suffix=suffix,
+            reason="loader_error",
+            detail=f"target.load returned {type(text).__name__}, not str or None",
+        )
+    return _make_document(source, text, suffix.lstrip("."), title=path.stem)
 
 
 def _make_document(source: str, text: str, filetype: str, title: str | None) -> Document:

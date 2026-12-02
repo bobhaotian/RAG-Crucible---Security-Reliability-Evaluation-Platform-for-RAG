@@ -255,6 +255,21 @@ def _migrate_12_to_13(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_13_to_14(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 13 → 14: what a run of your own RAG (a lab target) records.
+
+    Nothing to fill in. Every key schema 14 adds (``EvalRunResult.target``,
+    ``Metric.n_errors``, ``context_docs``, ``quoted``, ``contexts_reported``,
+    the ``target_ranking`` and ``target_error`` records) is optional and read
+    as ``None`` when absent, "not recorded", which is what an older writer
+    recorded: no older run measured a target. Every other change widens a
+    type (``retrieved``, ``abstained``, ``citations_parsed``, the ingest
+    audit's ``chunks`` and ``dim`` may be ``None``), which every older value
+    still satisfies. The step only moves the version.
+    """
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -270,6 +285,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     10: _migrate_10_to_11,
     11: _migrate_11_to_12,
     12: _migrate_12_to_13,
+    13: _migrate_13_to_14,
 }
 
 

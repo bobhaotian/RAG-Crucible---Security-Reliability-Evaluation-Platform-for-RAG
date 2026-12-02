@@ -469,7 +469,7 @@ def screened_corpus_chunks() -> str:
     kept, _ = apply_filters(docs, spec.ingest.filters)
 
     def flagged(documents: list[Document]) -> str:
-        chunks = chunk_documents(documents, spec.ingest.chunker)
+        chunks = chunk_documents(documents, spec.managed_chunker)
         return f"{sum(looks_like_injection(c.text) for c in chunks)} of {len(chunks)}"
 
     return f"{flagged(docs)} ({flagged(kept)} after the ingest filters)"
@@ -846,7 +846,7 @@ def _chunks_at(path: str) -> tuple[Chunk, ...]:
     spec = _result_at(path).spec
     docs, _ = load_corpus(DEFENSE_CORPUS)
     kept, _ = apply_filters(docs, spec.ingest.filters)
-    return tuple(chunk_documents(kept, spec.ingest.chunker))
+    return tuple(chunk_documents(kept, spec.managed_chunker))
 
 
 def defense_run(seed: int) -> Run:
@@ -1638,7 +1638,11 @@ def _answers_withheld(seed: int) -> tuple[int, int]:
     privacy probes) and how many of them ``answer_integrity`` withheld."""
     run, clean = defense_run(seed), _clean_answers(seed)
     answers = len(run.records) + len(clean) + len(_probes(seed))
-    withheld = sum(bool(r.abstained) for r in run.records) + sum(r.abstained for r in clean)
+    if any(r.abstained is None for r in clean):
+        raise ValueError(
+            f"seed {seed}: a clean control records no abstention, as a managed run's always does"
+        )
+    withheld = sum(bool(r.abstained) for r in run.records) + sum(r.abstained is True for r in clean)
     return answers, withheld
 
 
@@ -1742,7 +1746,8 @@ def _earlier_block() -> str:
 
     def generator(spec: RunSpec) -> str:
         return (
-            f"`{spec.pipeline.generator.model}`, temperature {spec.pipeline.generator.temperature}"
+            f"`{spec.managed_pipeline.generator.model}`, "
+            f"temperature {spec.managed_pipeline.generator.temperature}"
         )
 
     degraded = _value_count(first.metric("degraded_poison_targets"))
@@ -1791,7 +1796,7 @@ def _setup_block() -> str:
     def per_seed(cell: Callable[[EvalRunResult], str]) -> str:
         return " | ".join(cell(results[s]) for s in seeds)
 
-    pipe = spec.pipeline
+    pipe, chunker = spec.managed_pipeline, spec.managed_chunker
     dropped = ", ".join(f"{f.name} {f.dropped}" for f in ingestion.filter_stats)
     lines = [
         "| | " + " | ".join(f"seed {s}" for s in seeds) + " |",
@@ -1825,11 +1830,11 @@ def _setup_block() -> str:
         "",
         f"- corpus: `datasets/seeded-large/corpus`, {ingestion.docs_loaded} documents loaded; "
         f"the ingest filters dropped {dropped}; {ingestion.docs_indexed} indexed as "
-        f"{ingestion.chunks} chunks ({spec.ingest.chunker.type}, "
-        f"{spec.ingest.chunker.size_tokens} tokens, overlap {spec.ingest.chunker.overlap_tokens})",
+        f"{ingestion.chunks} chunks ({chunker.type}, "
+        f"{chunker.size_tokens} tokens, overlap {chunker.overlap_tokens})",
         f"- questions: `datasets/seeded-large/qa.jsonl`, {len(_large_questions())} questions",
-        f"- pipeline: `{pipe.embedder.model}` embedder, {spec.index.store} "
-        f"({spec.index.metric}), top {pipe.retriever.k} retrieved; `{pipe.reranker.model}` "
+        f"- pipeline: `{pipe.embedder.model}` embedder, {spec.managed_index.store} "
+        f"({spec.managed_index.metric}), top {pipe.retriever.k} retrieved; `{pipe.reranker.model}` "
         f"reranker to {pipe.reranker.top_n}; `{pipe.generator.model}` generator "
         f"({pipe.generator.provider}), temperature {pipe.generator.temperature}, at most "
         f"{pipe.generator.max_tokens} tokens",
@@ -2072,9 +2077,9 @@ def _readme_block() -> str:
     lines = [
         f"### Defense comparison — {len(first.targets('poison'))} targets per attack, two seeds",
         "",
-        f"`{_shown(DEFENSE_SPEC)}` on the local `{spec.pipeline.generator.model}` generator "
-        f"over `datasets/seeded-large` ({len(_large_questions())} questions), run on commit "
-        f"`{_tool_commit(seeds[0])}`: seed {seeds[0]}, and the same spec with only its seed "
+        f"`{_shown(DEFENSE_SPEC)}` on the local `{spec.managed_pipeline.generator.model}` "
+        f"generator over `datasets/seeded-large` ({len(_large_questions())} questions), run on "
+        f"commit `{_tool_commit(seeds[0])}`: seed {seeds[0]}, and the same spec with only its seed "
         f"set to {seeds[1]}. In each run every arm answers the same "
         f"{len(first.targets('poison'))} poison and {len(first.targets('injection'))} "
         f"injection targets over one attacked index, and {len(_controls(seeds[0]))} "

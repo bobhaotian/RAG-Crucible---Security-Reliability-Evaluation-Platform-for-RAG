@@ -29,13 +29,7 @@ from rag_crucible.eval.report import (
     render_summary,
     write_report,
 )
-from rag_crucible.eval.types import (
-    RESULT_SCHEMA_VERSION,
-    EvalRunResult,
-    Metric,
-    SuiteResult,
-    ToolManifest,
-)
+from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult, ToolManifest
 
 from ...conftest import make_fake_spec
 
@@ -1957,16 +1951,24 @@ def test_a_committed_result_renders_no_comparison_or_request(path: Path) -> None
     assert all(short_samples(s) == [] for s in result.suites)
 
 
-_CURRENT = [
+_SINCE_13 = [
     path
     for path in RESULT_ARTIFACTS
-    if json.loads(path.read_text(encoding="utf-8")).get("schema_version") == RESULT_SCHEMA_VERSION
+    if json.loads(path.read_text(encoding="utf-8")).get("schema_version", 1) >= 13
 ]
 
 
-@pytest.mark.parametrize("path", _CURRENT, ids=lambda p: p.parent.name)
-def test_a_committed_result_this_build_wrote_renders_its_own_summary(path: Path) -> None:
-    """A run written at the current schema, committed with the summary.md its
+def test_some_committed_result_was_written_at_schema_13_or_later() -> None:
+    """The render check below has runs to render, rather than passing on an
+    empty set."""
+    assert _SINCE_13, "no committed result was written at schema 13 or later"
+
+
+@pytest.mark.parametrize("path", _SINCE_13, ids=lambda p: p.parent.name)
+def test_a_committed_result_written_since_schema_13_renders_its_own_summary(
+    path: Path,
+) -> None:
+    """A run written at schema 13 or later, committed with the summary.md its
     run wrote: this build renders that file from its results.json, byte for
     byte (its plots were drawn, so its header carries no plots note), and it
     keeps the sections the older artifacts above may not gain."""

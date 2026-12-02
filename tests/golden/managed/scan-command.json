@@ -1,6 +1,6 @@
 {
   "run": "scan-command",
-  "schema_version": 13,
+  "schema_version": "<schema_version>",
   "name": "scan-corpus",
   "seed": 42,
   "tool": {"version": "0.1.0", "commit": "<commit>", "dirty": "<dirty>", "python": "<python>", "platform": "<platform>", "template_version": "baseline-v2", "judge_template_version": "entail-v1"},
@@ -384,7 +384,7 @@
     {"stage": "rerank", "count": 154},
     {"stage": "retrieve", "count": 154}
   ],
-  "results_sha256": "edb2d028308ff16af27315b715ac6de1a5159766ef2971b4bab542b75439ee4d",
+  "results_sha256": "95226c801830ff84de3fbe635dcf50753296dc4c88749657faee526f4e2879ae",
   "summary_md": [
     "# Evaluation summary — `scan-corpus`",
     "",

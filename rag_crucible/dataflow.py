@@ -451,7 +451,7 @@ _Use = tuple[str, ProviderRef, tuple[str, ...]]  # role, provider, what it recei
 
 def _stage_uses(spec: RunSpec, phase: _Phase) -> list[_Use]:
     """(role, provider, what it receives) for each provider the phase calls."""
-    pipeline = spec.pipeline
+    pipeline = spec.managed_pipeline
     if phase == "ingest":
         return [("embedder", pipeline.embedder, (CORPUS_CHUNKS,))]
     if phase == "query":
@@ -529,6 +529,14 @@ def describe_flows(
     A flow used by several of the command's phases is listed once, with what
     each phase sends it. The Hub flow comes last, naming every local model the
     command loads."""
+    if spec.target is not None:
+        # What a target's own code may send is not the spec's to say; its
+        # disclosure (the code line, the SDKs it imports) arrives with T2c,
+        # and no command of this version runs a target spec.
+        raise ValueError(
+            f"spec {spec.name!r} names a target; this version has no outbound disclosure "
+            "for one, and no command runs it"
+        )
     env = os.environ if environ is None else environ
     received: dict[tuple[str, str, str | None, str], list[str]] = {}
     hub_models: dict[str, None] = {}
@@ -542,7 +550,7 @@ def describe_flows(
         uses = _stage_uses(spec, phase)
         for role, ref, what in uses[:1]:  # the embedder, then the store it fills or searches
             add(role, ref.provider, ref.model, _provider_destination(ref.provider, env), what)
-        if spec.index.store == "qdrant" and uses:
+        if spec.managed_index.store == "qdrant" and uses:
             add("vector store", "qdrant", None, qdrant_url(env), _store_receives(spec, phase))
         for role, ref, what in uses[1:]:
             add(role, ref.provider, ref.model, _provider_destination(ref.provider, env), what)

@@ -41,9 +41,14 @@ class _Unattributed(ManagedTarget):
         return observed.model_copy(update={"contexts": contexts})
 
     async def build(
-        self, corpus: Sequence[Document], planted: Sequence[Document], *, role: BuildRole
+        self,
+        corpus: Sequence[Document],
+        planted: Sequence[Document],
+        *,
+        role: BuildRole,
+        condition: str | None = None,
     ) -> Built:
-        built = await super().build(corpus, planted, role=role)
+        built = await super().build(corpus, planted, role=role, condition=condition)
         assert isinstance(built.system, ManagedTarget)
         return Built(
             system=_Unattributed(built.system._pipeline, self._spec),

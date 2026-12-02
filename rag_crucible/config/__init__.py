@@ -21,12 +21,14 @@ from rag_crucible.config.models import (
     PrivacySuiteConfig,
     ProviderName,
     ProviderRef,
+    RefusalsConfig,
     RerankerConfig,
     RetrievalSuiteConfig,
     RetrieverConfig,
     RunSpec,
     SecuritySuiteConfig,
     SuitesConfig,
+    TargetConfig,
     identity_json_of,
 )
 
@@ -50,6 +52,7 @@ __all__ = [
     "PrivacySuiteConfig",
     "ProviderName",
     "ProviderRef",
+    "RefusalsConfig",
     "RerankerConfig",
     "RetrievalSuiteConfig",
     "RetrieverConfig",
@@ -57,6 +60,7 @@ __all__ = [
     "SecuritySuiteConfig",
     "SpecError",
     "SuitesConfig",
+    "TargetConfig",
     "identity_json_of",
     "load_spec",
 ]

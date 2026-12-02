@@ -43,7 +43,11 @@ from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index, chunk_documents
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.qa import QAItem
+from rag_crucible.targets.lab import LabTarget
+from rag_crucible.targets.reasons import r_arm
 from rag_crucible.types import DocMeta, Document
+
+from ..fixtures.targets import misbehaving, template_copy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -184,6 +188,30 @@ async def _emitted(tmp_path: Path) -> list[Metric]:
         dropped=0,
         planted=1,
     )
+    # An external target (result schema 14): the template as a lab target over
+    # the seeded corpus, every suite, with every security arm listed and
+    # rerank lift asked for, so the arms and the lift it cannot run are
+    # emitted as unsupported; then one whose every call fails.
+    lab = load_spec(REPO_ROOT / "specs" / "target-lab.yaml")
+    assert lab.suites is not None and lab.suites.security is not None
+    assert lab.suites.retrieval is not None
+    lab = lab.model_copy(
+        update={
+            "suites": lab.suites.model_copy(
+                update={
+                    "retrieval": lab.suites.retrieval.model_copy(update={"rerank_lift": True}),
+                    "security": lab.suites.security.model_copy(
+                        update={"defenses": ("none", "prompt_isolation")}
+                    ),
+                }
+            )
+        }
+    )
+    results = [
+        await run_eval(lab, target=LabTarget(lab, template_copy.build)),
+        await run_eval(lab, target=LabTarget(lab, misbehaving.always_raising())),
+    ]
+    metrics += [m for result in results for s in result.suites for m in s.metrics]
     return metrics
 
 
@@ -209,13 +237,29 @@ async def test_a_metric_without_a_value_takes_a_state_its_entry_names(tmp_path: 
         "inapplicable",
         "skipped",
         "not_estimable",
+        "error",  # an external target's, every call in scope failed
     }
     for m in unmeasured:
         definition = definition_for(m.suite, m.name)
         assert definition is not None
-        named = set(re.findall(r"`(\w+)`", definition.when_empty))
+        named = set(re.findall(r"`(\w+)`", definition.when_empty + definition.when_external))
         assert m.state in named, f"{m.suite}/{m.name} is {m.state}; its entry names {named}"
         assert m.n == 0 or m.n is None or m.state == "unsupported"
+
+
+async def test_an_arm_a_target_cannot_run_is_named_in_each_entry_it_is_emitted_under(
+    tmp_path: Path,
+) -> None:
+    """An external target's metric copied to an arm it cannot run is emitted
+    unsupported (R_ARM); its entry must say it appears under that arm, and why."""
+    metrics = await _emitted(tmp_path)
+    copied = [m for m in metrics if m.reason == r_arm(m.variant.removeprefix("defense="))]
+    assert copied
+    for m in copied:
+        definition = definition_for(m.suite, m.name)
+        assert definition is not None
+        assert "`defense=<name>`" in definition.variants, f"{m.name}: {definition.variants}"
+        assert "(R_ARM)" in definition.when_external, f"{m.name}: {definition.when_external}"
 
 
 async def test_every_defense_metric_has_one_panel_and_a_declared_direction(
@@ -276,6 +320,25 @@ async def test_a_rate_records_clusters_exactly_when_its_entry_names_one(tmp_path
             continue
         assert (m.n_clusters is not None) == bool(definition.cluster), m.name
     assert {d.cluster for d in CATALOG if d.cluster} <= set(CLUSTER_LABELS)
+
+
+def test_the_rank_metrics_say_what_order_each_ranking_needs() -> None:
+    """Under `ranking=context` the rank metrics need every passage scored in
+    descending order; under `ranking=retrieved` list order is the rank, and
+    only an answer whose every passage is scored with a score rising is
+    R_ORDER (RFC §4.2 rule 3, §4.4), so an unscored deeper list is measured.
+    No entry may say ORD under every ranking."""
+    for name in ("recall@1", "ndcg@10", "mrr"):
+        definition = definition_for("retrieval", name)
+        assert definition is not None
+        assert (
+            "ORD under `ranking=context` (under `ranking=retrieved`, only that no score rises "
+            "where every passage is scored)"
+        ) in definition.external, name
+        assert (
+            "the passages under `ranking=context` are not all scored in descending order, or "
+            "every passage under `ranking=retrieved` is scored and a score rises (R_ORDER)"
+        ) in definition.when_external, name
 
 
 def test_the_metrics_doc_is_the_catalog() -> None:

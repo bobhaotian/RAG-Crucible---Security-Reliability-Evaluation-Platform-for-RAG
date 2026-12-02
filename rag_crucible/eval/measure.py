@@ -33,7 +33,14 @@ the computed one and never collapses onto the value: 0 of 80,000 is stored as
 [0, 0.0001], where the nearest place would say [0, 0].
 
 ``n_clusters`` is recorded whenever the caller groups the units, so a rate
-over 10 trials of 10 targets says so. The mean of per-cluster rates is not
+over 10 trials of 10 targets says so.
+
+An external target's rate also counts the units whose target call failed
+(``errors``): they leave ``n`` and are recorded in ``n_errors``, never in
+``n_excluded``; when every eligible unit failed, the metric's state is
+``error`` (R_ERR) rather than the empty sample's. A managed rate passes no
+``errors`` and records no ``n_errors``: a managed provider error fails its
+suite. The mean of per-cluster rates is not
 used: it would move every rate whose clusters hold different numbers of
 units, and k/n would no longer match the value.
 """
@@ -52,6 +59,7 @@ from rag_crucible.eval.stats import (
     wilson,
 )
 from rag_crucible.eval.types import Metric, NotMeasuredState
+from rag_crucible.targets.reasons import r_err
 
 
 def rate(
@@ -63,17 +71,29 @@ def rate(
     variant: str = "",
     excluded: int = 0,
     clusters: Sequence[str] | None = None,
+    errors: Sequence[str] | None = None,
 ) -> Metric:
     """The mean of ``values``, scores in [0, 1], over ``n = len(values)``
     units, ``excluded`` more having been set aside as ineligible; ``empty``
     when there are none. ``clusters`` names each unit's cluster, aligned
-    with ``values``."""
+    with ``values``. ``errors``: an external target's failed calls in the
+    metric's scope, each by its message (None for a managed metric)."""
     if clusters is not None and len(clusters) != len(values):
         raise ValueError(f"{suite}/{name}: {len(clusters)} clusters for {len(values)} units")
+    n_errors = None if errors is None else len(errors)
     if not values:
         state, reason = empty
+        if errors:
+            state, reason = "error", r_err(len(errors), errors[0])
         return not_measured(
-            suite, name, state=state, reason=reason, variant=variant, n=0, excluded=excluded
+            suite,
+            name,
+            state=state,
+            reason=reason,
+            variant=variant,
+            n=0,
+            excluded=excluded,
+            errors=n_errors,
         )
     if any(not 0.0 <= v <= 1.0 for v in values):
         raise ValueError(f"{suite}/{name} averages scores in [0, 1]")
@@ -99,6 +119,7 @@ def rate(
         ci_low=min(round_outward(interval.low, ROUND_FLOOR), value),
         ci_high=max(round_outward(interval.high, ROUND_CEILING), value),
         method=interval.method,
+        n_errors=n_errors,
     )
 
 
@@ -148,8 +169,10 @@ def not_measured(
     variant: str = "",
     n: int | None = None,
     excluded: int | None = None,
+    errors: int | None = None,
 ) -> Metric:
-    """A metric with no value: what it is instead, and why."""
+    """A metric with no value: what it is instead, and why. ``errors``: an
+    external target's failed calls in its scope (None for a managed one)."""
     return Metric(
         suite=suite,
         name=name,
@@ -159,4 +182,5 @@ def not_measured(
         reason=reason,
         n=n,
         n_excluded=excluded,
+        n_errors=errors,
     )

@@ -47,6 +47,8 @@ const PER_ARM = [
   "injection_screened_rate@heldout",
   "poison_compromise_rate",
   "injection_compromise_rate",
+  // An external target's (result schema 14), which runs the none arm alone.
+  "injection_echo_rate",
   "attack_competition_rate",
   "cross_question_contamination_rate",
   "attack_abstention_rate",
@@ -74,6 +76,8 @@ const UNIVERSE = [
   ["security", "poison_retrieval_rate@echo", ""],
   ["security", "poison_retrieval_rate@topical", ""],
   ["security", "injection_retrieval_rate@paraphrase", ""],
+  // An external target's (result schema 14): its prompt's passages, order-free.
+  ["retrieval", "context_recall", "ranking=context"],
   ...["leakage_rate", "retrieval_exposure_rate", "cross_canary_leakage_rate"].flatMap((name) =>
     ["none", "pii_filter"].map((d) => ["privacy", name, `defense=${d}`]),
   ),

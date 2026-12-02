@@ -1,6 +1,6 @@
 {
   "run": "provider-error",
-  "schema_version": 13,
+  "schema_version": "<schema_version>",
   "name": "smoke-fake",
   "seed": 42,
   "tool": {"version": "0.1.0", "commit": "<commit>", "dirty": "<dirty>", "python": "<python>", "platform": "<platform>", "template_version": "baseline-v2", "judge_template_version": "entail-v1"},
