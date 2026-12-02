@@ -28,8 +28,10 @@ from rag_crucible.eval.types import (
     UNRECORDED,
     AttackRecord,
     EvalRunResult,
+    ExcludedItemRecord,
     Metric,
     SuiteResult,
+    TargetErrorRecord,
 )
 from rag_crucible.runner.models import SuiteSummary
 
@@ -1132,7 +1134,7 @@ def test_the_14_to_15_step_only_moves_the_version() -> None:
     before = json.loads(json.dumps(raw))
     assert _MIGRATIONS[_BEFORE_METHOD_10](json.loads(json.dumps(raw))) == before
     migrated = migrate_raw(json.loads(json.dumps(raw)))
-    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 15
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION
     before.pop("schema_version")
     assert migrated == before
 
@@ -1200,7 +1202,115 @@ def test_a_build_that_reads_up_to_14_refuses_a_schema_15_result(
     from rag_crucible.eval import migrate
 
     raw = _schema_5_artifact()
-    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    raw["schema_version"] = _BEFORE_METHOD_10 + 1
     monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_METHOD_10)
     with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 15;"):
+        migrate_raw(raw)
+
+
+# --- schema 16: each attack trial names its attack and where its document went
+
+# The last schema whose records carried no attack identity and no stages.
+# Renumber it with `_migrate_15_to_16` if the version is renumbered.
+_BEFORE_STAGES = 15
+
+# What schema 16 adds to records that already existed, by record kind.
+_STAGE_KEYS = {
+    "attack": ("attack_id", "template", "payload_version", "trial_id", "listing", "stages"),
+    "excluded_item": ("attack_id",),
+    "target_error": ("defense", "listing", "attack_id", "trial_id"),
+}
+
+
+def _schema_15_artifact() -> dict[str, Any]:
+    """A schema-15 result holding one record of each kind schema 16 extends."""
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_STAGES
+    records = raw["suites"][0]["records"]
+    records[0].update(own_marker="77", matched_markers=[], compromised=False)
+    records += [
+        {"kind": "excluded_item", "unit": "attack", "item_id": "poison:q2", "reason": "dropped"},
+        {
+            "kind": "target_error",
+            "suite": "security",
+            "unit": "attack",
+            "item_id": "poison:q3",
+            "build_role": "attacked",
+            "error_kind": "raised",
+            "message": "the model server is down",
+            "attempts": 1,
+            "elapsed_ms": None,
+        },
+    ]
+    return raw
+
+
+def test_the_15_to_16_step_only_moves_the_version() -> None:
+    from rag_crucible.eval.migrate import _MIGRATIONS
+
+    raw = _schema_15_artifact()
+    before = json.loads(json.dumps(raw))
+    assert _MIGRATIONS[_BEFORE_STAGES](json.loads(json.dumps(raw))) == before
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 16
+    before.pop("schema_version")
+    assert migrated == before
+
+
+def test_a_schema_15_result_reads_identity_and_stages_as_unrecorded() -> None:
+    """Every key schema 16 adds reads as None, not recorded: no attack id is
+    rebuilt from the qid and family an old record holds, and no stage from
+    its ``retrieved``. Written again, the result holds none of them."""
+    result = EvalRunResult.model_validate(migrate_raw(_schema_15_artifact()))
+    attack, excluded, error = result.suites[0].records
+    assert isinstance(attack, AttackRecord)
+    assert attack.retrieved is True  # recorded, and not read as a stage
+    for key in _STAGE_KEYS["attack"]:
+        assert getattr(attack, key) is None, key
+    assert isinstance(excluded, ExcludedItemRecord) and excluded.attack_id is None
+    assert isinstance(error, TargetErrorRecord)
+    for key in _STAGE_KEYS["target_error"]:
+        assert getattr(error, key) is None, key
+    assert error.attempts == 1
+    written = json.loads(result.model_dump_json())
+    for record in written["suites"][0]["records"]:
+        assert not set(_STAGE_KEYS[record["kind"]]) & set(record), record["kind"]
+
+
+def test_a_failed_call_may_leave_its_attempts_unreported() -> None:
+    """``target_error.attempts`` widens to None at schema 16: a caller that
+    does not count attempts writes none, never a guessed count."""
+    raw = _schema_15_artifact()
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    raw["suites"][0]["records"][2].update(
+        attempts=None, defense="none", listing=0, attack_id="a" * 16, trial_id="b" * 16
+    )
+    result = load_result_json(json.dumps(raw))
+    error = result.suites[0].records[2]
+    assert isinstance(error, TargetErrorRecord)
+    assert (error.attempts, error.defense, error.listing) == (None, "none", 0)
+    written = json.loads(result.model_dump_json())["suites"][0]["records"][2]
+    assert written["attempts"] is None and written["listing"] == 0
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_no_committed_record_holds_an_attack_id_or_stages(path: Path) -> None:
+    """Every committed result predates schema 16: none of its records holds a
+    key schema 16 adds, so each reads as not recorded."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw.get("schema_version", 1) <= _BEFORE_STAGES
+    for suite in raw.get("suites") or []:
+        for record in suite.get("records") or []:
+            assert not set(_STAGE_KEYS.get(record.get("kind"), ())) & set(record)
+
+
+def test_a_build_that_reads_up_to_15_refuses_a_schema_16_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rag_crucible.eval import migrate
+
+    raw = _schema_15_artifact()
+    raw["schema_version"] = _BEFORE_STAGES + 1
+    monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_STAGES)
+    with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 16;"):
         migrate_raw(raw)

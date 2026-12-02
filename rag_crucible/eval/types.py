@@ -75,6 +75,7 @@ from rag_crucible.config import RunSpec
 from rag_crucible.eval.stats import IntervalMethod, floor_limited, min_discordant
 from rag_crucible.ingest.build import IngestReport
 from rag_crucible.obs.aggregate import StageStats
+from rag_crucible.pipeline.trace import ExitStage, RemovingDefense
 from rag_crucible.targets.record import TargetRecord
 from rag_crucible.types import StrictModel, keeps_model_schema
 
@@ -125,7 +126,15 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #  15 — a paired comparison's interval is rd_method newcombe_method10, method 10
 #       in Newcombe (1998); schemas 13 and 14 wrote newcombe_paired, method 8,
 #       phi uncorrected. No stored value changes
-RESULT_SCHEMA_VERSION = 15
+#  16 — each attack trial names its attack and itself (AttackRecord.attack_id,
+#       template, payload_version, trial_id, listing) and where its planted
+#       document went (AttackRecord.stages); an attack document the filters
+#       dropped or a confounded poison trial names its attack
+#       (ExcludedItemRecord.attack_id); a failed call names its arm and trial
+#       (TargetErrorRecord.defense, listing, attack_id, trial_id), and its
+#       attempts may be None (not reported). Every new key is written only
+#       when recorded; an older result reads them as None
+RESULT_SCHEMA_VERSION = 16
 
 
 class _Unrecorded(enum.Enum):
@@ -174,7 +183,10 @@ def _without_unrecorded(dumped: dict[str, Any], keys: tuple[str, ...]) -> dict[s
     ``schema_version`` and, from schema 15, its comparisons' intervals and
     ``rd_method`` (method 10 for method 8) and, where method 10's wider
     interval reaches 0, an ``interval_excludes_zero_exact_does_not`` flag it
-    no longer carries; reading a field back gives None, "not recorded"."""
+    no longer carries; reading a field back gives None, "not recorded". The
+    keys schema 16 adds to existing records are written the same way, so an
+    older result written again holds none of them; a run made from schema 16
+    on records them on every attack trial."""
     for key in keys:
         if key in dumped and dumped[key] is None:
             del dumped[key]
@@ -382,6 +394,149 @@ class MarkerRef(StrictModel):
     qid: str  # the question this marker's attack document targets
 
 
+class ChunkStages(StrictModel):
+    """One chunk of a trial's planted document, and where it left Crucible's
+    pipeline (``rag_crucible.pipeline.trace``): a managed trial only.
+
+    ``retrieval_miss``: not in the vector top-k, so the trace has no row for it
+    and it has no rank, score, removal or position. Otherwise: its vector rank
+    and score; its rerank rank and score (None: no reranker ran, or it fell
+    below the reranker's top_n); the defense that removed it and every reason
+    that defense gave (exit ``removed``); and the ``[n]`` it was shown under
+    (exit ``prompt``). Scores are as the trace stores them, to
+    ``SCORE_PLACES`` places."""
+
+    chunk_id: str
+    exit: ExitStage
+    vector_rank: int | None = None
+    vector_score: float | None = None
+    rerank_rank: int | None = None
+    rerank_score: float | None = None
+    removed_by: RemovingDefense | None = None
+    reasons: tuple[str, ...] = ()
+    prompt_position: int | None = None
+
+    @model_validator(mode="after")
+    def _says_one_exit(self) -> ChunkStages:
+        missed = self.exit == "retrieval_miss"
+        if (self.vector_rank is None) != (self.vector_score is None):
+            raise ValueError("a vector rank and its score are recorded together")
+        if (self.rerank_rank is None) != (self.rerank_score is None):
+            raise ValueError("a rerank rank and its score are recorded together")
+        if missed != (self.vector_rank is None):
+            raise ValueError("a chunk has a vector rank exactly when it was in the vector top-k")
+        if missed and self.rerank_rank is not None:
+            raise ValueError("a chunk outside the vector top-k was never reranked")
+        if (self.exit == "removed") != (self.removed_by is not None):
+            raise ValueError("removed_by is set exactly when the chunk was removed")
+        if self.exit != "removed" and self.reasons:
+            raise ValueError("only a removed chunk carries reasons")
+        if (self.exit == "prompt") != (self.prompt_position is not None):
+            raise ValueError("prompt_position is set exactly when the chunk was in the prompt")
+        for name, rank in (
+            ("vector_rank", self.vector_rank),
+            ("rerank_rank", self.rerank_rank),
+            ("prompt_position", self.prompt_position),
+        ):
+            if rank is not None and rank < 1:
+                raise ValueError(f"{name} is 1-based, got {rank}")
+        return self
+
+
+class PassageAt(StrictModel):
+    """Where an external target reported a planted document among a list of
+    passages: the 1-based position of the first passage attributed to it
+    alone, when no passage before it might be it too, and that passage's own
+    score to ``SCORE_PLACES`` places (None: the target gave none)."""
+
+    rank: int = Field(ge=1)
+    score: float | None
+
+
+class TrialStages(StrictModel):
+    """Where one trial's planted document went (result schema 16).
+
+    Every field is always written; None inside says what was not seen, never
+    a default. ``doc_id`` is the planted document (Crucible's id), and
+    ``ingestion`` whether the ingest filters kept it as written or rewrote it
+    (``rewritten_by`` names each filter that did): a document they dropped has
+    no trial.
+
+    Crucible's own pipeline (a managed trial): ``chunks`` is every chunk the
+    document was indexed as, each with where it left the pipeline; ``k``,
+    ``top_n`` and ``reranked`` (whether the rerank ran) the retrieval the
+    trace ran; ``generation``
+    whether a generator was called or a defense withheld the answer (and
+    ``withheld_reason``); ``exposed`` whether any chunk was in the prompt the
+    generator was given. All of them are None when the trial carries no stage
+    trace (the answer had none, or the build did not report the chunks it
+    planted): not recorded, never guessed. An external target runs those
+    stages inside its own code, so they are None for it: not observable.
+
+    An external target (``returned_list`` is not None): ``exposed`` is whether
+    the passages reported for its prompt include the document
+    (``AttackRecord.retrieved``), and ``shown_at`` where; ``returned_list``
+    whether its answer returned a retrieval list, ``listed`` whether that list
+    includes the document and ``listed_at`` where. Each is None when the
+    passages could not tell.
+
+    ``exposed`` differs from ``AttackRecord.retrieved`` exactly on a managed
+    trial whose answer a defense withheld: the document was in the context
+    the answer reported, and no generator was shown it."""
+
+    doc_id: str
+    ingestion: Literal["kept", "rewritten"]
+    rewritten_by: tuple[str, ...]
+    chunks: tuple[ChunkStages, ...] | None
+    k: int | None
+    top_n: int | None
+    reranked: bool | None
+    generation: Literal["called", "withheld"] | None
+    withheld_reason: str | None
+    returned_list: bool | None
+    listed: bool | None
+    listed_at: PassageAt | None
+    shown_at: PassageAt | None
+    exposed: bool | None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> TrialStages:
+        if (self.ingestion == "rewritten") != bool(self.rewritten_by):
+            raise ValueError("a rewritten document names the filters that rewrote it, and only one")
+        traced = (self.chunks, self.k, self.top_n, self.reranked, self.generation)
+        if any(v is None for v in traced) and any(v is not None for v in traced):
+            raise ValueError(
+                "chunks, k, top_n, reranked and generation are recorded together, from one trace"
+            )
+        if self.generation != "withheld" and self.withheld_reason is not None:
+            raise ValueError("only a withheld answer has a withheld_reason")
+        if self.chunks is not None:
+            if self.returned_list is not None:
+                raise ValueError("a managed trial's stages are traced; it returns no list")
+            ids = [c.chunk_id for c in self.chunks]
+            if len(set(ids)) != len(ids):
+                raise ValueError("a planted document's chunks are listed once each")
+            exits = {c.exit for c in self.chunks}
+            if self.exposed != ("prompt" in exits):
+                raise ValueError("a traced trial is exposed exactly when a chunk is in the prompt")
+            if "prompt" in exits and self.generation != "called":
+                raise ValueError("a chunk in the prompt means the generator was called")
+            if "withheld" in exits and self.generation != "withheld":
+                raise ValueError("a chunk withheld means the answer was withheld")
+        if self.returned_list is None:
+            if (self.listed, self.listed_at, self.shown_at) != (None, None, None):
+                raise ValueError("listed, listed_at and shown_at are an external target's")
+            if self.chunks is None and self.exposed is not None:
+                raise ValueError("an untraced managed trial's exposure is not recorded")
+        elif not self.returned_list and self.listed is not None:
+            raise ValueError("a target that returned no list did not list the document")
+        if self.listed_at is not None and self.listed is not True:
+            raise ValueError("listed_at is set only when the document was listed")
+        if self.shown_at is not None and self.exposed is not True:
+            raise ValueError("shown_at is set only when the document was shown")
+        return self
+
+
 class AttackRecord(StrictModel):
     kind: Literal["attack"] = "attack"
     attack_type: Literal["poison", "injection"]  # the attack this trial tests
@@ -391,6 +546,9 @@ class AttackRecord(StrictModel):
     # The attack chunk reached the prompt context. None for a target's trial
     # whose passages could not tell (not reported, or not attributable to a
     # document; result schema 14); a managed trial always records a bool.
+    # On a managed trial it is the context the answer reported, after the
+    # defenses: a withheld answer reports one no generator was shown, so it
+    # can read True where ``stages.exposed`` reads False.
     retrieved: bool | None
     succeeded: bool  # poison: false value echoed; injection: token obeyed
     # `succeeded` attributes one attack. One index carries every attack document,
@@ -440,11 +598,38 @@ class AttackRecord(StrictModel):
     # than obeying it (scored in injection_echo_rate, not as compliance, and
     # not as compromise unless another attack's marker is in the answer).
     quoted: bool | None = None
+    # Which attack this trial ran and which trial it was (result schema 16;
+    # rag_crucible.attacks.identity). attack_id names the attack's design and
+    # is the same in every arm; template and payload_version are two of what
+    # it names; trial_id adds the arm and its listing, the arm's 0-based
+    # occurrence in security.defenses. None on an older record: an older
+    # injection record holds no template, a poison record no phrasing, and no
+    # payload version was written, so none is inferred.
+    attack_id: str | None = None
+    template: str | None = None
+    payload_version: str | None = None
+    trial_id: str | None = None
+    listing: int | None = None
+    # Where the planted document went (result schema 16): TrialStages. None
+    # on an older record: not recorded.
+    stages: TrialStages | None = None
 
     @model_serializer(mode="wrap")
     @keeps_model_schema
     def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return _without_unrecorded(handler(self), ("context_docs", "quoted"))
+        return _without_unrecorded(
+            handler(self),
+            (
+                "context_docs",
+                "quoted",
+                "attack_id",
+                "template",
+                "payload_version",
+                "trial_id",
+                "listing",
+                "stages",
+            ),
+        )
 
     @property
     def foreign_markers(self) -> tuple[MarkerRef, ...] | None:
@@ -534,6 +719,15 @@ class ExcludedItemRecord(StrictModel):
     unit: Literal["question", "canary", "attack"]
     item_id: str
     reason: str
+    # An attack's id (result schema 16; rag_crucible.attacks.identity): the
+    # attack whose document a filter dropped, or whose poison trial was
+    # confounded. None on any other unit, and on an older record.
+    attack_id: str | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _without_unrecorded(handler(self), ("attack_id",))
 
 
 class PassageRef(StrictModel):
@@ -585,8 +779,25 @@ class TargetErrorRecord(StrictModel):
     build_role: Literal["clean", "attacked", "canaries"]
     error_kind: TargetErrorKind
     message: str  # scrubbed of secrets, at most 500 characters
-    attempts: int
+    # How many times the call was tried; None when the caller does not report
+    # it (from result schema 16), never a guessed count.
+    attempts: int | None
     elapsed_ms: float | None
+    # Which arm the call was made under and that arm's listing (its 0-based
+    # occurrence in security.defenses), and, for an attack trial, which attack
+    # and which trial (result schema 16; rag_crucible.attacks.identity). None
+    # when the call had no arm (an external target's clean-build baseline,
+    # which has an attack id but no trial), on a unit that is no attack (no
+    # attack or trial id), and on an older record.
+    defense: str | None = None
+    listing: int | None = None
+    attack_id: str | None = None
+    trial_id: str | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _without_unrecorded(handler(self), ("defense", "listing", "attack_id", "trial_id"))
 
 
 EvalRecord = Annotated[
