@@ -288,9 +288,14 @@ def test_load_spec_errors_name_the_file(tmp_path: Path) -> None:
         load_spec(bad)
 
 
-def test_corpus_config_requires_documents() -> None:
-    with pytest.raises(ValidationError):
-        CorpusConfig()  # type: ignore[call-arg]
+def test_corpus_documents_is_required_but_for_a_connected_target() -> None:
+    """The model takes it optional; the spec requires it unless its target is
+    connected (asked questions only), whose folder only checks labels."""
+    assert CorpusConfig().documents is None
+    raw = _minimal_spec_dict()
+    raw["corpus"] = {"qa": "datasets/seeded/qa.jsonl"}
+    with pytest.raises(ValidationError, match=r"corpus\.documents is required"):
+        RunSpec.model_validate(raw)
 
 
 def _spec_with_suites(suites: dict[str, object]) -> dict[str, object]:

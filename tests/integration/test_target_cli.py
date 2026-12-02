@@ -489,6 +489,7 @@ def test_a_tracing_variable_asks_before_the_code_is_imported(tmp_path: Path) -> 
     text = _flat(result)
     assert "your code, in this process (unknown)" in text
     assert "tracing variables set: LANGCHAIN_TRACING_V2" in text
+    assert text.endswith("to send it. Nothing was handed to build()")  # the spec names build:
     assert not sentinel.exists()  # asked, and refused, before the import
 
     out = tmp_path / "yes"

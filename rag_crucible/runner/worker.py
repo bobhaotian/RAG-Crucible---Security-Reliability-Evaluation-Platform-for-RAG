@@ -20,6 +20,13 @@ a remote or unknown destination runs only when the worker was told it may
 otherwise it is marked failed, with the disclosure as its error, and nothing is
 sent.
 
+A run of an HTTP target (RFC §6.4) runs no code of the target's: a background
+worker takes it only when its URL and the variables its request reads are in the
+operator's allowlists in the worker's own environment
+(``RAG_CRUCIBLE_API_TARGET_URLS``, ``RAG_CRUCIBLE_API_TARGET_ENV``), checked when it
+claims the run; otherwise the run is failed, unsent. A remote URL needs
+``assume_yes``, as any remote destination does.
+
 A run of your own RAG (a spec with a Python target, RFC §6.4) is ``inline_only``:
 ``execute_run`` runs one only when called with ``inline=True``, which
 ``execute_or_wait_for_run`` passes in the ``rag-crucible submit`` process that
@@ -40,6 +47,7 @@ from pathlib import Path
 
 from rag_crucible.attacks import CanaryLimitError
 from rag_crucible.config import CorpusChangedError, MissingQuestionsError, RunSpec
+from rag_crucible.config.models import http_target_refusal
 from rag_crucible.dataflow import (
     Flow,
     describe_flows,
@@ -56,7 +64,6 @@ from rag_crucible.paths import index_dir_for, submitted_run_results_dir
 from rag_crucible.runner.models import ClaimedRun, RunRow
 from rag_crucible.runner.store import ResultStore
 from rag_crucible.targets.errors import TargetError
-from rag_crucible.targets.lab import LabTarget
 
 logger = logging.getLogger(__name__)
 
@@ -109,10 +116,22 @@ async def execute_run(
     try:
         spec = RunSpec.model_validate_json(claimed.spec_json)
         if claimed.inline_only or spec.target is not None:
-            if not inline:
+            python = claimed.inline_only or (
+                spec.target is not None and spec.target.kind == "python"
+            )
+            if not inline and python:
                 store.mark_failed(claimed.id, INLINE_ONLY_REFUSAL)
                 logger.warning("run %s refused: %s", claimed.id, INLINE_ONLY_REFUSAL)
                 return
+            if not inline:
+                # An HTTP target a background worker claims: the operator's
+                # allowlists, from this process's own environment (RFC §6.4).
+                refused = http_target_refusal(spec, where="this worker")
+                if refused is not None:
+                    error = f"not run: {refused}; nothing was sent"
+                    store.mark_failed(claimed.id, error)
+                    logger.warning("run %s refused: %s", claimed.id, error)
+                    return
             spec.require_questions()
             acks = target_acks or _default_acks(assume_yes=assume_yes, disclose=disclose)
             try:
@@ -231,7 +250,7 @@ async def _execute_target(
     the suites against it (``fail_fast=False``), and persist the run. A run
     that stops after a build says every namespace its builds used, since build()
     may have written under them; open_target says so for its own stops."""
-    lab: LabTarget = await open_target(spec, acks, spec_dir=spec_dir)
+    lab = await open_target(spec, acks, spec_dir=spec_dir, run_id=claimed.id)
     try:
         result = await run_eval(spec, target=lab, fail_fast=False, run_id=claimed.id)
     except BaseException:

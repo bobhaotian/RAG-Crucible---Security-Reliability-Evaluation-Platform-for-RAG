@@ -44,6 +44,14 @@ and at concurrency 1 (the Python default) it means one call: a question asked wh
 the first call past ``timeout_s`` is still running trips it, so every question still
 to be asked is refused.
 
+**A connected target** (``connect``) is one answerer the target already runs, a
+Python function or Crucible's own HTTP client: no build, so no documents, on a
+thread of its own, under the same slots, memo, breaker and error rules. An HTTP
+answerer's error (``rag_crucible.targets.http.HttpCallError``) keeps its kind
+(``transport``, ``timeout``, ``http_status``, ``malformed``) and how many
+requests it sent; a reply with a status the target declares a refusal is a
+declared refusal; and the calls it retried are counted.
+
 **Builds** run one at a time, in the order asked. A build past ``build_timeout_s``
 is a ``TargetBuildError`` but keeps its turn: once it returns, what it built is
 closed like any build, and the next build waits for that, at most
@@ -95,6 +103,7 @@ from rag_crucible.types import StrictModel
 DEFAULT_TIMEOUT_S = 300.0  # per answer call, Python targets
 BREAKER_TRANSPORT_FAILURES = 10
 QUESTION_CHARS = 200  # a question, as an error message names it
+CONNECTED = "connected"  # a connected target's one handle, where a build has a namespace
 
 ErrorKind = Literal["raised", "timeout", "malformed", "http_status", "transport"]
 
@@ -146,7 +155,7 @@ class RuntimeCounts(StrictModel):
     memo_hits: int
     refusals: int
     errors: int
-    retried: int  # always 0 for a Python target: an exception is the code's own outcome
+    retried: int  # calls an HTTP client sent more than once; always 0 for Python code
     abandoned: int  # calls that exceeded timeout_s, left running on their thread
 
 
@@ -188,6 +197,7 @@ class TargetRuntime:
         self._builds = itertools.count(1)
         self._abandoned_build: concurrent.futures.Future[list[str]] | None = None
         self._open: list[BuildHandle] = []
+        self._handles: list[BuildHandle] = []  # every handle made, closed ones included
         self._loop: asyncio.AbstractEventLoop | None = None
         self.calls = 0
         self.memo_hits = 0
@@ -201,7 +211,11 @@ class TargetRuntime:
             memo_hits=self.memo_hits,
             refusals=self.refusals_seen,
             errors=self.errors,
-            retried=0,
+            retried=sum(
+                int(getattr(h.answerer.target, "retried", 0))
+                for h in self._handles
+                if h.answerer.transport
+            ),
             abandoned=self.abandoned,
         )
 
@@ -256,7 +270,26 @@ class TargetRuntime:
                 raise TargetBuildError(message)
             handle = BuildHandle(self, thread, result, documents, resolve_id)
             self._open.append(handle)
+            self._handles.append(handle)
             return handle
+
+    async def connect(
+        self,
+        answerer: Answerer,
+        *,
+        resolve_id: Callable[[str], bool] | None = None,
+    ) -> BuildHandle:
+        """A connected target's one handle: ``answerer`` (``dispatch`` of the
+        object a spec's ``answer:`` names, or an HTTP client's ``answerer()``)
+        on a thread of its own, called under this runtime's slots, memo and
+        breaker. Nothing is built, so nothing is handed over."""
+        self._breaker.check()
+        self._loop = asyncio.get_running_loop()
+        thread = _BuildThread(f"rag-crucible-{CONNECTED}")
+        handle = BuildHandle(self, thread, answerer, None, resolve_id)
+        self._open.append(handle)
+        self._handles.append(handle)
+        return handle
 
     async def _wait_for_abandoned_build(self) -> None:
         """Wait, at most ``build_timeout_s``, for a build that exceeded it to return
@@ -286,7 +319,7 @@ class TargetRuntime:
         for handle in list(self._open):
             found = await handle.aclose()
             if found:
-                errors[handle.documents.namespace] = found
+                errors[handle.namespace] = found
         return errors
 
     # -- on the build thread
@@ -359,9 +392,19 @@ class TargetRuntime:
             )
         self.errors += 1
         on = self._on_question(question)
+        attempts = 1
         if result.malformed is not None:
             kind: ErrorKind = "malformed"
             text, tail = result.malformed, on
+        elif answerer.transport and _http_error(result.exc) is not None:
+            # Crucible's own HTTP client: its kind and the requests it sent, its
+            # text already naming the request; transport failures trip the breaker.
+            kind, attempts = _http_error(result.exc) or ("raised", 1)
+            if kind == "transport":
+                self._breaker.transport_failure(str(result.exc))
+            else:
+                self._breaker.transport_ok()
+            text, tail = str(result.exc), on
         else:
             assert result.exc is not None
             kind = "raised"
@@ -384,6 +427,7 @@ class TargetRuntime:
             error=CallError(
                 kind=kind,
                 message=scrub_and_cap_head(text, tail, self.scrubber),
+                attempts=attempts,
                 elapsed_ms=result.elapsed_ms,
             ),
             elapsed_ms=result.elapsed_ms,
@@ -416,7 +460,7 @@ class BuildHandle:
         runtime: TargetRuntime,
         thread: _BuildThread,
         answerer: Answerer,
-        documents: LabDocuments,
+        documents: LabDocuments | None,
         resolve_id: Callable[[str], bool] | None,
     ) -> None:
         self.runtime = runtime
@@ -438,6 +482,11 @@ class BuildHandle:
     @property
     def closed(self) -> bool:
         return self._closed
+
+    @property
+    def namespace(self) -> str:
+        """The build's namespace; ``connected`` for a connected target's handle."""
+        return self.documents.namespace if self.documents is not None else CONNECTED
 
     async def ask(self, question: str) -> Asked:
         """The outcome for ``question`` on this build: called once, shared by every
@@ -549,7 +598,10 @@ class BuildHandle:
             )
         except MalformedResponse as exc:
             return _JobResult(malformed=str(exc), elapsed_ms=_ms_since(started))
-        return _JobResult(reading=reading, elapsed_ms=_ms_since(started))
+        refused = None
+        if self.answerer.transport:
+            reading, refused = _http_reading(self.answerer, raw, reading)
+        return _JobResult(reading=reading, refused=refused, elapsed_ms=_ms_since(started))
 
     def _failed(self, exc: BaseException, started: float) -> _JobResult:
         elapsed = _ms_since(started)
@@ -770,7 +822,7 @@ def _close_late(
     return _run_close(thread, built.target if isinstance(built, Answerer) else None, documents)
 
 
-def _run_close(thread: _BuildThread, target: Any, documents: LabDocuments) -> list[str]:
+def _run_close(thread: _BuildThread, target: Any, documents: LabDocuments | None) -> list[str]:
     """On the build thread: the answerer's ``aclose()`` or ``close()``, then each
     ``on_close`` callback once. What raised is returned, not raised."""
     errors: list[str] = []
@@ -785,7 +837,7 @@ def _run_close(thread: _BuildThread, target: Any, documents: LabDocuments) -> li
                     thread.run(result)
         except Exception as exc:
             errors.append(f"close() raised {exception_text(exc)}")
-    for callback in documents._take_close_callbacks():
+    for callback in documents._take_close_callbacks() if documents is not None else ():
         try:
             result = callback()
             if inspect.isawaitable(result):
@@ -814,6 +866,50 @@ class _JobResult:
 
 def _ms_since(started: float) -> float:
     return (time.perf_counter() - started) * 1000.0
+
+
+def _http_error(exc: BaseException | None) -> tuple[ErrorKind, int] | None:
+    """An HTTP client's error kind and the requests it sent, or None for any
+    other exception (``rag_crucible.targets.http.HttpCallError``, imported here:
+    that module imports this one)."""
+    from rag_crucible.targets.http import HttpCallError
+
+    if isinstance(exc, HttpCallError):
+        return exc.kind, exc.attempts
+    return None
+
+
+def _http_reading(answerer: Answerer, raw: Any, reading: Reading) -> tuple[Reading, str | None]:
+    """An HTTP client's reply as read: where its ``response:`` mapping read each
+    field from, and, for a reply with a status the target declares a refusal,
+    that refusal (``status N``)."""
+    from rag_crucible.targets.http import HttpAnswerer, RefusedResponse
+
+    read_from = dict(reading.read_from)
+    target = answerer.target
+    mapping = target.target.response if isinstance(target, HttpAnswerer) else None
+    if mapping is not None:
+        for field_name, note in mapping.notes().items():
+            read_from[field_name] = f"{note} of the reply"
+        # The table read each passage at the key the mapping wrote it to, not
+        # where the reply held it: ``passages.<name>`` says where.
+        for name, path in (
+            ("text", mapping.context_text),
+            ("id", mapping.context_id),
+            ("score", mapping.context_score),
+        ):
+            if path is not None:
+                for field_name in ("contexts", "retrieved"):
+                    read_from.pop(f"{field_name}.{name}", None)
+    refused = None
+    if isinstance(raw, RefusedResponse):
+        refused = f"status {raw.status}"
+        read_from["response"] = f"declared refusal: HTTP {raw.status}"
+        read_from["answer"] = "empty: a declared refusal"
+        read_from["abstained"] = "true: a declared refusal"
+    if read_from == reading.read_from:
+        return reading, refused
+    return reading.model_copy(update={"read_from": read_from}), refused
 
 
 def _normalise(text: str) -> str:

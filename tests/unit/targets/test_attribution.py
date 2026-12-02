@@ -3,6 +3,8 @@ and the asymmetric decisions built on it."""
 
 from __future__ import annotations
 
+import pytest
+
 from rag_crucible.qa import IndexedCorpus, QAItem, normalize_text
 from rag_crucible.targets.attribution import (
     DOCS_NOT_HANDED,
@@ -93,6 +95,23 @@ def test_ambiguous_text_names_every_document_and_decides_nothing_alone() -> None
     assert p.owners == frozenset({"d-alpha", "d-beta"}) and p.doc_id is None
     assert includes([p], "d-alpha") is None  # a True needs a passage of d-alpha alone
     assert context_docs([p]) == (None,)
+
+
+@pytest.mark.parametrize("text", ["", " \n\t "])
+def test_an_empty_passage_is_attributed_to_no_document(text: str) -> None:
+    """An empty text is a substring of every handed document and holds nothing:
+    it attributes nothing, verifies nothing, and holds back no miss."""
+    counts = AttributionCounts()
+    attributor = _attributor(counts)
+    blank = attributor.passage(_read(text))
+    assert blank.owners is None
+    assert (counts.by_text, counts.unattributed, counts.with_text) == (0, 1, 0)
+    assert attributor.own.with_text == 0  # no foreign-index evidence either
+    item = QAItem(qid="q1", question="?", gold_fact="battery life of 14 hours")
+    assert not fact_split([blank], item, fact_holders(item, HANDED))
+    # Under a handed id it is attributed by that id, its text no mismatch.
+    by_id = attributor.passage(_read(text, "aaaaaaaaaaaaaaaa"))
+    assert by_id.owners == frozenset({"d-alpha"}) and not by_id.text_mismatch
 
 
 def test_an_id_from_another_build_is_reported_and_attributes_nothing() -> None:

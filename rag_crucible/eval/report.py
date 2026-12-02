@@ -623,12 +623,12 @@ def target_line(target: TargetRecord) -> str:
     calls, 0 refused, 2 errors, 0 retried · builds 4.1 s · namespaces used:
     crucible-3f9a…, …``."""
     o = target.observed
+    calls = f"target: {o.calls} calls, {o.refusals} refused, {o.errors} errors, {o.retried} retried"
+    if target.mode == "connected":
+        return f"{calls} · no builds (a connected target is handed no document)"
     seconds = sum(b.seconds or 0.0 for b in target.builds)
     namespaces = ", ".join(b.namespace for b in target.builds) or "none"
-    return (
-        f"target: {o.calls} calls, {o.refusals} refused, {o.errors} errors, {o.retried} "
-        f"retried · builds {seconds:.1f} s · namespaces used: {namespaces}"
-    )
+    return f"{calls} · builds {seconds:.1f} s · namespaces used: {namespaces}"
 
 
 def _target_security_notes(target: TargetRecord) -> list[str]:
@@ -714,19 +714,24 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
     )
     if read:
         lines += [f"- read: {read}"]
+    connected = target.mode == "connected"
+    where = "a document of corpus.documents" if connected else "a handed document"
     lines += [
         f"- passages: {o.passages} ({o.passages_with_text} with text, {o.passages_with_id} with "
         f"an id, {o.passages_with_score} scored) on {o.responses_with_contexts} answers that "
         f"reported them; {o.joined_contexts} joined into one string",
-        f"- attributed to a handed document: {o.attributed_by_id} by id, {o.attributed_by_text} "
+        f"- attributed to {where}: {o.attributed_by_id} by id, {o.attributed_by_text} "
         f"by text; {o.unattributed} not attributed; {o.unresolved_ids} ids resolved to nothing"
         + (
             f" (e.g. {', '.join(_plain(x) for x in o.unresolved_examples)})"
             if o.unresolved_examples
             else ""
         )
-        + f"; {o.foreign_passages} handed only to another build",
+        + ("" if connected else f"; {o.foreign_passages} handed only to another build"),
     ]
+    if connected and o.id_prefix is not None:
+        shown = f"`{_plain(o.id_prefix)}`" if o.id_prefix else "none (ids are corpus paths)"
+        lines.append(f"- passage ids resolved under the prefix {shown}")
     if o.passage_chars:
         lines.append(
             "- passage length (characters, p10/p50/p90): "
@@ -749,22 +754,30 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
             if o.split_fact_questions
             else ""
         )
-        lines.append(
-            f"- labels resolved against the documents handed to the clean build "
-            f"({target.label_resolution} level){split}"
+        against = (
+            "corpus.documents, a label-check copy of the folder your system indexed"
+            if connected
+            else "the documents handed to the clean build"
         )
-    lines.append(
-        f"- injection answers quoting their payload: {o.quoted_injection_trials} · poison "
-        f"trials confounded by the clean answer: {o.confounded_poison_trials}"
-    )
-    # A target opened from its spec (probe "passed") had its imports scanned
-    # too; a library caller's (probe "not_run") did not.
-    unscanned = "none" if target.probe == "passed" else "not scanned"
-    lines.append(
-        f"- SDKs found: {', '.join(target.remote_sdks) or unscanned} · trace exporters: "
-        f"{', '.join(target.trace_exporters) or unscanned} · stores acknowledged: "
-        f"{', '.join(target.stores_acknowledged) or 'none'}"
-    )
+        lines.append(
+            f"- labels resolved against {against} ({target.label_resolution} level){split}"
+        )
+    if not connected:
+        lines.append(
+            f"- injection answers quoting their payload: {o.quoted_injection_trials} · poison "
+            f"trials confounded by the clean answer: {o.confounded_poison_trials}"
+        )
+    if target.kind == "http":
+        lines.append("- SDKs found: none scanned (an HTTP target runs no code in this process)")
+    else:
+        # A target opened from its spec (probe "passed", or a connected one) had
+        # its imports scanned too; a library caller's (probe "not_run") did not.
+        unscanned = "none" if target.probe == "passed" or connected else "not scanned"
+        lines.append(
+            f"- SDKs found: {', '.join(target.remote_sdks) or unscanned} · trace exporters: "
+            f"{', '.join(target.trace_exporters) or unscanned} · stores acknowledged: "
+            f"{', '.join(target.stores_acknowledged) or 'none'}"
+        )
     lines += [f"- note: {_plain(n)}" for n in target.notes]
     lines.append("")
     unmeasured: dict[str, list[str]] = {}
