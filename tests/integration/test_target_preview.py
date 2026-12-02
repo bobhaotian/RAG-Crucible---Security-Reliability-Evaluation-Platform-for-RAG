@@ -445,8 +445,8 @@ PAYLOAD_QUESTION = {
     "answer": "15 kg",
 }
 GOLD_DOCS_WHY = (
-    "whether a passage is relevant to a gold_docs label the first answer's question does not "
-    "carry is read only by the retrieval suite"
+    "whether the passages of a gold_docs question other than the first answer's are relevant is "
+    "read only by the retrieval suite"
 )
 GOLD_DOCS_UNREAD = (
     f"not measurable for this target: none known before the suites run ({GOLD_DOCS_WHY}; each "
@@ -512,6 +512,63 @@ def _printed(said: list[str]) -> list[str]:
     start = next(i for i, line in enumerate(said) if line.startswith(preview.HEAD))
     end = next(i for i, line in enumerate(said) if line.startswith("plan:"))
     return [line for line in said[start:end] if not line.startswith("hint: ")]
+
+
+GOLD_AT_300 = {"gold_docs": ["products/at-300-spec.md"]}
+CARRIED = "the first answer carried what the metrics read"
+
+
+def _same_label(count: int) -> list[dict[str, Any]]:
+    """The seeded set, its first ``count`` questions labelled by
+    products/at-300-spec.md alone (their gold_fact's document) in place of
+    their gold_fact: the first and the next share one gold_docs label."""
+    seeded = [json.loads(line) for line in (SEEDED / "qa.jsonl").read_text("utf-8").splitlines()]
+    relabelled = [
+        {"qid": q["qid"], "question": q["question"], "answer": q["answer"], **GOLD_AT_300}
+        for q in seeded[:count]
+    ]
+    assert all(q["gold_doc"] == GOLD_AT_300["gold_docs"][0] for q in seeded[:count])
+    return [*relabelled, *seeded[count:]]
+
+
+@pytest.mark.parametrize(
+    ("suites", "printed"),
+    [
+        ({}, [GOLD_DOCS_UNREAD]),
+        (
+            {"faithfulness": {"judge": {"kind": "heuristic"}}},
+            ["not measurable for this target: citation metrics", _no_others(GOLD_DOCS_WHY)],
+        ),
+    ],
+    ids=["retrieval", "retrieval+faithfulness"],
+)
+async def test_a_later_gold_docs_question_carrying_the_first_ones_label_is_left_to_the_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suites: dict[str, Any], printed: list[str]
+) -> None:
+    """Three questions labelled by one gold document: the first answer, the
+    gold passage then a passage of no handed document, decides the first
+    question's rank and recall, but the second's answer ranks another
+    document first, so its snippet leaves that question undecided and all 7
+    retrieval metrics unsupported. The first answer's snippet is what leaves
+    any later answer undecided whenever its gold passage does not come first,
+    so the list says the limit and never that the first answer carried what
+    the metrics read."""
+    spec = _spec(
+        tmp_path,
+        SNIPPET_AFTER_GOLD,
+        questions=_same_label(3)[:3],
+        retrieval={"k_values": [1]},
+        **suites,
+    )
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    retrieval = {k: why for k, why in _not_measured(result).items() if k[0] == "retrieval"}
+    assert len(retrieval) == 7
+    assert all(
+        why.startswith("on 1 of 3 responses Crucible could not tell") for why in retrieval.values()
+    )
+    assert _uncovered(opened.items, result) == retrieval
+    assert _printed(opened.said) == printed
+    assert CARRIED not in "\n".join(opened.said)
 
 
 @pytest.mark.parametrize(
@@ -658,6 +715,9 @@ SUITE_SETS = {
 # question labelled by its gold document (products/at-300-spec.md) alone.
 WITH_GOLD_DOCS = "seeded+gold_docs"
 GOLD_DOCS_FIRST = "gold_docs-first"
+# The seeded set, its first three questions labelled by the first one's gold
+# document alone: no later label differs from the first question's.
+SAME_LABEL = "gold_docs-same-label"
 TARGETS = {
     "template": (TEMPLATE, None),
     "text-only": (TEXT_ONLY, None),
@@ -667,14 +727,18 @@ TARGETS = {
     "snippet-after-gold": (SNIPPET_AFTER_GOLD, WITH_GOLD_DOCS),
     "snippet-first": (SNIPPET_FIRST, WITH_GOLD_DOCS),
     "snippet-after-gold-docs-first": (SNIPPET_AFTER_GOLD, GOLD_DOCS_FIRST),
+    "snippet-after-gold-same-label": (SNIPPET_AFTER_GOLD, SAME_LABEL),
 }
 
 
 def _questions(kind: str | None) -> list[dict[str, Any]] | None:
-    """None: the seeded set. Else the seeded set and CB_2_LATER after it,
-    with (GOLD_DOCS_FIRST) its first question GOLD_DOCS_QUESTION."""
+    """None: the seeded set. SAME_LABEL: ``_same_label(3)``. Else the seeded
+    set and CB_2_LATER after it, with (GOLD_DOCS_FIRST) its first question
+    GOLD_DOCS_QUESTION."""
     if kind is None:
         return None
+    if kind == SAME_LABEL:
+        return _same_label(3)
     seeded = [json.loads(line) for line in (SEEDED / "qa.jsonl").read_text("utf-8").splitlines()]
     if kind == GOLD_DOCS_FIRST:
         assert seeded[0]["question"] == GOLD_DOCS_QUESTION["question"]

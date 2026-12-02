@@ -48,11 +48,12 @@ from the spec alone. What
 the first answer shows is said as that: the other answers may differ from it,
 and a metric whose observations one answer cannot show (a fact split by the
 target's chunker, R_SPLIT; text a passage's document does not hold on a later
-answer; R_ATTR for a ``gold_docs`` label the question the preflight asked does
-not carry: an attributed passage, or one several documents hold, before a
-passage of no handed document or the gold one, since which documents are gold
-each question's own label says; R_ATTR for a planted document, found by its
-own id or text) is not named.
+answer; R_ATTR for a ``gold_docs`` question other than the one the preflight
+asked: under a label that question does not carry, an attributed passage, or
+one several documents hold, before a passage of no handed document or the gold
+one, since which documents are gold each question's own label says, and under
+its own label, where a later answer ranks its gold passage; R_ATTR for a
+planted document, found by its own id or text) is not named.
 
 **The list cannot read as complete.** Whatever it names from the spec, it
 ends on a line that says it was read from the first answer and that each
@@ -61,8 +62,10 @@ when it shows nothing, ``and no others known before the suites run (…; each
 suite's report is the record)`` (``none known …`` when the spec settles
 nothing either). Each limit of the first answer that applies is said on that
 line, whatever else the list names (``first_answer_limits``: a ``gold_docs``
-label its question does not carry, a planted document when a passage of the
-first answer was not attributed by its id); with none and nothing shown,
+question other than the one asked, by a label that question does not carry
+or beside a passage of the first answer no single handed document holds; a
+planted document when a passage of the first answer was not attributed by
+its id); with none and nothing shown,
 that the first answer carried what the metrics read; with no question asked,
 that. The list never says a metric will be measured.
 
@@ -125,8 +128,8 @@ PLANTED_WHY = (
     "is read only by the"
 )
 GOLD_DOCS_WHY = (
-    "whether a passage is relevant to a gold_docs label the first answer's question does not "
-    "carry is read only by the retrieval suite"
+    "whether the passages of a gold_docs question other than the first answer's are relevant is "
+    "read only by the retrieval suite"
 )
 DOCS_CONTEXTS = "docs/targets.md#contexts"
 
@@ -439,13 +442,14 @@ def first_answer_limits(
     plan: RunPlan,
 ) -> list[str]:
     """Why the first answer cannot show what a metric the list does not name
-    will read, each reason that applies: a ``gold_docs`` label the question
-    asked does not carry, whose relevance the retrieval suite alone reads; a
-    passage of the first answer not attributed by an id that resolves, when
+    will read, each reason that applies: a ``gold_docs`` question other than
+    the one asked, whose relevance the retrieval suite alone reads
+    (``gold_docs_unread``); a passage of the first answer not attributed by
+    an id that resolves, when
     the list does not name the planted rates: a planted document is found
     only by its own id or text, which no answer of the clean build shows."""
     reasons: list[str] = []
-    if gold_docs_unread(spec, lab, qa_items):
+    if gold_docs_unread(spec, lab, qa_items, first):
         reasons.append(GOLD_DOCS_WHY)
     passages = first.contexts if first is not None else None
     # None: the planted rates are named R_CTX; never attributed: R_ATTR.
@@ -463,24 +467,36 @@ def first_answer_limits(
     return reasons
 
 
-def gold_docs_unread(spec: RunSpec, lab: LabTarget, qa_items: Sequence[QAItem]) -> bool:
-    """Whether the retrieval suite scores some question by a ``gold_docs``
-    label the question the preflight asked does not carry (it carries none, or
-    another): whether a passage is relevant to that label is then read only by
-    the suite."""
+def gold_docs_unread(
+    spec: RunSpec,
+    lab: LabTarget,
+    qa_items: Sequence[QAItem],
+    first: Observation | None = None,
+) -> bool:
+    """Whether the retrieval suite scores a ``gold_docs`` question whose
+    passages' relevance the first answer cannot show: one by a label the
+    question the preflight asked does not carry (it carries none, or
+    another); or any question other than that one, when a passage of the
+    first answer (``first``) is of no handed document or several hold it,
+    since such a passage is relevant to no label for certain, and each other
+    answer's relevance then turns on where its own gold passage ranks, under
+    the first question's label too. Whether those passages are relevant is
+    then read only by the suite."""
     suites = spec.suites
     handed = lab.indexed()
-    if suites is None or suites.retrieval is None or handed is None:
+    if suites is None or suites.retrieval is None or handed is None or not qa_items:
         return False
     asked = _asked_by_gold_docs(lab, qa_items)
     own = frozenset(asked.gold_docs) if asked is not None else None
-    return any(
-        item.gold_fact is None
-        and item.gold_docs
-        and frozenset(item.gold_docs) != own
-        and handed_label_reason(item, handed) is None
+    scored = [
+        item
         for item in qa_items
-    )
+        if item.gold_fact is None and item.gold_docs and handed_label_reason(item, handed) is None
+    ]
+    if any(frozenset(item.gold_docs) != own for item in scored):
+        return True
+    others = [item for item in scored if item.question != qa_items[0].question]
+    return bool(others) and first is not None and _undecided_by_some_label(first)
 
 
 def unmeasurable_lines(
@@ -638,6 +654,14 @@ def _never_attributed(passages: Sequence[Passage] | None) -> bool:
     return bool(passages) and all(
         p.owners is None and (p.joined or p.text is None) for p in passages or ()
     )
+
+
+def _undecided_by_some_label(first: Observation) -> bool:
+    """Some passage of the first answer, in ``contexts`` or ``retrieved``,
+    is of no handed document or is held by several: under some ``gold_docs``
+    label it can be told neither relevant nor not (``attribution.relevant``)."""
+    passages = [*(first.contexts or ()), *(first.retrieved or ())]
+    return any(p.owner_sources is None or len(p.owner_sources) > 1 for p in passages)
 
 
 def _attributed_by_id(passages: Sequence[Passage], ids: frozenset[str]) -> bool:
