@@ -360,15 +360,34 @@ def test_a_typed_python_ref_without_docs_is_connected_or_refused(project: Path) 
             "with no DOCS, live.py:answer runs as a connected target, which is handed no "
             "document, so drop it",
         ),
+        *[
+            (
+                [*docs, "--questions", "qa.jsonl", "--target", "conn.yaml", "--allow-store", "q"],
+                "error: --allow-store acknowledges a store build() may write planted documents "
+                "to; conn.yaml names a connected target (answer:), which is handed no document, "
+                "so drop it",
+            )
+            for docs in ([], ["docs"])
+        ],
     ],
-    ids=["managed-without-docs", "allow-store", "query", "allow-store-connected"],
+    ids=[
+        "managed-without-docs",
+        "allow-store",
+        "query",
+        "allow-store-connected",
+        "allow-store-connected-file",
+        "allow-store-connected-file-docs",
+    ],
 )
 def test_scan_refuses_before_anything_is_sent(project: Path, args: list[str], message: str) -> None:
+    (project / "conn.yaml").write_text("target:\n  answer: live.py:answer\n", encoding="utf-8")
     result = _scan(*args)
     assert result.exit_code == 2, result.output
     assert message in _flat(result.output)
     assert "validation error" not in result.output  # one line, not a pydantic dump
     assert len(result.output.strip().splitlines()) == 1, result.output
+    if "conn.yaml" in args:  # its answer: names the mode, DOCS or not
+        assert "no DOCS" not in result.output
 
 
 def test_an_object_with_an_answering_method_is_named_by_its_method(project: Path) -> None:

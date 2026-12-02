@@ -1017,10 +1017,16 @@ def _scan_target(
             )
         if allow_store and "answer" in block:
             # Before validation, which would name target.stores, a key never written.
+            # A ref typed here gets answer: only without DOCS; a file's block names it.
+            typed = parse_ref(text).kind in ("file", "module")
+            runs = (
+                f"with no DOCS, {text} runs as a connected target"
+                if typed
+                else f"{text} names a connected target (answer:)"
+            )
             raise TargetLoadError(
                 "--allow-store acknowledges a store build() may write planted documents to; "
-                f"with no DOCS, {text} runs as a connected target, which is handed no "
-                "document, so drop it"
+                f"{runs}, which is handed no document, so drop it"
             )
         spec = target_scan_spec(
             docs,
