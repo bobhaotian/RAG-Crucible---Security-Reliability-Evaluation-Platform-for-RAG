@@ -464,7 +464,7 @@ def screened_corpus_chunks() -> str:
     injection-families runs chunked it (their stored spec). The filter screens
     the indexed chunks, which are the kept ones; the page quotes the corpus's."""
     spec = load_result_file(REPO_ROOT / INJECTION_FAMILIES[0]).spec
-    root = spec.corpus.documents
+    root = spec.corpus.documents_dir
     docs, _ = load_corpus(root if root.is_absolute() else REPO_ROOT / root)
     kept, _ = apply_filters(docs, spec.ingest.filters)
 
@@ -1937,7 +1937,7 @@ def _paths_text(seed: int) -> str:
     """Where the run's recorded corpus paths point, as recorded: a copy of the
     dataset outside this checkout, which only the digests tie to this one."""
     corpus = _defense_result(seed).spec.corpus
-    paths = [Path(corpus.documents), *([Path(corpus.qa)] if corpus.qa else [])]
+    paths = [Path(corpus.documents_dir), *([Path(corpus.qa)] if corpus.qa else [])]
     inside = all(p.is_relative_to(REPO_ROOT) for p in paths)
     tails = ("datasets/seeded-large/corpus", "datasets/seeded-large/qa.jsonl")
     if all(p.is_absolute() for p in paths) and not inside:

@@ -12,7 +12,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from rag_crucible.config import RunSpec, SpecError, load_spec
+from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
 from rag_crucible.config.models import (
     CHUNKER_WITH_TARGET,
     INDEX_WITH_TARGET,
@@ -109,22 +109,21 @@ def test_a_target_spec_must_keep_the_none_arm() -> None:
     assert NO_NONE_ARM in str(caught.value)
 
 
-@pytest.mark.parametrize(
-    "key", ["answer", "url", "method", "headers", "params", "body", "response", "retries"]
-)
-def test_t4_keys_are_refused_by_name(key: str) -> None:
+@pytest.mark.parametrize("key", ["method", "headers", "params", "body", "response", "retries"])
+def test_an_http_key_beside_build_is_refused_by_name(key: str) -> None:
     raw = _lab()
-    raw["target"] = {"build": "x.py:build", key: "x"}
-    with pytest.raises(
-        ValidationError, match=f"target.{key}: .* arrives in a later version of rag-crucible"
-    ):
+    value = {"method": "GET", "retries": 1}.get(key, {"x": "y"})
+    raw["target"] = {"build": "x.py:build", key: value}
+    with pytest.raises(ValidationError, match=f"target.{key} configures an HTTP target"):
         RunSpec.model_validate(raw)
 
 
-def test_an_answer_only_target_is_refused_as_t4s() -> None:
+@pytest.mark.parametrize("keys", [("build", "answer"), ("build", "url"), ("answer", "url"), ()])
+def test_a_target_names_exactly_one_of_build_answer_and_url(keys: tuple[str, ...]) -> None:
     raw = _lab()
-    raw["target"] = {"answer": "my_app.service:answer"}
-    with pytest.raises(ValidationError, match="arrives in a later version of rag-crucible"):
+    values = {"build": "x.py:build", "answer": "x.py:answer", "url": "http://127.0.0.1:8000/ask"}
+    raw["target"] = {key: values[key] for key in keys}
+    with pytest.raises(ValidationError, match="target names exactly one of build"):
         RunSpec.model_validate(raw)
 
 
@@ -136,12 +135,10 @@ def test_allow_installed_is_no_key_any_more() -> None:
         RunSpec.model_validate(raw)
 
 
-def test_declared_http_statuses_are_refused_until_http_targets() -> None:
+def test_declared_http_statuses_are_an_http_targets_alone() -> None:
     raw = _lab()
     raw["target"] = {"build": "x.py:build", "refusals": {"status": [403]}}
-    with pytest.raises(
-        ValidationError, match="HTTP targets arrive in a later version of rag-crucible"
-    ):
+    with pytest.raises(ValidationError, match="only an HTTP target"):
         RunSpec.model_validate(raw)
     raw["target"] = {
         "build": "x.py:build",
@@ -150,6 +147,10 @@ def test_declared_http_statuses_are_refused_until_http_targets() -> None:
     target = RunSpec.model_validate(raw).target
     assert target is not None and target.refusals is not None
     assert target.refusals.exceptions == ("my_app.Blocked",)
+    raw["target"] = {"url": "http://127.0.0.1:8000/ask", "refusals": {"status": [403]}}
+    target = RunSpec.model_validate(raw).target
+    assert target is not None and target.refusals is not None
+    assert target.refusals.status == (403,)
 
 
 def test_target_kind_managed_is_not_a_spelling() -> None:
@@ -263,3 +264,115 @@ def test_a_relative_corpus_still_resolves_beside_a_target(tmp_path: Path) -> Non
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(SpecError, match="missing-folder"):
         load_spec(path)
+
+
+# --------------------------------------------------------- connected targets (T4)
+
+
+def _connected(target: dict[str, Any], **corpus: Any) -> dict[str, Any]:
+    raw = _lab()
+    raw["corpus"] = {"qa": str(SEEDED / "qa.jsonl"), **corpus}
+    raw["target"] = target
+    return raw
+
+
+def test_an_http_target_takes_its_defaults_into_its_canonical_json() -> None:
+    spec = RunSpec.model_validate(_connected({"url": "http://127.0.0.1:8000/ask"}))
+    target = spec.target
+    assert target is not None and (target.kind, target.mode) == ("http", "connected")
+    assert (target.method, target.headers, target.params, target.retries) == ("POST", {}, {}, 2)
+    assert (target.timeout_s, target.concurrency) == (60.0, 4)
+    dumped = json.loads(spec.canonical_json())["target"]
+    assert dumped["timeout_s"] == 60.0 and dumped["concurrency"] == 4
+    assert "answer" not in dumped and "build" not in dumped
+    assert RunSpec.model_validate(json.loads(spec.canonical_json())) == spec
+    assert spec.corpus.documents is None and spec.ingest.max_filter_drop_rate is None
+
+
+def test_a_lab_targets_canonical_json_carries_none_of_the_connected_keys() -> None:
+    dumped = json.loads(RunSpec.model_validate(_lab()).canonical_json())["target"]
+    assert set(dumped) == {
+        "build",
+        "app_dir",
+        "load",
+        "input_key",
+        "contexts_key",
+        "refusals",
+        "stores",
+        "code_sha256",
+        "timeout_s",
+        "build_timeout_s",
+        "concurrency",
+    }
+
+
+@pytest.mark.parametrize(
+    ("target", "message"),
+    [
+        ({"url": "http://user:pw@127.0.0.1/ask"}, "holds user info"),
+        ({"url": "http://127.0.0.1/ask?key=1"}, "holds a query string"),
+        ({"url": "http://127.0.0.1/${HOST}/ask"}, "holds a brace"),
+        ({"url": "ftp://127.0.0.1/ask"}, "must start with http:// or https://"),
+        ({"url": "http://127.0.0.1/v1/../admin"}, "'.' or '..' segment"),
+        (
+            {"url": "http://127.0.0.1/ask", "headers": {"Host": "x"}},
+            "target.headers.Host is refused",
+        ),
+        (
+            {"url": "http://127.0.0.1/ask", "body": {"q": "{question}", "api_key": "literal"}},
+            "holds a literal value",
+        ),
+        (
+            {"url": "http://127.0.0.1/ask", "body": {"q": "no placeholder"}},
+            "never carries the question",
+        ),
+        ({"url": "http://127.0.0.1/ask", "refusals": {"status": [503]}}, "never as a refusal"),
+        ({"url": "http://127.0.0.1/ask", "response": {"answr": "x"}}, "answr"),
+        ({"url": "http://127.0.0.1/ask", "stores": ["pinecone"]}, "runs no code here"),
+        ({"url": "http://127.0.0.1/ask", "timeout_s": None}, "a number of seconds"),
+        ({"answer": "x.py:answer", "load": "y.py:load"}, "handed no document"),
+        ({"answer": "x.py:answer", "method": "GET"}, "needs target.url"),
+        ({"build": "x.py:build", "id_prefix": "/srv/"}, "a connected target's passage ids"),
+    ],
+)
+def test_an_http_or_connected_target_is_refused_naming_what_and_why(
+    target: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        RunSpec.model_validate(_connected(target, documents=str(SEEDED / "corpus")))
+    assert message in str(caught.value)
+
+
+def test_a_literal_credential_never_shows_in_the_error() -> None:
+    secret = "sk-literal-sentinel-0042"
+    raw = _connected({"url": "http://127.0.0.1/ask", "headers": {"Authorization": secret}})
+    with pytest.raises(ValidationError) as caught:
+        RunSpec.model_validate(raw)
+    assert "holds a literal value" in str(caught.value)
+    assert secret not in str(caught.value)
+    # errors() carries the input unless asked not to (pydantic's documented opt-out).
+    shown = caught.value.errors(include_input=False, include_url=False)
+    assert secret not in json.dumps(shown, default=str)
+
+
+def test_a_connected_target_filters_nothing_and_needs_no_folder() -> None:
+    raw = _connected({"answer": "x.py:answer"})
+    spec = RunSpec.model_validate(raw)
+    assert spec.ingest.filters == () and spec.ingest.max_filter_drop_rate is None
+    for ingest in ({"filters": ["dedup"]}, {"max_filter_drop_rate": 0.5}):
+        with pytest.raises(ValidationError, match="a connected target is handed none"):
+            RunSpec.model_validate({**raw, "ingest": ingest})
+    lab = _lab()
+    lab["corpus"] = {"qa": str(SEEDED / "qa.jsonl")}
+    with pytest.raises(ValidationError, match=r"corpus\.documents is required"):
+        RunSpec.model_validate(lab)
+
+
+def test_a_connected_targets_skipped_security_suite_needs_no_questions() -> None:
+    raw = _connected({"url": "http://127.0.0.1/ask"})
+    raw["corpus"] = {}
+    raw["suites"] = {"security": {}, "privacy": {}}
+    RunSpec.model_validate(raw).require_questions()  # asks nothing
+    raw["suites"] = {"faithfulness": {"judge": {"kind": "heuristic"}}}
+    with pytest.raises(MissingQuestionsError):
+        RunSpec.model_validate(raw).require_questions()

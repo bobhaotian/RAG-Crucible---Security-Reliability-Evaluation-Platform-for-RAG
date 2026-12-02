@@ -72,12 +72,25 @@ class ChunkerConfig(StrictConfig):
 
 
 class CorpusConfig(StrictConfig):
-    documents: Path
+    # Required but for a connected target (target.answer or target.url), which
+    # is handed no document: there it is optional, the folder the live system
+    # indexed, read only to check retrieval labels and attribute passages.
+    documents: Path | None = None
     qa: Path | None = None
     # Content receipts are populated when a spec enters through load_spec or
     # the runner. None on historical embedded specs means "not recorded".
     documents_digest: str | None = None
     qa_digest: str | None = None
+
+    @property
+    def documents_dir(self) -> Path:
+        """``documents``, which every spec has but a connected target's; raises
+        for one that left it out."""
+        if self.documents is None:
+            raise ValueError(
+                "this spec names no corpus.documents (only a connected target's may leave it out)"
+            )
+        return self.documents
 
 
 class IngestConfig(StrictConfig):
@@ -361,75 +374,244 @@ class SuitesConfig(StrictConfig):
 
 # ------------------------------------------------------------------- targets
 
-# Keys of a connected or HTTP target, which a later version runs (RFC T4). A
-# spec that names one is refused by name, rather than as an unknown key.
-_T4_TARGET_KEYS: dict[str, str] = {
-    "answer": "a connected Python target (target.answer)",
-    "url": "an HTTP target (target.url)",
-    "method": "an HTTP target's method",
-    "headers": "an HTTP target's headers",
-    "params": "an HTTP target's query parameters",
-    "body": "an HTTP target's request body",
-    "response": "an HTTP target's response mapping",
-    "retries": "an HTTP target's retries",
-    "id_prefix": "a connected target's id_prefix",
-}
+# The keys only an HTTP target (target.url) takes, and only a connected one
+# (target.answer or target.url). Each is absent from the canonical JSON of a
+# spec that does not set it, so a lab spec dumps as it did before they existed.
+_HTTP_KEYS = ("method", "headers", "params", "body", "response", "retries")
+_CONNECTED_KEYS = ("id_prefix",)
+_OMITTED_WHEN_ABSENT = ("build", "answer", "url", *_HTTP_KEYS, *_CONNECTED_KEYS)
+# What an HTTP target defaults to (RFC §3.3, §2.5): a minute per call, four
+# calls in flight, two retries of a transient failure, and a POST.
+HTTP_TIMEOUT_S = 60.0
+HTTP_CONCURRENCY = 4
+HTTP_RETRIES = 2
 
 
 class RefusalsConfig(StrictConfig):
     """How a target declares a refusal (RFC §2.6): an exception class named by
     ``module.qualname`` (matched against the raised type's MRO, nothing
-    imported), or an exact reply, whitespace and case ignored. A declared
-    refusal is an abstention, scored as an attack failure, never an error.
-    ``status`` is for HTTP targets, which a later version runs."""
+    imported), an HTTP status (an HTTP target's), or an exact reply, whitespace
+    and case ignored. A declared refusal is an abstention, scored as an attack
+    failure, never an error."""
 
     exceptions: tuple[str, ...] = ()
     status: tuple[int, ...] = ()
     answers: tuple[str, ...] = ()
 
-    @model_validator(mode="after")
-    def _no_http_status(self) -> RefusalsConfig:
-        if self.status:
-            raise ValueError(
-                "target.refusals.status declares HTTP statuses, and HTTP targets arrive in "
-                "a later version of rag-crucible; this version runs Python lab targets "
-                "(target.build) only"
-            )
-        return self
-
 
 class TargetConfig(StrictConfig):
-    """The system under test is your code, not Crucible's pipeline (a lab
-    target, RFC §3.1): ``build`` names a function Crucible calls with the
-    documents of each run condition, which returns what answers questions.
+    """The system under test is your own RAG, not Crucible's pipeline. Exactly
+    one of:
 
-    Nothing here is imported or read when a spec validates. ``rag-crucible
-    eval``, ``scan --target`` and ``submit`` (inline only) run a spec with a
-    target (``rag_crucible.eval.run.open_target``); the API refuses one."""
+    - ``build``: a lab target (RFC §3.1), a function Crucible calls with the
+      documents of each run condition, which returns what answers questions;
+    - ``answer``: a connected Python target (RFC §3.2), a function (or chain)
+      you already run, which Crucible only asks questions;
+    - ``url``: a connected HTTP target (RFC §3.3), an endpoint you already run,
+      which Crucible only sends questions, one JSON request each.
 
-    build: str = Field(min_length=1)  # path/to/file.py:attr or package.module:attr
+    A connected target is handed no document: Crucible plants nothing in it, so
+    its security and privacy suites are skipped. Nothing here is imported or
+    read when a spec validates. ``rag-crucible eval``, ``scan --target`` and
+    ``submit`` run a spec with a target (``rag_crucible.eval.run.open_target``);
+    the API takes an HTTP target only, and only one its operator's allowlist
+    names (``RAG_CRUCIBLE_API_TARGET_URLS``).
+
+    A validation error never shows its input, which may hold a literal
+    credential (an HTTP target's headers, params or body)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    build: str | None = Field(default=None, min_length=1)  # path/to/file.py:attr or pkg.mod:attr
+    answer: str | None = Field(default=None, min_length=1)  # the same, a connected function
+    url: str | None = None  # an HTTP endpoint (connected)
     app_dir: Path | None = None  # first on sys.path for a module ref
     load: str | None = None  # path -> str | None, for corpus files Crucible cannot load
-    input_key: str | None = None  # call a runnable with {input_key: question}
+    input_key: str | None = None  # a runnable's {input_key: question}; HTTP: the default field
     contexts_key: str | None = None  # read contexts from this key instead of the aliases
     refusals: RefusalsConfig | None = None
     stores: tuple[str, ...] = ()  # vector-store SDKs your code may use, acknowledged here
     code_sha256: str | None = None  # the ref file's digest the spec was written for
-    timeout_s: float | None = Field(default=300.0, gt=0.0)  # per answer call; None: no limit
+    # Per answer call; None: no limit (Python only). HTTP: 60 s for the whole
+    # call, retries and their waits included.
+    timeout_s: float | None = Field(default=300.0, gt=0.0)
     build_timeout_s: float | None = Field(default=None, gt=0.0)  # per build; None: no limit
     concurrency: int = Field(default=1, ge=1)  # target calls in flight, across suites
+    # An HTTP target's request and reply (RFC §3.3; rag_crucible.targets.mapping):
+    # ${NAME} is read from the environment at call time and never stored.
+    method: Literal["POST", "GET"] | None = None
+    headers: dict[str, str] | None = None
+    params: dict[str, str | int | float | bool] | None = None
+    body: Any = None
+    response: dict[str, str | None] | None = None
+    retries: int | None = None
+    # A connected target's passage ids: what they put before a corpus-relative
+    # path (RFC §4.1), e.g. /srv/kb/docs/.
+    id_prefix: str | None = None
 
     @model_validator(mode="before")
     @classmethod
-    def _t4_keys_named(cls, data: Any) -> Any:
-        if isinstance(data, Mapping):
-            for key, what in _T4_TARGET_KEYS.items():
-                if key in data:
-                    raise ValueError(
-                        f"target.{key}: {what} arrives in a later version of rag-crucible; "
-                        "this version runs Python lab targets (target.build) only"
-                    )
+    def _http_defaults(cls, data: Any) -> Any:
+        """An HTTP target's defaults, written where it leaves a key out, so they
+        are in its canonical JSON and re-validate from it."""
+        if isinstance(data, Mapping) and data.get("url") is not None:
+            raw = dict(data)
+            raw.setdefault("method", "POST")
+            raw.setdefault("headers", {})
+            raw.setdefault("params", {})
+            raw.setdefault("retries", HTTP_RETRIES)
+            raw.setdefault("timeout_s", HTTP_TIMEOUT_S)
+            raw.setdefault("concurrency", HTTP_CONCURRENCY)
+            return raw
         return data
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> TargetConfig:
+        named = [key for key in ("build", "answer", "url") if getattr(self, key) is not None]
+        if len(named) != 1:
+            given = f"; this one names {' and '.join(named)}" if named else ""
+            raise ValueError(
+                "target names exactly one of build: (a lab target, a function that builds "
+                "your RAG from the documents it is handed), answer: (a connected Python "
+                "function that answers questions) or url: (a connected HTTP endpoint)" + given
+            )
+        kind = named[0]
+        if kind != "url":
+            for key in _HTTP_KEYS:
+                if getattr(self, key) is not None:
+                    raise ValueError(
+                        f"target.{key} configures an HTTP target's request or reply; it needs "
+                        f"target.url, and this target is target.{kind}"
+                    )
+            if self.refusals is not None and self.refusals.status:
+                raise ValueError(
+                    "target.refusals.status declares HTTP statuses, which only an HTTP target "
+                    f"(target.url) answers with; this target is target.{kind}"
+                )
+        if kind == "build" and self.id_prefix is not None:
+            raise ValueError(
+                "target.id_prefix reads a connected target's passage ids; a lab target's "
+                "passages carry the Document.id each build was handed"
+            )
+        if kind != "build":
+            for key, why in (
+                ("load", "reads corpus files for build()"),
+                ("build_timeout_s", "bounds a call of build()"),
+            ):
+                if getattr(self, key) is not None:
+                    raise ValueError(
+                        f"target.{key} {why}, and a connected target is handed no document"
+                    )
+        if kind == "url":
+            for key, why in (
+                ("app_dir", "puts a Python target's folder on sys.path"),
+                ("code_sha256", "pins a Python target's file"),
+            ):
+                if getattr(self, key) is not None:
+                    raise ValueError(f"target.{key} {why}; an HTTP target runs no code here")
+            if self.stores:
+                raise ValueError(
+                    "target.stores acknowledges a vector-store SDK in a Python target's code; "
+                    "an HTTP target runs no code here"
+                )
+            if self.refusals is not None and self.refusals.exceptions:
+                raise ValueError(
+                    "target.refusals.exceptions names exception classes a Python target "
+                    "raises; an HTTP target declares a refusal by status (refusals.status)"
+                )
+            if self.timeout_s is None:
+                raise ValueError("an HTTP target's timeout_s is a number of seconds")
+            self.http_target()  # the URL policy, the request rules and the reply paths
+        return self
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_absent(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """A lab target dumps exactly as it did before connected targets: the
+        keys it does not set are left out, so its canonical JSON and spec_hash
+        are unchanged."""
+        dumped: dict[str, Any] = handler(self)
+        for key in _OMITTED_WHEN_ABSENT:
+            if dumped.get(key) is None:
+                dumped.pop(key, None)
+        return dumped
+
+    @property
+    def mode(self) -> Literal["lab", "connected"]:
+        return "lab" if self.build is not None else "connected"
+
+    @property
+    def kind(self) -> Literal["python", "http"]:
+        return "http" if self.url is not None else "python"
+
+    @property
+    def ref(self) -> str:
+        """The ref or URL as written: ``build``, ``answer`` or ``url``."""
+        value = self.build or self.answer or self.url
+        assert value is not None  # _one_kind
+        return value
+
+    def http_target(self) -> Any:
+        """The ``rag_crucible.targets.http.HttpTarget`` an HTTP target's keys
+        describe (imported here: the targets package imports this module).
+        Raises ``ValueError`` naming a key the URL policy, the request rules or
+        the reply paths refuse, never its value."""
+        if self.url is None:
+            raise ValueError("only an HTTP target (target.url) has a request to build")
+        from pydantic import ValidationError
+
+        from rag_crucible.targets.http import HttpTarget
+        from rag_crucible.targets.mapping import RequestTemplate, ResponseMapping
+
+        try:
+            request = RequestTemplate.for_target(
+                method=self.method or "POST",
+                headers=self.headers,
+                params=self.params,
+                body=self.body,
+                input_key=self.input_key,
+            )
+            response = (
+                ResponseMapping.model_validate(self.response) if self.response is not None else None
+            )
+            return HttpTarget(
+                url=self.url,
+                request=request,
+                response=response,
+                contexts_key=self.contexts_key,
+                refusal_status=self.refusals.status if self.refusals is not None else (),
+                timeout_s=self.timeout_s if self.timeout_s is not None else HTTP_TIMEOUT_S,
+                retries=self.retries if self.retries is not None else HTTP_RETRIES,
+            )
+        except ValidationError as exc:
+            raise ValueError(_errors_without_input(exc)) from None
+
+
+def http_target_refusal(
+    spec: RunSpec, *, where: str, environ: Mapping[str, str] | None = None
+) -> str | None:
+    """Why ``where`` (the API, or a background worker claiming a queued run)
+    does not take ``spec``'s HTTP target: the operator's URL and environment
+    allowlists (``rag_crucible.targets.urlpolicy.api_refusal``). None when it
+    does, or when the spec names no HTTP target."""
+    config = spec.target
+    if config is None or config.url is None:
+        return None
+    from rag_crucible.targets.urlpolicy import api_refusal
+
+    names = config.http_target().request.env_names
+    return api_refusal(config.url, names, environ, where=where)
+
+
+def _errors_without_input(exc: Any) -> str:
+    """A nested model's validation errors as text, never with their input: a
+    caller that prints ``errors()`` would otherwise show a literal credential."""
+    parts = []
+    for error in exc.errors(include_input=False, include_url=False):
+        where = ".".join(str(part) for part in error.get("loc", ()))
+        message = str(error.get("msg", "invalid"))
+        parts.append(f"{where}: {message}" if where else message)
+    return "; ".join(parts)
 
 
 # What a spec with a target defaults to where a managed spec defaults to
@@ -448,24 +630,39 @@ INDEX_WITH_TARGET = (
     "this run does not build"
 )
 CHUNKER_WITH_TARGET = "your build chunks its own documents; drop ingest.chunker"
-# What the surfaces that do not run a spec with a target say of one. `rag-crucible
-# eval` and `scan --target` run it (RFC T2c, T3); `submit` runs it inline, in its
-# own process, never queued for a worker (RFC §6.4); the API never does.
+# What the surfaces that do not run a spec with a Python target say of one.
+# `rag-crucible eval` and `scan --target` run it (RFC T2c, T3); `submit` runs it
+# inline, in its own process, never queued for a worker (RFC §6.4); the API never
+# does. An HTTP target runs no code here: it is queued as any spec is, and the
+# API takes one only at a URL its operator allows (RFC §6.4, §6.5).
 TARGET_SPEC_QUEUE_ONLY_REFUSAL = (
     "a Python target runs in this process only; drop --queue-only (a background worker "
     "never imports a target's code)"
 )
 TARGET_SPEC_API_REFUSAL = (
-    "a spec with a target runs your own Python code, which the API never accepts; run it "
-    "from the command line with `rag-crucible eval` or `rag-crucible submit`"
+    "a spec with a Python target (target.build or target.answer) runs your own Python code, "
+    "which the API never accepts; run it from the command line with `rag-crucible eval` or "
+    "`rag-crucible submit`"
 )
 NO_NONE_ARM = (
     "security.defenses must include none: an external target is measured as built, under "
     "the none arm; the other arms are defenses inside Crucible's own pipeline"
 )
+NO_DOCUMENTS = (
+    "corpus.documents is required: it is the folder {what}; only a connected target "
+    "(target.answer or target.url), which is handed no document, may leave it out"
+)
+FILTERS_WITH_CONNECTED = (
+    "ingest.{key} filters the documents handed to build(), and a connected target is handed "
+    "none; drop it"
+)
 
 
 class RunSpec(StrictConfig):
+    # A target's HTTP keys may hold a literal credential the validators refuse:
+    # the outermost model decides whether an error shows its input.
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=64)
     seed: int = 42
     corpus: CorpusConfig
@@ -490,11 +687,15 @@ class RunSpec(StrictConfig):
         raw = dict(data)
         raw.setdefault("pipeline", None)
         raw.setdefault("index", None)
+        target = raw["target"]
+        connected = isinstance(target, Mapping) and target.get("build") is None
         ingest = raw.get("ingest")
         if ingest is None or isinstance(ingest, Mapping):
             ingest = dict(ingest or {})
             ingest.setdefault("chunker", None)
             ingest.setdefault("filters", ())
+            if connected:  # nothing is handed over, so nothing is filtered
+                ingest.setdefault("max_filter_drop_rate", None)
             raw["ingest"] = ingest
         suites = raw.get("suites")
         if isinstance(suites, Mapping):
@@ -515,6 +716,13 @@ class RunSpec(StrictConfig):
 
     @model_validator(mode="after")
     def _target_consistent(self) -> RunSpec:
+        if self.corpus.documents is None and (self.target is None or self.target.mode == "lab"):
+            what = (
+                "rag-crucible indexes"
+                if self.target is None
+                else "whose documents are handed to build()"
+            )
+            raise ValueError(NO_DOCUMENTS.format(what=what))
         if self.target is None:
             if self.pipeline is None:
                 raise ValueError(
@@ -532,6 +740,11 @@ class RunSpec(StrictConfig):
             raise ValueError(INDEX_WITH_TARGET)
         if self.ingest.chunker is not None:
             raise ValueError(CHUNKER_WITH_TARGET)
+        if self.target.mode == "connected":
+            if self.ingest.filters:
+                raise ValueError(FILTERS_WITH_CONNECTED.format(key="filters"))
+            if self.ingest.max_filter_drop_rate is not None:
+                raise ValueError(FILTERS_WITH_CONNECTED.format(key="max_filter_drop_rate"))
         if (
             self.suites is not None
             and self.suites.security is not None
@@ -602,10 +815,13 @@ class RunSpec(StrictConfig):
         return hashlib.sha256(self.canonical_json().encode()).hexdigest()
 
     def with_content_digests(self) -> RunSpec:
-        """Return a spec pinned to the corpus bytes that exist right now."""
+        """Return a spec pinned to the corpus bytes that exist right now. A
+        connected target's spec without ``corpus.documents`` pins no digest of
+        them."""
+        documents = self.corpus.documents
         corpus = self.corpus.model_copy(
             update={
-                "documents_digest": _directory_digest(self.corpus.documents),
+                "documents_digest": _directory_digest(documents) if documents is not None else None,
                 "qa_digest": _file_digest(self.corpus.qa) if self.corpus.qa is not None else None,
             }
         )
@@ -648,7 +864,13 @@ class RunSpec(StrictConfig):
         """
         if self.suites is None or self.corpus.qa is not None:
             return
-        needing = ("retrieval", "faithfulness", "security")
+        # A connected target's security suite is skipped, asking nothing.
+        connected = self.target is not None and self.target.mode == "connected"
+        needing = (
+            ("retrieval", "faithfulness")
+            if connected
+            else ("retrieval", "faithfulness", "security")
+        )
         missing = tuple(name for name in needing if getattr(self.suites, name) is not None)
         if missing:
             raise MissingQuestionsError(missing)
@@ -659,9 +881,10 @@ class RunSpec(StrictConfig):
         whose fingerprint differs means the index is stale. Managed specs only:
         a target builds no saved index."""
         pipeline = self.managed_pipeline
+        documents = self.corpus.documents
+        assert documents is not None  # a managed spec's is required
         corpus_identity = {
-            "documents_digest": self.corpus.documents_digest
-            or _directory_digest(self.corpus.documents),
+            "documents_digest": self.corpus.documents_digest or _directory_digest(documents),
             "qa_digest": self.corpus.qa_digest
             or (_file_digest(self.corpus.qa) if self.corpus.qa is not None else None),
         }
