@@ -39,10 +39,13 @@ query and serve refuse a spec with a target (exit 2).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import shlex
+import signal
 import sys
-from collections.abc import Callable, Sequence
+import threading
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 
@@ -110,6 +113,7 @@ from rag_crucible.runner import (
     new_run_id,
     worker_loop,
 )
+from rag_crucible.runner.worker import INTERRUPTED
 from rag_crucible.scaffold import TARGET_TEMPLATE_NAME, ExamplesError, copy_examples, write_template
 from rag_crucible.scan import (
     ScanPreset,
@@ -431,22 +435,52 @@ def _store_names(values: list[str] | None) -> frozenset[str]:
     )
 
 
-def _outbound_answered(yes: bool) -> Callable[[Sequence[Flow]], bool]:
+def _outbound_answered(yes: bool, *, inline: bool = False) -> Callable[[Sequence[Flow]], bool]:
     """B3's question for a target's flows: --yes, RAG_CRUCIBLE_ASSUME_YES=1, or a
-    yes typed at a terminal."""
+    yes typed at a terminal. Ctrl-C or Ctrl-D at the question is click's Abort:
+    ``eval`` and ``scan`` print "Aborted." for it; ``inline`` (``submit``, whose
+    run is stored) raises it as the interruption it is, so the run is marked
+    failed, interrupted, and not logged as a crash."""
 
     def answered(flows: Sequence[Flow]) -> bool:
         if yes or assume_yes_from_env():
             return True
-        if _can_confirm():
-            return typer.confirm(
-                "Send run content to the remote or unknown destinations above?",
-                default=False,
-                err=True,
-            )
-        return False
+        if not _can_confirm():
+            return False
+        try:
+            with _ctrl_c_raises():
+                return typer.confirm(
+                    "Send run content to the remote or unknown destinations above?",
+                    default=False,
+                    err=True,
+                )
+        except typer.Abort:
+            if not inline:
+                raise
+            raise KeyboardInterrupt from None
 
     return answered
+
+
+@contextlib.contextmanager
+def _ctrl_c_raises() -> Iterator[None]:
+    """The target's questions are asked inside asyncio.run, whose SIGINT handler
+    only cancels the running task, which a blocked read never yields to: the
+    first Ctrl-C would be swallowed. While asking, Ctrl-C raises
+    KeyboardInterrupt as it does outside asyncio.run; the handler is put back
+    after. A SIGINT that is ignored, or not handled in Python, is left alone."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.getsignal(signal.SIGINT)
+    if not callable(previous) or previous is signal.default_int_handler:
+        yield
+        return
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 def _say(line: str) -> None:
@@ -1138,7 +1172,7 @@ def _submit_target(
     typer.echo(run_id)
     typer.echo("running evaluation inline (a Python target runs only in this process)…")
     acks = TargetAcknowledgements(
-        outbound=_outbound_answered(yes),
+        outbound=_outbound_answered(yes, inline=True),
         allow_store=_store_names(allow_store),
         say=_say,
         command="submit",
@@ -1157,6 +1191,12 @@ def _submit_target(
         typer.echo(f"error: {exc}", err=True)
         typer.echo(f"run {run_id} is stored as failed, with this reason", err=True)
         raise typer.Exit(code=2 if isinstance(exc, TargetLoadError) else 1) from exc
+    except KeyboardInterrupt:  # Ctrl-C, or Ctrl-D at a question: exits 130
+        stopped = store.get_run(run_id)
+        if stopped.status == "failed" and stopped.error == INTERRUPTED:
+            typer.echo("", err=True)  # after the ^C or ^D the terminal echoed
+            typer.echo(f"run {run_id} is stored as failed, interrupted", err=True)
+        raise
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")

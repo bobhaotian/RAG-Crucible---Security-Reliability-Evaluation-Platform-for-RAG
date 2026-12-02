@@ -10,17 +10,22 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
 import shutil
+import signal
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+import typer
 import yaml
 from click.testing import Result
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+import rag_crucible.cli as cli_module
 from rag_crucible.api.main import create_app
 from rag_crucible.cli import app
 from rag_crucible.eval.migrate import load_result_json
@@ -780,6 +785,85 @@ async def test_a_submit_cancelled_while_a_build_runs_keeps_its_run_failed(
     row = store.get_run(run_id)
     assert row.status == "failed"
     assert row.error == INTERRUPTED
+
+
+def test_ctrl_d_at_the_outbound_question_marks_a_submit_interrupted_not_crashed(
+    workdir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """click turns Ctrl-C or Ctrl-D at the question into its Abort, which is no
+    crash of the run's: the submit stops as a Ctrl-C mid-run stops it, its run
+    failed, interrupted, with no traceback, while `eval` still says Aborted."""
+    sdk_cases = REPO_ROOT / "tests" / "fixtures" / "targets" / "sdk_cases"
+    for name in ("uses_openai.py", "answering.py"):
+        shutil.copy(sdk_cases / name, workdir / name)
+    shutil.copytree(sdk_cases / "openai", workdir / "openai")
+    spec = _target_spec(workdir, build="./uses_openai.py:build")
+    monkeypatch.setattr(cli_module, "_can_confirm", lambda: True)
+    db = tmp_path / "crucible.db"
+
+    result = runner.invoke(app, ["submit", str(spec), "--db", str(db)], input="")
+    assert "Send run content to the remote or unknown destinations above?" in result.output
+    assert result.exit_code == 130, result.output
+    assert "crashed" not in result.output
+    assert "Traceback" not in result.output
+    assert "probe:" not in result.output  # it stopped before the probe
+    (row,) = ResultStore(db).list_runs()
+    assert row.status == "failed"
+    assert row.error == INTERRUPTED
+    assert f"run {row.id} is stored as failed, interrupted" in _flat(result.output)
+    assert not (tmp_path / "results" / "my-rag-lab").exists()
+
+    evaluated = runner.invoke(app, ["eval", str(spec), "--out", str(tmp_path / "out")], input="")
+    assert evaluated.exit_code == 1, evaluated.output
+    assert "Aborted" in evaluated.output
+    assert "Traceback" not in evaluated.output
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    ("inline", "stops_with"),
+    [(False, typer.Abort), (True, KeyboardInterrupt)],
+    ids=["eval", "submit"],
+)
+def test_the_first_ctrl_c_at_the_outbound_question_stops_it_under_asyncio_run(
+    monkeypatch: pytest.MonkeyPatch, inline: bool, stops_with: type[BaseException]
+) -> None:
+    """The question is asked inside asyncio.run, whose SIGINT handler only
+    cancels the task, which a blocked read never yields to: the first Ctrl-C
+    would be swallowed. While it asks, Ctrl-C raises as it does outside, and the
+    handler asyncio.run set is back once it has asked."""
+    from typer._click import termui
+
+    slept_through: list[bool] = []
+
+    def ctrl_c_while_reading(prompt: str = "") -> str:
+        os.kill(os.getpid(), signal.SIGINT)
+        time.sleep(5)  # a Ctrl-C that only cancels the task sleeps through this
+        slept_through.append(True)
+        return "y"
+
+    monkeypatch.setattr(cli_module, "_can_confirm", lambda: True)
+    monkeypatch.setattr(termui, "visible_prompt_func", ctrl_c_while_reading)
+    answered = cli_module._outbound_answered(False, inline=inline)
+    handlers: list[object] = []
+
+    async def ask() -> bool:
+        handlers.append(signal.getsignal(signal.SIGINT))
+        try:
+            return answered([])
+        finally:
+            handlers.append(signal.getsignal(signal.SIGINT))
+
+    started = time.monotonic()
+    with pytest.raises(BaseException) as raised:  # KeyboardInterrupt, too
+        asyncio.run(ask())
+    assert raised.type is stops_with
+    assert not slept_through
+    assert time.monotonic() - started < 4
+    asyncio_handler, after = handlers
+    assert asyncio_handler is not signal.default_int_handler  # asyncio.run's
+    assert after is asyncio_handler
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
 
 
 def test_allow_store_on_a_managed_submit_is_refused(workdir: Path, tmp_path: Path) -> None:
