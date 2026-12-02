@@ -159,6 +159,10 @@ CONNECTED_LINE = (
     "mode: {ref} takes a question, so it is a connected target: it is asked questions only, "
     "handed no document, and the security and privacy suites are skipped for it"
 )
+LAB_LINE = (
+    "mode: {ref} takes the documents to index, so it is a lab target: it is handed the "
+    "documents, and the suites selected plant theirs in builds of their own"
+)
 
 
 RULES_LINE = (
@@ -578,7 +582,10 @@ async def open_target(
             f"note: {located.file.name} has changed since this spec recorded its sha256 "
             f"({config.code_sha256[:12]}); this run runs the file as it is now ({digest[:12]})"
         )
-    flows = describe_flows(spec, acks.command, environ=env)
+    # A ref typed with DOCS is a lab or a connected target by its signature,
+    # read after the import: until then, its flow promises neither.
+    pending = mode_from_signature and config.mode == "lab"
+    flows = describe_flows(spec, acks.command, environ=env, signature_pending=pending)
     for line in render_disclosure(flows):
         acks.say(line)
     # What the user answered yes for, destination by destination: one the scan
@@ -603,7 +610,10 @@ async def open_target(
             config = spec.target
             assert config is not None
             acks.say(CONNECTED_LINE.format(ref=shown))
-            # What it receives now: the questions alone.
+        elif pending:
+            acks.say(LAB_LINE.format(ref=shown))
+        if pending:
+            # What it receives now that its mode is known.
             for line in render_disclosure(describe_flows(spec, acks.command, environ=env)):
                 acks.say(line)
     user_roots = tuple(

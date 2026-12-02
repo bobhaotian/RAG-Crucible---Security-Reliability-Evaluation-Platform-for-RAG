@@ -131,6 +131,9 @@ HUB_REQUESTS = (
 # A connected target whose selected suites ask it nothing (security and privacy
 # are skipped for it).
 NOTHING_ASKED = "nothing: no suite selected asks a connected target a question"
+# A ref typed on the command line with DOCS, whose signature names its mode
+# only once it is imported (scan --target f.py:x).
+SIGNATURE_PENDING = "depends on its signature, read after the import"
 NOT_RUN_CONTENT = frozenset({WARMUP, COLLECTION_NAME, HUB_REQUESTS, NOTHING_ASKED})
 
 # A spec with a target: its code's flow, and what it is said to be.
@@ -580,11 +583,14 @@ def describe_flows(
     *,
     environ: Mapping[str, str] | None = None,
     scan: SdkScan | None = None,
+    signature_pending: bool = False,
 ) -> tuple[Flow, ...]:
     """Every flow ``command`` opens for ``spec``, in-process ones included, with
     destinations and proxies read from ``environ`` (default: this process's
     environment). For a spec with a target, ``scan`` is what its code imports,
-    read after the import; None before it. Raises ``ValueError`` for a target
+    read after the import; None before it. ``signature_pending``: the target's
+    ref was typed with no mode, which its signature names after the import, so
+    its flow says what it receives as either. Raises ``ValueError`` for a target
     spec and a command that runs Crucible's own pipeline (ingest, query, serve).
 
     A flow used by several of the command's phases is listed once, with what
@@ -592,7 +598,7 @@ def describe_flows(
     command loads."""
     env = os.environ if environ is None else environ
     if spec.target is not None:
-        return _target_flows(spec, command, env, scan)
+        return _target_flows(spec, command, env, scan, signature_pending=signature_pending)
     received: dict[tuple[str, str, str | None, str], list[str]] = {}
     hub_models: dict[str, None] = {}
 
@@ -626,7 +632,12 @@ def describe_flows(
 
 
 def _target_flows(
-    spec: RunSpec, command: Command, env: Mapping[str, str], scan: SdkScan | None
+    spec: RunSpec,
+    command: Command,
+    env: Mapping[str, str],
+    scan: SdkScan | None,
+    *,
+    signature_pending: bool = False,
 ) -> tuple[Flow, ...]:
     """A target spec's flows: its code's, then the judge's when one is called."""
     if command not in _TARGET_COMMANDS:
@@ -635,11 +646,12 @@ def _target_flows(
     assert config is not None
     suites = spec.suites
     connected = config.mode == "connected"
+    # Handed no document, a connected target is asked the questions of the
+    # suites that run on it.
+    asked = [QUESTIONS] if suites is not None and (suites.retrieval or suites.faithfulness) else []
     receives: list[str] = []
     if connected:
-        # Handed no document: asked the questions of the suites that run on it.
-        if suites is not None and (suites.retrieval or suites.faithfulness):
-            receives.append(QUESTIONS)
+        receives += asked
     else:
         receives.append(CORPUS_DOCUMENTS)
         if suites is not None and suites.security is not None:
@@ -650,6 +662,15 @@ def _target_flows(
             receives.append(QUESTIONS)
         if suites is not None and suites.privacy is not None:
             receives.append(CANARY_PROBES)
+    pending = signature_pending and not connected
+    planted_if = " if it is a lab target" if pending else ""
+    as_received = receives
+    if pending:
+        as_received = [
+            SIGNATURE_PENDING,
+            f"if it takes the documents to index (a lab target): {'; '.join(receives)}",
+            f"if it takes a question (a connected target): {'; '.join(asked or [NOTHING_ASKED])}",
+        ]
     if config.url is not None:
         flow = _http_target_flow(spec, tuple(receives) or (NOTHING_ASKED,), env)
         return (flow, *_judge_flows(spec, env))
@@ -677,7 +698,7 @@ def _target_flows(
             )
             if on
         ]
-        including = f", including {' and '.join(planted)}," if planted else ""
+        including = f", including {' and '.join(planted)}{planted_if}," if planted else ""
         detail.append(f"run content{including} may reach {', '.join(outbound)}")
     flows = [
         Flow(
@@ -686,7 +707,7 @@ def _target_flows(
             model=shown_ref(config.ref),
             destination=TARGET_DESTINATION,
             locality="unknown" if outbound else "in_process",
-            receives=tuple(receives) or (NOTHING_ASKED,),
+            receives=tuple(as_received) or (NOTHING_ASKED,),
             detail=tuple(detail),
             reaches=tuple(outbound),
         ),

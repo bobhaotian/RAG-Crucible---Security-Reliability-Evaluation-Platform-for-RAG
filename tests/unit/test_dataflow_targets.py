@@ -75,6 +75,31 @@ def test_an_imported_model_api_makes_it_unknown_and_asks() -> None:
     ]
 
 
+def test_a_ref_whose_signature_is_read_after_the_import_promises_neither_mode() -> None:
+    """A ref typed on the command line with DOCS (``scan --target f.py:x``) is a
+    lab or a connected target by its signature, known only after the import:
+    the disclosure before it says what each would receive."""
+    spec = _spec(security={}, privacy={}, faithfulness={"judge": {"kind": "heuristic"}})
+    environ = {"LANGCHAIN_TRACING_V2": "true"}
+    (flow,) = describe_flows(spec, "scan", environ=environ, signature_pending=True)
+    assert flow.carries_run_content and flow.locality == "unknown"
+    assert render_disclosure([flow])[2:4] == [
+        "    receives: depends on its signature, read after the import; if it takes the "
+        "documents to index (a lab target): corpus document text; planted attack documents, "
+        "which quote their target questions; synthetic canary documents; questions; canary "
+        "probe questions; if it takes a question (a connected target): questions",
+        "    where your code sends them is not known to rag-crucible; the SDKs and trace "
+        "exporters it imports are listed once it is imported",
+    ]
+    assert flow.detail[-1] == (
+        "run content, including planted attack documents and synthetic canaries if it is a "
+        "lab target, may reach LANGCHAIN_TRACING_V2"
+    )
+    # Once the import settles it, the disclosure is the mode's own.
+    (settled,) = describe_flows(spec, "scan", environ=environ)
+    assert "depends on its signature" not in " ".join(render_disclosure([settled]))
+
+
 def test_a_tracing_variable_makes_it_unknown_before_the_import() -> None:
     (flow,) = describe_flows(_spec(), "eval", environ={"LANGCHAIN_TRACING_V2": "true"})
     assert flow.locality == "unknown"

@@ -173,8 +173,9 @@ def test_scan_runs_the_template_and_eval_on_its_spec_repeats_the_run(
     assert result.exit_code == 0, result.output
     assert result.stdout.splitlines()[0] == (
         "scan scan-docs-crucible-target: 56 question(s) from qa.jsonl, 56 with a retrieval "
-        "label · target crucible_target.py:build (lab) · faithfulness judged by the "
-        "heuristic judge (token containment, no model)"
+        "label · target crucible_target.py:build (lab or connected: read from its signature "
+        "after the import) · faithfulness judged by the heuristic judge (token containment, "
+        "no model)"
     )
     text = _flat(result.output)
     steps = [
@@ -182,6 +183,9 @@ def test_scan_runs_the_template_and_eval_on_its_spec_repeats_the_run(
         "code: this run imports and runs Python code from ./crucible_target.py, sha256 ",
         "outbound (the destinations configured now; a disclosure, not enforcement):",
         "target: python crucible_target.py:build -> your code, in this process",
+        "receives: depends on its signature, read after the import;",
+        "mode: crucible_target.py:build takes the documents to index, so it is a lab target",
+        "receives: corpus document text; planted attack documents",
         "after the import, crucible_target.py:build: SDKs it imports: none",
         "build() will be called 6 times: 2 small isolation probes",
         "probe: passed (",

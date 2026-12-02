@@ -1026,9 +1026,13 @@ def _scan_target(
         else ""
     )
     assert spec.target is not None
+    # A Python ref typed here names no mode: its signature names it.
+    by_signature = parse_ref(text).kind in ("file", "module")
     mode = {"build": "lab", "answer": "connected", "url": "connected, HTTP"}[
         next(key for key in ("build", "answer", "url") if getattr(spec.target, key) is not None)
     ]
+    if by_signature and spec.target.mode == "lab":
+        mode = "lab or connected: read from its signature after the import"
     typer.echo(
         f"scan {spec.name}: {len(items)} question(s) from {questions}, {labelled} with a "
         f"retrieval label · target {text} ({mode}){judged}"
@@ -1039,8 +1043,6 @@ def _scan_target(
         say=_say,
         command="scan",
     )
-    # A Python ref typed here names no mode: its signature names it.
-    by_signature = parse_ref(text).kind in ("file", "module")
     if check:
         _check_target(spec, acks, mode_from_signature=by_signature)
         return

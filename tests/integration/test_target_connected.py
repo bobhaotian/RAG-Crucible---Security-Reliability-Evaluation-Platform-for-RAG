@@ -257,6 +257,28 @@ def test_eval_on_the_written_spec_asks_the_same_url_again(project: Path, service
     assert _metrics(_result(project / "out")) == _metrics(_result(project / "again"))
 
 
+def test_a_typed_python_ref_with_docs_names_its_mode_once_its_signature_is_read(
+    project: Path,
+) -> None:
+    """With DOCS, a typed ref is a lab or a connected target by its signature:
+    neither the header nor the disclosure before the import claims one, and
+    the line after the import says which it is."""
+    pending = "(lab or connected: read from its signature after the import)"
+    for ref, mode in (
+        ("live.py:answer", "mode: live.py:answer takes a question, so it is a connected target"),
+        (
+            "crucible_target.py:build",
+            "mode: crucible_target.py:build takes the documents to index, so it is a lab target",
+        ),
+    ):
+        result = _scan("docs", "--questions", "qa.jsonl", "--target", ref, "--check")
+        assert result.exit_code == 0, result.output
+        text = _flat(result.output)
+        assert f"target {ref} {pending}" in text
+        assert "receives: depends on its signature, read after the import;" in text
+        assert text.index("receives: depends on its signature") < text.index(mode)
+
+
 def test_a_typed_python_ref_without_docs_is_connected_or_refused(project: Path) -> None:
     connected = _scan("--questions", "qa.jsonl", "--target", "live.py:answer", "--out", "out")
     assert connected.exit_code == 0, connected.output
