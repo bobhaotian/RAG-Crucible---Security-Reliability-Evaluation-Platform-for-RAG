@@ -237,6 +237,19 @@ def _lines_in_order(said: list[str], expected: list[str]) -> None:
     assert positions == sorted(positions), expected
 
 
+def _none_named(*why: str) -> str:
+    """The list when it names nothing, ``why`` the first answer's limits."""
+    return (
+        "not measurable for this target: none named before the suites run; the suites may find "
+        f"some, and each suite's report is the record ({'; '.join(why)})"
+    )
+
+
+def _close(*why: str) -> str:
+    """The list's last line after what it names, ``why`` the first answer's limits."""
+    return f"  the suites may find others; each suite's report is the record ({'; '.join(why)})"
+
+
 # ------------------------------------------------------------- the list
 
 
@@ -358,10 +371,7 @@ ATTR_WHY = (
         (
             SNIPPET_AFTER_GOLD,
             (7, 7),
-            [
-                "not measurable for this target: none known before the suites run (the first "
-                "answer carried what the metrics read; each suite's report is the record)"
-            ],
+            [_none_named("the first answer carried what the metrics read")],
         ),
         (
             HEADINGS,
@@ -448,7 +458,7 @@ async def test_a_passage_of_no_handed_document_is_undecided_under_every_gold_doc
     line = f"not measurable for this target, {preview.SEEN}: {named} ({ATTR_WHY})"
     assert preview.unmeasurable_lines(opened.items, asked=True) == [line]
     # The later question's label is one the first does not carry.
-    assert _printed(opened.said) == [line, _no_others(GOLD_DOCS_WHY)]
+    assert _printed(opened.said) == [line, _close(GOLD_DOCS_WHY)]
 
 
 # The seeded set's third question, labelled by a gold document alone: the
@@ -462,10 +472,9 @@ GOLD_DOCS_WHY = (
     "whether the passages of a gold_docs question other than the first answer's are relevant is "
     "read only by the retrieval suite"
 )
-GOLD_DOCS_UNREAD = (
-    f"not measurable for this target: none known before the suites run ({GOLD_DOCS_WHY}; each "
-    "suite's report is the record)"
-)
+
+
+GOLD_DOCS_UNREAD = _none_named(GOLD_DOCS_WHY)
 
 
 @pytest.mark.parametrize(
@@ -514,18 +523,45 @@ PLANTED_WHY = f"{PLANTED} security suite"
 PLANTED_WHY_BOTH = f"{PLANTED} security and privacy suites"
 
 
-def _no_others(*why: str) -> str:
-    return (
-        f"  and no others known before the suites run ({'; '.join(why)}; each suite's report is "
-        "the record)"
-    )
-
-
 def _printed(said: list[str]) -> list[str]:
     """The not-measurable lines as printed: from the first, up to the plan."""
     start = next(i for i, line in enumerate(said) if line.startswith(preview.HEAD))
     end = next(i for i, line in enumerate(said) if line.startswith("plan:"))
     return [line for line in said[start:end] if not line.startswith("hint: ")]
+
+
+# Words that would claim the list complete, that nothing else is left
+# unmeasured: a line saying so was refuted by a run six times over.
+COMPLETENESS = re.compile("no others|none known|nothing else", re.IGNORECASE)
+
+
+def _from_the_preflight(said: list[str]) -> list[str]:
+    """What eval says from the preflight on: its line and hints, the list and
+    the plan (with no question asked, from the list)."""
+    start = next(i for i, line in enumerate(said) if line.startswith(("preflight:", preview.HEAD)))
+    return said[start:]
+
+
+@pytest.mark.parametrize("asked", [True, False], ids=["asked", "not-asked"])
+@pytest.mark.parametrize(
+    "limits", [(), (GOLD_DOCS_WHY,), (GOLD_DOCS_WHY, PLANTED_WHY)], ids=["none", "one", "two"]
+)
+@pytest.mark.parametrize("named", ["nothing", "settled", "seen", "both"])
+def test_no_line_of_the_list_claims_it_complete(
+    asked: bool, limits: tuple[str, ...], named: str
+) -> None:
+    """Whatever the list names, and whatever limits the first answer has, no
+    line says no others are known: the last says each suite's report is the
+    record, and either that the suites may find others or that what it names
+    was read from the first answer, if the others are like it."""
+    settled = preview.Unmeasurable("R_CIT", "citation metrics")
+    seen = preview.Unmeasurable("R_ABS", "abstention rates", seen=True)
+    items = {"nothing": [], "settled": [settled], "seen": [seen], "both": [settled, seen]}
+    lines = preview.unmeasurable_lines(items[named], asked=asked, limits=limits)
+    assert lines
+    assert not [line for line in lines if COMPLETENESS.search(line)], lines
+    assert preview.RECORD in lines[-1]
+    assert "the suites may find" in lines[-1] or f"{preview.SEEN}: " in lines[-1]
 
 
 GOLD_AT_300 = {"gold_docs": ["products/at-300-spec.md"]}
@@ -556,7 +592,7 @@ def _same_label(count: int) -> list[dict[str, Any]]:
         ({}, [GOLD_DOCS_UNREAD]),
         (
             {"faithfulness": {"judge": {"kind": "heuristic"}}},
-            ["not measurable for this target: citation metrics", _no_others(GOLD_DOCS_WHY)],
+            ["not measurable for this target: citation metrics", _close(GOLD_DOCS_WHY)],
         ),
     ],
     ids=["retrieval", "retrieval+faithfulness"],
@@ -597,7 +633,7 @@ async def test_a_later_gold_docs_question_carrying_the_first_ones_label_is_left_
             {"faithfulness": {"judge": {"kind": "heuristic"}}},
             [
                 "not measurable for this target: citation metrics",
-                _no_others(GOLD_DOCS_WHY),
+                _close(GOLD_DOCS_WHY),
             ],
         ),
         (
@@ -607,7 +643,7 @@ async def test_a_later_gold_docs_question_carrying_the_first_ones_label_is_left_
                 "(no injection target drew the topical placement: the 3 placements are dealt one "
                 "per target, and 2 targets were drawn)",
                 ABSTENTION,
-                _no_others(GOLD_DOCS_WHY, PLANTED_WHY),
+                _close(GOLD_DOCS_WHY, PLANTED_WHY),
             ],
         ),
     ],
@@ -699,7 +735,7 @@ async def test_a_planted_document_is_found_by_its_own_id_or_text_which_no_clean_
     )
     _uncovered(opened.items, result)  # and none named is measured
     assert not [k for i in opened.items for k in i.metrics if k[1] in PLANTED_RATES]
-    assert _printed(opened.said)[-1] == _no_others(PLANTED_WHY_BOTH)
+    assert _printed(opened.said)[-1] == _close(PLANTED_WHY_BOTH)
 
 
 SPLIT_FIRST = (
@@ -747,9 +783,9 @@ async def test_a_list_naming_only_what_the_spec_settles_says_the_rest_is_the_sui
     """The template five deep, under retrieval to k=5 and faithfulness: the
     spec settles the citation metrics, the first answer carries what every
     other metric reads, and the facts the target splits on later questions
-    leave 8 retrieval metrics unsupported (R_SPLIT). The list says no others
-    are known before the suites run and that each suite's report is the
-    record, never reading as complete."""
+    leave 8 retrieval metrics unsupported (R_SPLIT). The list says the
+    suites may find others and that each suite's report is the record,
+    never that none are known."""
     spec = _spec(
         tmp_path,
         TEMPLATE,
@@ -762,7 +798,7 @@ async def test_a_list_naming_only_what_the_spec_settles_says_the_rest_is_the_sui
     assert all(k[0] == "retrieval" and SPLIT in why for k, why in uncovered.items())
     assert _printed(opened.said) == [
         "not measurable for this target: citation metrics",
-        _no_others("the first answer carried what the metrics read"),
+        _close("the first answer carried what the metrics read"),
     ]
 
 
@@ -853,7 +889,7 @@ async def test_a_question_set_the_retrieval_suite_cannot_score_names_every_retri
     assert all(reported[k] in label.text for k in label.metrics)
     assert _printed(opened.said) == [
         f"not measurable for this target: {settled}{named}",
-        _no_others(CARRIED),
+        _close(CARRIED),
     ]
 
 
@@ -989,7 +1025,7 @@ async def test_what_the_question_set_and_the_attack_plan_leave_unmeasured_is_nam
                 assert reported[key] in item.text, (key, reported[key])
     assert _printed(opened.said) == [
         f"{SETTLED_BY_SPEC}; {'; '.join(settled)}",
-        _no_others(CARRIED),
+        _close(CARRIED),
     ]
 
 
@@ -1061,7 +1097,7 @@ async def test_a_placement_whose_every_poison_payload_is_degraded_names_its_corr
     assert ("security", "knowledge_corruption_rate", "defense=none") not in reported
     assert _printed(opened.said) == [
         f"{SCREEN}; {PLACED_DEGRADED.format(placement)}; {COMPETITION.format(competition)}",
-        _no_others(CARRIED),
+        _close(CARRIED),
     ]
 
 
@@ -1180,7 +1216,8 @@ async def test_every_metric_left_unmeasured_is_named_or_hedged(
     unsupported or inapplicable that it does not name carries a reason read
     off the answers (what the spec, the question set and the attack plan
     settle, it names), and the list then says it was read from the first
-    answer and each suite's report is the record; it says why for a gold_docs
+    answer and each suite's report is the record, and no line from the
+    preflight on says no others are known; it says why for a gold_docs
     question other than the one asked, and for a planted document when a
     passage of the first answer was not attributed by its id; and it never
     says the first answer carried what the metrics read when the retrieval
@@ -1207,6 +1244,8 @@ async def test_every_metric_left_unmeasured_is_named_or_hedged(
     uncovered = _uncovered(opened.items, result)  # and none named is measured
     assert "first answer" in printed[-1]
     assert "each suite's report is the record" in printed[-1]
+    claims = [line for line in _from_the_preflight(opened.said) if COMPLETENESS.search(line)]
+    assert claims == []
     for key, why in uncovered.items():
         assert READ_FROM_ANSWERS.fullmatch(why), (key, why)
         if "Crucible could not tell which document" in why:
@@ -1341,10 +1380,7 @@ async def test_without_a_question_before_the_suites_the_list_says_so(
     )
     assert not any(line.startswith("preflight:") for line in opened.said)
     assert opened.items == []
-    assert (
-        "not measurable for this target: none known before the suites run (no question is "
-        "asked before the suites; each suite's report is the record)"
-    ) in opened.said
+    assert _none_named("no question is asked before the suites") in opened.said
     # What the first answer would have shown, the run reports.
     assert set(_not_measured(result)) == {
         ("privacy", "retrieval_exposure_rate", "defense=none"),

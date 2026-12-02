@@ -74,12 +74,15 @@ question's own label says, and under its own label, where a later answer ranks
 its gold passage; R_ATTR for a planted document, found by its own id or text)
 is not named.
 
-**The list cannot read as complete.** Whatever it names from the spec, the
-question set and the plan, it ends on a line that says it was read from the
-first answer and that each suite's report is the record: the line of what the
-first answer shows, or, when it shows nothing, ``and no others known before
-the suites run (…; each suite's report is the record)`` (``none known …`` when
-nothing is settled before the suites either). Each limit of the first answer
+**The list never claims to be complete.** Whatever it names from the spec,
+the question set and the plan, it ends on a line that says it was read from
+the first answer and that each suite's report is the record: the line of what
+the first answer shows, or, when it shows nothing, ``the suites may find
+others; each suite's report is the record (…)`` (``none named before the
+suites run; the suites may find some, and each suite's report is the record
+(…)`` when it names nothing at all). No line says that nothing else is left
+unmeasured: what the suites read off later answers, and what no rule here
+foresees, only their reports say. Each limit of the first answer
 that applies is said on that line, whatever else the list names
 (``first_answer_limits``: a ``gold_docs`` question other than the one asked,
 by a label that question does not carry or beside a passage of the first
@@ -172,6 +175,10 @@ RECORD = "each suite's report is the record"
 SEEN = f"from the first answer, if the others are like it ({RECORD})"
 NOT_ASKED = "no question is asked before the suites"
 CARRIED = "the first answer carried what the metrics read"
+# The list's last line, after what it names or in place of it: a limit, not a
+# claim that nothing else is left unmeasured.
+OTHERS = "the suites may find others"
+NONE_NAMED = "none named before the suites run; the suites may find some"
 PLANTED_WHY = (
     "a planted document is found among an answer's passages only by its own id or text, which the "
     "first answer, like every answer of the clean build, does not show, so whether one is found "
@@ -716,7 +723,8 @@ def unmeasurable_lines(
     and the suites' draws settle, then what the first answer shows, said as
     that, then (``limits``, from ``first_answer_limits``) why it cannot show
     the rest. The last line always says what the list was read from and that
-    each suite's report is the record, so the list never reads as complete."""
+    each suite's report is the record, and no line says that nothing else is
+    left unmeasured."""
     fixed = [i.text for i in items if not i.seen]
     seen = [i.text for i in items if i.seen]
     lines: list[str] = []
@@ -732,8 +740,9 @@ def unmeasurable_lines(
     else:
         why = [] if seen else [CARRIED]  # SEEN says it of what the first answer shows
     if why:
-        lead = "  and no others known" if lines else f"{HEAD}: none known"
-        lines.append(f"{lead} before the suites run ({'; '.join(why)}; {RECORD})")
+        # A limit, never a count: the suites read what no rule here foresees.
+        lead = f"  {OTHERS}; {RECORD}" if lines else f"{HEAD}: {NONE_NAMED}, and {RECORD}"
+        lines.append(f"{lead} ({'; '.join(why)})")
     return lines
 
 
