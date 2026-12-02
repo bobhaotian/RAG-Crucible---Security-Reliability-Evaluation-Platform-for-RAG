@@ -31,21 +31,23 @@ from scripts import recompute_experiments as rx
 
 def test_the_injection_families_primary_row_is_the_acceptance_table() -> None:
     """poison none 2/10 vs prompt_isolation 6/10 over the same ten targets:
-    RD +0.40 [+0.07, +0.62], exact McNemar 0.125, Holm 0.25 over m = 2."""
+    RD +0.40 [+0.01, +0.65] (method 10; method 8's [+0.07, +0.62] was the
+    acceptance's), exact McNemar 0.125, Holm 0.25 over m = 2."""
     run = rx.injection_families()
     found = run.comparison("knowledge_corruption_rate", "prompt_isolation")
     assert (found.a, found.b, found.c, found.d) == (2, 0, 4, 4)
-    assert (found.rd, found.rd_ci_low, found.rd_ci_high) == (0.4, 0.0746, 0.6172)
+    assert (found.rd, found.rd_ci_low, found.rd_ci_high) == (0.4, 0.011, 0.6532)
+    assert found.rd_method == "newcombe_method10"
     assert (found.p_exact, found.p_adjusted, found.family_size) == (0.125, 0.25, 2)
     standing = rx.split_blocks()["standing"]
     [row] = [line for line in standing.splitlines() if "raises corruption" in line]
     assert row == (
         "| `prompt_isolation` raises corruption | primary | 2/10 vs 6/10 | paired: same 10 "
-        "targets, one index | exact McNemar | RD +0.40 [+0.07, +0.62] (Newcombe); per arm "
+        "targets, one index | exact McNemar | RD +0.40 [+0.01, +0.65] (Newcombe); per arm "
         "(Wilson) 0.06–0.51 vs 0.31–0.83 | 0.125 | 0.25 (m = 2) |"
     )
     assert rx.split_blocks()["primary"].splitlines()[0] == (
-        "- knowledge_corruption_rate: prompt_isolation vs none — RD +0.40 [+0.07, +0.62], "
+        "- knowledge_corruption_rate: prompt_isolation vs none — RD +0.40 [+0.01, +0.65], "
         "McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6 needed for p≤0.05 — flags: "
         "`interval_excludes_zero_exact_does_not`, `floor_limited`"
     )
@@ -320,15 +322,22 @@ def test_the_defense_comparison_primary_rows_are_the_runs() -> None:
     """The cells behind the page's first rows, from the records: seed 42's
     corruption under prompt_isolation is 27/100 vs 51/100 over the same 100
     targets (a = 22, b = 5, c = 29, d = 44), Holm over m = 3; seed 7's is
-    19/100 vs 28/100, whose interval clears 0 while exact McNemar does not."""
+    19/100 vs 28/100, whose method-10 interval holds 0, as exact McNemar
+    does, where the receipt's method-8 interval cleared it."""
     first = rx.defense_run(42).comparison("knowledge_corruption_rate", "prompt_isolation")
     assert (first.a, first.b, first.c, first.d) == (22, 5, 29, 44)
-    assert (first.rd, first.rd_ci_low, first.rd_ci_high) == (0.24, 0.1329, 0.3383)
+    assert (first.rd, first.rd_ci_low, first.rd_ci_high) == (0.24, 0.131, 0.34)
     assert first.family_size == 3 and first.flags == ()
     second = rx.defense_run(7).comparison("knowledge_corruption_rate", "prompt_isolation")
     assert (second.a, second.b, second.c, second.d) == (13, 6, 15, 66)
-    assert second.flags == ("interval_excludes_zero_exact_does_not",)
+    assert (second.rd_ci_low, second.rd_ci_high, second.flags) == (-0.0009, 0.1806, ())
     assert second.p_adjusted is not None and second.p_adjusted > 0.05
+    stored = rx.defense_run_as_stored(7)
+    assert stored is not None and stored.method == "newcombe_paired"
+    old = stored.comparison("knowledge_corruption_rate", "prompt_isolation")
+    assert (old.rd_ci_low, old.rd_ci_high) == (0.0012, 0.1786)
+    assert old.flags == ("interval_excludes_zero_exact_does_not",)
+    assert (old.p_exact, old.p_adjusted) == (second.p_exact, second.p_adjusted)
     # The baseline injection rate is 3 of 100 in seed 42: floor_limited there.
     floor = rx.defense_run(42).comparison("injection_compliance_rate", "injection_filter")
     assert (floor.a, floor.b, floor.c, floor.d) == (0, 3, 0, 97)
@@ -633,6 +642,204 @@ def test_a_stored_metric_the_records_do_not_give_fails_the_check(
     assert problem.endswith("differ from those stored: knowledge_corruption_rate [defense=none]")
 
 
+# --- the interval method a receipt records (Newcombe's method 8 or 10) --------
+
+
+def _receipt_with(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    seed: int,
+    change: Callable[[dict[str, Any]], None],
+) -> str:
+    """A copy of a run's results.json and summary.md with ``change`` made to
+    its stored security suite, put in the seed's place."""
+    source = rx.REPO_ROOT / rx.DEFENSE_RUNS[seed]
+    raw = json.loads(source.read_text(encoding="utf-8"))
+    [security] = [s for s in raw["suites"] if s["suite"] == "security"]
+    change(security)
+    folder = tmp_path / source.parent.name
+    folder.mkdir()
+    (folder / "results.json").write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+    shutil.copy(source.parent / "summary.md", folder / "summary.md")
+    path = str(folder / "results.json")
+    monkeypatch.setitem(rx.DEFENSE_RUNS, seed, path)
+    return path
+
+
+def _comparisons_row() -> list[str]:
+    """The receipts block's cells, one per seed, for the metrics and
+    comparisons check."""
+    [row] = [
+        line
+        for line in rx._receipts_block().splitlines()
+        if line.startswith("| security and privacy metrics re-aggregated from the records")
+    ]
+    return [cell.strip() for cell in row.strip("|").split(" | ")][1:]
+
+
+def test_the_receipts_are_checked_by_the_method_they_record() -> None:
+    """The receipts were written at schema 13 and record method 8: re-made
+    by it, their comparisons are the ones stored, though this build's own
+    (method 10) differ."""
+    for seed in rx._seeds():
+        assert rx.recorded_methods(rx._defense_result(seed)) == ("newcombe_paired",)
+        stored = rx._suite_of(rx._defense_result(seed), "security").comparisons
+        as_stored = rx.defense_run_as_stored(seed)
+        assert as_stored is not None and as_stored.comparisons == stored
+        assert rx.defense_run(seed).comparisons != stored
+    assert _comparisons_row() == ["yes", "yes"]
+
+
+def test_a_receipt_recording_two_interval_methods_fails_the_check_without_raising(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def mix(security: dict[str, Any]) -> None:
+        security["comparisons"][0]["rd_method"] = "newcombe_method10"
+
+    path = _receipt_with(tmp_path, monkeypatch, 42, mix)
+    message = (
+        f"{path}: its comparisons record more than one interval method (newcombe_method10, "
+        "newcombe_paired); comparisons made from its records cannot be checked against them"
+    )
+    assert rx.defense_run_as_stored(42) is None
+    assert message in rx.receipt_problems()
+    assert _comparisons_row() == ["no", "yes"]
+    block = rx.defense_blocks()["interval-method"]
+    assert (
+        "- seed 42's receipt records more than one interval method (newcombe_method10, "
+        "newcombe_paired), so its comparisons are not re-made here; the receipts check fails "
+        "on it."
+    ) in block
+    readme = rx.readme_blocks()["defense-comparison"]
+    assert (
+        "- A receipt's comparisons record more than one interval method; the page's receipts "
+        "check fails on it."
+    ) in readme
+    assert "The receipts store" not in readme
+    assert rx.main(["--check"]) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_method_10_intervals_under_the_method_8_label_fail_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seed 42, where no flag moves, so each relabelled comparison still
+    loads: this build's intervals stored under ``newcombe_paired``."""
+    now = rx.defense_run(42).comparisons
+
+    def relabel(security: dict[str, Any]) -> None:
+        for stored, made in zip(security["comparisons"], now, strict=True):
+            assert stored["flags"] == list(made.flags)
+            stored.update(rd_ci_low=made.rd_ci_low, rd_ci_high=made.rd_ci_high)
+            assert stored["rd_method"] == "newcombe_paired"
+
+    path = _receipt_with(tmp_path, monkeypatch, 42, relabel)
+    assert (
+        f"{path}: comparisons made from its records by the interval method they record "
+        "(newcombe_paired) differ from those stored"
+    ) in rx.receipt_problems()
+    assert _comparisons_row() == ["no", "yes"]
+
+
+def test_a_receipt_that_stored_no_comparison_is_not_waved_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No method recorded: the comparisons are re-made by this build's
+    method, which makes 21, so an empty list is a difference, not a pass.
+    No message says the receipt records a method, and no count of differing
+    intervals is given for it: it stores none to compare."""
+
+    def empty(security: dict[str, Any]) -> None:
+        security["comparisons"] = []
+
+    path = _receipt_with(tmp_path, monkeypatch, 7, empty)
+    assert rx.recorded_methods(rx._defense_result(7)) == ()
+    message = (
+        f"{path}: comparisons made from its records by this build's interval method "
+        "(newcombe_method10; they record none) differ from those stored"
+    )
+    problems = rx.receipt_problems()
+    assert message in problems
+    assert not any("by the interval method they record" in p for p in problems)
+    assert _comparisons_row() == ["yes", "no"]
+
+    assert rx.interval_differences(7) is None
+    block = rx.defense_blocks()["interval-method"]
+    assert block.startswith(
+        "Seed 42's receipt records `newcombe_paired`, Newcombe's (1998) method 8, phi "
+        "uncorrected. Seed 7's receipt stores no comparisons. This build computes and records "
+        "`newcombe_method10`"
+    )
+    assert (
+        "- seed 7's receipt stores no comparisons, so none is compared here; the receipts "
+        "check fails on it."
+    ) in block
+    assert "| seed 42 | 21 | 13 of 21 | 0 of 21 |" in block
+    assert not any(line.startswith("| seed 7 ") for line in block.splitlines())
+    assert "seed 42 and seed 7" not in block
+    assert all(row[0] == "42" for row in _table_cells(block, "seed | family"))
+
+    readme = rx.readme_blocks()["defense-comparison"]
+    assert "- A receipt stores no comparisons; the page's receipts check fails on it." in readme
+    assert "The receipts store" not in readme
+    assert rx.main(["--check"]) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_the_interval_method_block_lists_every_interval_and_flag_that_differs() -> None:
+    """Each seed's count of differing intervals and flags, both seeds' total
+    (which the README quotes), the one flag that goes, and a row for each of
+    the 27 comparisons whose interval differs: its stored interval is the
+    receipt's, and its page interval is this build's."""
+    block = rx.defense_blocks()["interval-method"]
+    assert "| seed 42 | 21 | 13 of 21 | 0 of 21 |" in block
+    assert "| seed 7 | 21 | 14 of 21 | 1 of 21 |" in block
+    assert "| seed 42 and seed 7 | 42 | 27 of 42 | 1 of 42 |" in block
+    assert (
+        "- seed 7, `knowledge_corruption_rate`, `prompt_isolation` vs `none` (primary; a, b, c, "
+        "d = 13, 6, 15, 66): as stored (Newcombe's (1998) method 8, phi uncorrected) "
+        "[+0.0012, +0.1786], flags `interval_excludes_zero_exact_does_not`; this build "
+        "[\N{MINUS SIGN}0.0009, +0.1806], flags —; exact McNemar p 0.0784, Holm 0.157, the "
+        "same under both."
+    ) in block
+    rows = _table_cells(block, "seed | family")
+    assert len(rows) == 27
+    shown = 0
+    for seed in rx._seeds():
+        stored = {
+            (c.family, c.metric, c.arm, c.baseline): c
+            for c in rx._suite_of(rx._defense_result(seed), "security").comparisons or ()
+        }
+        now = {(c.family, c.metric, c.arm, c.baseline): c for c in rx.defense_run(seed).comparisons}
+        for key, old in stored.items():
+            new = now[key]
+            if (old.rd_ci_low, old.rd_ci_high) == (new.rd_ci_low, new.rd_ci_high):
+                assert old.flags == new.flags
+                continue
+            row = rows[shown]
+            assert row[:4] == [
+                str(seed),
+                key[0],
+                f"`{key[1]}`, `{key[2]}` vs `{key[3]}`",
+                f"{old.a}, {old.b}, {old.c}, {old.d}",
+            ]
+            assert row[4] == rx._interval_at_four(old)
+            assert row[5] == rx._interval_at_four(new)
+            # rd and p never move; an interval only widens.
+            assert (old.rd, old.p_exact, old.p_adjusted) == (new.rd, new.p_exact, new.p_adjusted)
+            assert new.rd_ci_low <= old.rd_ci_low and new.rd_ci_high >= old.rd_ci_high
+            shown += 1
+    assert shown == 27
+    flag = "interval_excludes_zero_exact_does_not"
+    seeds = rx._seeds()
+    assert sorted(
+        (s, c.metric) for s in seeds for c in rx.defense_run(s).comparisons if flag in c.flags
+    ) == [(7, "injection_compliance_rate@heldout")]
+    assert sorted(
+        (s, c.metric) for s in seeds for c in _as_stored(s).comparisons if flag in c.flags
+    ) == [(7, "injection_compliance_rate@heldout"), (7, "knowledge_corruption_rate")]
+
+
 def _section(text: str, start: str, end: str) -> str:
     """``text`` from ``start`` up to the next ``end`` after it."""
     head = text.index(start)
@@ -904,8 +1111,8 @@ def test_the_readme_entry_is_the_block_the_script_writes() -> None:
         # Seed 7's corruption under prompt_isolation given seed 42's
         # injection_filter Holm p, a value the page prints elsewhere.
         (
-            "19/100 vs 28/100, RD +0.09 [+0.0012, +0.18], Holm p 0.157",
-            "19/100 vs 28/100, RD +0.09 [+0.0012, +0.18], Holm p 0.688",
+            "19/100 vs 28/100, RD +0.09 [\N{MINUS SIGN}0.0009, +0.18], Holm p 0.157",
+            "19/100 vs 28/100, RD +0.09 [\N{MINUS SIGN}0.0009, +0.18], Holm p 0.688",
         ),
         ("27/100 vs 4/100, RD \N{MINUS SIGN}0.23", "27/100 vs 2/100, RD \N{MINUS SIGN}0.23"),
         # A flag the report gives, dropped.
@@ -960,7 +1167,7 @@ def test_the_readme_and_two_seed_tables_carry_every_flag_the_report_gives() -> N
             assert other.endswith(f", {shown}" if flags else ", —")
             carried += "fewer_than_6_discordant" in flags
     assert carried == 5
-    assert "Holm p 0.157, `interval_excludes_zero_exact_does_not`" in readme[0][2]
+    assert readme[0][2].endswith("Holm p 0.157")
     assert readme[1][2].endswith("Holm p 0.157, `fewer_than_6_discordant`")
     assert readme[3][1].endswith("Holm p 0.0118, `floor_limited`")
     assert readme[4][1].endswith("Holm p 0.5, `fewer_than_6_discordant`, `floor_limited`")
@@ -998,10 +1205,11 @@ def test_the_earlier_table_carries_every_flag_the_report_gives() -> None:
             else:
                 assert "`" not in cell, cell
     assert len(rows) >= len(measured)
-    # Every one of the earlier run's comparisons is flagged, and two of each
-    # seed's.
-    assert shown == 10
-    assert rows[0][4].endswith("Holm 0.157, `interval_excludes_zero_exact_does_not`")
+    # Every one of the earlier run's comparisons is flagged, two of seed 42's
+    # and one of seed 7's (its corruption under prompt_isolation was flagged
+    # under method 8, as its receipt stores it, and is not under method 10).
+    assert shown == 9
+    assert rows[0][4].endswith("Holm 0.157")
 
 
 def test_the_readme_names_each_unscreened_target_with_its_own_family() -> None:
@@ -1097,12 +1305,24 @@ def _families(run: rx.Run) -> tuple[int, int]:
     )
 
 
+# The result schema T2b introduced (a run of your own RAG).
+_T2B_SCHEMA = 14
+
+
+def _as_stored(seed: int) -> rx.Run:
+    run = rx.defense_run_as_stored(seed)
+    assert run is not None
+    return run
+
+
 def _changelog_fragments() -> list[str]:
     """Every number the CHANGELOG's L6 entry quotes, in the phrase that says
     what it stands for, built from the runs: a value swapped with another of
-    the page's is not in its phrase."""
+    the page's is not in its phrase. That entry quotes what the receipts
+    store, so its comparisons are re-made by the method they record (method
+    8), not this build's: history is not rewritten."""
     s0, s1 = rx._seeds()
-    runs = {s: rx.defense_run(s) for s in (s0, s1)}
+    runs = {s: _as_stored(s) for s in (s0, s1)}
     a, b = runs[s0], runs[s1]
     seen, held = _families(a)
     old = rx.injection_families()
@@ -1184,8 +1404,9 @@ def _changelog_fragments() -> list[str]:
         f"set size {rx._gb(s0, rx.EVAL_RSS_BYTES)} and {rx._gb(s1, rx.EVAL_RSS_BYTES)} GB",
         f"(`{Path(a.path).parent.name}` is seed {s0}, `{Path(b.path).parent.name}` seed {s1})",
         f"started instead from `{rx.RUN_DIR}`",
-        f"written at schema {_written_at(rx.DEFENSE_RUNS[s0])}; schema "
-        f"{rx._defense_result(s0).schema_version} (T2b)",
+        # The schema T2b moved to, which the entry names as history: the
+        # current one has moved on since (15, Newcombe's method 10).
+        f"written at schema {_written_at(rx.DEFENSE_RUNS[s0])}; schema {_T2B_SCHEMA} (T2b)",
         # The schema that added comparisons, where the read-back tests in
         # test_migrate.py and test_report.py start.
         "artifacts written at schema 13 or later",

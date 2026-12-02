@@ -200,7 +200,7 @@ def test_the_clean_accuracy_guardrail_sits_beside_answer_integritys_reduction(
         "comparison)"
     )
     assert (
-        f"- knowledge_corruption_rate: answer_integrity vs none — RD {m}0.51 [{m}0.60, {m}0.41], "
+        f"- knowledge_corruption_rate: answer_integrity vs none — RD {m}0.51 [{m}0.61, {m}0.40], "
         "McNemar p=8.89e-16 (Holm 2.67e-15); 51 discordant pairs" + reading
     ) in lines
     assert (

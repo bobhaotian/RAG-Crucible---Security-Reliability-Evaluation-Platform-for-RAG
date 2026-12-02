@@ -314,7 +314,8 @@ describe("the attack panel", () => {
 describe("the attack panel's paired comparisons", () => {
   const arms = (name, values) =>
     Object.entries(values).map(([d, v]) => metric(["security", name, `defense=${d}`], measured(v, 10)));
-  // The committed injection-families poison comparison, as the API serves it.
+  // The committed injection-families poison comparison, as the API serves it
+  // for a run stored at result schema 13 or 14 (method 8, `newcombe_paired`).
   const ACCEPTANCE = {
     suite: "security",
     metric: "knowledge_corruption_rate",
@@ -378,6 +379,39 @@ describe("the attack panel's paired comparisons", () => {
     // Explained once under the groups, and the note says what a paired change is.
     assert.match(text(html), /floor_limited, knowledge_corruption_rate: Baseline \(none\) succeeded on 2 of 10/);
     assert.match(text(html), /A change from none with a p under it is a paired comparison/);
+  });
+
+  test("the note, the flag's hover and the flag list name the interval method the comparison records", () => {
+    const method10 = { ...ACCEPTANCE, rd_ci_low: 0.011, rd_ci_high: 0.6532, rd_method: "newcombe_method10" };
+    // The comparison, the note's and hover's name for its interval, and the
+    // flag list's: "Newcombe's interval" for either Newcombe method, as
+    // summary.md writes it; any other method as the note names it.
+    const unknown = "a 95% interval by a method this dashboard does not know (`wilson_paired`)";
+    const cases = [
+      [ACCEPTANCE, "Newcombe's 95% interval as an older build recorded it (method 8, phi uncorrected)", "Newcombe's interval"],
+      [method10, "Newcombe's 95% interval (method 10)", "Newcombe's interval"],
+      [{ ...method10, rd_method: "wilson_paired" }, unknown, "A 95% interval by a method this dashboard does not know (`wilson_paired`)"],
+    ];
+    // As renderToString escapes an apostrophe.
+    const escaped = (s) => s.replaceAll("'", "&#x27;");
+    for (const [c, name, listed] of cases) {
+      const html = attack(renderCompared(corruption, [c]));
+      assert.ok(text(html).includes(escaped(`over those pairs, with ${name} and exact McNemar's p`)), name);
+      const [mark] = /<i class="flag-mark"[^>]*data-flag="interval_excludes_zero_exact_does_not"[^>]*>/.exec(html);
+      const opening = name.charAt(0).toUpperCase() + name.slice(1);
+      assert.ok(mark.includes(`title="${escaped(opening)} excludes 0 while exact McNemar`), mark);
+      const [, list] = /<ul class="hint paired-flags">([\s\S]*?)<\/ul>/.exec(html);
+      const [line] = [...list.matchAll(/<li>([\s\S]*?)<\/li>/g)]
+        .map((x) => text(x[1]))
+        .filter((l) => l.startsWith("interval_excludes_zero_exact_does_not"));
+      assert.ok(
+        line.includes(escaped(`prompt_isolation vs none: ${listed} excludes 0 while exact McNemar's p=0.125`)),
+        line,
+      );
+      if (c.rd_method === "wilson_paired") assert.ok(!line.includes("Newcombe"), line);
+      // Drawn either way: a method this dashboard does not know is named, not dropped.
+      assert.match(html, /<span class="bar-paired"/);
+    }
   });
 
   test("the discordant mark counts one pair in the singular", () => {

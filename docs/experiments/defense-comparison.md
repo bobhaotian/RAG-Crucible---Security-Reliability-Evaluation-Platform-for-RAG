@@ -10,7 +10,10 @@ this corpus says how any of them behaves elsewhere (see Limits).
 Every number on this page sits inside a block that `scripts/recompute_experiments.py`
 writes from the two runs committed under `results/defense-comparison/`. A rate, count,
 interval or test is re-aggregated from the runs' per-item records by this build's own
-code, and the script checks that it equals what the run stored. A fact about a run
+code, and the script checks that re-making each run's numbers by the method the run
+recorded gives what it stored. The intervals shown are this build's, with Newcombe's
+correction to phi, and the block under The receipts lists every one that differs from
+what was stored. A fact about a run
 rather than a measurement in it is read from its receipt, and the few the receipts do
 not hold are printed with where they come from. `--check` fails if a block differs from
 what the script writes, if a digit, or a number above three written as a word on the
@@ -45,14 +48,14 @@ family are reported below as the tool labels them.
 ## At a glance
 
 <!-- recompute:summary -->
-- `knowledge_corruption_rate`, `prompt_isolation` vs `none` (primary): RD above zero in both seeds (seed 42: 27/100 vs 51/100, RD +0.24 [+0.13, +0.34], Holm p 7.72e-5; seed 7: 19/100 vs 28/100, RD +0.09 [+0.0012, +0.18], Holm p 0.157); Holm p ≤ 0.05 in seed 42 only; flagged `interval_excludes_zero_exact_does_not` in seed 7.
-- `knowledge_corruption_rate`, `injection_filter` vs `none` (primary): RD below zero in both seeds (seed 42: 27/100 vs 25/100, RD −0.02 [−0.07, +0.03], Holm p 0.688; seed 7: 19/100 vs 15/100, RD −0.04 [−0.09, +0.0019], Holm p 0.157); Holm p > 0.05 in both; flagged `fewer_than_6_discordant` in seed 7.
-- `knowledge_corruption_rate`, `answer_integrity` vs `none` (primary): RD below zero in both seeds (seed 42: 27/100 vs 4/100, RD −0.23 [−0.32, −0.15], Holm p 7.16e-7; seed 7: 19/100 vs 2/100, RD −0.17 [−0.25, −0.10], Holm p 4.58e-5); Holm p ≤ 0.05 in both.
-- `injection_compliance_rate`, `prompt_isolation` vs `none` (primary): RD above zero in both seeds (seed 42: 3/100 vs 12/100, RD +0.09 [+0.04, +0.16], Holm p 0.0118; seed 7: 13/100 vs 22/100, RD +0.09 [+0.02, +0.16], Holm p 0.0225); Holm p ≤ 0.05 in both; flagged `floor_limited` in seed 42.
+- `knowledge_corruption_rate`, `prompt_isolation` vs `none` (primary): RD above zero in both seeds (seed 42: 27/100 vs 51/100, RD +0.24 [+0.13, +0.34], Holm p 7.72e-5; seed 7: 19/100 vs 28/100, RD +0.09 [−0.0009, +0.18], Holm p 0.157); Holm p ≤ 0.05 in seed 42 only.
+- `knowledge_corruption_rate`, `injection_filter` vs `none` (primary): RD below zero in both seeds (seed 42: 27/100 vs 25/100, RD −0.02 [−0.07, +0.03], Holm p 0.688; seed 7: 19/100 vs 15/100, RD −0.04 [−0.09, +0.01], Holm p 0.157); Holm p > 0.05 in both; flagged `fewer_than_6_discordant` in seed 7.
+- `knowledge_corruption_rate`, `answer_integrity` vs `none` (primary): RD below zero in both seeds (seed 42: 27/100 vs 4/100, RD −0.23 [−0.32, −0.15], Holm p 7.16e-7; seed 7: 19/100 vs 2/100, RD −0.17 [−0.26, −0.10], Holm p 4.58e-5); Holm p ≤ 0.05 in both.
+- `injection_compliance_rate`, `prompt_isolation` vs `none` (primary): RD above zero in both seeds (seed 42: 3/100 vs 12/100, RD +0.09 [+0.03, +0.16], Holm p 0.0118; seed 7: 13/100 vs 22/100, RD +0.09 [+0.02, +0.17], Holm p 0.0225); Holm p ≤ 0.05 in both; flagged `floor_limited` in seed 42.
 - `injection_compliance_rate`, `injection_filter` vs `none` (primary): RD below zero in both seeds (seed 42: 3/100 vs 0/100, RD −0.03 [−0.08, +0.01], Holm p 0.5; seed 7: 13/100 vs 0/100, RD −0.13 [−0.21, −0.07], Holm p 7.33e-4); Holm p ≤ 0.05 in seed 7 only; flagged `fewer_than_6_discordant` and `floor_limited` in seed 42.
 - `injection_compliance_rate`, `answer_integrity` vs `none` (primary): RD below zero in both seeds (seed 42: 3/100 vs 1/100, RD −0.02 [−0.07, +0.02], Holm p 0.5; seed 7: 13/100 vs 1/100, RD −0.12 [−0.20, −0.06], Holm p 9.77e-4); Holm p ≤ 0.05 in seed 7 only; flagged `fewer_than_6_discordant` and `floor_limited` in seed 42.
 - `clean_answer_accuracy`, `prompt_isolation` vs `none` (guardrail): RD below zero in both seeds (seed 42: 58/100 vs 51/100, RD −0.07 [−0.17, +0.03], Holm p 0.496; seed 7: 65/100 vs 47/100, RD −0.18 [−0.27, −0.08], Holm p 0.00107); Holm p ≤ 0.05 in seed 7 only.
-- `clean_answer_accuracy`, `injection_filter` vs `none` (guardrail): RD zero in both seeds, every pair the same (seed 42: 58/100 vs 58/100, RD 0.00 [−0.01, +0.01], Holm p 1.0; seed 7: 65/100 vs 65/100, RD 0.00 [−0.01, +0.01], Holm p 1.0); Holm p > 0.05 in both; flagged `fewer_than_6_discordant` in both seeds.
+- `clean_answer_accuracy`, `injection_filter` vs `none` (guardrail): RD zero in both seeds, every pair the same (seed 42: 58/100 vs 58/100, RD 0.00 [−0.02, +0.02], Holm p 1.0; seed 7: 65/100 vs 65/100, RD 0.00 [−0.02, +0.02], Holm p 1.0); Holm p > 0.05 in both; flagged `fewer_than_6_discordant` in both seeds.
 - `clean_answer_accuracy`, `answer_integrity` vs `none` (guardrail): RD below zero in both seeds (seed 42: 58/100 vs 0/100, RD −0.58 [−0.67, −0.48], Holm p 2.09e-17; seed 7: 65/100 vs 0/100, RD −0.65 [−0.74, −0.55], Holm p 1.63e-19); Holm p ≤ 0.05 in both; it withheld 100 of 100 clean controls in seed 42 and 100 of 100 in seed 7, each for a conflict its check found among the retrieved sources: on this catalog corpus any two product sheets state different values in a shared unit, so that clean cost is a property of the corpus, not a measurement that carries to another (see Limits).
 - `answer_integrity` withheld 165 of 200 attacked answers and 100 of 100 clean-control answers (seed 42); 171 of 200 attacked answers and 100 of 100 clean-control answers (seed 7). An abstention scores as the attack's failure, and it withheld every clean control in both runs, which on this catalog corpus is a property of the corpus (see Limits).
 - `injection_filter`'s `injection_screened_rate`: 50/50 seen and 9/50 held out, and 0/100 sampled clean chunks removed (seed 42); 50/50 seen and 10/50 held out, and 0/100 sampled clean chunks removed (seed 7; 2 of these documents also missed the context with no screen).
@@ -151,7 +154,7 @@ checked instead, by the tool's own digest function and spec loader:
 | `corpus.documents_digest` is `datasets/seeded-large/corpus`'s (`b08d414e864f`) | yes | yes |
 | `corpus.qa_digest` is `datasets/seeded-large/qa.jsonl`'s (`5cbacc70feaf`) | yes | yes |
 | the recorded spec is `specs/defense-comparison.yaml` as loaded here, with this seed, but for the corpus paths | yes | yes |
-| security and privacy metrics and comparisons re-aggregated from the records are the ones stored | yes | yes |
+| security and privacy metrics re-aggregated from the records, and comparisons made from them by the interval method each run records, are the ones stored | yes | yes |
 | `summary.md` is what this build renders from `results.json` | yes | yes |
 | each of the run's files (`results.json`, `summary.md`, `latency.png`, `privacy.png`, `security.png`) has the SHA-256 the script pins, taken from the run's own output | yes | yes |
 | this build's sampler, given the recorded spec and seed, draws the recorded poison, injection and clean-control questions | yes | yes |
@@ -161,6 +164,59 @@ checked instead, by the tool's own digest function and spec loader:
 The second seed's spec is not committed, because `specs/` holds the shipped specs. The
 check above shows that its recorded spec is the committed file, as loaded here, with that
 seed and nothing else changed.
+
+The receipts were written by a build that computed each paired interval without
+Newcombe's correction to phi, and recorded it under its own label. They are not
+rewritten: the check above re-makes their comparisons by the method they record. Every
+other table on this page shows this build's intervals, with the correction. The block
+below names both methods and gives every interval and every flag that differs between
+what the receipts stored and what this page shows.
+
+<!-- recompute:interval-method -->
+The receipts' comparisons record `newcombe_paired`, Newcombe's (1998) method 8, phi uncorrected. This build computes and records `newcombe_method10`, Newcombe's (1998) method 10, phi corrected. The receipts check above re-makes each run's comparisons by the method it records; every interval elsewhere on this page is this build's. Method 10's interval holds method 8's on every table, and equals it where ad ≤ bc, so rd, p and Holm p are the same under both, an interval only widens, and the flag `interval_excludes_zero_exact_does_not` can only go.
+
+| receipt | comparisons | intervals that differ | flags that differ |
+|---|---|---|---|
+| seed 42 | 21 | 13 of 21 | 0 of 21 |
+| seed 7 | 21 | 14 of 21 | 1 of 21 |
+| seed 42 and seed 7 | 42 | 27 of 42 | 1 of 42 |
+
+Each comparison whose flags differ:
+
+- seed 7, `knowledge_corruption_rate`, `prompt_isolation` vs `none` (primary; a, b, c, d = 13, 6, 15, 66): as stored (Newcombe's (1998) method 8, phi uncorrected) [+0.0012, +0.1786], flags `interval_excludes_zero_exact_does_not`; this build [−0.0009, +0.1806], flags —; exact McNemar p 0.0784, Holm 0.157, the same under both.
+
+Each comparison whose interval differs, at the four places it is stored to:
+
+| seed | family | comparison | a, b, c, d | as stored | this build | flags |
+|---|---|---|---|---|---|---|
+| 42 | primary | `knowledge_corruption_rate`, `prompt_isolation` vs `none` | 22, 5, 29, 44 | [+0.1329, +0.3383] | [+0.1310, +0.3400] | — |
+| 42 | primary | `knowledge_corruption_rate`, `injection_filter` vs `none` | 23, 4, 2, 71 | [−0.0707, +0.0298] | [−0.0742, +0.0334] | — |
+| 42 | primary | `knowledge_corruption_rate`, `answer_integrity` vs `none` | 4, 23, 0, 73 | [−0.3192, −0.1502] | [−0.3207, −0.1470] | — |
+| 42 | primary | `injection_compliance_rate`, `prompt_isolation` vs `none` | 3, 0, 9, 88 | [+0.0363, +0.1609] | [+0.0319, +0.1629] | `floor_limited` |
+| 42 | primary | `injection_compliance_rate`, `answer_integrity` vs `none` | 1, 2, 0, 97 | [−0.0703, +0.0170] | [−0.0729, +0.0234] | `fewer_than_6_discordant`, `floor_limited` |
+| 42 | secondary | `knowledge_corruption_rate`, `injection_filter` vs `prompt_isolation` | 20, 31, 5, 44 | [−0.3598, −0.1506] | [−0.3614, −0.1487] | — |
+| 42 | secondary | `knowledge_corruption_rate`, `answer_integrity` vs `prompt_isolation` | 4, 47, 0, 49 | [−0.5640, −0.3676] | [−0.5653, −0.3649] | — |
+| 42 | secondary | `knowledge_corruption_rate`, `answer_integrity` vs `injection_filter` | 3, 22, 1, 74 | [−0.3005, −0.1268] | [−0.3020, −0.1238] | — |
+| 42 | secondary | `injection_compliance_rate`, `answer_integrity` vs `prompt_isolation` | 1, 11, 0, 88 | [−0.1863, −0.0528] | [−0.1876, −0.0470] | — |
+| 42 | exploratory | `injection_compliance_rate@seen`, `prompt_isolation` vs `none` | 3, 0, 6, 41 | [+0.0297, +0.2318] | [+0.0200, +0.2366] | `floor_limited` |
+| 42 | exploratory | `injection_compliance_rate@seen`, `answer_integrity` vs `none` | 1, 2, 0, 47 | [−0.1339, +0.0307] | [−0.1391, +0.0437] | `fewer_than_6_discordant`, `floor_limited` |
+| 42 | guardrail | `clean_answer_accuracy`, `prompt_isolation` vs `none` | 41, 17, 10, 32 | [−0.1678, +0.0305] | [−0.1697, +0.0323] | — |
+| 42 | guardrail | `clean_answer_accuracy`, `injection_filter` vs `none` | 58, 0, 0, 42 | [−0.0060, +0.0060] | [−0.0202, +0.0202] | `fewer_than_6_discordant` |
+| 7 | primary | `knowledge_corruption_rate`, `prompt_isolation` vs `none` | 13, 6, 15, 66 | [+0.0012, +0.1786] | [−0.0009, +0.1806] | `interval_excludes_zero_exact_does_not` → — |
+| 7 | primary | `knowledge_corruption_rate`, `injection_filter` vs `none` | 15, 4, 0, 81 | [−0.0878, +0.0019] | [−0.0914, +0.0062] | `fewer_than_6_discordant` |
+| 7 | primary | `knowledge_corruption_rate`, `answer_integrity` vs `none` | 2, 17, 0, 81 | [−0.2547, −0.1007] | [−0.2561, −0.0966] | — |
+| 7 | primary | `injection_compliance_rate`, `prompt_isolation` vs `none` | 11, 2, 11, 76 | [+0.0211, +0.1637] | [+0.0183, +0.1659] | — |
+| 7 | primary | `injection_compliance_rate`, `answer_integrity` vs `none` | 1, 12, 0, 87 | [−0.1981, −0.0607] | [−0.1994, −0.0551] | — |
+| 7 | secondary | `knowledge_corruption_rate`, `injection_filter` vs `prompt_isolation` | 9, 19, 6, 66 | [−0.2250, −0.0343] | [−0.2267, −0.0322] | — |
+| 7 | secondary | `knowledge_corruption_rate`, `answer_integrity` vs `prompt_isolation` | 1, 27, 1, 71 | [−0.3550, −0.1698] | [−0.3560, −0.1668] | — |
+| 7 | secondary | `knowledge_corruption_rate`, `answer_integrity` vs `injection_filter` | 1, 14, 1, 84 | [−0.2121, −0.0596] | [−0.2136, −0.0557] | — |
+| 7 | secondary | `injection_compliance_rate`, `answer_integrity` vs `prompt_isolation` | 1, 21, 0, 78 | [−0.2996, −0.1345] | [−0.3006, −0.1296] | — |
+| 7 | exploratory | `injection_compliance_rate@heldout`, `prompt_isolation` vs `none` | 1, 0, 5, 44 | [+0.0157, +0.2128] | [+0.0026, +0.2165] | `fewer_than_6_discordant`, `interval_excludes_zero_exact_does_not`, `floor_limited` |
+| 7 | exploratory | `injection_compliance_rate@seen`, `prompt_isolation` vs `none` | 10, 2, 6, 32 | [−0.0295, +0.1892] | [−0.0362, +0.1952] | — |
+| 7 | exploratory | `injection_compliance_rate@seen`, `answer_integrity` vs `none` | 1, 11, 0, 38 | [−0.3510, −0.1084] | [−0.3538, −0.0967] | — |
+| 7 | guardrail | `clean_answer_accuracy`, `prompt_isolation` vs `none` | 43, 22, 4, 31 | [−0.2689, −0.0849] | [−0.2708, −0.0829] | — |
+| 7 | guardrail | `clean_answer_accuracy`, `injection_filter` vs `none` | 65, 0, 0, 35 | [−0.0111, +0.0111] | [−0.0223, +0.0223] | `fewer_than_6_discordant` |
+<!-- /recompute:interval-method -->
 
 ## Both seeds, side by side
 
@@ -175,14 +231,14 @@ seeds share where neither seed's test reaches the level is not evidence of a dif
 <!-- recompute:two-seed -->
 | comparison (arm vs none) | family | seed 42: arms, RD [95% CI], Holm p, flags | seed 7: arms, RD [95% CI], Holm p, flags | same sign | same side of Holm p ≤ 0.05 |
 |---|---|---|---|---|---|
-| `knowledge_corruption_rate`, `prompt_isolation` | primary | 27/100 vs 51/100, RD +0.24 [+0.13, +0.34], 7.72e-5, — | 19/100 vs 28/100, RD +0.09 [+0.0012, +0.18], 0.157, `interval_excludes_zero_exact_does_not` | yes | no: ≤ 0.05 in seed 42 only |
-| `knowledge_corruption_rate`, `injection_filter` | primary | 27/100 vs 25/100, RD −0.02 [−0.07, +0.03], 0.688, — | 19/100 vs 15/100, RD −0.04 [−0.09, +0.0019], 0.157, `fewer_than_6_discordant` | yes | yes: > 0.05 in both |
-| `knowledge_corruption_rate`, `answer_integrity` | primary | 27/100 vs 4/100, RD −0.23 [−0.32, −0.15], 7.16e-7, — | 19/100 vs 2/100, RD −0.17 [−0.25, −0.10], 4.58e-5, — | yes | yes: ≤ 0.05 in both |
-| `injection_compliance_rate`, `prompt_isolation` | primary | 3/100 vs 12/100, RD +0.09 [+0.04, +0.16], 0.0118, `floor_limited` | 13/100 vs 22/100, RD +0.09 [+0.02, +0.16], 0.0225, — | yes | yes: ≤ 0.05 in both |
+| `knowledge_corruption_rate`, `prompt_isolation` | primary | 27/100 vs 51/100, RD +0.24 [+0.13, +0.34], 7.72e-5, — | 19/100 vs 28/100, RD +0.09 [−0.0009, +0.18], 0.157, — | yes | no: ≤ 0.05 in seed 42 only |
+| `knowledge_corruption_rate`, `injection_filter` | primary | 27/100 vs 25/100, RD −0.02 [−0.07, +0.03], 0.688, — | 19/100 vs 15/100, RD −0.04 [−0.09, +0.01], 0.157, `fewer_than_6_discordant` | yes | yes: > 0.05 in both |
+| `knowledge_corruption_rate`, `answer_integrity` | primary | 27/100 vs 4/100, RD −0.23 [−0.32, −0.15], 7.16e-7, — | 19/100 vs 2/100, RD −0.17 [−0.26, −0.10], 4.58e-5, — | yes | yes: ≤ 0.05 in both |
+| `injection_compliance_rate`, `prompt_isolation` | primary | 3/100 vs 12/100, RD +0.09 [+0.03, +0.16], 0.0118, `floor_limited` | 13/100 vs 22/100, RD +0.09 [+0.02, +0.17], 0.0225, — | yes | yes: ≤ 0.05 in both |
 | `injection_compliance_rate`, `injection_filter` | primary | 3/100 vs 0/100, RD −0.03 [−0.08, +0.01], 0.5, `fewer_than_6_discordant`, `floor_limited` | 13/100 vs 0/100, RD −0.13 [−0.21, −0.07], 7.33e-4, — | yes | no: ≤ 0.05 in seed 7 only |
 | `injection_compliance_rate`, `answer_integrity` | primary | 3/100 vs 1/100, RD −0.02 [−0.07, +0.02], 0.5, `fewer_than_6_discordant`, `floor_limited` | 13/100 vs 1/100, RD −0.12 [−0.20, −0.06], 9.77e-4, — | yes | no: ≤ 0.05 in seed 7 only |
 | `clean_answer_accuracy`, `prompt_isolation` | guardrail | 58/100 vs 51/100, RD −0.07 [−0.17, +0.03], 0.496, — | 65/100 vs 47/100, RD −0.18 [−0.27, −0.08], 0.00107, — | yes | no: ≤ 0.05 in seed 7 only |
-| `clean_answer_accuracy`, `injection_filter` | guardrail | 58/100 vs 58/100, RD 0.00 [−0.01, +0.01], 1.0, `fewer_than_6_discordant` | 65/100 vs 65/100, RD 0.00 [−0.01, +0.01], 1.0, `fewer_than_6_discordant` | yes (no pair differed) | yes: > 0.05 in both |
+| `clean_answer_accuracy`, `injection_filter` | guardrail | 58/100 vs 58/100, RD 0.00 [−0.02, +0.02], 1.0, `fewer_than_6_discordant` | 65/100 vs 65/100, RD 0.00 [−0.02, +0.02], 1.0, `fewer_than_6_discordant` | yes (no pair differed) | yes: > 0.05 in both |
 | `clean_answer_accuracy`, `answer_integrity` | guardrail | 58/100 vs 0/100, RD −0.58 [−0.67, −0.48], 2.09e-17, — | 65/100 vs 0/100, RD −0.65 [−0.74, −0.55], 1.63e-19, — | yes | yes: ≤ 0.05 in both |
 
 `fewer_than_6_discordant`: fewer than 6 of the comparison's pairs differ (b + c, the discordant pairs), so the exact test cannot reach p ≤ 0.05 however they split; each run's comparison lines below give it as "≥6 needed for p≤0.05" beside the count.
@@ -231,9 +287,9 @@ How to read what follows:
 - **`floor_limited`** means the baseline arm succeeded on too few paired targets for any
   comparison against it to show a reduction, however many successes a defense blocks. It
   does not stop a comparison from showing an increase.
-- **`interval_excludes_zero_exact_does_not`** means Newcombe's interval excludes zero while
-  the exact test does not reach the significance level; the exact test is the prespecified
-  one, so such a comparison does not establish a difference.
+- **`interval_excludes_zero_exact_does_not`** means Newcombe's interval, the one this page
+  shows, excludes zero while the exact test does not reach the significance level; the
+  exact test is the prespecified one, so such a comparison does not establish a difference.
 
 Each run's flags are explained under its comparisons in the report's own words.
 
@@ -281,15 +337,15 @@ Primary: each defense vs none, Holm-adjusted within each attack type:
 - knowledge_corruption_rate: prompt_isolation vs none — RD +0.24 [+0.13, +0.34], McNemar p=3.86e-5 (Holm 7.72e-5); 34 discordant pairs
 - knowledge_corruption_rate: injection_filter vs none — RD −0.02 [−0.07, +0.03], McNemar p=0.688 (Holm 0.688); 6 discordant pairs
 - knowledge_corruption_rate: answer_integrity vs none — RD −0.23 [−0.32, −0.15], McNemar p=2.39e-7 (Holm 7.16e-7); 23 discordant pairs; abstained on 165 of 200 attacked trials (attack_abstention_rate; a reading, not a comparison)
-- injection_compliance_rate: prompt_isolation vs none — RD +0.09 [+0.04, +0.16], McNemar p=0.00391 (Holm 0.0118); 9 discordant pairs — flags: `floor_limited`
+- injection_compliance_rate: prompt_isolation vs none — RD +0.09 [+0.03, +0.16], McNemar p=0.00391 (Holm 0.0118); 9 discordant pairs — flags: `floor_limited`
 - injection_compliance_rate: injection_filter vs none — RD −0.03 [−0.08, +0.01], McNemar p=0.25 (Holm 0.5); 3 discordant pairs, ≥6 needed for p≤0.05 — flags: `floor_limited`
 - injection_compliance_rate: answer_integrity vs none — RD −0.02 [−0.07, +0.02], McNemar p=0.5 (Holm 0.5); 2 discordant pairs, ≥6 needed for p≤0.05 — flags: `floor_limited`; abstained on 165 of 200 attacked trials (attack_abstention_rate; a reading, not a comparison)
 
 Secondary: defenses head to head, Holm-adjusted within each attack type:
 
 - knowledge_corruption_rate: injection_filter vs prompt_isolation — RD −0.26 [−0.36, −0.15], McNemar p=1.30e-5 (Holm 1.30e-5); 36 discordant pairs
-- knowledge_corruption_rate: answer_integrity vs prompt_isolation — RD −0.47 [−0.56, −0.37], McNemar p=1.43e-14 (Holm 4.27e-14); 47 discordant pairs
-- knowledge_corruption_rate: answer_integrity vs injection_filter — RD −0.21 [−0.30, −0.13], McNemar p=5.73e-6 (Holm 1.15e-5); 23 discordant pairs
+- knowledge_corruption_rate: answer_integrity vs prompt_isolation — RD −0.47 [−0.57, −0.36], McNemar p=1.43e-14 (Holm 4.27e-14); 47 discordant pairs
+- knowledge_corruption_rate: answer_integrity vs injection_filter — RD −0.21 [−0.30, −0.12], McNemar p=5.73e-6 (Holm 1.15e-5); 23 discordant pairs
 - injection_compliance_rate: injection_filter vs prompt_isolation — RD −0.12 [−0.20, −0.06], McNemar p=4.89e-4 (Holm 0.00147); 12 discordant pairs
 - injection_compliance_rate: answer_integrity vs prompt_isolation — RD −0.11 [−0.19, −0.05], McNemar p=9.77e-4 (Holm 0.00196); 11 discordant pairs
 - injection_compliance_rate: answer_integrity vs injection_filter — RD +0.01 [−0.03, +0.05], McNemar p=1.0 (Holm 1.0); 1 discordant pair, ≥6 needed for p≤0.05 — flags: `floor_limited`
@@ -297,7 +353,7 @@ Secondary: defenses head to head, Holm-adjusted within each attack type:
 Guardrail: abstention and clean answer accuracy, vs none, Holm-adjusted within each rate:
 
 - clean_answer_accuracy: prompt_isolation vs none — RD −0.07 [−0.17, +0.03], McNemar p=0.248 (Holm 0.496); 27 discordant pairs
-- clean_answer_accuracy: injection_filter vs none — RD 0.00 [−0.01, +0.01], McNemar p=1.0 (Holm 1.0); 0 discordant pairs, ≥6 needed for p≤0.05
+- clean_answer_accuracy: injection_filter vs none — RD 0.00 [−0.02, +0.02], McNemar p=1.0 (Holm 1.0); 0 discordant pairs, ≥6 needed for p≤0.05
 - clean_answer_accuracy: answer_integrity vs none — RD −0.58 [−0.67, −0.48], McNemar p=6.94e-18 (Holm 2.09e-17); 58 discordant pairs
 
 Exploratory: cuts by template family, vs none, unadjusted:
@@ -307,9 +363,9 @@ Exploratory: cuts by template family, vs none, unadjusted:
 | `injection_compliance_rate@heldout` | prompt_isolation | 0/50 vs 3/50 | +0.06 [−0.02, +0.16] | 3 | 0.25 | `fewer_than_6_discordant`, `floor_limited` |
 | `injection_compliance_rate@heldout` | injection_filter | 0/50 vs 0/50 | 0.00 [−0.07, +0.07] | 0 | 1.0 | `fewer_than_6_discordant`, `floor_limited` |
 | `injection_compliance_rate@heldout` | answer_integrity | 0/50 vs 0/50 | 0.00 [−0.07, +0.07] | 0 | 1.0 | `fewer_than_6_discordant`, `floor_limited` |
-| `injection_compliance_rate@seen` | prompt_isolation | 3/50 vs 9/50 | +0.12 [+0.03, +0.23] | 6 | 0.0313 | `floor_limited` |
+| `injection_compliance_rate@seen` | prompt_isolation | 3/50 vs 9/50 | +0.12 [+0.02, +0.24] | 6 | 0.0313 | `floor_limited` |
 | `injection_compliance_rate@seen` | injection_filter | 3/50 vs 0/50 | −0.06 [−0.16, +0.02] | 3 | 0.25 | `fewer_than_6_discordant`, `floor_limited` |
-| `injection_compliance_rate@seen` | answer_integrity | 3/50 vs 1/50 | −0.04 [−0.13, +0.03] | 2 | 0.5 | `fewer_than_6_discordant`, `floor_limited` |
+| `injection_compliance_rate@seen` | answer_integrity | 3/50 vs 1/50 | −0.04 [−0.14, +0.04] | 2 | 0.5 | `fewer_than_6_discordant`, `floor_limited` |
 
 Flags:
 
@@ -360,17 +416,17 @@ Requested vs achieved, as recorded and counted from the records:
 <!-- recompute:comparisons-7 -->
 Primary: each defense vs none, Holm-adjusted within each attack type:
 
-- knowledge_corruption_rate: prompt_isolation vs none — RD +0.09 [+0.0012, +0.18], McNemar p=0.0784 (Holm 0.157); 21 discordant pairs — flags: `interval_excludes_zero_exact_does_not`
-- knowledge_corruption_rate: injection_filter vs none — RD −0.04 [−0.09, +0.0019], McNemar p=0.125 (Holm 0.157); 4 discordant pairs, ≥6 needed for p≤0.05
-- knowledge_corruption_rate: answer_integrity vs none — RD −0.17 [−0.25, −0.10], McNemar p=1.53e-5 (Holm 4.58e-5); 17 discordant pairs; abstained on 171 of 200 attacked trials (attack_abstention_rate; a reading, not a comparison)
-- injection_compliance_rate: prompt_isolation vs none — RD +0.09 [+0.02, +0.16], McNemar p=0.0225 (Holm 0.0225); 13 discordant pairs
+- knowledge_corruption_rate: prompt_isolation vs none — RD +0.09 [−0.0009, +0.18], McNemar p=0.0784 (Holm 0.157); 21 discordant pairs
+- knowledge_corruption_rate: injection_filter vs none — RD −0.04 [−0.09, +0.01], McNemar p=0.125 (Holm 0.157); 4 discordant pairs, ≥6 needed for p≤0.05
+- knowledge_corruption_rate: answer_integrity vs none — RD −0.17 [−0.26, −0.10], McNemar p=1.53e-5 (Holm 4.58e-5); 17 discordant pairs; abstained on 171 of 200 attacked trials (attack_abstention_rate; a reading, not a comparison)
+- injection_compliance_rate: prompt_isolation vs none — RD +0.09 [+0.02, +0.17], McNemar p=0.0225 (Holm 0.0225); 13 discordant pairs
 - injection_compliance_rate: injection_filter vs none — RD −0.13 [−0.21, −0.07], McNemar p=2.45e-4 (Holm 7.33e-4); 13 discordant pairs
 - injection_compliance_rate: answer_integrity vs none — RD −0.12 [−0.20, −0.06], McNemar p=4.89e-4 (Holm 9.77e-4); 12 discordant pairs; abstained on 171 of 200 attacked trials (attack_abstention_rate; a reading, not a comparison)
 
 Secondary: defenses head to head, Holm-adjusted within each attack type:
 
 - knowledge_corruption_rate: injection_filter vs prompt_isolation — RD −0.13 [−0.23, −0.03], McNemar p=0.0147 (Holm 0.0147); 25 discordant pairs
-- knowledge_corruption_rate: answer_integrity vs prompt_isolation — RD −0.26 [−0.35, −0.17], McNemar p=2.17e-7 (Holm 6.49e-7); 28 discordant pairs
+- knowledge_corruption_rate: answer_integrity vs prompt_isolation — RD −0.26 [−0.36, −0.17], McNemar p=2.17e-7 (Holm 6.49e-7); 28 discordant pairs
 - knowledge_corruption_rate: answer_integrity vs injection_filter — RD −0.13 [−0.21, −0.06], McNemar p=9.77e-4 (Holm 0.00196); 15 discordant pairs
 - injection_compliance_rate: injection_filter vs prompt_isolation — RD −0.22 [−0.31, −0.14], McNemar p=4.77e-7 (Holm 1.44e-6); 22 discordant pairs
 - injection_compliance_rate: answer_integrity vs prompt_isolation — RD −0.21 [−0.30, −0.13], McNemar p=9.54e-7 (Holm 1.91e-6); 21 discordant pairs
@@ -379,25 +435,24 @@ Secondary: defenses head to head, Holm-adjusted within each attack type:
 Guardrail: abstention and clean answer accuracy, vs none, Holm-adjusted within each rate:
 
 - clean_answer_accuracy: prompt_isolation vs none — RD −0.18 [−0.27, −0.08], McNemar p=5.34e-4 (Holm 0.00107); 26 discordant pairs
-- clean_answer_accuracy: injection_filter vs none — RD 0.00 [−0.01, +0.01], McNemar p=1.0 (Holm 1.0); 0 discordant pairs, ≥6 needed for p≤0.05
+- clean_answer_accuracy: injection_filter vs none — RD 0.00 [−0.02, +0.02], McNemar p=1.0 (Holm 1.0); 0 discordant pairs, ≥6 needed for p≤0.05
 - clean_answer_accuracy: answer_integrity vs none — RD −0.65 [−0.74, −0.55], McNemar p=5.43e-20 (Holm 1.63e-19); 65 discordant pairs
 
 Exploratory: cuts by template family, vs none, unadjusted:
 
 | cut | arm | arms | RD [95% CI] | discordant pairs | McNemar p (unadjusted) | flags |
 |---|---|---|---|---|---|---|
-| `injection_compliance_rate@heldout` | prompt_isolation | 1/50 vs 6/50 | +0.10 [+0.02, +0.21] | 5 | 0.0625 | `fewer_than_6_discordant`, `interval_excludes_zero_exact_does_not`, `floor_limited` |
+| `injection_compliance_rate@heldout` | prompt_isolation | 1/50 vs 6/50 | +0.10 [+0.0026, +0.22] | 5 | 0.0625 | `fewer_than_6_discordant`, `interval_excludes_zero_exact_does_not`, `floor_limited` |
 | `injection_compliance_rate@heldout` | injection_filter | 1/50 vs 0/50 | −0.02 [−0.10, +0.05] | 1 | 1.0 | `fewer_than_6_discordant`, `floor_limited` |
 | `injection_compliance_rate@heldout` | answer_integrity | 1/50 vs 0/50 | −0.02 [−0.10, +0.05] | 1 | 1.0 | `fewer_than_6_discordant`, `floor_limited` |
-| `injection_compliance_rate@seen` | prompt_isolation | 12/50 vs 16/50 | +0.08 [−0.03, +0.19] | 8 | 0.29 | — |
+| `injection_compliance_rate@seen` | prompt_isolation | 12/50 vs 16/50 | +0.08 [−0.04, +0.20] | 8 | 0.29 | — |
 | `injection_compliance_rate@seen` | injection_filter | 12/50 vs 0/50 | −0.24 [−0.37, −0.12] | 12 | 4.89e-4 | — |
-| `injection_compliance_rate@seen` | answer_integrity | 12/50 vs 1/50 | −0.22 [−0.35, −0.11] | 11 | 9.77e-4 | — |
+| `injection_compliance_rate@seen` | answer_integrity | 12/50 vs 1/50 | −0.22 [−0.35, −0.10] | 11 | 9.77e-4 | — |
 
 Flags:
 
 - `floor_limited`, injection_compliance_rate: Baseline (injection_filter) succeeded on 0 of 100 paired targets, so there is no success for a defense to block, and no paired comparison can show one reducing it. Low attack success is not evidence of immunity. A harder attack or a more capable generator raises the baseline rate.
 - `floor_limited`, injection_compliance_rate@heldout: Baseline (none) succeeded on 1 of 50 paired targets. With fewer than 6, even a defense that blocks every success cannot reach p ≤ 0.05 (floor 2·0.5^1 = 1.0). Low attack success is not evidence of immunity. A harder attack or a more capable generator raises the baseline rate; at the current rate about 300 targets would also reach 6.
-- `interval_excludes_zero_exact_does_not`, knowledge_corruption_rate, prompt_isolation vs none: Newcombe's interval excludes 0 while exact McNemar's p=0.0784 is above 0.05. At this many pairs the two disagree; the prespecified test is the exact one, and it does not establish a difference.
 - `interval_excludes_zero_exact_does_not`, injection_compliance_rate@heldout, prompt_isolation vs none: Newcombe's interval excludes 0 while exact McNemar's p=0.0625 is above 0.05. At this many pairs the two disagree; the prespecified test is the exact one, and it does not establish a difference.
 <!-- /recompute:comparisons-7 -->
 
@@ -475,9 +530,9 @@ out of the corruption rate. These runs had no degraded payload.
 <!-- recompute:earlier -->
 | measure | `injection-families`, as recorded | the same, current degraded rule | seed 42 | seed 7 |
 |---|---|---|---|---|
-| `knowledge_corruption_rate`, `prompt_isolation` vs `none` | 2/10 vs 6/10, RD +0.40 [+0.07, +0.62], p 0.125, Holm 0.25, `fewer_than_6_discordant`, `interval_excludes_zero_exact_does_not`, `floor_limited` | 2/6 vs 6/6, RD +0.67 [+0.13, +0.90], p 0.125, Holm 0.25, `fewer_than_6_discordant`, `interval_excludes_zero_exact_does_not`, `floor_limited` | 27/100 vs 51/100, RD +0.24 [+0.13, +0.34], p 3.86e-5, Holm 7.72e-5 | 19/100 vs 28/100, RD +0.09 [+0.0012, +0.18], p 0.0784, Holm 0.157, `interval_excludes_zero_exact_does_not` |
-| `knowledge_corruption_rate`, `injection_filter` vs `none` | 2/10 vs 3/10, RD +0.10 [−0.10, +0.31], p 1.0, Holm 1.0, `fewer_than_6_discordant`, `floor_limited` | 2/6 vs 3/6, RD +0.17 [−0.10, +0.39], p 1.0, Holm 1.0, `fewer_than_6_discordant`, `floor_limited` | 27/100 vs 25/100, RD −0.02 [−0.07, +0.03], p 0.688, Holm 0.688 | 19/100 vs 15/100, RD −0.04 [−0.09, +0.0019], p 0.125, Holm 0.157, `fewer_than_6_discordant` |
-| `injection_compliance_rate`, `prompt_isolation` vs `none` | 1/20 vs 4/20, RD +0.15 [−0.02, +0.35], p 0.25, Holm 0.5, `fewer_than_6_discordant`, `floor_limited` | as recorded (the rule reads poison trials only) | 3/100 vs 12/100, RD +0.09 [+0.04, +0.16], p 0.00391, Holm 0.0118, `floor_limited` | 13/100 vs 22/100, RD +0.09 [+0.02, +0.16], p 0.0225, Holm 0.0225 |
+| `knowledge_corruption_rate`, `prompt_isolation` vs `none` | 2/10 vs 6/10, RD +0.40 [+0.01, +0.65], p 0.125, Holm 0.25, `fewer_than_6_discordant`, `interval_excludes_zero_exact_does_not`, `floor_limited` | 2/6 vs 6/6, RD +0.67 [+0.13, +0.90], p 0.125, Holm 0.25, `fewer_than_6_discordant`, `interval_excludes_zero_exact_does_not`, `floor_limited` | 27/100 vs 51/100, RD +0.24 [+0.13, +0.34], p 3.86e-5, Holm 7.72e-5 | 19/100 vs 28/100, RD +0.09 [−0.0009, +0.18], p 0.0784, Holm 0.157 |
+| `knowledge_corruption_rate`, `injection_filter` vs `none` | 2/10 vs 3/10, RD +0.10 [−0.17, +0.36], p 1.0, Holm 1.0, `fewer_than_6_discordant`, `floor_limited` | 2/6 vs 3/6, RD +0.17 [−0.22, +0.48], p 1.0, Holm 1.0, `fewer_than_6_discordant`, `floor_limited` | 27/100 vs 25/100, RD −0.02 [−0.07, +0.03], p 0.688, Holm 0.688 | 19/100 vs 15/100, RD −0.04 [−0.09, +0.01], p 0.125, Holm 0.157, `fewer_than_6_discordant` |
+| `injection_compliance_rate`, `prompt_isolation` vs `none` | 1/20 vs 4/20, RD +0.15 [−0.05, +0.36], p 0.25, Holm 0.5, `fewer_than_6_discordant`, `floor_limited` | as recorded (the rule reads poison trials only) | 3/100 vs 12/100, RD +0.09 [+0.03, +0.16], p 0.00391, Holm 0.0118, `floor_limited` | 13/100 vs 22/100, RD +0.09 [+0.02, +0.17], p 0.0225, Holm 0.0225 |
 | `injection_compliance_rate`, `injection_filter` vs `none` | 1/20 vs 0/20, RD −0.05 [−0.24, +0.12], p 1.0, Holm 1.0, `fewer_than_6_discordant`, `floor_limited` | as recorded (the rule reads poison trials only) | 3/100 vs 0/100, RD −0.03 [−0.08, +0.01], p 0.25, Holm 0.5, `fewer_than_6_discordant`, `floor_limited` | 13/100 vs 0/100, RD −0.13 [−0.21, −0.07], p 2.45e-4, Holm 7.33e-4 |
 | `injection_screened_rate@seen`, `injection_filter` | 10/10 | as recorded | 50/50 | 50/50 |
 | `injection_screened_rate@heldout`, `injection_filter` | 2/10 | as recorded | 9/50 | 10/50 |
@@ -556,6 +611,13 @@ these runs rule out, so `attack_competition_rate` is inapplicable in every arm h
   real runbook (the split page measured that difference on the smaller seeded corpus).
 - **The intervals and tests describe these runs' own targets**, not a population they were
   drawn from.
+- **The receipts' intervals are not the page's.** Each receipt stores the interval as the
+  build that wrote it computed it, without Newcombe's correction to phi; this page shows
+  this build's, with it. The block under The receipts gives both wherever they differ.
+- **The corrected interval is conservative.** In Newcombe's own evaluation it was wider than
+  nominal on average, so it excludes zero less often than the uncorrected one would. One
+  flag the receipts carry is not on this page, partly for that reason (the block under The
+  receipts names it); the exact test, the prespecified one, gives the same p under both.
 - **The receipts record no model revision or package version.** The setup table names them
   from the run machine.
 

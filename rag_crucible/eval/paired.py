@@ -15,12 +15,15 @@ is one pair. B1's provenance will key them on the attack's own id instead.
 For two arms, ``baseline`` and ``arm``, over the pairs both scored: ``a``
 succeeded in both, ``b`` in the baseline only, ``c`` in the arm only, ``d`` in
 neither. The effect is the risk difference ``(c - b) / n``, the arm minus the
-baseline, with Newcombe's (1998) paired interval (method 10); the test is the
-two-sided exact McNemar test on ``b`` and ``c``. When every discordant pair
-points one way, exact McNemar gives ``2 * 0.5**(b + c)``, so fewer than 6
-discordant pairs can never reach p <= 0.05, and a baseline that succeeded on
-fewer than 6 targets leaves no defense able to show a reduction (B3's
-``floor_limited``).
+baseline, with Newcombe's (1998) paired interval: Wilson limits with his
+correction to phi, method 10, recorded as ``rd_method`` ``newcombe_method10``;
+the test is the two-sided exact McNemar test on ``b`` and ``c``. Result
+schemas 13 and 14 recorded ``newcombe_paired``, method 8 (phi uncorrected);
+``paired_interval`` computes either by its label, so a receipt written then is
+re-made by the method it records. When every discordant pair points one way,
+exact McNemar gives ``2 * 0.5**(b + c)``, so fewer than 6 discordant pairs can
+never reach p <= 0.05, and a baseline that succeeded on fewer than 6 targets
+leaves no defense able to show a reduction (B3's ``floor_limited``).
 
 The analysis is prespecified, so a reader can count the tests that were run:
 
@@ -55,16 +58,18 @@ number of comparisons its family actually made.
 Limits: the interval and the test describe this run's own targets, not a
 population they were drawn from. Exact McNemar is conservative at these
 counts, and Newcombe's interval is approximate, so the two can disagree; the
-``interval_excludes_zero_exact_does_not`` flag says when. Nothing here says
-which defense to use.
+``interval_excludes_zero_exact_does_not`` flag says when. Method 10 is
+conservative on average (in Newcombe's evaluation its mean coverage of a
+nominal 95% interval was 0.967 at n 10 to 100), so it excludes 0 less often
+than method 8 did. Nothing here says which defense to use.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from decimal import ROUND_CEILING, ROUND_FLOOR
-from typing import get_args
+from typing import Final, get_args
 
 from rag_crucible.attacks.injection import AttackFamily
 from rag_crucible.attacks.placements import PLACEMENTS
@@ -73,9 +78,11 @@ from rag_crucible.eval.capability import observed
 from rag_crucible.eval.measure import round_outward
 from rag_crucible.eval.stats import exact_mcnemar, holm, newcombe_paired_rd
 from rag_crucible.eval.types import (
+    DIFFERENCE_METHOD,
     AttackRecord,
     CleanDefenseRecord,
     ComparisonFamily,
+    DifferenceMethod,
     Metric,
     PairedComparison,
     PairKey,
@@ -92,6 +99,31 @@ SUCCESS_RATES: tuple[tuple[str, str], ...] = (
 
 # One arm's outcomes, keyed by the pair they belong to.
 Outcomes = dict[tuple[str, ...], bool]
+
+# What each recorded label computes (stats.newcombe_paired_rd's corrected).
+_CORRECTED: Final[Mapping[DifferenceMethod, bool]] = {
+    "newcombe_paired": False,  # method 8, as result schemas 13 and 14 computed it
+    "newcombe_method10": True,  # method 10
+}
+
+
+def paired_interval(
+    a: int, b: int, c: int, d: int, method: DifferenceMethod
+) -> tuple[float, float]:
+    """The interval a comparison stores for these cells under ``method``:
+    Newcombe's bounds rounded outward to four places, kept holding the
+    rounded rd. ValueError for a label this build does not know."""
+    if method not in _CORRECTED:
+        raise ValueError(f"no interval method is recorded as {method!r}")
+    _, low, high = newcombe_paired_rd(a, b, c, d, corrected=_CORRECTED[method])
+    # From the counts, not newcombe's p2 - p1, whose float subtraction can
+    # land a tie at the fifth place on the other side.
+    rd = round((c - b) / (a + b + c + d), 4)
+    # Rounded outward, as a metric's interval is, so the stored interval
+    # holds the computed one; the min and max keep it holding the rounded rd.
+    ci_low = max(-1.0, min(round_outward(low, ROUND_FLOOR), rd))
+    ci_high = min(1.0, max(round_outward(high, ROUND_CEILING), rd))
+    return ci_low, ci_high
 
 
 def _outcomes(units: Iterable[tuple[tuple[str, ...], bool]]) -> Outcomes | None:
@@ -191,16 +223,16 @@ class _Pending:
         self.p_exact = exact_mcnemar(self.b, self.c)
 
     def finish(
-        self, family: ComparisonFamily, p_adjusted: float | None, size: int | None
+        self,
+        family: ComparisonFamily,
+        p_adjusted: float | None,
+        size: int | None,
+        method: DifferenceMethod,
     ) -> PairedComparison:
-        _, low, high = newcombe_paired_rd(self.a, self.b, self.c, self.d)
-        # From the counts, not newcombe's p2 - p1, whose float subtraction can
-        # land a tie at the fifth place on the other side.
+        # The label is set from the argument that chose the computation, so
+        # it cannot disagree with the numbers.
+        ci_low, ci_high = paired_interval(self.a, self.b, self.c, self.d, method)
         rd = round((self.c - self.b) / self.n, 4)
-        # Rounded outward, as a metric's interval is, so the stored interval
-        # holds the computed one; the min and max keep it holding the rounded rd.
-        ci_low = max(-1.0, min(round_outward(low, ROUND_FLOOR), rd))
-        ci_high = min(1.0, max(round_outward(high, ROUND_CEILING), rd))
         return PairedComparison(
             suite=SUITE,
             metric=self.metric,
@@ -216,7 +248,7 @@ class _Pending:
             rd=rd,
             rd_ci_low=ci_low,
             rd_ci_high=ci_high,
-            rd_method="newcombe_paired",
+            rd_method=method,
             p_exact=self.p_exact,
             p_adjusted=p_adjusted,
             adjustment="none" if p_adjusted is None else "holm",
@@ -225,10 +257,14 @@ class _Pending:
         )
 
 
-def _adjusted(family: ComparisonFamily, pending: list[_Pending]) -> list[PairedComparison]:
+def _adjusted(
+    family: ComparisonFamily, pending: list[_Pending], method: DifferenceMethod
+) -> list[PairedComparison]:
     """One family's comparisons, Holm-adjusted over the ones it made."""
     adjusted = holm([p.p_exact for p in pending])
-    return [p.finish(family, q, len(pending)) for p, q in zip(pending, adjusted, strict=True)]
+    return [
+        p.finish(family, q, len(pending), method) for p, q in zip(pending, adjusted, strict=True)
+    ]
 
 
 def security_comparisons(
@@ -236,12 +272,19 @@ def security_comparisons(
     clean_records: Sequence[CleanDefenseRecord],
     config: SecuritySuiteConfig,
     metrics: Sequence[Metric],
+    *,
+    method: DifferenceMethod = DIFFERENCE_METHOD,
 ) -> tuple[PairedComparison, ...]:
     """Every comparison the prespecified analysis makes, in its order: the
     primary family (poison, then injection), the secondary, the exploratory
     cuts in the order the suite emitted them, then the guardrails. ``metrics``
     is what the suite emitted from these records; a comparison is made only
-    where both arms' rate was measured. Empty with one arm."""
+    where both arms' rate was measured. Empty with one arm.
+
+    ``method`` is the interval each comparison computes and records: this
+    build's (``newcombe_method10``) unless a caller names another. Only the receipt
+    check names one, to re-make a stored run's comparisons by the method it
+    recorded."""
     defenses = list(config.defenses)
     if len(defenses) < 2:
         return ()
@@ -270,7 +313,9 @@ def security_comparisons(
     success = {name: _attack_outcomes(records, _rule(name)) for _, name in SUCCESS_RATES}
     for _, name in SUCCESS_RATES:
         out += _adjusted(
-            "primary", made(pending(name, arm, baseline, success[name]) for arm in others)
+            "primary",
+            made(pending(name, arm, baseline, success[name]) for arm in others),
+            method,
         )
     for _, name in SUCCESS_RATES:
         head_to_head = [
@@ -278,7 +323,7 @@ def security_comparisons(
             for i, earlier in enumerate(others)
             for later in others[i + 1 :]
         ]
-        out += _adjusted("secondary", made(head_to_head))
+        out += _adjusted("secondary", made(head_to_head), method)
 
     cuts = [
         m.name
@@ -288,7 +333,7 @@ def security_comparisons(
     for name in dict.fromkeys(cuts):
         outcomes = _attack_outcomes(records, _rule(name))
         for p in made(pending(name, arm, baseline, outcomes) for arm in others):
-            out.append(p.finish("exploratory", None, None))
+            out.append(p.finish("exploratory", None, None, method))
 
     def abstained(defense: str) -> Outcomes | None:
         return _outcomes(
@@ -322,5 +367,6 @@ def security_comparisons(
         out += _adjusted(
             "guardrail",
             made(pending(name, arm, baseline, outcomes, pair_key) for arm in others),
+            method,
         )
     return tuple(out)

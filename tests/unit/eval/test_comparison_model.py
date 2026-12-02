@@ -19,7 +19,9 @@ from rag_crucible.eval.types import (
     comparison_flags,
 )
 
-# The injection-families poison comparison: none 2/10 vs prompt_isolation 6/10.
+# The injection-families poison comparison: none 2/10 vs prompt_isolation 6/10,
+# with method 8's interval as result schemas 13 and 14 stored it, under the
+# label they wrote.
 ACCEPTANCE: dict[str, Any] = {
     "suite": "security",
     "metric": "knowledge_corruption_rate",
@@ -47,6 +49,16 @@ ACCEPTANCE: dict[str, Any] = {
 def test_the_acceptance_comparison_is_valid() -> None:
     assert PairedComparison(**ACCEPTANCE).rd == 0.4
     assert MIN_DISCORDANT == 6
+
+
+def test_either_recorded_interval_method_is_accepted() -> None:
+    """Method 10, as this build records it, and method 8 under the label
+    schemas 13 and 14 wrote; an unknown label is refused (below)."""
+    method10 = {**ACCEPTANCE, "rd_ci_low": 0.011, "rd_ci_high": 0.6532}
+    assert PairedComparison(**{**method10, "rd_method": "newcombe_method10"}).rd_method == (
+        "newcombe_method10"
+    )
+    assert PairedComparison(**ACCEPTANCE).rd_method == "newcombe_paired"
 
 
 @pytest.mark.parametrize(
