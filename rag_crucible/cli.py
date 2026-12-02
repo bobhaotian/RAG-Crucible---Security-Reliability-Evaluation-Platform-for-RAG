@@ -54,7 +54,7 @@ import shlex
 import signal
 import sys
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 
@@ -176,9 +176,10 @@ AllowStoreOption = Annotated[
         "--allow-store",
         metavar="SDK[,SDK]",
         help=(
-            "A spec with a target: acknowledge a vector-store SDK its code imports "
+            "A lab target (build:): acknowledge a vector-store SDK its code imports "
             "(pinecone, qdrant_client, chromadb, ...), whose build() must write only to a "
-            "new in-memory or namespaced index; --yes does not answer this"
+            "new in-memory or namespaced index; --yes does not answer this. A connected "
+            "target (answer:, url:) is handed no document and refuses it"
         ),
     ),
 ]
@@ -205,7 +206,7 @@ def _target_refusal(command: str) -> str:
     return f"{own}; run the spec with `rag-crucible eval`"
 
 
-def _refuse_allow_store_for_http(allow_store: list[str] | None) -> None:
+def _refuse_allow_store_for_http(allow_store: Collection[str] | None) -> None:
     if allow_store:
         typer.echo(
             "error: --allow-store acknowledges a vector-store SDK in a Python target's code; "
@@ -213,6 +214,24 @@ def _refuse_allow_store_for_http(allow_store: list[str] | None) -> None:
             err=True,
         )
         raise typer.Exit(code=2)
+
+
+def _refuse_allow_store_for_connected(spec: RunSpec, allow_store: Collection[str] | None) -> None:
+    """--allow-store answers the store gate of a lab target's build(), which a
+    connected spec (answer: or url:) has none of: exit 2 before its code is
+    read or imported, anything is sent, or a run is stored."""
+    assert spec.target is not None
+    if not allow_store or spec.target.mode != "connected":
+        return
+    if spec.target.kind == "http":
+        _refuse_allow_store_for_http(allow_store)
+    typer.echo(
+        "error: --allow-store acknowledges a store build() may write planted documents to; "
+        f"spec {spec.name!r} names a connected target (answer:), which is handed no document, "
+        "so drop it",
+        err=True,
+    )
+    raise typer.Exit(code=2)
 
 
 def _refuse_allow_store_without_target(spec: RunSpec, allow_store: list[str] | None) -> None:
@@ -430,6 +449,7 @@ def eval_command(
     spec = _load_spec_or_exit(spec_path, "eval")
     _require_runnable_suites_or_exit(spec)
     if spec.target is not None:
+        _refuse_allow_store_for_connected(spec, allow_store)
         _eval_target(spec, spec_path, out, yes=yes, allow_store=_store_names(allow_store))
         return
     _refuse_allow_store_without_target(spec, allow_store)
@@ -934,6 +954,11 @@ def _target_block(
             )
         key = keys[0]
         if key == "url":
+            if allow_store:
+                raise TargetLoadError(
+                    "--allow-store acknowledges a vector-store SDK in a Python target's code; "
+                    f"{text} names an HTTP target (url:), which runs no code here"
+                )
             for name, value in (
                 ("contexts_key", contexts_key),
                 ("input_key", input_key),
@@ -1282,8 +1307,9 @@ def _submit_target(
     disclosure, the import, the probe and the suites, as ``eval`` does, with the
     result and the report stored as a worker stores them. A Python target's is
     queued inline-only, so only this process runs it; an HTTP target's is queued
-    as any spec is. Exits 2 for ``--queue-only`` with a Python target (nothing
-    queued), or when the target cannot be loaded or an acknowledgement is
+    as any spec is. Exits 2 for ``--queue-only`` with a Python target, or
+    ``--allow-store`` with a connected one (nothing queued or stored), or when
+    the target cannot be loaded or an acknowledgement is
     missing (the run is kept, failed, with why); 1 when the isolation probe, a
     build or the first question stopped it (kept the same way), or the run did
     not succeed. ``--queue-only`` with an HTTP target queues it for a worker."""
@@ -1292,8 +1318,7 @@ def _submit_target(
     if queue_only and python:
         typer.echo(f"error: {spec_path}: {TARGET_SPEC_QUEUE_ONLY_REFUSAL}", err=True)
         raise typer.Exit(code=2)
-    if not python:
-        _refuse_allow_store_for_http(allow_store)
+    _refuse_allow_store_for_connected(spec, allow_store)
     store = _store(db)
     if queue_only:
         for line in render_disclosure(describe_flows(spec, "submit")):

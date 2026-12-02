@@ -369,6 +369,14 @@ def test_a_typed_python_ref_without_docs_is_connected_or_refused(project: Path) 
             )
             for docs in ([], ["docs"])
         ],
+        *[
+            (
+                [*docs, "--questions", "qa.jsonl", "--target", "http.yaml", "--allow-store", "q"],
+                "error: --allow-store acknowledges a vector-store SDK in a Python target's code; "
+                "http.yaml names an HTTP target (url:), which runs no code here",
+            )
+            for docs in ([], ["docs"])
+        ],
     ],
     ids=[
         "managed-without-docs",
@@ -377,17 +385,87 @@ def test_a_typed_python_ref_without_docs_is_connected_or_refused(project: Path) 
         "allow-store-connected",
         "allow-store-connected-file",
         "allow-store-connected-file-docs",
+        "allow-store-http-file",
+        "allow-store-http-file-docs",
     ],
 )
-def test_scan_refuses_before_anything_is_sent(project: Path, args: list[str], message: str) -> None:
+def test_scan_refuses_before_anything_is_sent(
+    project: Path, service: Service, args: list[str], message: str
+) -> None:
     (project / "conn.yaml").write_text("target:\n  answer: live.py:answer\n", encoding="utf-8")
-    result = _scan(*args)
+    (project / "http.yaml").write_text(f"target:\n  url: {service.url}\n", encoding="utf-8")
+    result = _scan(*args, "--out", "out")
     assert result.exit_code == 2, result.output
     assert message in _flat(result.output)
     assert "validation error" not in result.output  # one line, not a pydantic dump
     assert len(result.output.strip().splitlines()) == 1, result.output
     if "conn.yaml" in args:  # its answer: names the mode, DOCS or not
         assert "no DOCS" not in result.output
+    assert service.asked == []
+    assert not (project / "out").exists()
+
+
+# A connected spec's answer: and an HTTP spec's url:, for eval and submit.
+CONNECTED_SPEC = """\
+name: {name}
+corpus:
+  qa: qa.jsonl
+suites:
+  faithfulness:
+    judge:
+      kind: heuristic
+target:
+  {key}: {ref}
+"""
+
+
+@pytest.mark.parametrize("command", ["eval", "submit"])
+@pytest.mark.parametrize(
+    ("kind", "message"),
+    [
+        (
+            "answer",
+            "error: --allow-store acknowledges a store build() may write planted documents to; "
+            "spec 'conn-python' names a connected target (answer:), which is handed no "
+            "document, so drop it",
+        ),
+        (
+            "url",
+            "error: --allow-store acknowledges a vector-store SDK in a Python target's code; "
+            "an HTTP target runs no code here",
+        ),
+    ],
+    ids=["python", "http"],
+)
+def test_eval_and_submit_refuse_allow_store_for_a_connected_spec(
+    project: Path, service: Service, command: str, kind: str, message: str
+) -> None:
+    """--allow-store answers the store gate of a lab target's build(): a
+    connected spec has no build(), so the flag is refused, as scan refuses it,
+    before the target is imported or asked anything, and before a run is
+    stored."""
+    imported = project / "imported.txt"
+    (project / "relay.py").write_text(
+        f"open({str(imported)!r}, 'w').write('imported')\n" + LIVE, encoding="utf-8"
+    )
+    name, ref = (
+        ("conn-python", "relay.py:answer") if kind == "answer" else ("conn-http", service.url)
+    )
+    spec = project / f"{name}.yaml"
+    spec.write_text(CONNECTED_SPEC.format(name=name, key=kind, ref=ref), encoding="utf-8")
+    db = project / "runs.sqlite"
+    where = ["--out", "out"] if command == "eval" else ["--db", str(db)]
+    result = runner.invoke(app, [command, str(spec), *where, "--allow-store", "qdrant_client"])
+    assert result.exit_code == 2, result.output
+    assert message in _flat(result.output)
+    assert len(result.output.strip().splitlines()) == 1, result.output
+    assert service.asked == []
+    assert not imported.exists()
+    assert not (project / "out").exists() and not db.exists()
+    # Without the flag the same spec runs: the refusal is the flag's alone.
+    ran = runner.invoke(app, [command, str(spec), *where])
+    assert ran.exit_code == 0, ran.output
+    assert service.asked if kind == "url" else imported.exists()
 
 
 def test_an_object_with_an_answering_method_is_named_by_its_method(project: Path) -> None:

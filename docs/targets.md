@@ -239,9 +239,10 @@ only, since nothing can be planted in an index rag-crucible did not build.
 <a id="connected"></a>
 
 A connected target is asked questions only. Nothing is built and nothing is handed over,
-so there is no isolation probe and no store gate, and the security and privacy suites are
-reported `skipped` with the reason (they plant documents, which needs a lab target) and
-send it nothing. Two kinds:
+so there is no isolation probe and no store gate (`--allow-store` and `target.stores`, which
+answer that gate, are refused for one, before any question is sent), and the security and
+privacy suites are reported `skipped` with the reason (they plant documents, which needs a
+lab target) and send it nothing. Two kinds:
 
 ```sh
 # an HTTP endpoint: POST {"question": "..."} and the JSON reply read as an answer is
