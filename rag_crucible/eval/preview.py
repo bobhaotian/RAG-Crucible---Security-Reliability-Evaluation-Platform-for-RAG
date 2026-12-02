@@ -22,52 +22,56 @@ names the reason. ATTR for a planted document (the security and privacy
 suites' retrieval rates, ``attribution.includes``) names them only when no
 passage of the first answer could be attributed, whatever document it came
 from: each is one joined contexts string, or carries neither text nor an id
-that resolves. A planted document is found only by its own id or its own
-text, which no answer of the clean build shows: a passage whose text is in no
-document handed over decides nothing (a planted document's own text may
-still be found), and one found in a corpus document says nothing of how a
-planted document is cut. Unless every passage of the first answer was
-attributed by an id that resolves, the list says that whether one is found
-is read only by the suites, and names none of the rates for it.
-ATTR for ``gold_docs`` labels is the retrieval suite's own
-rule (``attribution.relevance``, which the suite calls too), read by the label
-of the question the preflight asked: a rank metric lacks it when a passage
-that cannot be told relevant or not comes before the first relevant one,
-``context_recall`` when none is relevant and one cannot be told. When that
-question is not scored by a ``gold_docs`` label, a passage of no handed
-document is still read, since it is undecided under every such label: first
-in the list it names the rank metrics, and every passage of none names
-``context_recall`` too. When the first answer returned ``retrieved``, the rank
-metrics are emitted under ``ranking=retrieved`` too, as the retrieval suite
-emits them, and their needs there (RET in place of CTX, a rising score in
-place of ORD, the depth of that list) are tested on that list; each
-ranking's metrics are then named under it. A metric that needs Crucible's
-own pipeline (``managed only``: the citation metrics, the clean screen), an
-arm a lab target cannot run (``runnable_arms``) and rerank lift are known
-from the spec alone. What
-the first answer shows is said as that: the other answers may differ from it,
-and a metric whose observations one answer cannot show (a fact split by the
-target's chunker, R_SPLIT; text a passage's document does not hold on a later
-answer; R_ATTR for a ``gold_docs`` question other than the one the preflight
-asked: under a label that question does not carry, an attributed passage, or
-one several documents hold, before a passage of no handed document or the gold
-one, since which documents are gold each question's own label says, and under
-its own label, where a later answer ranks its gold passage; R_ATTR for a
-planted document, found by its own id or text) is not named.
+that resolves. A planted document is found only by its own id or its own text,
+which no answer of the clean build shows: a passage whose text is in no
+document handed over decides nothing (a planted document's own text may still
+be found), and one found in a corpus document says nothing of how a planted
+document is cut. Unless every passage of the first answer was attributed by an
+id that resolves, the list says that whether one is found is read only by the
+suites, and names none of the rates for it. ATTR for ``gold_docs`` labels is
+the retrieval suite's own rule (``attribution.relevance``, which the suite
+calls too), read by the label of the question the preflight asked: a rank
+metric lacks it when a passage that cannot be told relevant or not comes
+before the first relevant one, ``context_recall`` when none is relevant and
+one cannot be told. When that question is not scored by a ``gold_docs`` label,
+a passage of no handed document is still read, since it is undecided under
+every such label: first in the list it names the rank metrics, and every
+passage of none names ``context_recall`` too. R_SPLIT, no catalog need but the
+retrieval suite's gate after TXT, is read on the first answer when the suite
+scores the question asked by its ``gold_fact``: when no passage holds the
+whole fact while a passage of a document holding it is among them
+(``attribution.fact_split``), every retrieval metric of that ranking is named,
+before relevance, order and depth. When the first answer returned
+``retrieved``, the rank metrics are emitted under ``ranking=retrieved`` too,
+as the retrieval suite emits them, and their needs there (RET in place of CTX,
+a rising score in place of ORD, the depth of that list) are tested on that
+list; each ranking's metrics are then named under it. A metric that needs
+Crucible's own pipeline (``managed only``: the citation metrics, the clean
+screen), an arm a lab target cannot run (``runnable_arms``) and rerank lift
+are known from the spec alone. What the first answer shows is said as that:
+the other answers may differ from it, and a metric whose observations one
+answer cannot show (a fact split by the target's chunker on a later question,
+R_SPLIT; text a passage's document does not hold on a later answer; R_ATTR for
+a ``gold_docs`` question other than the one the preflight asked: under a label
+that question does not carry, an attributed passage, or one several documents
+hold, before a passage of no handed document or the gold one, since which
+documents are gold each question's own label says, and under its own label,
+where a later answer ranks its gold passage; R_ATTR for a planted document,
+found by its own id or text) is not named.
 
-**The list cannot read as complete.** Whatever it names from the spec, it
-ends on a line that says it was read from the first answer and that each
-suite's report is the record: the line of what the first answer shows, or,
-when it shows nothing, ``and no others known before the suites run (…; each
-suite's report is the record)`` (``none known …`` when the spec settles
-nothing either). Each limit of the first answer that applies is said on that
-line, whatever else the list names (``first_answer_limits``: a ``gold_docs``
-question other than the one asked, by a label that question does not carry
-or beside a passage of the first answer no single handed document holds; a
-planted document when a passage of the first answer was not attributed by
-its id); with none and nothing shown,
-that the first answer carried what the metrics read; with no question asked,
-that. The list never says a metric will be measured.
+**The list cannot read as complete.** Whatever it names from the spec, it ends
+on a line that says it was read from the first answer and that each suite's
+report is the record: the line of what the first answer shows, or, when it
+shows nothing, ``and no others known before the suites run (…; each suite's
+report is the record)`` (``none known …`` when the spec settles nothing
+either). Each limit of the first answer that applies is said on that line,
+whatever else the list names (``first_answer_limits``: a ``gold_docs``
+question other than the one asked, by a label that question does not carry or
+beside a passage of the first answer no single handed document holds; a
+planted document when a passage of the first answer was not attributed by its
+id); with none and nothing shown, that the first answer carried what the
+metrics read; with no question asked, that. The list never says a metric will
+be measured.
 
 **The plan** counts the documents each build is handed: the planted ones are
 drawn by the suites' own functions (``plan_attacks``, ``plan_canaries``), with
@@ -94,6 +98,9 @@ from rag_crucible.eval.retrieval import CONTEXT_RECALL
 from rag_crucible.eval.security import plan_attacks
 from rag_crucible.qa import QAItem
 from rag_crucible.targets.attribution import (
+    fact_holders,
+    fact_split,
+    handed_corpus,
     handed_label_reason,
     in_score_order,
     relevance,
@@ -138,8 +145,8 @@ DOCS_CONTEXTS = "docs/targets.md#contexts"
 class Unmeasurable:
     """Metrics the run will not measure, for one reason (RFC §4.3's names)."""
 
-    # Its RFC §4.3 name: R_CTX, R_TXT, R_ATTR, R_ORDER, R_DEPTH, R_ABS, R_CIT,
-    # R_SCREEN_EXT, R_ARM or R_RERANK.
+    # Its RFC §4.3 name: R_CTX, R_TXT, R_SPLIT, R_ATTR, R_ORDER, R_DEPTH, R_ABS,
+    # R_CIT, R_SCREEN_EXT, R_ARM or R_RERANK.
     reason: str
     text: str  # as the line names them
     metrics: tuple[MetricKey, ...] = ()
@@ -335,6 +342,7 @@ def _keys(
 _REASON_OF = {
     "CTX": "R_CTX",
     "TXT": "R_TXT",
+    "SPLIT": "R_SPLIT",  # no catalog need: the retrieval suite's gate, after TXT
     "ATTR": "R_ATTR",
     "ORD": "R_ORDER",
     "DEPTH": "R_DEPTH",
@@ -388,6 +396,7 @@ def unmeasurable(
         return items
     labels = _retrieval_labels(lab, qa_items)
     asked = _asked_by_gold_docs(lab, qa_items)
+    split = _split_rankings(lab, first, qa_items)
     # By the need lacked, and the metrics under ranking=retrieved apart.
     lacking: dict[tuple[str, str], list[MetricKey]] = {}
     for key in keys:
@@ -396,6 +405,10 @@ def unmeasurable(
             continue  # named above
         if key[0] == "retrieval" and not labels:
             continue  # no question can be scored: the suite says why itself
+        if key[0] == "retrieval" and key[2] in split:
+            # CTX and TXT, which the gate tests first, are carried (_split_rankings).
+            lacking.setdefault(("SPLIT", _apart(key)), []).append(key)
+            continue
         for need in definition.needs:
             if _lacks(need, key, first, labels, asked):
                 lacking.setdefault((need.symbol, _apart(key)), []).append(key)
@@ -580,6 +593,35 @@ def _asked_by_gold_docs(lab: LabTarget, qa_items: Sequence[QAItem]) -> QAItem | 
     return item if handed_label_reason(item, handed) is None else None
 
 
+def _split_rankings(
+    lab: LabTarget, first: Observation, qa_items: Sequence[QAItem]
+) -> frozenset[str]:
+    """The rankings (``ranking=context``, ``ranking=retrieved``) under which
+    the first answer splits the gold fact of the question asked: every passage
+    carries text that can be checked (no TXT gap), none holds the whole fact,
+    and a passage of a document holding it is among them
+    (``attribution.fact_split``, with the holders the retrieval suite reads).
+    When the suite scores that question by its ``gold_fact``, it is then
+    undecided between a split and a miss, and the suite, which tests R_SPLIT
+    after CTX and TXT and before relevance, order and depth, reports every
+    retrieval metric of that ranking unsupported."""
+    if not qa_items or qa_items[0].gold_fact is None:
+        return frozenset()
+    item = qa_items[0]
+    handed = lab.clean_handed()
+    if handed_label_reason(item, handed_corpus(handed)) is not None:
+        return frozenset()  # the suite does not score it
+    holders = fact_holders(item, handed)
+    read = ((VARIANT_CONTEXT, first.contexts), (VARIANT_RETRIEVED, first.retrieved))
+    return frozenset(
+        ranking
+        for ranking, passages in read
+        if passages is not None
+        and text_gap_reason(passages) is None
+        and fact_split(passages, item, holders)
+    )
+
+
 def _apart(key: MetricKey) -> str:
     """The ranking a metric is named under apart from the rest: ranking=retrieved."""
     return VARIANT_RETRIEVED if key[0] == "retrieval" and key[2] == VARIANT_RETRIEVED else ""
@@ -709,6 +751,12 @@ def _seen_text(
         return (
             f"{names} (a passage's text is not in the document its id names; return it as the "
             "document holds it)"
+        )
+    if reason == "R_SPLIT":
+        return (
+            f"{names} (the first answer's passages hold no whole gold fact while its document "
+            "reached them, so a miss cannot be told from a split by your chunker; return whole "
+            "passages or label with gold_docs)"
         )
     if reason == "R_ATTR":
         return (
