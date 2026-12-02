@@ -214,6 +214,22 @@ def test_scan_runs_the_template_and_eval_on_its_spec_repeats_the_run(
     assert [s.records for s in repeated.suites] == [s.records for s in run.suites]
 
 
+def test_scan_help_names_the_report_folder_a_target_scan_writes(
+    workdir: Path, tmp_path: Path
+) -> None:
+    import typer.main
+
+    scan = typer.main.get_command(app).commands["scan"]  # type: ignore[attr-defined]
+    (out,) = [p for p in scan.params if "--out" in p.opts]
+    assert out.help.endswith(
+        "(default: <results dir>/scan-<folder name>, or scan-<folder name>-<ref> with --target)"
+    )
+    shutil.copy(TEMPLATE, workdir / "crucible_target.py")
+    result = _scan("--target", "crucible_target.py:build", "--suites", "faithfulness")
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "results" / "scan-docs-crucible-target" / "summary.md").is_file()
+
+
 def test_scan_with_plain_questions_measures_what_needs_no_label(
     workdir: Path, tmp_path: Path
 ) -> None:

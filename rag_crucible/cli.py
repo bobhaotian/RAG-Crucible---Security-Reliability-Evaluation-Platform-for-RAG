@@ -598,7 +598,13 @@ def scan(
     ],
     out: Annotated[
         Path | None,
-        typer.Option("--out", help="Report directory (default: <results dir>/scan-<folder name>)"),
+        typer.Option(
+            "--out",
+            help=(
+                "Report directory (default: <results dir>/scan-<folder name>, or "
+                "scan-<folder name>-<ref> with --target)"
+            ),
+        ),
     ] = None,
     preset: Annotated[
         ScanPreset | None,
