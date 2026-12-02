@@ -600,9 +600,11 @@ async def open_target(
     answered: frozenset[str] = frozenset()
     if needs_acknowledgement(flows):
         if not acks.outbound(flows):
-            connected = config.mode == "connected"
+            # Before the import nothing was sent or handed, in either mode; a
+            # ref whose mode is still pending may have no build() at all.
+            named_build = config.mode == "lab" and not pending
             raise TargetNotAcknowledged(
-                outbound_refused(NOTHING_SENT) if connected else OUTBOUND_NOT_ACKNOWLEDGED
+                OUTBOUND_NOT_ACKNOWLEDGED if named_build else outbound_refused(NOTHING_SENT)
             )
         answered = asking_destinations(flows)
 

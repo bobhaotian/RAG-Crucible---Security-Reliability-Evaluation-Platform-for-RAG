@@ -308,6 +308,29 @@ def test_a_typed_python_ref_with_docs_names_its_mode_once_its_signature_is_read(
         assert text.index("receives: depends on its signature") < text.index(mode)
 
 
+@pytest.mark.parametrize("docs", [[], ["docs"]], ids=["no-docs", "docs"])
+def test_a_typed_ref_refused_before_its_import_says_nothing_was_sent(
+    project: Path, monkeypatch: pytest.MonkeyPatch, docs: list[str]
+) -> None:
+    """A tracing variable asks before the import. Refused there, a typed ref
+    has been sent nothing and handed nothing, with or without DOCS, and its
+    mode, read from its signature after the import, is not yet known: the
+    refusal names no build() it may not have."""
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "true")
+    imported = project / "imported.txt"
+    (project / "traced.py").write_text(
+        f"open({str(imported)!r}, 'w').write('imported')\n" + LIVE, encoding="utf-8"
+    )
+    args = [*docs, "--questions", "qa.jsonl", "--target", "traced.py:answer", "--out", "out"]
+    result = _scan(*args)
+    assert result.exit_code == 2, result.output
+    text = _flat(result.output)
+    assert "tracing variables set: LANGCHAIN_TRACING_V2" in text
+    assert text.endswith("pass --yes or set RAG_CRUCIBLE_ASSUME_YES=1 to send it. Nothing was sent")
+    assert "build()" not in result.output
+    assert not imported.exists() and not (project / "out").exists()
+
+
 def test_a_typed_python_ref_without_docs_is_connected_or_refused(project: Path) -> None:
     connected = _scan("--questions", "qa.jsonl", "--target", "live.py:answer", "--out", "out")
     assert connected.exit_code == 0, connected.output
