@@ -2610,6 +2610,9 @@ export function targetPanel(results: RunResults): TargetPanelView | undefined {
       ? "no commit recorded"
       : `commit ${t.commit.slice(0, 7)}${t.dirty ? " with uncommitted changes" : ""}`;
   const variants = Object.keys(o.depth).sort();
+  // A target opened from its spec (probe "passed") had its imports scanned
+  // too; a library caller's (probe "not_run") did not, as summary.md says.
+  const unscanned = t.probe === "passed" ? "none" : "not scanned";
   const lines = [
     `code ${digest ? digest.slice(0, 12) : "not recorded"} (${files} ${files === 1 ? "file" : "files"}) · ${commit}`,
     t.probe === "passed"
@@ -2633,11 +2636,12 @@ export function targetPanel(results: RunResults): TargetPanelView | undefined {
               .join(", "),
         ]
       : []),
-    `answers saying whether they withheld: ${o.with_abstained} of ${o.calls}; with a deeper ranking: ${o.with_retrieved}`,
+    // A call that failed returned no answer to say it either way.
+    `answers saying whether they withheld: ${o.with_abstained} of ${o.calls - o.errors}; with a deeper ranking: ${o.with_retrieved}`,
     `injection answers quoting their payload: ${o.quoted_injection_trials} · poison trials confounded ` +
       `by the clean answer: ${o.confounded_poison_trials}`,
-    `SDKs found: ${t.remote_sdks.join(", ") || "none"} · trace exporters: ` +
-      `${t.trace_exporters.join(", ") || "none"} · stores acknowledged: ${t.stores_acknowledged.join(", ") || "none"}`,
+    `SDKs found: ${t.remote_sdks.join(", ") || unscanned} · trace exporters: ` +
+      `${t.trace_exporters.join(", ") || unscanned} · stores acknowledged: ${t.stores_acknowledged.join(", ") || "none"}`,
   ];
   return {
     heading: `${t.kind} ${t.mode} · ${shownRef(t.ref)}`,

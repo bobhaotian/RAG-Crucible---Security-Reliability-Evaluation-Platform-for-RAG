@@ -158,6 +158,26 @@ describe("a Python target's run submitted with submit", () => {
     assert.ok(view.readFrom.includes("answer from mapping key `answer`"));
   });
 
+  test("the panel counts and claims what summary.md does: a failed call is no answer, an unscanned run found nothing", () => {
+    const o = target.target.observed;
+    const withTarget = (fields, observed = {}) => ({
+      ...target,
+      target: { ...target.target, ...fields, observed: { ...o, ...observed } },
+    });
+    const errored = targetPanel(withTarget({}, { errors: 2 })).lines;
+    assert.ok(errored.includes(
+      `answers saying whether they withheld: ${o.with_abstained} of ${o.calls - 2}; with a deeper ranking: ${o.with_retrieved}`,
+    ));
+    const unscanned = targetPanel(withTarget({ probe: "not_run" })).lines;
+    assert.ok(unscanned.includes(
+      "SDKs found: not scanned · trace exporters: not scanned · stores acknowledged: none",
+    ));
+    const found = targetPanel(withTarget({ probe: "not_run", remote_sdks: ["pinecone"] })).lines;
+    assert.ok(found.includes(
+      "SDKs found: pinecone · trace exporters: not scanned · stores acknowledged: none",
+    ));
+  });
+
   test("the retrieval fallback: ranking=retrieved, then context_recall under ranking=context", () => {
     const fallback = targetRetrieval(target);
     assert.equal(fallback.label, "context_recall, ranking=context");
