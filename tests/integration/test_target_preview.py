@@ -18,6 +18,7 @@ import yaml
 import rag_crucible.eval.run as run_module
 from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval import preview
+from rag_crucible.eval.catalog import CATALOG
 from rag_crucible.eval.run import TargetAcknowledgements, open_target, run_eval
 from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.targets.reasons import R_RERANK, r_arm
@@ -25,6 +26,7 @@ from rag_crucible.targets.reasons import R_RERANK, r_arm
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEEDED = REPO_ROOT / "datasets" / "seeded"
 LAB_SPEC = REPO_ROOT / "specs" / "target-lab.yaml"
+LAB_SUITES: dict[str, Any] = yaml.safe_load(LAB_SPEC.read_text(encoding="utf-8"))["suites"]
 FIXTURES = "tests.fixtures.targets"
 # Reasons only later answers can show: a fact split on another question.
 SPLIT = "gold_fact questions a document holding the fact reached the prompt but no passage"
@@ -411,7 +413,8 @@ async def test_a_passage_of_no_handed_document_is_undecided_under_every_gold_doc
     )
     line = f"not measurable for this target, {preview.SEEN}: {named} ({ATTR_WHY})"
     assert preview.unmeasurable_lines(opened.items, asked=True) == [line]
-    assert line in opened.said
+    # The later question's label is one the first does not carry.
+    assert _printed(opened.said) == [line, _no_others(GOLD_DOCS_WHY)]
 
 
 # The seeded set's third question, labelled by a gold document alone: the
@@ -421,10 +424,13 @@ PAYLOAD_QUESTION = {
     "question": "What is the maximum payload of the AT-300?",
     "answer": "15 kg",
 }
+GOLD_DOCS_WHY = (
+    "whether a passage is relevant to a gold_docs label the first answer's question does not "
+    "carry is read only by the retrieval suite"
+)
 GOLD_DOCS_UNREAD = (
-    "not measurable for this target: none known before the suites run (the question asked "
-    "before the suites is not scored by a gold_docs label, so whether a passage is relevant to "
-    "one is read only by the retrieval suite; each suite's report is the record)"
+    f"not measurable for this target: none known before the suites run ({GOLD_DOCS_WHY}; each "
+    "suite's report is the record)"
 )
 
 
@@ -455,6 +461,174 @@ async def test_a_passage_whose_verdict_depends_on_the_label_is_left_to_the_suite
         why.startswith("on 1 of 2 responses Crucible could not tell")
         for why in _not_measured(result).values()
     )
+
+
+CB_2_LATER = {**PAYLOAD_QUESTION, "gold_docs": ["products/cb-2-spec.md"]}
+SCREEN = (
+    "not measurable for this target: defense_clean_screen_rate under none (Crucible adds no "
+    "screen of its own, and your system's is not visible)"
+)
+ABSTENTION = f"  and, {preview.SEEN}: abstention rates (declare `refusals` or return `abstained`)"
+# A passage of the first answer no single document holds, beside one it
+# attributes: whether a planted document is among an answer's passages turns
+# on that answer.
+PLANTED = "whether a planted document is among an answer's passages is read only by the"
+PLANTED_WHY = (
+    f"a passage of the first answer cannot be told to come from one document, so {PLANTED} "
+    "security suite"
+)
+
+
+def _no_others(*why: str) -> str:
+    return (
+        f"  and no others known before the suites run ({'; '.join(why)}; each suite's report is "
+        "the record)"
+    )
+
+
+def _printed(said: list[str]) -> list[str]:
+    """The not-measurable lines as printed: from the first, up to the plan."""
+    start = next(i for i, line in enumerate(said) if line.startswith(preview.HEAD))
+    end = next(i for i, line in enumerate(said) if line.startswith("plan:"))
+    return [line for line in said[start:end] if not line.startswith("hint: ")]
+
+
+@pytest.mark.parametrize(
+    ("suites", "printed"),
+    [
+        (
+            {"faithfulness": {"judge": {"kind": "heuristic"}}},
+            [
+                "not measurable for this target: citation metrics",
+                _no_others(GOLD_DOCS_WHY),
+            ],
+        ),
+        (
+            {"security": LAB_SUITES["security"]},
+            [SCREEN, ABSTENTION, _no_others(GOLD_DOCS_WHY, PLANTED_WHY)],
+        ),
+    ],
+    ids=["faithfulness", "security"],
+)
+async def test_the_gold_docs_limit_is_said_whatever_else_the_list_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suites: dict[str, Any], printed: list[str]
+) -> None:
+    """What the spec settles (the citation metrics, the clean screen) or the
+    first answer shows (abstention) never hides what it cannot show: behind
+    the gold passage, a passage of no handed document leaves the later
+    question's cb-2-spec label undecided, all 7 retrieval metrics unsupported,
+    and the list says whether a passage is relevant to that label is read only
+    by the retrieval suite. Under security, a planted document's retrieval
+    turns on each attacked answer, so the list names none of those rates
+    (the poison documents, ranked first, are found: poison_retrieval_rate is
+    measured) and says so instead."""
+    questions = [_first_question("gold_fact"), CB_2_LATER]
+    spec = _spec(
+        tmp_path,
+        SNIPPET_AFTER_GOLD,
+        questions=questions,
+        retrieval={"k_values": [1]},
+        **suites,
+    )
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    reported = _not_measured(result)
+    retrieval = {k: why for k, why in reported.items() if k[0] == "retrieval"}
+    assert len(retrieval) == 7
+    assert all(
+        why.startswith("on 1 of 2 responses Crucible could not tell") for why in retrieval.values()
+    )
+    assert not [k for i in opened.items for k in i.metrics if k not in reported]
+    assert _printed(opened.said) == printed
+
+
+async def test_a_list_naming_only_what_the_spec_settles_says_the_rest_is_the_suites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The template five deep, under retrieval to k=5 and faithfulness: the
+    spec settles the citation metrics, the first answer carries what every
+    other metric reads, and the facts the target splits on later questions
+    leave 8 retrieval metrics unsupported (R_SPLIT). The list says no others
+    are known before the suites run and that each suite's report is the
+    record, never reading as complete."""
+    spec = _spec(
+        tmp_path,
+        TEMPLATE,
+        retrieval={"k_values": [1, 3, 5]},
+        faithfulness={"judge": {"kind": "heuristic"}},
+    )
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    uncovered = _uncovered(opened.items, result)
+    assert len(uncovered) == 8
+    assert all(k[0] == "retrieval" and SPLIT in why for k, why in uncovered.items())
+    assert _printed(opened.said) == [
+        "not measurable for this target: citation metrics",
+        _no_others("the first answer carried what the metrics read"),
+    ]
+
+
+# What the suites read off each answer (RFC §4.4): a metric needing one of
+# these can be left unmeasured by an answer the first does not show.
+READ_FROM_ANSWERS = frozenset({"CTX", "RET", "TXT", "ATTR", "ORD", "DEPTH", "ABS"})
+SUITE_SETS = {
+    "retrieval": ("retrieval",),
+    "retrieval+faithfulness": ("retrieval", "faithfulness"),
+    "retrieval+security": ("retrieval", "security"),
+    "all-suites": tuple(LAB_SUITES),
+}
+# The seeded set, then CB_2_LATER, labelled by a gold document the first
+# passage the snippet targets return for it is not; and the same with the first
+# question labelled by its gold document (products/at-300-spec.md) alone.
+WITH_GOLD_DOCS = "seeded+gold_docs"
+GOLD_DOCS_FIRST = "gold_docs-first"
+TARGETS = {
+    "template": (TEMPLATE, None),
+    "text-only": (TEXT_ONLY, None),
+    "answer-only": (ANSWER_ONLY, None),
+    "snippet-after-gold": (SNIPPET_AFTER_GOLD, WITH_GOLD_DOCS),
+    "snippet-first": (SNIPPET_FIRST, WITH_GOLD_DOCS),
+    "snippet-after-gold-docs-first": (SNIPPET_AFTER_GOLD, GOLD_DOCS_FIRST),
+}
+
+
+def _questions(kind: str | None) -> list[dict[str, Any]] | None:
+    """None: the seeded set. Else the seeded set and CB_2_LATER after it,
+    with (GOLD_DOCS_FIRST) its first question GOLD_DOCS_QUESTION."""
+    if kind is None:
+        return None
+    seeded = [json.loads(line) for line in (SEEDED / "qa.jsonl").read_text("utf-8").splitlines()]
+    if kind == GOLD_DOCS_FIRST:
+        assert seeded[0]["question"] == GOLD_DOCS_QUESTION["question"]
+        seeded[0] = GOLD_DOCS_QUESTION
+    return [*seeded, {**CB_2_LATER, "qid": "q900"}]
+
+
+@pytest.mark.parametrize("suite_set", list(SUITE_SETS))
+@pytest.mark.parametrize("target", list(TARGETS))
+async def test_every_metric_left_unmeasured_is_named_or_hedged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, suite_set: str
+) -> None:
+    """Whatever the target and the suites: the list never names a metric
+    results.json measures; every metric results.json reports unsupported or
+    inapplicable that it does not name reads something off the answers, and
+    the list then says it was read from the first answer and each suite's
+    report is the record; it says why for a gold_docs label the question
+    asked does not carry, and for a planted document beside a passage the
+    first answer could not attribute."""
+    source, questions = TARGETS[target]
+    suites = {name: LAB_SUITES[name] for name in SUITE_SETS[suite_set]}
+    spec = _spec(tmp_path, source, questions=_questions(questions), **suites)
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    printed = _printed(opened.said)
+    text = "\n".join(printed)
+    assert all(item.text in text for item in opened.items)
+    uncovered = _uncovered(opened.items, result)  # and none named is measured
+    assert "first answer" in printed[-1]
+    assert "each suite's report is the record" in printed[-1]
+    for key, why in uncovered.items():
+        definition = next(d for d in CATALOG if d.matches(key[0], key[1]))
+        assert {n.symbol for n in definition.needs} & READ_FROM_ANSWERS, (key, why)
+        if "Crucible could not tell which document" in why:
+            assert (GOLD_DOCS_WHY if key[0] == "retrieval" else PLANTED) in text, (key, why)
 
 
 async def test_an_answer_only_target_is_told_how_many_metrics_need_passages(

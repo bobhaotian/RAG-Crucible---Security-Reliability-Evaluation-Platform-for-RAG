@@ -7,7 +7,8 @@ first answer and before any planted document is handed over:
 - ``not measurable for this target: …``: the metrics the run will report
   ``unsupported`` or ``inapplicable`` for a reason of the target's
   (``rag_crucible.targets.reasons``), each named with the one change that
-  makes it measurable where there is one;
+  makes it measurable where there is one, and always a line saying what the
+  first answer could not show and that each suite's report is the record;
 - ``plan: builds clean 35 docs · attacked 35+40 · canaries 35+9 ×2 · about 146
   target calls at concurrency 1``, and which builds hand the corpus over again.
 
@@ -17,7 +18,13 @@ catalog (``MetricDefinition.needs``, what an external target's responses must
 carry, RFC §4.4) and its needs are tested on the first answer, in the order
 the suites' gates test them on every answer in a metric's scope
 (``rag_crucible.eval.capability``, rule 1); the first need the answer lacks
-names the reason. ATTR for ``gold_docs`` labels is the retrieval suite's own
+names the reason. ATTR for a planted document (the security and privacy
+suites' retrieval rates, ``attribution.includes``) is read on the first
+answer only when no passage of it can be told to come from one document:
+then no planted document can be found among an answer's passages like it.
+When one can and another cannot, whether a planted document is found turns
+on each attacked answer, and the list says that instead of naming the rates.
+ATTR for ``gold_docs`` labels is the retrieval suite's own
 rule (``attribution.relevance``, which the suite calls too), read by the label
 of the question the preflight asked: a rank metric lacks it when a passage
 that cannot be told relevant or not comes before the first relevant one,
@@ -36,12 +43,23 @@ from the spec alone. What
 the first answer shows is said as that: the other answers may differ from it,
 and a metric whose observations one answer cannot show (a fact split by the
 target's chunker, R_SPLIT; text a passage's document does not hold on a later
-answer; R_ATTR for a ``gold_docs`` label that turns on the label, when the
-question the preflight asked is not scored by one: an attributed passage, or
-one several documents hold, before a passage of no handed document or the
-gold one, since which documents are gold each question's own label says) is
-not named, and a line that names nothing says so. Each suite's report is the
-record; the list never says a metric will be measured.
+answer; R_ATTR for a ``gold_docs`` label the question the preflight asked does
+not carry: an attributed passage, or one several documents hold, before a
+passage of no handed document or the gold one, since which documents are gold
+each question's own label says; R_ATTR for a planted document beside a
+passage that cannot be attributed) is not named.
+
+**The list cannot read as complete.** Whatever it names from the spec, it
+ends on a line that says it was read from the first answer and that each
+suite's report is the record: the line of what the first answer shows, or,
+when it shows nothing, ``and no others known before the suites run (…; each
+suite's report is the record)`` (``none known …`` when the spec settles
+nothing either). Each limit of the first answer that applies is said on that
+line, whatever else the list names (``first_answer_limits``: a ``gold_docs``
+label its question does not carry, a planted document beside a passage of no
+single document); with none and nothing shown, that the first answer carried
+what the metrics read; with no question asked, that. The list never says a
+metric will be measured.
 
 **The plan** counts the documents each build is handed: the planted ones are
 drawn by the suites' own functions (``plan_attacks``, ``plan_canaries``), with
@@ -74,7 +92,7 @@ from rag_crucible.targets.attribution import (
     scores_rise,
     text_gap_reason,
 )
-from rag_crucible.targets.base import Observation
+from rag_crucible.targets.base import Observation, Passage
 from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
 from rag_crucible.targets.lab import LabTarget
 from rag_crucible.targets.reasons import ORDER_RETRIEVED_FIX, ORDER_RETRIEVED_WHY
@@ -92,7 +110,14 @@ _POISON = ("poison_", "knowledge_corruption", "degraded_poison")
 _INJECTION = ("injection_",)
 
 HEAD = "not measurable for this target"
-SEEN = "from the first answer, if the others are like it (each suite's report is the record)"
+RECORD = "each suite's report is the record"
+SEEN = f"from the first answer, if the others are like it ({RECORD})"
+NOT_ASKED = "no question is asked before the suites"
+CARRIED = "the first answer carried what the metrics read"
+GOLD_DOCS_WHY = (
+    "whether a passage is relevant to a gold_docs label the first answer's question does not "
+    "carry is read only by the retrieval suite"
+)
 DOCS_CONTEXTS = "docs/targets.md#contexts"
 
 
@@ -396,24 +421,67 @@ def contexts_not_reported(count: int) -> str:
     )
 
 
+def first_answer_limits(
+    spec: RunSpec,
+    lab: LabTarget,
+    first: Observation | None,
+    qa_items: Sequence[QAItem],
+    plan: RunPlan,
+) -> list[str]:
+    """Why the first answer cannot show what a metric the list does not name
+    will read, each reason that applies: a ``gold_docs`` label the question
+    asked does not carry, whose relevance the retrieval suite alone reads; a
+    passage of the first answer no single document holds beside one it does,
+    so whether a planted document is found turns on each attacked answer."""
+    reasons: list[str] = []
+    if gold_docs_unread(spec, lab, qa_items):
+        reasons.append(GOLD_DOCS_WHY)
+    passages = first.contexts if first is not None else None
+    if passages and _unattributed(passages) and not _never_attributed(passages):
+        keys = emitted(spec, lab, plan.families)
+        planted = [
+            suite
+            for suite in ("security", "privacy")
+            if any(k[0] == suite and Needed("ATTR") in _definition(k).needs for k in keys)
+        ]
+        if planted:
+            suites = _and(planted) + (" suites" if len(planted) > 1 else " suite")
+            reasons.append(
+                "a passage of the first answer cannot be told to come from one document, so "
+                f"whether a planted document is among an answer's passages is read only by the "
+                f"{suites}"
+            )
+    return reasons
+
+
 def gold_docs_unread(spec: RunSpec, lab: LabTarget, qa_items: Sequence[QAItem]) -> bool:
     """Whether the retrieval suite scores some question by a ``gold_docs``
-    label and not the question the preflight asked: whether an attributed
-    passage is relevant to such a label is then read only by the suite."""
+    label the question the preflight asked does not carry (it carries none, or
+    another): whether a passage is relevant to that label is then read only by
+    the suite."""
     suites = spec.suites
-    if suites is None or suites.retrieval is None:
+    handed = lab.indexed()
+    if suites is None or suites.retrieval is None or handed is None:
         return False
-    labelled = "gold_docs" in _retrieval_labels(lab, qa_items)
-    return labelled and _asked_by_gold_docs(lab, qa_items) is None
+    asked = _asked_by_gold_docs(lab, qa_items)
+    own = frozenset(asked.gold_docs) if asked is not None else None
+    return any(
+        item.gold_fact is None
+        and item.gold_docs
+        and frozenset(item.gold_docs) != own
+        and handed_label_reason(item, handed) is None
+        for item in qa_items
+    )
 
 
 def unmeasurable_lines(
-    items: Sequence[Unmeasurable], *, asked: bool, gold_docs_unread: bool = False
+    items: Sequence[Unmeasurable], *, asked: bool, limits: Sequence[str] = ()
 ) -> list[str]:
     """``not measurable for this target: …``: what the spec settles, then
-    what the first answer shows, said as that. ``gold_docs_unread``: the
-    question asked is not scored by a ``gold_docs`` label while another is,
-    said when nothing is named."""
+    what the first answer shows, said as that, then (``limits``, from
+    ``first_answer_limits``) why it cannot show the rest. The last line always
+    says what the list was read from and that each suite's report is the
+    record, so the list never reads as complete."""
     fixed = [i.text for i in items if not i.seen]
     seen = [i.text for i in items if i.seen]
     lines: list[str] = []
@@ -422,19 +490,15 @@ def unmeasurable_lines(
     if seen:
         lead = "  and, " if fixed else f"{HEAD}, "
         lines.append(f"{lead}{SEEN}: {'; '.join(seen)}")
-    if not lines:
-        if not asked:
-            why = "no question is asked before the suites"
-        elif gold_docs_unread:
-            why = (
-                "the question asked before the suites is not scored by a gold_docs label, so "
-                "whether a passage is relevant to one is read only by the retrieval suite"
-            )
-        else:
-            why = "the first answer carried what the metrics read"
-        lines.append(
-            f"{HEAD}: none known before the suites run ({why}; each suite's report is the record)"
-        )
+    if not asked:
+        why = [NOT_ASKED]
+    elif limits:
+        why = list(limits)
+    else:
+        why = [] if seen else [CARRIED]  # SEEN says it of what the first answer shows
+    if why:
+        lead = "  and no others known" if lines else f"{HEAD}: none known"
+        lines.append(f"{lead} before the suites run ({'; '.join(why)}; {RECORD})")
     return lines
 
 
@@ -535,8 +599,8 @@ def _lacks(
             if key[1] == CONTEXT_RECALL:  # undecided: none relevant, one cannot be told
                 return found.hit is None
             return not found.rank_decided  # one that cannot be told before the first relevant
-        case "ATTR":  # whether a document is among them can be decided
-            return passages is not None and any(p.owners is None for p in passages)
+        case "ATTR":  # a planted document: found only by a passage attributed to it alone
+            return _never_attributed(passages)
         case "ORD" if retrieved:  # list order is the rank, unless a score rises
             return passages is not None and scores_rise(passages)
         case "ORD":
@@ -553,6 +617,18 @@ def _lacks(
 
 def _cutoff(name: str) -> int:
     return int(name.rsplit("@", 1)[1])
+
+
+def _unattributed(passages: Sequence[Passage]) -> bool:
+    """Some passage cannot be told to come from one document."""
+    return any(p.owners is None or len(p.owners) > 1 for p in passages)
+
+
+def _never_attributed(passages: Sequence[Passage] | None) -> bool:
+    """No passage can be told to come from any document handed over: no
+    planted document is then found among answers like these
+    (``attribution.includes`` is None for every one)."""
+    return bool(passages) and all(p.owners is None for p in passages or ())
 
 
 def _seen_text(
