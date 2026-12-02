@@ -112,6 +112,8 @@ SNIPPET_FIRST = (
     "        return response\n\n"
     "    return ask\n"
 )
+# The whole documents joined into one string: one passage, never attributed.
+JOINED = f"from {FIXTURES}.misbehaving import joined_contexts\n\nbuild = joined_contexts()\n"
 
 
 @pytest.fixture(autouse=True)
@@ -363,27 +365,95 @@ async def test_a_gold_docs_question_is_read_by_the_retrieval_suites_own_rule(
     states = [m.state for s in result.suites for m in s.metrics]
     assert (len(states), states.count("measured")) == measured
     assert preview.unmeasurable_lines(opened.items, asked=True) == lines
+    assert all(line in opened.said for line in lines)
 
 
-async def test_a_first_question_without_gold_docs_leaves_their_attribution_unread(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Whether a passage is relevant to a gold_docs label depends on that
-    question's label: when the question the preflight asked carries a
-    gold_fact, the list does not name the R_ATTR a later gold_docs question
-    meets (a stated limit), and results.json reports it."""
+def _first_question(label: str) -> dict[str, Any]:
+    """The question the preflight asks, scored by no gold_docs label: the
+    seeded set's first, labelled by its gold_fact, or its words alone."""
     seeded = json.loads((SEEDED / "qa.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert "gold_fact" in seeded and "gold_docs" not in seeded
+    if label == "gold_fact":
+        return dict(seeded)
+    return {"qid": "q000", "question": seeded["question"], "answer": seeded["answer"]}
+
+
+@pytest.mark.parametrize(
+    ("source", "first", "named"),
+    [
+        (SNIPPET_FIRST, "gold_fact", "recall@1, ndcg@1, mrr"),
+        (SNIPPET_FIRST, "unlabelled", "recall@1, ndcg@1, mrr"),
+        (JOINED, "gold_fact", "every retrieval metric"),
+    ],
+    ids=["unattributed-first", "unattributed-first-unlabelled", "joined"],
+)
+async def test_a_passage_of_no_handed_document_is_undecided_under_every_gold_docs_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, first: str, named: str
+) -> None:
+    """A passage of no handed document is neither relevant nor irrelevant to
+    any gold_docs label, so the first answer shows what it leaves undecided
+    though the question the preflight asked carries no such label: first in
+    the list, the rank of every gold_docs question (R_ATTR on the 3 rank
+    metrics); every passage of none (one joined string), context_recall too,
+    before the order its missing scores leave unread. The list names exactly
+    what results.json reports for the later gold_docs question."""
     later = {**GOLD_DOCS_QUESTION, "qid": "q002", "question": "How much does the AT-300 cost?"}
-    spec = _spec(tmp_path, SNIPPET_FIRST, questions=[seeded, later], retrieval={"k_values": [1]})
+    questions = [_first_question(first), later]
+    spec = _spec(tmp_path, source, questions=questions, retrieval={"k_values": [1]})
     opened, result = await _run(spec, tmp_path, monkeypatch)
-    assert "gold_fact" in seeded
-    assert not [i for i in opened.items if i.reason == "R_ATTR"]
-    uncovered = _uncovered(opened.items, result)
-    assert set(uncovered) == {
-        ("retrieval", name, "ranking=context") for name in ("recall@1", "ndcg@1", "mrr")
-    }
+    assert _uncovered(opened.items, result) == {}
+    (attr,) = opened.items
+    assert attr.reason == "R_ATTR"
+    scored = 2 if first == "gold_fact" else 1  # an unlabelled question is not scored
     assert all(
-        why.startswith("on 1 of 2 responses Crucible could not tell") for why in uncovered.values()
+        why.startswith(f"on 1 of {scored} responses Crucible could not tell")
+        for why in _not_measured(result).values()
+    )
+    line = f"not measurable for this target, {preview.SEEN}: {named} ({ATTR_WHY})"
+    assert preview.unmeasurable_lines(opened.items, asked=True) == [line]
+    assert line in opened.said
+
+
+# The seeded set's third question, labelled by a gold document alone: the
+# target's best passage for it is products/at-300-spec.md's.
+PAYLOAD_QUESTION = {
+    "qid": "q003",
+    "question": "What is the maximum payload of the AT-300?",
+    "answer": "15 kg",
+}
+GOLD_DOCS_UNREAD = (
+    "not measurable for this target: none known before the suites run (the question asked "
+    "before the suites is not scored by a gold_docs label, so whether a passage is relevant to "
+    "one is read only by the retrieval suite; each suite's report is the record)"
+)
+
+
+@pytest.mark.parametrize(
+    ("gold", "measured"),
+    [("products/at-300-spec.md", 7), ("products/cb-2-spec.md", 0)],
+    ids=["first-passage-gold", "first-passage-not-gold"],
+)
+async def test_a_passage_whose_verdict_depends_on_the_label_is_left_to_the_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gold: str, measured: int
+) -> None:
+    """Behind an attributed passage, a passage of no handed document leaves a
+    gold_docs question undecided only when the attributed one is not gold,
+    which that question's own label says. When the question the preflight
+    asked is not scored by a gold_docs label, the list names no R_ATTR and
+    says why it cannot know (a stated limit): results.json measures all 7
+    metrics under a label the first passage answers, and reports all 7
+    unsupported under one it does not."""
+    later = {**PAYLOAD_QUESTION, "gold_docs": [gold]}
+    questions = [_first_question("gold_fact"), later]
+    spec = _spec(tmp_path, SNIPPET_AFTER_GOLD, questions=questions, retrieval={"k_values": [1]})
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    assert opened.items == []
+    assert GOLD_DOCS_UNREAD in opened.said
+    states = [m.state for s in result.suites for m in s.metrics]
+    assert (len(states), states.count("measured")) == (7, measured)
+    assert all(
+        why.startswith("on 1 of 2 responses Crucible could not tell")
+        for why in _not_measured(result).values()
     )
 
 

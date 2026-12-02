@@ -57,6 +57,7 @@ from rag_crucible.eval.preview import (
     answers_only,
     clean_needed,
     contexts_not_reported,
+    gold_docs_unread,
     passages_needed,
     plan_lines,
     plan_run,
@@ -556,7 +557,10 @@ async def open_target(
         if first is not None:
             for line in first.lines(passages_needed(unmeasured)):
                 acks.say(line)
-        for line in unmeasurable_lines(unmeasured, asked=first is not None):
+        unread = gold_docs_unread(spec, lab, qa_items)
+        for line in unmeasurable_lines(
+            unmeasured, asked=first is not None, gold_docs_unread=unread
+        ):
             acks.say(line)
         for line in plan_lines(spec, plan):
             acks.say(line)

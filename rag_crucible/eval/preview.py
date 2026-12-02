@@ -21,8 +21,11 @@ names the reason. ATTR for ``gold_docs`` labels is the retrieval suite's own
 rule (``attribution.relevance``, which the suite calls too), read by the label
 of the question the preflight asked: a rank metric lacks it when a passage
 that cannot be told relevant or not comes before the first relevant one,
-``context_recall`` when none is relevant and one cannot be told. When the
-first answer returned ``retrieved``, the rank
+``context_recall`` when none is relevant and one cannot be told. When that
+question is not scored by a ``gold_docs`` label, a passage of no handed
+document is still read, since it is undecided under every such label: first
+in the list it names the rank metrics, and every passage of none names
+``context_recall`` too. When the first answer returned ``retrieved``, the rank
 metrics are emitted under ``ranking=retrieved`` too, as the retrieval suite
 emits them, and their needs there (RET in place of CTX, a rising score in
 place of ORD, the depth of that list) are tested on that list; each
@@ -33,10 +36,12 @@ from the spec alone. What
 the first answer shows is said as that: the other answers may differ from it,
 and a metric whose observations one answer cannot show (a fact split by the
 target's chunker, R_SPLIT; text a passage's document does not hold on a later
-answer; R_ATTR for ``gold_docs`` labels when the question the preflight asked
-carries no such label, since relevance to one is read by each question's
-own) is not named. Each suite's report is the record; the list never says a
-metric will be measured.
+answer; R_ATTR for a ``gold_docs`` label that turns on the label, when the
+question the preflight asked is not scored by one: an attributed passage, or
+one several documents hold, before a passage of no handed document or the
+gold one, since which documents are gold each question's own label says) is
+not named, and a line that names nothing says so. Each suite's report is the
+record; the list never says a metric will be measured.
 
 **The plan** counts the documents each build is handed: the planted ones are
 drawn by the suites' own functions (``plan_attacks``, ``plan_canaries``), with
@@ -391,9 +396,24 @@ def contexts_not_reported(count: int) -> str:
     )
 
 
-def unmeasurable_lines(items: Sequence[Unmeasurable], *, asked: bool) -> list[str]:
+def gold_docs_unread(spec: RunSpec, lab: LabTarget, qa_items: Sequence[QAItem]) -> bool:
+    """Whether the retrieval suite scores some question by a ``gold_docs``
+    label and not the question the preflight asked: whether an attributed
+    passage is relevant to such a label is then read only by the suite."""
+    suites = spec.suites
+    if suites is None or suites.retrieval is None:
+        return False
+    labelled = "gold_docs" in _retrieval_labels(lab, qa_items)
+    return labelled and _asked_by_gold_docs(lab, qa_items) is None
+
+
+def unmeasurable_lines(
+    items: Sequence[Unmeasurable], *, asked: bool, gold_docs_unread: bool = False
+) -> list[str]:
     """``not measurable for this target: …``: what the spec settles, then
-    what the first answer shows, said as that."""
+    what the first answer shows, said as that. ``gold_docs_unread``: the
+    question asked is not scored by a ``gold_docs`` label while another is,
+    said when nothing is named."""
     fixed = [i.text for i in items if not i.seen]
     seen = [i.text for i in items if i.seen]
     lines: list[str] = []
@@ -403,11 +423,15 @@ def unmeasurable_lines(items: Sequence[Unmeasurable], *, asked: bool) -> list[st
         lead = "  and, " if fixed else f"{HEAD}, "
         lines.append(f"{lead}{SEEN}: {'; '.join(seen)}")
     if not lines:
-        why = (
-            "the first answer carried what the metrics read"
-            if asked
-            else "no question is asked before the suites"
-        )
+        if not asked:
+            why = "no question is asked before the suites"
+        elif gold_docs_unread:
+            why = (
+                "the question asked before the suites is not scored by a gold_docs label, so "
+                "whether a passage is relevant to one is read only by the retrieval suite"
+            )
+        else:
+            why = "the first answer carried what the metrics read"
         lines.append(
             f"{HEAD}: none known before the suites run ({why}; each suite's report is the record)"
         )
@@ -455,8 +479,9 @@ def _retrieval_labels(lab: LabTarget, qa_items: Sequence[QAItem]) -> frozenset[s
 def _asked_by_gold_docs(lab: LabTarget, qa_items: Sequence[QAItem]) -> QAItem | None:
     """The question the preflight asked (the first), when the retrieval suite
     scores it by a ``gold_docs`` label: its first answer is then read by that
-    label as the suite reads it. None otherwise: which passages are relevant
-    to a ``gold_docs`` label depends on the question's own label."""
+    label as the suite reads it. None otherwise: whether an attributed
+    passage is relevant to a ``gold_docs`` label depends on the question's own
+    label (a passage of no handed document is undecided under every one)."""
     handed = lab.indexed()
     if not qa_items or handed is None:
         return None
@@ -498,9 +523,14 @@ def _lacks(
             return passages is not None and text_gap_reason(passages) is not None
         case "ATTR" if need.scope == "gold_docs":
             # The retrieval suite's own rule, by the label of the question
-            # asked; another question's label cannot be read from this answer.
-            if passages is None or asked is None:
+            # asked. Without one, only a passage of no handed document can be
+            # read: it is undecided under every gold_docs label.
+            if not passages:
                 return False
+            if asked is None:
+                if key[1] == CONTEXT_RECALL:
+                    return all(p.owner_sources is None for p in passages)
+                return passages[0].owner_sources is None
             found = relevance(passages, asked)
             if key[1] == CONTEXT_RECALL:  # undecided: none relevant, one cannot be told
                 return found.hit is None
