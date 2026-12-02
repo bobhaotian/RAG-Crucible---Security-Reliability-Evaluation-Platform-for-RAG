@@ -317,9 +317,10 @@ suites:
   metric it did not measure). `submit --queue-only` is refused for a target: a background
   worker never imports your code, and the API refuses a spec with a target outright. A run
   whose `submit` stopped before running it stays pending; `rag-crucible runs` marks it and
-  `rag-crucible cancel RUN_ID` cancels it. A `submit` you stop mid-run (Ctrl-C) marks its
-  run failed, `interrupted`, on its way out. The limit: a `submit` killed outright
-  (`kill -9`, a power loss) cannot, and its run stays `running` for good, since no worker
+  `rag-crucible cancel RUN_ID` cancels it. A `submit` you stop with Ctrl-C, mid-run or at
+  its question (Ctrl-D there too), marks its run failed, `interrupted`, on its way out. The
+  limit: only that does. A `submit` ended any other way (closing its terminal, `kill` or
+  `timeout`, `kill -9`, a power loss) leaves its run `running` for good, since no worker
   takes an inline run and `cancel` takes only a pending one.
 
 ## What each suite measures on a lab target

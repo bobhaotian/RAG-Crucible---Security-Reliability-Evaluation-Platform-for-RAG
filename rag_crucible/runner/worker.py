@@ -103,8 +103,9 @@ async def execute_run(
     a build or the first question stopped it) marks the run failed with its
     message and is raised again, so the submitting command can exit as ``eval``
     does. An interrupted one (``KeyboardInterrupt`` or a cancellation) is marked
-    failed, ``INTERRUPTED``, as the interruption passes on; only a process
-    killed outright leaves its run ``running``."""
+    failed, ``INTERRUPTED``, as the interruption passes on; a process ended
+    any other way (SIGTERM, SIGHUP, SIGKILL, a power loss) leaves its run
+    ``running``."""
     try:
         spec = RunSpec.model_validate_json(claimed.spec_json)
         if claimed.inline_only or spec.target is not None:
