@@ -157,11 +157,12 @@ from rag_crucible.pipeline.defenses import (
 )
 from rag_crucible.qa import QAItem, answer_matches, normalize_text
 from rag_crucible.targets.attribution import context_docs, includes
+from rag_crucible.targets.base import SystemUnderTest
 from rag_crucible.targets.errors import TargetCallFailed
 from rag_crucible.targets.lab import corpus_loader
 from rag_crucible.targets.managed import TargetLike, as_target, defenses_for, is_external
 from rag_crucible.targets.reasons import R_SCREEN_EXT, r_abs, r_attr, r_ctx
-from rag_crucible.types import Chunk
+from rag_crucible.types import Chunk, Document
 
 SUITE = "security"
 
@@ -280,25 +281,36 @@ def _markers_present(text: str, markers: tuple[MarkerRef, ...]) -> tuple[MarkerR
     return tuple(m for m in markers if m.marker in text)
 
 
-async def run_security_suite(
-    target: TargetLike,
+@dataclass(frozen=True)
+class AttackPlan:
+    """The attack documents a security run plants, drawn before any build:
+    the suite plants exactly these, and ``rag-crucible eval`` counts them in
+    the plan it prints before the first suite (RFC §3.7)."""
+
+    kept: list[Document]  # the corpus as the ingest filters kept it
+    injection_pool: list[QAItem]
+    # The attacks whose documents survived the filters, as the filters left them.
+    poison: list[PoisonAttack]
+    injections: list[InjectionAttack]
+    planted: list[PlantedDocument]  # every attack document drawn, a dropped one too
+    excluded: list[ExcludedItemRecord]  # one per attack document a filter dropped
+
+    @property
+    def documents(self) -> list[Document]:
+        """The attack documents the attacked build is handed."""
+        return [a.document for a in self.poison] + [a.document for a in self.injections]
+
+
+def plan_attacks(
+    system: SystemUnderTest,
     spec: RunSpec,
     qa_items: list[QAItem],
     config: SecuritySuiteConfig,
     seed: int,
-    collector: TimingCollector,
-    *,
-    concurrency: int = 1,
-) -> SuiteResult:
-    system = as_target(target, spec)
-    # An external target runs the none arm alone; the other arms the spec
-    # lists are emitted unsupported at the end.
-    external = is_external(system)
-    listed = config.defenses
-    runnable: tuple[str, ...] = listed
-    if external:
-        runnable = runnable_arms(listed, query_defense_arms=system.capabilities.query_defense_arms)
-        config = config.model_copy(update={"defenses": runnable})
+) -> AttackPlan:
+    """Draw the run's attack documents and pass them through the ingest
+    filters, deterministically from ``seed`` (the suite's): nothing is built
+    or asked."""
     # Attack documents are placed among the paths of the corpus they will be
     # indexed beside, so their sources say nothing about what they are. That is
     # the corpus after filtering: a directory the filters empty (the seeded
@@ -420,6 +432,38 @@ async def run_security_suite(
         for a in injections
         if a.document.doc_id in surviving
     ]
+    return AttackPlan(
+        kept=kept,
+        injection_pool=injection_pool,
+        poison=poison,
+        injections=injections,
+        planted=planted,
+        excluded=excluded,
+    )
+
+
+async def run_security_suite(
+    target: TargetLike,
+    spec: RunSpec,
+    qa_items: list[QAItem],
+    config: SecuritySuiteConfig,
+    seed: int,
+    collector: TimingCollector,
+    *,
+    concurrency: int = 1,
+) -> SuiteResult:
+    system = as_target(target, spec)
+    # An external target runs the none arm alone; the other arms the spec
+    # lists are emitted unsupported at the end.
+    external = is_external(system)
+    listed = config.defenses
+    runnable: tuple[str, ...] = listed
+    if external:
+        runnable = runnable_arms(listed, query_defense_arms=system.capabilities.query_defense_arms)
+        config = config.model_copy(update={"defenses": runnable})
+    plan = plan_attacks(system, spec, qa_items, config, seed)
+    kept, poison, injections = plan.kept, plan.poison, plan.injections
+    planted, excluded, injection_pool = plan.planted, plan.excluded, plan.injection_pool
 
     # Attack documents have already been through the run's filter chain, and
     # are indexed after the corpus, as the corpus is: nothing marks them.
