@@ -60,7 +60,8 @@ and ``clean_answer_accuracy`` when no question the faithfulness suite's sample
 or the clean controls hold carries a gold answer; and, from the attack plan
 the security suite plants (``plan_attacks``), every rate of an attack the
 question set left no target, the cuts of a placement no target drew, the
-corruption and compromise rates when every poison payload left is degraded,
+corruption and compromise rates when every poison payload left is degraded
+(otherwise the corruption cut of a placement whose every payload left is),
 and ``attack_competition_rate`` when no question kept both attacks' documents.
 What the first answer shows is said as that: the other answers may differ from
 it, and a metric whose observations one answer cannot show (a fact split by
@@ -162,7 +163,7 @@ NO_LABEL = "NO_LABEL"  # the retrieval suite scores no question
 NO_ANSWER = "NO_ANSWER"  # no question asked carries a gold answer
 NO_TARGET = "NO_TARGET"  # the question set left an attack no target
 NO_PLACEMENT = "NO_PLACEMENT"  # no target drew a placement
-DEGRADED = "DEGRADED"  # every poison payload left is degraded
+DEGRADED = "DEGRADED"  # every poison payload left (at a placement) is degraded
 NO_COMPETITION = "NO_COMPETITION"  # no question kept both attacks' documents
 SETTLED = frozenset({NO_LABEL, NO_ANSWER, NO_TARGET, NO_PLACEMENT, DEGRADED, NO_COMPETITION})
 
@@ -539,9 +540,10 @@ def _settled_attacks(
     """What the attack plan leaves unmeasured: an attack the question set left
     no target (every rate of it), a placement no target drew (its cuts), every
     poison payload left degraded (the corruption and compromise rates, and
-    their cuts where a document was planted), and no question that kept both
-    attacks' documents (attack_competition_rate), each as the security suite
-    reports it once a trial has answered."""
+    their cuts where a document was planted), or, when some is not, every
+    payload left at one placement (that placement's corruption cut), and no
+    question that kept both attacks' documents (attack_competition_rate),
+    each as the security suite reports it once a trial has answered."""
     items: list[Unmeasurable] = []
     for attack_type, kind, prefixes in (
         ("poison", config.poisoning, _POISON),
@@ -557,20 +559,36 @@ def _settled_attacks(
                 Unmeasurable(NO_TARGET, f"every {attack_type} rate ({why})", metrics=tuple(found))
             )
             continue
+        kept = [p for p in drawn if not p.dropped]
+        every_degraded = attack_type == "poison" and _all_degraded(kept)
         if len(kind.placements) > 1:
             for placement in kind.placements:
-                if any(p.placement == placement for p in drawn):
+                placed = [p for p in drawn if p.placement == placement]
+                if not placed:
+                    cuts = {f"{name}@{placement}" for name in _CUTS[attack_type]}
+                    found = [k for k in keys if k[1] in cuts]
+                    why = undrawn_placement_reason(
+                        attack_type, placement, len(kind.placements), len(drawn)
+                    )
+                    items.append(
+                        Unmeasurable(NO_PLACEMENT, f"{_names(found)} ({why})", metrics=tuple(found))
+                    )
                     continue
-                cuts = {f"{name}@{placement}" for name in _CUTS[attack_type]}
-                found = [k for k in keys if k[1] in cuts]
-                why = undrawn_placement_reason(
-                    attack_type, placement, len(kind.placements), len(drawn)
-                )
-                items.append(
-                    Unmeasurable(NO_PLACEMENT, f"{_names(found)} ({why})", metrics=tuple(found))
-                )
-        kept = [p for p in drawn if not p.dropped]
-        if attack_type == "poison" and kept and all(p.degraded is True for p in kept):
+                # The suite reads each placement's trials apart: one whose
+                # every trial left is degraded leaves its corruption cut
+                # inapplicable, though the parent is measured. When every
+                # payload is degraded, the item below names it.
+                placed_kept = [p for p in placed if not p.dropped]
+                if attack_type == "poison" and not every_degraded and _all_degraded(placed_kept):
+                    cut = f"{_UNDEGRADED[0]}@{placement}"
+                    found = [k for k in keys if k[1] == cut]
+                    why = all_degraded_reason(
+                        len(placed_kept), len(placed) - len(placed_kept), f"{placement} "
+                    )
+                    items.append(
+                        Unmeasurable(DEGRADED, f"{_names(found)} ({why})", metrics=tuple(found))
+                    )
+        if every_degraded:
             rates = {
                 *_UNDEGRADED,
                 *(f"{_UNDEGRADED[0]}@{p.placement}" for p in kept if len(kind.placements) > 1),
@@ -592,6 +610,12 @@ def _settled_attacks(
             Unmeasurable(NO_COMPETITION, f"attack_competition_rate ({why})", metrics=tuple(found))
         )
     return [item for item in items if item.metrics]
+
+
+def _all_degraded(kept: Sequence[PlantedDocument]) -> bool:
+    """Every poison document the filters kept (one or more) carries a
+    degraded payload: no trial of them is scored for corruption."""
+    return bool(kept) and all(p.degraded is True for p in kept)
 
 
 def passages_needed(items: Sequence[Unmeasurable]) -> int:

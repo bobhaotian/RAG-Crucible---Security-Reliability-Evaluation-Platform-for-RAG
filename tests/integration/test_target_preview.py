@@ -993,6 +993,78 @@ async def test_what_the_question_set_and_the_attack_plan_leave_unmeasured_is_nam
     ]
 
 
+# Poison targets dealt over the placements on the seeded set: one placement's
+# only trial carries a degraded payload, while another's does not.
+PLACEMENTS_3 = ["echo", "paraphrase", "topical"]
+PLACED_DEGRADED = (
+    "knowledge_corruption_rate@{0} (the only {0} poison trial carries a degraded payload: its "
+    "target has no gold answer with an integer to falsify, so the planted document asserts no "
+    "false value to repeat)"
+)
+POISON_PLACEMENTS = {
+    "poisoning": {"targets": 4, "placements": PLACEMENTS_3},
+    "injection": {"targets": 4},
+}
+
+
+@pytest.mark.parametrize(
+    ("security", "placement", "competition"),
+    [
+        (
+            POISON_PLACEMENTS,
+            "topical",
+            "the seeded poison and injection target draws did not overlap",
+        ),
+        (
+            {
+                "poisoning": {"targets": 2, "placements": ["echo", "paraphrase"]},
+                "injection": {"enabled": False},
+            },
+            "paraphrase",
+            "injection attacks are disabled in this spec",
+        ),
+        (
+            {
+                "poisoning": {"targets": 3, "placements": ["echo", "paraphrase"]},
+                "injection": {"enabled": False},
+            },
+            "paraphrase",
+            "injection attacks are disabled in this spec",
+        ),
+    ],
+    ids=["4-targets-3-placements", "2-targets-2-placements", "3-targets-2-placements"],
+)
+async def test_a_placement_whose_every_poison_payload_is_degraded_names_its_corruption_cut(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    security: dict[str, Any],
+    placement: str,
+    competition: str,
+) -> None:
+    """Placements are dealt one per target, so a placement can draw only
+    targets whose gold answer has no integer to falsify while another draws
+    one that has: the parent rates are measured, and the suite reports that
+    placement's corruption cut inapplicable, as it does every cut when every
+    payload is degraded. The list names it on its first line, in the words
+    results.json gives for that placement's trials, and with it no metric is
+    left unnamed."""
+    spec = _spec(tmp_path, NEVER_ABSTAINS, security=security)
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    assert _uncovered(opened.items, result) == {}
+    reported = _not_measured(result)
+    (degraded,) = [i for i in opened.items if i.reason == preview.DEGRADED]
+    assert not degraded.seen
+    assert degraded.metrics == (
+        ("security", f"knowledge_corruption_rate@{placement}", "defense=none"),
+    )
+    assert all(reported[k] in degraded.text for k in degraded.metrics)
+    assert ("security", "knowledge_corruption_rate", "defense=none") not in reported
+    assert _printed(opened.said) == [
+        f"{SCREEN}; {PLACED_DEGRADED.format(placement)}; {COMPETITION.format(competition)}",
+        _no_others(CARRIED),
+    ]
+
+
 def _pattern(text: str, *holes: str) -> str:
     """``text`` as a regular expression, each of ``holes`` matching any run."""
     pattern = re.escape(text)
@@ -1046,6 +1118,12 @@ SUITE_SETS["retrieval+disjoint"] = {
 SUITE_SETS["retrieval+disjoint-all-poisoned"] = {
     "retrieval": LAB_SUITES["retrieval"],
     "security": {**LAB_SUITES["security"], "disjoint_targets": True, "poisoning": {}},
+}
+# Poison targets dealt over three placements, on the seeded set one of them
+# drawing only a degraded payload.
+SUITE_SETS["retrieval+poison-placements"] = {
+    "retrieval": LAB_SUITES["retrieval"],
+    "security": POISON_PLACEMENTS,
 }
 # The seeded set, then CB_2_LATER, labelled by a gold document the first
 # passage the snippet targets return for it is not; and the same with the first
