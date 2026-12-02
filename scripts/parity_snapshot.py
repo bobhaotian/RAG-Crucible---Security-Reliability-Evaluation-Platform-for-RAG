@@ -22,11 +22,14 @@ output.
 Normalised away: run ids, timestamps, the commit, the dirty flag, the Python
 version and platform, stage latencies, the ingest duration, the spec hash
 (the canonical spec it hashes is recorded, with paths), the result's
-``schema_version`` (from result schema 14 on: a managed result moves only in
-it) and the temporary directory, which every absolute path is rewritten under
-as ``<root>``. Every managed result is also checked to hold no key a result
-of schema 13 could not hold (``keys_new_since_13``): the keys schema 14 adds
-are written only when recorded, and a managed run records none. In the
+``schema_version`` (from result schema 14 on, where a managed result moved
+only in it; from schema 15 a managed result also differs from what schema 14
+wrote in its comparisons' intervals and ``rd_method``, method 10 for method 8,
+which the goldens hold) and the temporary directory, which every absolute path
+is rewritten under as ``<root>``. Every managed result is also checked to hold
+no key a result of schema 13 could not hold (``keys_new_since_13``): the keys
+schema 14 adds are written only when recorded, and a managed run records
+none. In the
 qdrant run, the in-memory client ranks hits whose scores are within 1e-6 of
 each other in the order they were added, not as its own sort and the platform's
 BLAS leave them (``_TiesInAddedOrder`` says why).
@@ -236,7 +239,10 @@ class _Workspace:
 
 # What result schema 14 added, by where it may appear: a managed result holds
 # none of them (each is written only when recorded, and a managed run records
-# none), so it differs from what schema 13 wrote in schema_version alone.
+# none), so it differs from what schema 13 wrote in schema_version alone. From
+# schema 15 it also differs from what schema 14 wrote in its comparisons'
+# intervals and rd_method (newcombe_method10, method 10, for newcombe_paired,
+# method 8), and in nothing else.
 SCHEMA_14_RESULT_KEYS = ("target",)
 SCHEMA_14_METRIC_KEYS = ("n_errors",)
 SCHEMA_14_RECORD_KEYS = {

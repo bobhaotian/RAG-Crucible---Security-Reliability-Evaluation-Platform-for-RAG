@@ -22,10 +22,10 @@ Every interval here is 95% and two-sided.
   are for paired comparisons of two arms over the same targets
   (``rag_crucible.eval.paired``); ``mcnemar_floor`` and ``floor_limited`` say
   when a baseline succeeded too rarely for any defense to be shown to reduce
-  it. ``newcombe_paired_rd`` is Newcombe's (1998) paired interval for the
-  difference: method 8 with ``corrected=False`` (the arms' Wilson limits
-  combined with the plain phi), method 10 with ``corrected=True`` (phi with
-  Newcombe's correction). Which one a comparison records is ``paired``'s
+  it. ``newcombe_paired_rd``: method 8 of Newcombe (1998) for the paired
+  difference with ``corrected=False`` (the arms' Wilson limits combined with
+  the plain phi), method 10 with ``corrected=True`` (phi with his
+  correction). Which one a comparison records is ``paired``'s
   business; this module knows no labels.
 
 Resampling draws only ``random.Random(seed).random()``, the one part of the
@@ -189,11 +189,11 @@ def newcombe_phi(a: int, b: int, c: int, d: int, *, corrected: bool) -> float:
     """phi for Newcombe's (1998) paired interval: (ad - bc) / sqrt of the
     margins' product, 0 when a margin is empty (ad - bc is then 0 too).
 
-    Uncorrected, this is method 8. Corrected, method 10 (the paper's section
-    5: "as method 8 above, but with the numerator of phi replaced by
-    max(eh - fg - n/2, 0) if eh > fg"): the numerator is max(ad - bc - n/2, 0)
-    when ad > bc, and unchanged otherwise, so the correction only lowers a
-    positive phi toward 0."""
+    Uncorrected, this is method 8. With corrected=True it is method 10 (the
+    paper's section 5: "as method 8 above, but with the numerator of phi
+    replaced by max(eh - fg - n/2, 0) if eh > fg"): the numerator is
+    max(ad - bc - n/2, 0) when ad > bc, and unchanged otherwise, so the
+    correction only lowers a positive phi toward 0."""
     margins = (a + b) * (c + d) * (a + c) * (b + d)
     if margins == 0:
         return 0.0
@@ -216,10 +216,10 @@ def newcombe_paired_rd(
     this is Newcombe's method 8; ``corrected=True`` is his method 10. The
     keyword is required, so every call names the method it computes.
 
-    Method 10's interval holds method 8's on every table, and equals it where
-    ad <= bc. In exact arithmetic method 8 gives [0, 0] when no pair differs
-    and a = d (in floating point, within 3e-9 of 0); method 10 never gives a
-    zero width."""
+    The corrected interval holds the uncorrected one on every table, and
+    equals it where ad <= bc. In exact arithmetic method 8 gives [0, 0] when
+    no pair differs and a = d (in floating point, within 3e-9 of 0); the
+    corrected interval never has zero width."""
     if min(a, b, c, d) < 0:
         raise ValueError(f"cell counts are non-negative, got {(a, b, c, d)}")
     n = a + b + c + d

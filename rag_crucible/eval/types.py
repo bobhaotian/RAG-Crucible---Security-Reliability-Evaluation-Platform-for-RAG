@@ -41,10 +41,12 @@ result schema 12: not recorded, never zero.
 over the same targets on one attacked index, so a target's outcome under one
 arm and under another are a pair. ``SuiteResult.comparisons`` holds one
 ``PairedComparison`` per arm against another: the 2x2 table of paired
-outcomes, the risk difference with Newcombe's paired interval, exact
-McNemar's p, its Holm adjustment within a prespecified family, and flags for
-what the numbers cannot show (``rag_crucible.eval.paired``). ``None`` on a
-suite that makes no comparison, and on every result written before schema 13.
+outcomes, the risk difference with Newcombe's paired interval and the method
+that made it (``rd_method``: ``newcombe_method10`` from result schema 15,
+``newcombe_paired``, method 8, at schemas 13 and 14), exact McNemar's p, its
+Holm adjustment within a prespecified family, and flags for what the numbers
+cannot show (``rag_crucible.eval.paired``). ``None`` on a suite that makes no
+comparison, and on every result written before schema 13.
 
 **A suite says what it was asked for.** ``SuiteResult.sample_sizes`` records,
 for each sampled unit (poison and injection targets, clean control
@@ -120,7 +122,10 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #       chunks and dim (the target chunks and embeds). Every new key is
 #       written only when it is not None, so a managed result differs from
 #       schema 13 in schema_version alone; an older one reads them as None
-RESULT_SCHEMA_VERSION = 14
+#  15 — a paired comparison's interval is rd_method newcombe_method10, method 10
+#       in Newcombe (1998); schemas 13 and 14 wrote newcombe_paired, method 8,
+#       phi uncorrected. No stored value changes
+RESULT_SCHEMA_VERSION = 15
 
 
 class _Unrecorded(enum.Enum):
@@ -608,9 +613,18 @@ ComparisonFamily = Literal["primary", "secondary", "exploratory", "guardrail"]
 # or a clean control's question. B1 provenance will add the attack's own id.
 PairKey = Literal["attack_type+qid", "qid"]
 ComparisonAdjustment = Literal["holm", "none"]
-# Newcombe's (1998) method 8: Wilson intervals for each arm's share, combined
-# with phi, the correlation of the paired outcomes, uncorrected.
-DifferenceMethod = Literal["newcombe_paired"]
+# How a comparison's interval was computed: Wilson intervals for each arm's
+# share, combined with phi, the correlation of the paired outcomes, as
+# Newcombe (1998) describes.
+# - newcombe_method10: his method 10, phi corrected (its numerator is
+#   max(ad - bc - n/2, 0) when ad > bc); what this build computes
+#   (DIFFERENCE_METHOD).
+# - newcombe_paired: his method 8, phi uncorrected; what result schemas 13 and
+#   14 wrote, though those builds' docs called it method 10, the corrected
+#   one. Kept so their results read and their receipts verify: a stored label
+#   is never rewritten.
+# paired._CORRECTED maps each label to the computation it names.
+DifferenceMethod = Literal["newcombe_paired", "newcombe_method10"]
 # What the numbers cannot show, each derived from them (comparison_flags):
 # - fewer_than_6_discordant: b + c < 6, so no exact McNemar test can reach
 #   p <= 0.05, however the pairs split;
@@ -624,6 +638,8 @@ ComparisonFlag = Literal[
 ]
 # The level every flag reads p and the interval at: the intervals are 95%.
 COMPARISON_ALPHA = 0.05
+# The interval every comparison this build makes computes and records.
+DIFFERENCE_METHOD: Final[DifferenceMethod] = "newcombe_method10"
 # The fewest discordant pairs whose exact McNemar p can fall below it: 6.
 MIN_DISCORDANT = min_discordant(COMPARISON_ALPHA)
 # How far a stored p_adjusted may sit above its Holm bound, for float slack.
@@ -658,7 +674,13 @@ class PairedComparison(StrictModel):
     ``arm`` only and ``d`` in neither, so ``n_pairs`` = a + b + c + d and the
     baseline's successes are a + b. ``rd`` is ``arm`` minus ``baseline``,
     (c - b) / n_pairs, to four places, with Newcombe's paired 95% interval
-    rounded outward to four. ``p_exact`` is the two-sided exact McNemar
+    rounded outward to four, computed by ``rd_method``:
+    ``newcombe_method10`` (method 10, what this build makes) or
+    ``newcombe_paired`` (method 8, phi uncorrected, what result schemas 13 and
+    14 wrote; never relabelled on read). No validator recomputes the interval
+    from the cells: the store's CHECKs could not mirror it, and a bound one
+    ulp across a rounding boundary on another platform should fail a test,
+    not make a result unreadable. ``p_exact`` is the two-sided exact McNemar
     p-value on b and c, and ``p_adjusted`` its Holm adjustment over the
     ``family_size`` comparisons of its family; both None for an exploratory
     comparison, which is unadjusted. The result store's CHECKs mirror these

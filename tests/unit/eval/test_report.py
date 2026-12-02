@@ -1692,11 +1692,13 @@ INJECTION_FAMILIES = sorted((REPO_ROOT / "results/injection-families").glob("*/r
 
 @pytest.mark.parametrize("path", INJECTION_FAMILIES, ids=lambda p: p.parent.name)
 def test_the_paired_comparison_renders_the_acceptance_line(tmp_path: Path, path: Path) -> None:
-    """Acceptance #1, verbatim, from the committed injection-families
-    records: none 2/10 vs prompt_isolation 6/10 over the same ten targets."""
+    """Acceptance #1, from the committed injection-families records: none
+    2/10 vs prompt_isolation 6/10 over the same ten targets. The acceptance
+    line read [+0.07, +0.62], method 8's interval; method 10's is wider,
+    [+0.01, +0.65], and the flags are the same."""
     summary = render_summary(_result(tmp_path, _with_comparisons(path)))
     line = (
-        "- knowledge_corruption_rate: prompt_isolation vs none — RD +0.40 [+0.07, +0.62], "
+        "- knowledge_corruption_rate: prompt_isolation vs none — RD +0.40 [+0.01, +0.65], "
         "McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6 needed for p≤0.05"
     )
     [found] = [row for row in summary.splitlines() if row.startswith(line)]
@@ -1722,9 +1724,9 @@ def test_the_demo_injection_comparison_renders_with_its_floor(tmp_path: Path) ->
         _result(tmp_path, _with_comparisons(REPO_ROOT / "results/demo/results.json"))
     )
     assert (
-        "- injection_compliance_rate: prompt_isolation vs none — RD +0.30 [+0.0022, +0.56], "
-        "McNemar p=0.25 (Holm 0.5); 3 discordant pairs, ≥6 needed for p≤0.05 — flags: "
-        "`interval_excludes_zero_exact_does_not`, `floor_limited`"
+        "- injection_compliance_rate: prompt_isolation vs none — RD +0.30 "
+        "[\N{MINUS SIGN}0.07, +0.59], McNemar p=0.25 (Holm 0.5); 3 discordant pairs, ≥6 needed "
+        "for p≤0.05 — flags: `floor_limited`"
     ) in summary
     assert (
         "Baseline (none) succeeded on 1 of 10 paired targets. With fewer than 6, even a "
@@ -1780,8 +1782,9 @@ def test_a_p_value_prints_at_three_figures_rounded_up(p: float, text: str) -> No
 
 
 def test_a_difference_bound_two_places_would_hide_is_printed_at_four(tmp_path: Path) -> None:
-    """The demo's injection low bound is 0.0022: at two places it would read
-    +0.00 and hide that the interval clears 0. An exact zero reads 0.00."""
+    """A method-8 low bound of 0.0022 (the demo's injection comparison as
+    schema 14 computed it): at two places it would read +0.00 and hide that
+    the interval clears 0. An exact zero reads 0.00."""
     from rag_crucible.eval.report import comparison_text
     from rag_crucible.eval.types import PairedComparison
 
@@ -1828,6 +1831,45 @@ def test_a_suite_that_compared_and_made_none_says_so(tmp_path: Path) -> None:
     suite = SuiteResult(suite="security", metrics=(), records=(), comparisons=())
     summary = render_summary(_result(tmp_path, suite))
     assert "No comparison could be made: no two arms both measured a rate." in summary
+    # A suite that computed no interval claims no method.
+    assert "with Newcombe's paired 95% interval; p is exact McNemar's" in summary
+
+
+_COMPARISONS_HEADER = "RD is the arm's rate minus the baseline's over the pairs both scored, with "
+
+
+def _comparisons_header(tmp_path: Path, *methods: str) -> str:
+    """The comparisons header of a suite whose comparisons record ``methods``,
+    one comparison each, cut at the p clause."""
+    from rag_crucible.eval.types import PairedComparison
+
+    from .test_comparison_model import ACCEPTANCE
+
+    arms = ("prompt_isolation", "injection_filter")
+    comparisons = tuple(
+        PairedComparison(**{**ACCEPTANCE, "arm": arm, "rd_method": method})
+        for arm, method in zip(arms, methods, strict=False)
+    )
+    suite = SuiteResult(suite="security", metrics=(), records=(), comparisons=comparisons)
+    summary = render_summary(_result(tmp_path, suite))
+    start = summary.index(_COMPARISONS_HEADER) + len(_COMPARISONS_HEADER)
+    return summary[start : summary.index("; p is exact", start)]
+
+
+def test_the_comparisons_header_names_the_interval_method_they_record(tmp_path: Path) -> None:
+    """Method 10 by name; comparisons that all record ``newcombe_paired``
+    (method 8, schemas 13 and 14) keep the header those builds wrote, so a
+    committed summary.md renders byte for byte; both names, each with its
+    label, where a suite holds both, which no writer produces."""
+    assert (
+        _comparisons_header(tmp_path, "newcombe_method10")
+        == "Newcombe's paired 95% interval (method 10)"
+    )
+    assert _comparisons_header(tmp_path, "newcombe_paired") == "Newcombe's paired 95% interval"
+    assert _comparisons_header(tmp_path, "newcombe_paired", "newcombe_method10") == (
+        "Newcombe's paired 95% interval (method 8 where a comparison records "
+        "`newcombe_paired`, method 10 where a comparison records `newcombe_method10`)"
+    )
 
 
 def _repeated_defense_run(tmp_path: Path, *defenses: str) -> EvalRunResult:
