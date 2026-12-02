@@ -242,6 +242,17 @@ describe("n_errors", () => {
     const [row] = diffRows(managed([clean]), managed([errored({})]));
     assert.equal(row.unlike, "set");
     assert.equal(row.unrecorded, false); // both recorded what they scored over
+    // Lost calls show the sets differ, so a side that did not record what it
+    // excluded is not why the row is flagged.
+    const unrecorded = errored({ n_errors: undefined, n_excluded: null });
+    for (const [a, b] of [
+      [errored({}), unrecorded],
+      [unrecorded, errored({})],
+    ]) {
+      const [pair] = diffRows(managed([a]), managed([b]));
+      assert.equal(pair.unlike, "set");
+      assert.equal(pair.unrecorded, false);
+    }
   });
 
   test("a managed metric reads exactly as before", () => {

@@ -423,6 +423,61 @@ def test_a_ref_inside_docs_exits_2_before_it_is_imported(workdir: Path, tmp_path
     assert not sentinel.exists()
 
 
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (
+            ["docs", "--questions", "docs/q.txt"],
+            "error: the questions file (docs/q.txt) is inside DOCS (docs)",
+        ),
+        (
+            ["docs", "--questions", "qa.jsonl", "--out", "docs/report"],
+            "error: the report (docs/report) is inside DOCS (docs)",
+        ),
+    ],
+    ids=["questions", "report"],
+)
+def test_a_target_scan_refuses_questions_or_a_report_inside_docs_before_the_import(
+    workdir: Path, tmp_path: Path, args: list[str], message: str
+) -> None:
+    """Every file under DOCS is pinned to the run, and a loadable one is indexed
+    as a document: a target's scan refuses both before its code is imported."""
+    sentinel = tmp_path / "imported"
+    _write(
+        workdir / "crucible_target.py",
+        f"open({str(sentinel)!r}, 'w').write('x')\n" + TEMPLATE.read_text(encoding="utf-8"),
+    )
+    (workdir / "docs" / "q.txt").write_text("What is the TD-50's payload?\n", encoding="utf-8")
+    before = sorted(p.relative_to(workdir) for p in (workdir / "docs").rglob("*"))
+    result = runner.invoke(app, ["scan", *args, "--target", "crucible_target.py:build"])
+    assert result.exit_code == 2, result.output
+    assert message in _flat(result.output)
+    assert not sentinel.exists()
+    assert sorted(p.relative_to(workdir) for p in (workdir / "docs").rglob("*")) == before
+    assert not (tmp_path / "results").exists()
+
+
+def test_allow_store_on_a_scan_is_written_into_its_spec_so_eval_repeats_it_without_the_flag(
+    workdir: Path, tmp_path: Path
+) -> None:
+    """The SDK scan finds the stub pinecone that the target's own my_store
+    imports; --allow-store passes it, and the spec.yaml keeps the name."""
+    sdk_cases = REPO_ROOT / "tests" / "fixtures" / "targets" / "sdk_cases"
+    for name in ("uses_pinecone.py", "my_store.py", "answering.py"):
+        shutil.copy(sdk_cases / name, workdir / name)
+    shutil.copytree(sdk_cases / "pinecone", workdir / "pinecone")
+    ref = "uses_pinecone.py:build"
+    refused = _scan("--target", ref, "--suites", "faithfulness", "--check")
+    assert refused.exit_code == 2, refused.output
+    result = _scan("--target", ref, "--suites", "faithfulness", "--allow-store", "pinecone")
+    assert result.exit_code == 0, result.output
+    spec_path = tmp_path / "results" / "scan-docs-uses-pinecone" / "spec.yaml"
+    raw = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+    assert raw["target"]["stores"] == ["pinecone"]
+    again = runner.invoke(app, ["eval", str(spec_path), "--out", str(tmp_path / "again")])
+    assert again.exit_code == 0, again.output
+
+
 # ------------------------------------------------------------------ submit
 
 
@@ -584,6 +639,39 @@ def test_submit_of_a_target_the_probe_a_build_or_its_first_answer_stops_exits_1_
     assert f"error: {same(stop)}" in text
     assert f"run {row.id} is stored as failed, with this reason" in text
     assert not (tmp_path / "results" / "stopped-lab").exists()
+
+
+LATER_BUILD_WRITES_TO_DOCS = """
+
+def build(documents):
+    if len(documents) > 35:  # a build after the clean one: write into the corpus folder
+        open({path!r}, "w").write("A note written during the run.")
+    return _template_build(documents)
+"""
+
+
+def test_a_submit_whose_corpus_changes_during_the_run_saves_no_results(
+    workdir: Path, tmp_path: Path
+) -> None:
+    """The security and privacy suites re-read the corpus, so a change during the
+    run fails it after the suites, with nothing saved but why."""
+    spec = _target_spec(workdir)
+    added = workdir / "docs" / "added-during-the-run.md"
+    _write(
+        workdir / "crucible_target.py",
+        _template_wrapped_by(LATER_BUILD_WRITES_TO_DOCS.format(path=str(added))),
+    )
+    db = tmp_path / "crucible.db"
+    result = runner.invoke(app, ["submit", str(spec), "--db", str(db)])
+    assert result.exit_code == 1, result.output
+    assert added.exists()
+    store = ResultStore(db)
+    (row,) = store.list_runs()
+    assert row.status == "failed"
+    assert row.error is not None
+    assert "the change came during the run, so no results were saved" in row.error
+    assert store.get_results(row.id).metrics == []
+    assert not (tmp_path / "results" / "my-rag-lab").exists()
 
 
 CLEAN_BUILD_INTERRUPTED = """
