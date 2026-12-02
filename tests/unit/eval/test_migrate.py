@@ -967,3 +967,86 @@ def test_committed_suites_load_with_no_comparison_or_sample_size(path: Path) -> 
     result = load_result_file(path)
     assert result.suites
     assert all(s.comparisons is None and s.sample_sizes is None for s in result.suites), path
+
+
+# --- schema 14: what a run of your own RAG records --------------------------
+
+# The last schema before a target could be recorded. Renumber it with
+# `_migrate_13_to_14` if the version is renumbered.
+_BEFORE_TARGETS = 13
+
+
+def _migrated_to(raw: dict[str, Any], version: int) -> dict[str, Any]:
+    """``raw`` walked up the chain to ``version`` only, as a build of that
+    version read it."""
+    from rag_crucible.eval.migrate import _MIGRATIONS
+
+    raw = json.loads(json.dumps(raw))
+    current = raw.get("schema_version", 1)
+    while current < version:
+        raw = _MIGRATIONS[current](raw)
+        current += 1
+    raw["schema_version"] = version
+    return raw
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_a_committed_result_reads_and_writes_as_schema_13_did_but_for_its_version(
+    path: Path,
+) -> None:
+    """Every committed result, read through schema 14 and written again, is
+    what schema 13 read and wrote, apart from ``schema_version``: the 13 → 14
+    step fills nothing in, and no key schema 14 adds is written for a run
+    that recorded none of them."""
+    from scripts.parity_snapshot import keys_new_since_13
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    at_13 = EvalRunResult.model_validate(_migrated_to(raw, _BEFORE_TARGETS))
+    at_14 = load_result_file(path)
+    written_13 = json.loads(at_13.model_dump_json())
+    written_14 = json.loads(at_14.model_dump_json())
+    assert written_13.pop("schema_version") == _BEFORE_TARGETS
+    assert written_14.pop("schema_version") == RESULT_SCHEMA_VERSION
+    assert written_14 == written_13
+    assert keys_new_since_13(written_14) == []
+    assert at_14.target is None
+    assert all(m.n_errors is None for s in at_14.suites for m in s.metrics)
+
+
+def test_the_13_to_14_step_only_moves_the_version() -> None:
+    raw = _schema_5_artifact()
+    raw["schema_version"] = _BEFORE_TARGETS
+    before = json.loads(json.dumps(raw))
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION
+    before.pop("schema_version")
+    assert migrated == before
+
+
+def test_an_unrecorded_error_count_is_absent_and_a_recorded_zero_is_kept() -> None:
+    managed = Metric(suite="privacy", name="leakage_rate", value=0.5, n=4, n_excluded=0)
+    assert "n_errors" not in json.loads(managed.model_dump_json())
+    assert Metric.model_validate_json(managed.model_dump_json()).n_errors is None
+    counted = managed.model_copy(update={"n_errors": 0})
+    assert json.loads(counted.model_dump_json())["n_errors"] == 0
+    assert Metric.model_validate_json(counted.model_dump_json()).n_errors == 0
+    with pytest.raises(ValidationError, match="n_errors counts units"):
+        Metric(suite="privacy", name="leakage_rate", value=0.5, n=4, n_errors=-1)
+
+
+def test_a_targets_record_fields_are_written_only_when_recorded() -> None:
+    record = AttackRecord(
+        attack_type="injection",
+        qid="q1",
+        question="Q?",
+        defense="none",
+        retrieved=None,
+        succeeded=False,
+        answer="a",
+    )
+    written = json.loads(record.model_dump_json())
+    assert written["retrieved"] is None  # a widened field is written, as null
+    assert "context_docs" not in written and "quoted" not in written
+    quoted = record.model_copy(update={"context_docs": ("d1", None), "quoted": True})
+    again = AttackRecord.model_validate_json(quoted.model_dump_json())
+    assert again.context_docs == ("d1", None) and again.quoted is True

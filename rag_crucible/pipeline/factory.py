@@ -18,11 +18,12 @@ def build_pipeline(spec: RunSpec, index: VectorIndex) -> RagPipeline:
 
     The spec's seed is passed to the generator with every answer.
     """
+    pipeline = spec.managed_pipeline
     return RagPipeline(
-        config=spec.pipeline,
-        embedder=build_embedder(spec.pipeline.embedder),
+        config=pipeline,
+        embedder=build_embedder(pipeline.embedder),
         index=index,
-        reranker=build_reranker(spec.pipeline.reranker),
-        generator=build_generator(spec.pipeline.generator),
+        reranker=build_reranker(pipeline.reranker),
+        generator=build_generator(pipeline.generator),
         seed=spec.seed,
     )

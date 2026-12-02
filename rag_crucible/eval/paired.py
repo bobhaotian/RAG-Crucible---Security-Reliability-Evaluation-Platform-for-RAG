@@ -69,6 +69,7 @@ from typing import get_args
 from rag_crucible.attacks.injection import AttackFamily
 from rag_crucible.attacks.placements import PLACEMENTS
 from rag_crucible.config import SecuritySuiteConfig
+from rag_crucible.eval.capability import observed
 from rag_crucible.eval.measure import round_outward
 from rag_crucible.eval.stats import exact_mcnemar, holm, newcombe_paired_rd
 from rag_crucible.eval.types import (
@@ -297,7 +298,11 @@ def security_comparisons(
         )
 
     def clean_abstained(defense: str) -> Outcomes | None:
-        return _outcomes(((r.qid,), r.abstained) for r in clean_records if r.defense == defense)
+        return _outcomes(
+            ((r.qid,), observed(r.abstained, "abstained"))
+            for r in clean_records
+            if r.defense == defense
+        )
 
     def clean_correct(defense: str) -> Outcomes | None:
         """clean_answer_accuracy's eligibility: a control with no gold answer

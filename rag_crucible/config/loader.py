@@ -14,6 +14,30 @@ class SpecError(Exception):
     """A spec file is missing, unreadable, or fails validation."""
 
 
+def _file_ref_against(ref: object, base: Path) -> object:
+    """A relative file ref (``path/to/file.py:attr``) read against ``base``; a
+    module ref, an absolute file ref or a value that is no ref, as it is."""
+    if not isinstance(ref, str) or ":" not in ref:
+        return ref
+    left, attr = ref.strip().rsplit(":", 1)
+    if not left.endswith(".py") or Path(left).is_absolute():
+        return ref
+    return f"{(base / left).resolve()}:{attr}"
+
+
+def _resolve_target(target: dict[str, object], base: Path) -> dict[str, object]:
+    """A target's file refs and ``app_dir``, relative to the spec's folder, made
+    absolute as corpus paths are. Nothing is read or imported."""
+    resolved = dict(target)
+    for key in ("build", "load"):
+        if key in resolved:
+            resolved[key] = _file_ref_against(resolved[key], base)
+    app_dir = resolved.get("app_dir")
+    if isinstance(app_dir, str) and not Path(app_dir).is_absolute():
+        resolved["app_dir"] = str((base / app_dir).resolve())
+    return resolved
+
+
 def load_spec(path: Path) -> RunSpec:
     if not path.is_file():
         raise SpecError(f"spec file not found: {path}")
@@ -33,6 +57,10 @@ def load_spec(path: Path) -> RunSpec:
                     corpus[key] = (path.parent / value).resolve()
             raw = dict(raw)
             raw["corpus"] = corpus
+        target = raw.get("target")
+        if isinstance(target, dict):
+            raw = dict(raw)
+            raw["target"] = _resolve_target(target, path.parent)
         suites = raw.get("suites")
         if isinstance(suites, dict):
             faithfulness = suites.get("faithfulness")

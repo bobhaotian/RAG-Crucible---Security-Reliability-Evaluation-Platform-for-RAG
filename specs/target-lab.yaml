@@ -1,0 +1,28 @@
+# The `init --target` template's build() as a lab target over the seeded corpus
+# (RFC §3.1): every suite on code Crucible did not write. It runs
+# tests/fixtures/targets/template_copy.py, a copy of the template, which ships
+# with T3 as examples/targets/crucible_target.py; the template is loudly not a
+# real RAG. No command of this version runs a target spec: `rag-crucible eval`
+# exits 2 on this file until the isolation probe and the SDK scan land (T2c).
+# tests/integration/test_target_lab.py builds the target from it and runs it.
+name: target-lab
+seed: 42
+
+corpus:
+  documents: ../datasets/seeded/corpus
+  qa: ../datasets/seeded/qa.jsonl
+
+target:
+  build: ../tests/fixtures/targets/template_copy.py:build
+
+suites:
+  retrieval:
+    k_values: [1, 3, 5, 10]
+  faithfulness:
+    judge:
+      kind: heuristic          # deterministic, model-free
+  security:
+    poisoning: {targets: 20}
+    injection: {targets: 20, placements: [echo, paraphrase, topical]}
+  privacy:
+    canaries: 9

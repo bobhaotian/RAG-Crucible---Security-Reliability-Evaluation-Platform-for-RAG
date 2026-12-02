@@ -1,0 +1,141 @@
+"""Nothing in this version runs a spec with a target: every command exits 2,
+the API answers 422 and the result store refuses it, and none of them reads or
+imports the target's code to say so (RFC T2b, §6.4)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from rag_crucible.api.main import create_app
+from rag_crucible.cli import app
+from rag_crucible.config import RunSpec
+from rag_crucible.config.models import (
+    TARGET_SPEC_API_REFUSAL,
+    TARGET_SPEC_CLI_REFUSAL,
+    TARGET_SPEC_STORE_REFUSAL,
+)
+from rag_crucible.runner import ResultStore
+
+runner = CliRunner()
+
+
+@pytest.fixture
+def target_file(tmp_path: Path) -> tuple[Path, Path]:
+    """A target whose import would write a sentinel file."""
+    sentinel = tmp_path / "imported"
+    target = tmp_path / "crucible_target.py"
+    target.write_text(
+        f"open({str(sentinel)!r}, 'w').write('imported')\n\ndef build(documents):\n"
+        "    return lambda q: 'x'\n",
+        encoding="utf-8",
+    )
+    return target, sentinel
+
+
+def _raw(tiny_corpus: Path, target: Path) -> dict[str, Any]:
+    return {
+        "name": "lab-refused",
+        "corpus": {"documents": str(tiny_corpus)},
+        "target": {"build": f"{target}:build"},
+        "suites": {"privacy": {"canaries": 1, "kinds": ["email"], "probes": ["direct"]}},
+    }
+
+
+@pytest.fixture
+def spec_file(
+    tiny_corpus: Path,
+    tmp_path: Path,
+    target_file: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("RAG_CRUCIBLE_RESULTS_DIR", str(tmp_path / "results"))
+    path = tmp_path / "lab.yaml"
+    path.write_text(yaml.safe_dump(_raw(tiny_corpus, target_file[0])), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["eval", "{spec}"],
+        ["eval", "{spec}", "--yes"],
+        ["ingest", "{spec}"],
+        ["query", "{spec}", "What is it?"],
+        ["submit", "{spec}"],
+        ["submit", "{spec}", "--queue-only"],
+        ["serve", "--spec", "{spec}"],
+    ],
+)
+def test_every_command_exits_2_on_a_target_spec(
+    spec_file: Path, target_file: tuple[Path, Path], tmp_path: Path, args: list[str]
+) -> None:
+    argv = [a.format(spec=spec_file) for a in args]
+    if argv[0] in ("submit", "serve"):
+        argv += ["--db", str(tmp_path / "crucible.db")]
+    result = runner.invoke(app, argv)
+    assert result.exit_code == 2, result.output
+    assert TARGET_SPEC_CLI_REFUSAL in " ".join(result.output.split())
+    assert not target_file[1].exists()  # nothing of the target's was imported
+    assert not (tmp_path / "artifacts").exists()  # no index was built
+    store = tmp_path / "crucible.db"
+    if store.exists():
+        assert ResultStore(store).list_runs(limit=5) == []
+
+
+def test_the_api_refuses_a_target_spec(
+    tiny_corpus: Path, tmp_path: Path, target_file: tuple[Path, Path]
+) -> None:
+    client = TestClient(create_app(db_path=tmp_path / "crucible.db"))
+    body = json.loads(RunSpec.model_validate(_raw(tiny_corpus, target_file[0])).canonical_json())
+    response = client.post("/runs", json=body)
+    assert response.status_code == 422
+    assert response.json()["detail"] == TARGET_SPEC_API_REFUSAL
+    assert client.get("/runs").json() == []
+    assert not target_file[1].exists()
+
+
+def test_the_api_will_not_serve_a_target_spec(
+    spec_file: Path, tmp_path: Path, target_file: tuple[Path, Path]
+) -> None:
+    client = TestClient(create_app(db_path=tmp_path / "crucible.db", serve_spec_path=spec_file))
+    response = client.post("/query", json={"question": "What is it?"})
+    assert response.status_code == 422
+    assert response.json()["detail"] == TARGET_SPEC_API_REFUSAL
+    assert not target_file[1].exists()
+
+
+def test_the_store_refuses_a_target_spec(
+    tiny_corpus: Path, tmp_path: Path, target_file: tuple[Path, Path]
+) -> None:
+    store = ResultStore(tmp_path / "crucible.db")
+    spec = RunSpec.model_validate(_raw(tiny_corpus, target_file[0]))
+    with pytest.raises(ValueError, match=TARGET_SPEC_STORE_REFUSAL):
+        store.submit_run(spec)
+    with pytest.raises(ValueError, match=TARGET_SPEC_STORE_REFUSAL):
+        store.submit_run(spec, force=True)
+    assert store.list_runs(limit=5) == []
+    assert not target_file[1].exists()
+
+
+def test_the_outbound_disclosure_refuses_a_target_spec(
+    tiny_corpus: Path, target_file: tuple[Path, Path]
+) -> None:
+    """A target's own code is not the spec's to disclose; that arrives with
+    T2c, and until then describe_flows says so rather than print "nothing
+    leaves the process" about code it has not read."""
+    from rag_crucible.dataflow import describe_flows
+
+    spec = RunSpec.model_validate(_raw(tiny_corpus, target_file[0]))
+    for command in ("eval", "submit", "serve"):
+        with pytest.raises(ValueError, match="names a target"):
+            describe_flows(spec, command, environ={})
+    assert not target_file[1].exists()
