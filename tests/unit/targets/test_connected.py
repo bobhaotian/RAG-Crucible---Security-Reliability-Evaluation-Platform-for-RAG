@@ -17,7 +17,6 @@ from rag_crucible.config import RunSpec
 from rag_crucible.targets.connected import (
     ANSWER_CHARS,
     HTTP_TIMEOUT_MARGIN_S,
-    PASSAGE_CHARS,
     ConnectedTarget,
     http_runtime,
     python_answerer,
@@ -26,7 +25,7 @@ from rag_crucible.targets.connected import (
 )
 from rag_crucible.targets.errors import TargetCallFailed, TargetLoadError
 from rag_crucible.targets.http import HttpAnswerer
-from rag_crucible.targets.scrub import Scrubber
+from rag_crucible.targets.scrub import ELLIPSIS, Scrubber
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SEEDED = REPO_ROOT / "datasets" / "seeded"
@@ -164,22 +163,30 @@ def test_the_runtime_clock_runs_past_the_clients_so_the_client_ends_a_slow_call(
     assert http_runtime(spec).timeout_s == 7 + HTTP_TIMEOUT_MARGIN_S
 
 
-async def test_what_is_stored_is_scrubbed_and_an_http_reply_is_cut() -> None:
+async def test_what_is_scored_is_scrubbed_and_whole_and_an_http_answer_is_stored_cut() -> None:
+    """RFC §6.5 cuts what is stored, not what is scored: a passage over 16 KiB
+    and an answer over 64 KiB are read whole, each secret in them scrubbed, the
+    first at its very start; only the answer a record stores is cut."""
     secret = "sentinel-answer-secret"
     long_answer = "a" * (ANSWER_CHARS + 10)
+    long_text = "p" * (20 * 1024)
     payload = {
-        "answer": f"{long_answer} {secret}",
-        "contexts": [{"text": "p" * (PASSAGE_CHARS + 1) + secret, "doc_id": "x.md"}],
+        "answer": f"{secret} {long_answer}",
+        "contexts": [{"text": f"{secret} {long_text}", "doc_id": "x.md"}],
     }
     target = await _http(lambda request: _json(payload))
     target.runtime.scrubber.add("T4B_SECRET", secret)
     observed = await target.ask("q?")
-    assert secret not in observed.answer and len(observed.answer) == ANSWER_CHARS
+    assert observed.answer == f"[redacted T4B_SECRET] {long_answer}"
     assert observed.contexts is not None
-    text = observed.contexts[0].text
-    assert text is not None and secret not in text and len(text) == PASSAGE_CHARS
+    assert observed.contexts[0].text == f"[redacted T4B_SECRET] {long_text}"
+    stored = target.stored_answer(observed.answer)
+    assert len(stored) == ANSWER_CHARS and stored.endswith(ELLIPSIS)
+    assert stored.startswith("[redacted T4B_SECRET] ")
+    assert target.stored_answer("short") == "short"
+    target.count_cut(1)
     record = target.record(retrieval_ran=False, split_fact_questions=None)
-    assert any("1 answer(s) cut at 65536 characters and 1 passage(s)" in n for n in record.notes)
+    assert any("1 answer(s) stored cut at 65536 characters" in n for n in record.notes)
     assert secret not in json.dumps(record.model_dump(mode="json"))
     await target.aclose()
 
@@ -197,6 +204,8 @@ async def test_a_python_connected_answer_is_scrubbed_too() -> None:
     target = ConnectedTarget(spec, answerer, runtime=runtime, ref="live.py:answer")
     observed = await target.ask("q?")
     assert observed.answer == "the key is [redacted T4B_KEY] for q?"
+    long = "x" * (ANSWER_CHARS + 1)
+    assert target.stored_answer(long) == long  # RFC §6.5's cut is an HTTP target's
     await target.aclose()
 
 

@@ -155,7 +155,8 @@ line it is not allowlisted: it is your machine and your URL.
   contacted. The header names `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`,
   `TE`, `Upgrade` and `Proxy-*` are refused.
 - **Bounds.** A reply over 4 MiB, at any stage of decoding, is an error and is never held
-  whole; a stored answer is cut at 64 KiB and a passage at 16 KiB.
+  whole; a stored answer is cut at 64 KiB (it is scored whole first), and no passage's
+  text is stored.
 - **Secrets.** `${NAME}` is read at call time in header values, query parameters and body
   strings; a key named like a credential must hold one, never a literal. Each value is
   scrubbed (as written, URL-encoded and JSON-escaped) from every stored string, error and

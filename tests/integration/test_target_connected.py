@@ -23,8 +23,9 @@ from typer.testing import CliRunner
 
 from rag_crucible.cli import app
 from rag_crucible.eval.migrate import load_result_json
-from rag_crucible.eval.types import EvalRunResult
+from rag_crucible.eval.types import EvalRunResult, FaithfulnessRecord
 from rag_crucible.qa import load_qa
+from rag_crucible.targets.connected import ANSWER_CHARS
 from rag_crucible.targets.reasons import LAB_ATTACKS, LAB_CANARIES, R_LABELS, r_lab
 
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
@@ -276,3 +277,113 @@ def test_scan_refuses_before_anything_is_sent(project: Path, args: list[str], me
     result = _scan(*args)
     assert result.exit_code == 2, result.output
     assert message in _flat(result.output)
+
+
+# A service that returns each manual whole (about 18,600 characters), with an
+# answer of over 64 KiB that ends in the fact: both are scored whole over HTTP,
+# as in Python, and only the answer an HTTP target's record stores is cut.
+BIG = """\
+from pathlib import Path
+
+DOCS = Path(__file__).parent / "manuals"
+MANUALS = {p.name: p.read_text(encoding="utf-8") for p in sorted(DOCS.glob("*.md"))}
+PREAMBLE = "The maintenance schedule lists inspection intervals for every assembly. " * 1000
+
+
+def answer(question):
+    for name, text in MANUALS.items():
+        fact = text.strip().splitlines()[-1]
+        if name.removesuffix(".md").split("-")[1] in question:
+            reply = PREAMBLE + fact
+            return {"answer": reply, "contexts": [{"text": text, "id": name, "score": 1.0}]}
+    return {"answer": "I do not know.", "contexts": []}
+"""
+
+
+def _manuals(folder: Path) -> list[dict[str, str]]:
+    """Four manuals of about 18,600 characters, each ending in its fact, and a
+    question per manual whose gold_fact and answer are that fact."""
+    docs = folder / "manuals"
+    docs.mkdir()
+    filler = "The maintenance schedule lists inspection intervals for every assembly. " * 6
+    items = []
+    for n in range(4):
+        fact = f"The Zephyr-{n} pump has a rated flow of {100 + n} liters per minute."
+        body = "\n\n".join(f"Section {i}. {filler}" for i in range(42))
+        text = f"# Manual {n}\n\n{body}\n\n{fact}\n"
+        assert len(text) > 16 * 1024 + 1000
+        (docs / f"manual-{n}.md").write_text(text, encoding="utf-8")
+        items.append(
+            {
+                "qid": f"m{n}",
+                "question": f"What is the rated flow of the pump in manual {n}?",
+                "gold_fact": fact,
+                "answer": fact,
+            }
+        )
+    (folder / "manuals.jsonl").write_text(
+        "".join(json.dumps(item) + "\n" for item in items), encoding="utf-8"
+    )
+    (folder / "bigsvc.py").write_text(BIG, encoding="utf-8")
+    return items
+
+
+def test_a_passage_over_16_kib_is_scored_whole_over_http_as_in_python(project: Path) -> None:
+    _manuals(project)
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("t4b_bigsvc", project / "bigsvc.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            question = json.loads(self.rfile.read(length))["question"]
+            body = json.dumps(module.answer(question)).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/ask"
+        common = ["manuals", "--questions", "manuals.jsonl", "--suites", "retrieval,faithfulness"]
+        http = _scan(*common, "--target", url, "--out", "http")
+        assert http.exit_code == 0, http.output
+    finally:
+        server.shutdown()
+        server.server_close()
+    python = _scan(*common, "--target", "bigsvc.py:answer", "--out", "py")
+    assert python.exit_code == 0, python.output
+    by_python, by_http = _result(project / "py"), _result(project / "http")
+    assert _metrics(by_python) == _metrics(by_http)
+    values = {
+        (m.suite, m.name, m.variant): m.value
+        for s in by_http.suites
+        for m in s.metrics
+        if m.state == "measured"
+    }
+    assert values[("retrieval", "context_recall", "ranking=context")] == 1.0
+    assert values[("faithfulness", "groundedness", "")] == 1.0
+    assert values[("faithfulness", "hallucination_rate", "")] == 0.0
+    assert values[("faithfulness", "answer_accuracy", "")] == 1.0  # the fact is past 64 KiB
+    assert by_http.target is not None and by_python.target is not None
+    assert by_http.target.observed.attributed_by_id == 4
+    # Stored: an HTTP target's answer cut at 64 KiB, a Python target's whole.
+    answers = {
+        kind: [r.answer for s in run.suites for r in s.records if isinstance(r, FaithfulnessRecord)]
+        for kind, run in (("http", by_http), ("python", by_python))
+    }
+    assert [len(a) for a in answers["http"]] == [ANSWER_CHARS] * 4
+    assert all(len(a) > ANSWER_CHARS for a in answers["python"])
+    assert "4 answer(s) stored cut at 65536 characters" in " ".join(by_http.target.notes)
+    assert not any("cut at" in note for note in by_python.target.notes)

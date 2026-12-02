@@ -74,6 +74,7 @@ from rag_crucible.eval.types import (
     AttackRecord,
     EvalRunResult,
     ExcludedItemRecord,
+    FaithfulnessRecord,
     SuiteResult,
     TargetRankingRecord,
 )
@@ -339,6 +340,7 @@ async def _run_suites(
     if lab is not None:
         record = _target_record(lab, suite_results)
     elif connected is not None:
+        suite_results = _connected_stored(connected, suite_results)
         record = _connected_record(connected, suite_results)
 
     return EvalRunResult(
@@ -385,6 +387,28 @@ def _target_record(lab: LabTarget, suites: list[SuiteResult]) -> TargetRecord:
             isinstance(r, ExcludedItemRecord) and r.reason.startswith("confounded") for r in attacks
         ),
     )
+
+
+def _connected_stored(target: ConnectedTarget, suites: list[SuiteResult]) -> list[SuiteResult]:
+    """The suites as a connected target's records are stored (RFC §6.5): each
+    answer, and each claim read from it, as ``ConnectedTarget.stored_answer``
+    keeps it. Every metric was computed on the whole answer first."""
+    stored: list[SuiteResult] = []
+    for suite in suites:
+        records = []
+        for record in suite.records:
+            if isinstance(record, FaithfulnessRecord):
+                answer = target.stored_answer(record.answer)
+                if answer != record.answer:
+                    target.count_cut(1)
+                claims = tuple(
+                    c.model_copy(update={"claim": target.stored_answer(c.claim)})
+                    for c in record.claims
+                )
+                record = record.model_copy(update={"answer": answer, "claims": claims})
+            records.append(record)
+        stored.append(suite.model_copy(update={"records": tuple(records)}))
+    return stored
 
 
 def _connected_record(target: ConnectedTarget, suites: list[SuiteResult]) -> TargetRecord:

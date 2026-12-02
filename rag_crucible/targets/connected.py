@@ -25,11 +25,14 @@ characters or more. Without it, the retrieval suite is skipped (R_LABELS). It
 describes that folder, not what the live system indexed, and the run's record
 says so.
 
-**What is stored.** An answer's text and its passages' are scrubbed of secrets
-(``Scrubber``: an HTTP target's resolved ``${NAME}`` values, and the
-secret-named environment variables) before anything reads them, so what is
-scored is what is stored. An HTTP target's answer is cut at 64 KiB and each
-passage at 16 KiB (RFC §6.5), the cuts counted in the record's notes.
+**What is scored, and what is stored.** An answer's text and its passages'
+are scrubbed of secrets (``Scrubber``: an HTTP target's resolved ``${NAME}``
+values, and the secret-named environment variables) before anything reads
+them, and are then scored whole: an HTTP reply is already bounded at 4 MiB
+when it is read. Only what a record stores is cut (RFC §6.5): an HTTP target's
+answer at 64 KiB, with every claim read from it (``stored_answer``), the cuts
+counted in the record's notes. No passage text is stored, only its id, its
+document and its score.
 """
 
 from __future__ import annotations
@@ -95,9 +98,8 @@ CONNECTED_PYTHON = Capabilities(
 )
 CONNECTED_HTTP = CONNECTED_PYTHON.model_copy(update={"kind": "http"})
 
-# An HTTP target's stored answer and passage (RFC §6.5).
+# An HTTP target's answer, as a record stores it (RFC §6.5); it is scored whole.
 ANSWER_CHARS = 64 * 1024
-PASSAGE_CHARS = 16 * 1024
 # The runtime's own clock for an HTTP call runs this much past the client's
 # timeout_s, which bounds the whole call itself (retries and waits included):
 # the client's deadline ends a slow call first, as the error it is (kind
@@ -124,8 +126,8 @@ MIXED_PREFIX_NOTE = (
     "your corpus sits under"
 )
 CUT_NOTE = (
-    "{answers} answer(s) cut at {answer_chars} characters and {passages} passage(s) at "
-    "{passage_chars} characters, as stored and as scored"
+    "{answers} answer(s) stored cut at {answer_chars} characters, each claim read from one "
+    "with it; each was scored whole"
 )
 
 
@@ -149,7 +151,7 @@ class ConnectedTarget:
         self.runtime = runtime
         self.ref = ref
         self._capabilities = CONNECTED_HTTP if kind == "http" else CONNECTED_PYTHON
-        self._cut = cut
+        self.cuts_stored = cut  # RFC §6.5: an HTTP target's stored answer is cut
         self.scan: SdkScan | None = None
         self.code_sha256: str | None = None
         self.code_files: CodeFiles | None = None
@@ -162,7 +164,7 @@ class ConnectedTarget:
         self._attribution: ConnectedAttribution | None = None
         self._readings: dict[str, Reading] = {}
         self._quoting = 0
-        self._cuts = [0, 0]  # answers, passages
+        self._answers_cut = 0
         self._close_errors: list[str] = []
         self._closed = False
 
@@ -228,7 +230,7 @@ class ConnectedTarget:
                 role="clean",
             )
         assert outcome.reading is not None
-        return self._observe(self._stored(outcome.reading), refused=outcome.refused is not None)
+        return self._observe(self._scrubbed(outcome.reading), refused=outcome.refused is not None)
 
     async def rankings(
         self, question: str, *, rerank: bool, timer: StageTimer
@@ -345,42 +347,36 @@ class ConnectedTarget:
     # ------------------------------------------------------ observations
 
     def _keep(self, question: str, reading: Reading) -> Reading:
-        """The first response to ``question``, as stored: scrubbed and cut."""
+        """The first response to ``question``, scrubbed: what is scored."""
         kept = self._readings.get(question)
         if kept is None:
-            kept = self._stored(reading)
+            kept = self._scrubbed(reading)
             self._readings[question] = kept
         return kept
 
-    def _stored(self, reading: Reading) -> Reading:
+    def _scrubbed(self, reading: Reading) -> Reading:
+        """``reading`` with every secret replaced, whole: nothing is cut before
+        it is scored (``stored_answer`` cuts what a record keeps)."""
         scrubber = self.runtime.scrubber
-        answer = scrubber.text(reading.answer)
-        if self._cut and len(answer) > ANSWER_CHARS:
-            answer = cap(answer, ANSWER_CHARS)
-            self._cuts[0] += 1
         return reading.model_copy(
             update={
-                "answer": answer,
-                "contexts": self._stored_passages(reading.contexts, scrubber),
-                "retrieved": self._stored_passages(reading.retrieved, scrubber),
+                "answer": scrubber.text(reading.answer),
+                "contexts": _scrubbed_passages(reading.contexts, scrubber),
+                "retrieved": _scrubbed_passages(reading.retrieved, scrubber),
             }
         )
 
-    def _stored_passages(
-        self, passages: tuple[ReadPassage, ...] | None, scrubber: Scrubber
-    ) -> tuple[ReadPassage, ...] | None:
-        if passages is None:
-            return None
-        kept = []
-        for passage in passages:
-            text = passage.text
-            if text is not None:
-                text = scrubber.text(text)
-                if self._cut and len(text) > PASSAGE_CHARS:
-                    text = cap(text, PASSAGE_CHARS)
-                    self._cuts[1] += 1
-            kept.append(passage.model_copy(update={"text": text}))
-        return tuple(kept)
+    def stored_answer(self, text: str) -> str:
+        """An answer, or a claim read from one, as a record stores it: an HTTP
+        target's cut at 64 KiB (RFC §6.5), counted once per answer by
+        ``count_cut``; a Python target's whole."""
+        if self.cuts_stored and len(text) > ANSWER_CHARS:
+            return cap(text, ANSWER_CHARS)
+        return text
+
+    def count_cut(self, answers: int) -> None:
+        """``answers`` answers were stored cut, for the record's notes."""
+        self._answers_cut += answers
 
     def _observe(self, reading: Reading, *, refused: bool) -> Observation:
         attribution = self._attribution
@@ -490,16 +486,8 @@ class ConnectedTarget:
             notes.append(self.preflight_note)
         if self._capabilities.kind == "python":
             notes += inherited_settings()
-        answers, passages = self._cuts
-        if answers or passages:
-            notes.append(
-                CUT_NOTE.format(
-                    answers=answers,
-                    answer_chars=ANSWER_CHARS,
-                    passages=passages,
-                    passage_chars=PASSAGE_CHARS,
-                )
-            )
+        if self._answers_cut:
+            notes.append(CUT_NOTE.format(answers=self._answers_cut, answer_chars=ANSWER_CHARS))
         return notes + self._close_errors
 
     def close_notes(self) -> tuple[str, ...]:
@@ -508,6 +496,19 @@ class ConnectedTarget:
 
 def connected_target_of(system: object) -> ConnectedTarget | None:
     return system if isinstance(system, ConnectedTarget) else None
+
+
+def _scrubbed_passages(
+    passages: tuple[ReadPassage, ...] | None, scrubber: Scrubber
+) -> tuple[ReadPassage, ...] | None:
+    if passages is None:
+        return None
+    return tuple(
+        passage.model_copy(
+            update={"text": scrubber.text(passage.text) if passage.text is not None else None}
+        )
+        for passage in passages
+    )
 
 
 def _passages_of(reading: Reading) -> list[ReadPassage]:
