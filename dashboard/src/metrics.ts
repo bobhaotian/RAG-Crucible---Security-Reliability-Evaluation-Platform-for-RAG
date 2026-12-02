@@ -1422,7 +1422,7 @@ export function worseThanNone(groups: DefenseGroup[]): WorseThanNone[] {
  *  knowledge_corruption_rate (lower is better)", with the unlike-sample mark
  *  when the arm and `none` were scored over different units, its paired
  *  comparison where the run made one: "(lower is better; paired RD +0.40
- *  [+0.07, +0.62], McNemar p=0.125, Holm 0.25)", and, beside a primary one,
+ *  [+0.01, +0.65], McNemar p=0.125, Holm 0.25)", and, beside a primary one,
  *  the arm's own abstention where it was measured. */
 export function worseThanNoneLine(w: WorseThanNone): string {
   const aside = unlikeAside(w.unlike, w.n);
@@ -1610,7 +1610,7 @@ export function signedBound(bound: number, other: number): string {
   return signedAt(bound, places);
 }
 
-/** `RD +0.40 [+0.07, +0.62] · p=0.125 (Holm 0.25)`: what a bar's change from
+/** `RD +0.40 [+0.01, +0.65] · p=0.125 (Holm 0.25)`: what a bar's change from
  *  `none` reads as when it is a paired comparison. `sep` joins the
  *  difference and the test. */
 export function pairedShort(c: PairedComparison, sep = " · "): string {
@@ -1620,7 +1620,7 @@ export function pairedShort(c: PairedComparison, sep = " · "): string {
 }
 
 /** The whole comparison, as summary.md's line writes it: `vs none — RD +0.40
- *  [+0.07, +0.62], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6
+ *  [+0.01, +0.65], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6
  *  needed for p≤0.05`, after the metric and arm. */
 export function pairedLine(c: PairedComparison): string {
   const discordant = c.b + c.c;
@@ -1712,14 +1712,40 @@ export const FLAG_MARK: Record<string, string> = {
   fewer_than_6_discordant: `<${MIN_DISCORDANT} discordant`,
 };
 
-/** The note under a panel's changes from none: what a paired one is, where
- *  the panel shows one, and that a change shown without one is the plain
- *  difference of two rates, where it shows that. */
-export function pairedNote(anyPaired: boolean, anyUnpaired: boolean): string {
+/** What each interval method a comparison can record (`rd_method`) is, in a
+ *  caption's words: Newcombe's method 10, what the tool computes from result
+ *  schema 15; method 8 (phi uncorrected), what schemas 13 and 14 recorded as
+ *  `newcombe_paired`; and any other value, named as one this dashboard does
+ *  not know rather than guessed at. */
+export function intervalMethodName(method: string): string {
+  if (method === "newcombe_method10") return "Newcombe's 95% interval (method 10)";
+  if (method === "newcombe_paired") {
+    return "Newcombe's 95% interval as an older build recorded it (method 8, phi uncorrected)";
+  }
+  return `a 95% interval by a method this dashboard does not know (\`${method}\`)`;
+}
+
+/** The interval the comparisons a panel draws record, named: each method
+ *  once, in the order first drawn; Newcombe's 95% interval, unnamed, where
+ *  none is given. */
+function intervalsNamed(methods: readonly string[]): string {
+  const distinct = [...new Set(methods)];
+  if (distinct.length === 0) return "Newcombe's 95% interval";
+  if (distinct.length === 1) return intervalMethodName(distinct[0]);
+  return `the interval each comparison records (${distinct
+    .map((m) => `${intervalMethodName(m)} where it records \`${m}\``)
+    .join("; ")})`;
+}
+
+/** The note under a panel's changes from none: what a paired one is, with
+ *  the interval method its comparisons record (`methods`, their `rd_method`
+ *  values), where the panel shows one, and that a change shown without one is
+ *  the plain difference of two rates, where it shows that. */
+export function pairedNote(anyPaired: boolean, anyUnpaired: boolean, methods: readonly string[] = []): string {
   const paired =
     "A change from none with a p under it is a paired comparison: the arms answer the same " +
     "targets on one index, so RD is the arm's rate minus none's over those pairs, with " +
-    "Newcombe's 95% interval and exact McNemar's p (Holm-adjusted where marked; a cut by " +
+    `${intervalsNamed(methods)} and exact McNemar's p (Holm-adjusted where marked; a cut by ` +
     "family or placement is exploratory and unadjusted).";
   const plain = anyPaired
     ? "A change with no p under it is the plain difference between the two arms' rates, not a paired test."

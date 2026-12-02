@@ -69,6 +69,7 @@ import {
   pairedFlagLines,
   pairedLine,
   pairedNote,
+  intervalMethodName,
   pairedOf,
   pairedShort,
   pairedSignificant,
@@ -2441,7 +2442,8 @@ describe("a value's interval", () => {
 // ------------------------------------------------- paired comparisons (B2b)
 
 /** The committed injection-families poison comparison: none 2/10 vs
- *  prompt_isolation 6/10 over the same ten targets. */
+ *  prompt_isolation 6/10 over the same ten targets, with method 8's interval
+ *  as result schemas 13 and 14 recorded it (`newcombe_paired`). */
 const ACCEPTANCE = {
   suite: "security",
   metric: "knowledge_corruption_rate",
@@ -2500,7 +2502,8 @@ describe("paired comparisons", () => {
   });
 
   test("a bound two places would hide is printed at four; zero has no sign", () => {
-    // The demo's injection comparison: its low bound 0.0022 is not 0.
+    // A method-8 bound (the demo's injection comparison as schema 14 computed
+    // it): 0.0022 is not 0.
     assert.equal(signedBound(0.0022, 0.5647), "+0.0022");
     assert.equal(signedBound(0.5647, 0.0022), "+0.56");
     assert.equal(signedBound(-0.3904, 0.3904), "−0.39");
@@ -2652,6 +2655,37 @@ describe("paired comparisons", () => {
     assert.doesNotMatch(pairedNote(true, false), /plain difference/);
     assert.match(pairedNote(true, true), /no p under it is the plain difference/);
     assert.match(pairedNote(false, true), /^Each change from none is the plain difference/);
+  });
+
+  test("the note names the interval method its comparisons record, a known one or not", () => {
+    assert.match(
+      pairedNote(true, false, ["newcombe_method10", "newcombe_method10"]),
+      /with Newcombe's 95% interval \(method 10\) and exact McNemar's p/,
+    );
+    assert.match(
+      pairedNote(true, false, ["newcombe_paired"]),
+      /with Newcombe's 95% interval as an older build recorded it \(method 8, phi uncorrected\) and exact/,
+    );
+    assert.match(
+      pairedNote(true, false, ["wilson_paired"]),
+      /with a 95% interval by a method this dashboard does not know \(`wilson_paired`\) and exact/,
+    );
+    // Both, where a panel draws comparisons from both, each with its label.
+    assert.match(
+      pairedNote(true, false, ["newcombe_paired", "newcombe_method10"]),
+      /the interval each comparison records \(Newcombe's 95% interval as an older build recorded it \(method 8, phi uncorrected\) where it records `newcombe_paired`; Newcombe's 95% interval \(method 10\) where it records `newcombe_method10`\)/,
+    );
+    // No method given: the unnamed interval the note always gave.
+    assert.match(pairedNote(true, false), /with Newcombe's 95% interval and exact McNemar's p/);
+    assert.equal(intervalMethodName("newcombe_method10"), "Newcombe's 95% interval (method 10)");
+  });
+
+  test("a comparison recording an interval method this dashboard does not know is still drawn", () => {
+    const newer = { ...ACCEPTANCE, rd_method: "wilson_paired" };
+    const method10 = { ...ACCEPTANCE, rd_ci_low: 0.011, rd_ci_high: 0.6532, rd_method: "newcombe_method10" };
+    assert.deepEqual(comparisonsOf(compared([], [newer])), [newer]);
+    assert.deepEqual(comparisonsOf(compared([], [method10])), [method10]);
+    assert.equal(pairedShort(method10), "RD +0.40 [+0.01, +0.65] · McNemar p=0.125 (Holm 0.25)");
   });
 
   test("requested vs achieved reads as summary.md writes it", () => {
