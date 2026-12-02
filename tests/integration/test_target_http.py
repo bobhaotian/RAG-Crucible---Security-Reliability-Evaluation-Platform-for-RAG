@@ -260,8 +260,13 @@ def test_the_api_takes_an_http_target_only_at_an_allowed_url(
     assert "RAG_CRUCIBLE_API_TARGET_URLS" in refused.json()["detail"]
 
     origin = f"http://127.0.0.1:{service.port}"
+    # Every ${NAME} allowed, so only the URL allowlist can refuse it.
+    monkeypatch.setenv("RAG_CRUCIBLE_API_TARGET_ENV", "T4B_TOKEN,T4B_CODE,T4B_BODY_KEY")
     monkeypatch.setenv("RAG_CRUCIBLE_API_TARGET_URLS", f"{origin}/v1admin, https://other.test")
-    assert client.post("/runs", json=raw).status_code == 422  # /v1admin is not /v1
+    admin = client.post("/runs", json=raw)
+    assert admin.status_code == 422  # /v1admin is not /v1
+    assert "RAG_CRUCIBLE_API_TARGET_URLS" in admin.json()["detail"]
+    monkeypatch.delenv("RAG_CRUCIBLE_API_TARGET_ENV")
     monkeypatch.setenv("RAG_CRUCIBLE_API_TARGET_URLS", f"{origin}/v1/")
     unnamed = client.post("/runs", json=raw)
     assert unnamed.status_code == 422

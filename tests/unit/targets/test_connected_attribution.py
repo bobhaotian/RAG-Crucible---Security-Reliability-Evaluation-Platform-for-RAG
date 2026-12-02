@@ -205,6 +205,15 @@ def test_a_short_passage_is_not_attributed_by_text() -> None:
     assert long_enough.owners == frozenset({"id-contact.md"})
 
 
+def test_the_text_floor_is_200_normalised_characters_inclusive() -> None:
+    long = "every-runbook-names-its-owner;" * 20
+    attribution = ConnectedAttribution([_doc("runbook.md", long)])
+    at, under = long[:CONNECTED_TEXT_FLOOR], long[: CONNECTED_TEXT_FLOOR - 1]
+    assert len(normalize_text(at)) == CONNECTED_TEXT_FLOOR == 200
+    assert attribution.passage(_read(text=at)).owners == frozenset({"id-runbook.md"})
+    assert attribution.passage(_read(text=under)).owners is None
+
+
 def test_a_passage_too_short_to_credit_may_still_hold_back_a_miss() -> None:
     """Under the floor, a passage is attributed to nothing, but the split guard
     still reads the document its text is inside, or an id names under any

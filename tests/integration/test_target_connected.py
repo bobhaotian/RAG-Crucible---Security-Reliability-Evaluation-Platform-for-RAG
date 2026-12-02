@@ -574,6 +574,15 @@ def test_opaque_ids_on_short_passages_leave_a_possible_split_undecided(project: 
         run = _result(project / name)
         recalls[name] = next(m for s in run.suites for m in s.metrics if m.name == "context_recall")
     by_path, by_uuid = recalls["pathsvc"], recalls["uuidsvc"]
+    # Under 200 characters, the path-id passages are attributed by id alone:
+    # under the prefix decided over every answer before any is judged.
+    rankings = [
+        r
+        for s in _result(project / "pathsvc").suites
+        for r in s.records
+        if isinstance(r, TargetRankingRecord)
+    ]
+    assert rankings and all(p.doc_id is not None for r in rankings for p in r.passages)
     assert by_path.state == "unsupported" and by_path.reason is not None
     assert by_path.reason.startswith("on ") and "split or truncated by the target" in by_path.reason
     assert (by_uuid.state, by_uuid.reason) == (by_path.state, by_path.reason)
@@ -599,3 +608,72 @@ def test_r_attr_on_a_connected_target_names_the_connected_cause(project: Path) -
     counted = re.match(r"on (\d+) of (\d+) responses", recall.reason)
     assert counted is not None
     assert recall.reason == r_attr_connected(int(counted[1]), int(counted[2]))
+    # The same passages under path ids are attributed by id, and measured.
+    (project / "pathsvc.py").write_text(SHORT.replace("{IDS}", "False"), encoding="utf-8")
+    by_path = _scan(*args, "--target", "pathsvc.py:answer", "--out", "path")
+    assert by_path.exit_code == 0, by_path.output
+    run = _result(project / "path")
+    measured = next(m for s in run.suites for m in s.metrics if m.name == "context_recall")
+    assert measured.state == "measured" and measured.value is not None
+    assert run.target is not None and run.target.observed.attributed_by_text == 0
+
+
+def test_a_first_question_that_fails_stops_the_run_after_one_request(project: Path) -> None:
+    asked: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            asked.append(self.path)
+            body = b'{"detail": "upstream exploded"}'
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/ask"
+        result = _scan("docs", "--questions", "qa.jsonl", "--target", url, "--out", "out")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert result.exit_code == 1, result.output
+    text = _flat(result.output)
+    assert "preflight: the first question failed (http_status)" in text
+    assert "nothing else was sent" in text
+    assert asked == ["/ask"]  # a 500 is not retried, and nothing else was asked
+    assert not (project / "out").exists()
+
+
+CLOSING = """\
+from pathlib import Path
+
+from http_service import connect
+
+inner = connect(Path(__file__).parent / "docs")
+
+
+class Answer:
+    def __call__(self, question):
+        return inner(question)
+
+    def close(self):
+        (Path(__file__).parent / "closed.txt").write_text("closed", encoding="utf-8")
+
+
+answer = Answer()
+"""
+
+
+def test_a_connected_answer_is_closed_when_the_run_ends(project: Path) -> None:
+    (project / "closing.py").write_text(CLOSING, encoding="utf-8")
+    args = ["--questions", "qa.jsonl", "--suites", "faithfulness", "--out", "out"]
+    result = _scan(*args, "--target", "closing.py:answer")
+    assert result.exit_code == 0, result.output
+    assert (project / "closed.txt").read_text(encoding="utf-8") == "closed"

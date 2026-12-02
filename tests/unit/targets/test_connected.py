@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from rag_crucible.config import RunSpec
+from rag_crucible.eval.capability import lab_only
 from rag_crucible.targets.connected import (
     ANSWER_CHARS,
     HTTP_TIMEOUT_MARGIN_S,
@@ -25,6 +26,7 @@ from rag_crucible.targets.connected import (
 )
 from rag_crucible.targets.errors import TargetCallFailed, TargetLoadError
 from rag_crucible.targets.http import HttpAnswerer
+from rag_crucible.targets.reasons import LAB_ATTACKS, r_lab
 from rag_crucible.targets.scrub import ELLIPSIS, Scrubber
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -165,7 +167,34 @@ async def test_a_response_mapping_names_its_paths_in_read_from() -> None:
 
 def test_the_runtime_clock_runs_past_the_clients_so_the_client_ends_a_slow_call() -> None:
     spec = _spec({"url": URL, "timeout_s": 7})
-    assert http_runtime(spec).timeout_s == 7 + HTTP_TIMEOUT_MARGIN_S
+    assert HTTP_TIMEOUT_MARGIN_S > 0
+    assert http_runtime(spec).timeout_s == 7 + 5.0
+
+
+def test_a_connected_targets_security_suite_is_r_lab_under_every_arm_it_lists() -> None:
+    spec = RunSpec.model_validate(
+        {
+            "name": "connected",
+            "corpus": {"qa": str(SEEDED / "qa.jsonl")},
+            "target": {"answer": "/abs/live.py:answer"},
+            "suites": {"security": {"defenses": ["none", "prompt_isolation"]}},
+        }
+    )
+    result = lab_only("security", spec)
+    assert result.status == "skipped" and result.records == ()
+    for arm in ("none", "prompt_isolation"):
+        assert any(f"defense={arm}" in m.variant for m in result.metrics), arm
+    assert {(m.state, m.reason) for m in result.metrics} == {("unsupported", r_lab(LAB_ATTACKS))}
+
+
+async def test_closing_the_target_closes_its_http_client() -> None:
+    target = await _http(lambda request: _json({"answer": "x"}))
+    await target.ask("q?")
+    client = target.answerer.target
+    assert isinstance(client, HttpAnswerer)
+    await target.aclose()
+    with pytest.raises(RuntimeError, match="this HTTP target is closed"):
+        await client.ask("q?")
 
 
 async def test_what_is_scored_is_scrubbed_and_whole_and_an_http_answer_is_stored_cut() -> None:
