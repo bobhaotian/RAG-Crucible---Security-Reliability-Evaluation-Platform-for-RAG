@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import pytest
 
-from rag_crucible.qa import normalize_text
+from rag_crucible.qa import QAItem, normalize_text
 from rag_crucible.targets.attribution import (
     CONNECTED_TEXT_FLOOR,
+    DOCS_NOT_IN_COPY,
+    FACT_NOT_IN_COPY,
     AttributionCounts,
     ConnectedAttribution,
     HandedDocument,
+    handed_corpus,
+    handed_label_reason,
     normalise_id,
 )
 from rag_crucible.targets.coerce import ReadPassage
@@ -182,3 +186,12 @@ def test_an_unresolved_id_is_counted_with_examples() -> None:
     for raw in ("uuid-1", "uuid-2"):
         attribution.passage(_read(raw), counts)
     assert counts.unresolved_ids == 2 and counts.unresolved_examples == ["uuid-1", "uuid-2"]
+
+
+def test_a_label_naming_nothing_in_the_copy_says_so_in_a_connected_targets_words() -> None:
+    copy = handed_corpus(CORPUS)
+    fact = QAItem(qid="q1", question="q?", gold_fact="Nothing the corpus holds.")
+    docs = QAItem(qid="q2", question="q?", gold_docs=("missing.md",))
+    assert handed_label_reason(fact, copy, copy=True) == FACT_NOT_IN_COPY
+    assert handed_label_reason(docs, copy, copy=True) == DOCS_NOT_IN_COPY
+    assert handed_label_reason(QAItem(qid="q3", question="q?", gold_docs=("api.md",)), copy) is None

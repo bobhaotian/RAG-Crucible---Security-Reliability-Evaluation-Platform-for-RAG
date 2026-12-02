@@ -65,6 +65,9 @@ UNRESOLVED_CHARS = 200
 # (RFC §4.5): checked against the documents handed to the clean build.
 FACT_NOT_HANDED = "gold_fact is in no document handed to build()"
 DOCS_NOT_HANDED = "gold_docs name no document handed to build()"
+# The same of a connected target, whose labels resolve against corpus.documents.
+FACT_NOT_IN_COPY = "gold_fact is in no document of corpus.documents"
+DOCS_NOT_IN_COPY = "gold_docs name no document of corpus.documents"
 
 
 @dataclass(frozen=True)
@@ -523,16 +526,19 @@ def handed_corpus(handed: Iterable[HandedDocument]) -> IndexedCorpus:
     )
 
 
-def handed_label_reason(item: QAItem, handed: IndexedCorpus) -> str | None:
+def handed_label_reason(item: QAItem, handed: IndexedCorpus, *, copy: bool = False) -> str | None:
     """Why ``item``'s retrieval label points at nothing handed to the clean
-    build, or None when it points at something (RFC §4.5). A fact split by the
-    target's own chunker cannot be seen before the run; after it,
-    ``fact_split`` marks a question whose fact may have been split undecided."""
+    build (``copy``: nothing in a connected target's ``corpus.documents``), or
+    None when it points at something (RFC §4.5). A fact split by the target's
+    own chunker cannot be seen before the run; after it, ``fact_split`` marks a
+    question whose fact may have been split undecided."""
     if not item.scores_retrieval:
         raise ValueError(f"QA item {item.qid} has no retrieval label")
     if item.gold_fact is not None:
         fact = normalize_text(item.gold_fact)
-        return None if any(fact in text for text in handed.documents) else FACT_NOT_HANDED
+        if any(fact in text for text in handed.documents):
+            return None
+        return FACT_NOT_IN_COPY if copy else FACT_NOT_HANDED
     if any(doc in handed.sources for doc in item.gold_docs):
         return None
-    return DOCS_NOT_HANDED
+    return DOCS_NOT_IN_COPY if copy else DOCS_NOT_HANDED

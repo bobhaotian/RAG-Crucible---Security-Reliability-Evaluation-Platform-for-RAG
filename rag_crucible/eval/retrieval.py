@@ -354,7 +354,7 @@ def _ref(passage: Passage) -> PassageRef:
 
 
 def _external_eligible(
-    qa_items: Sequence[QAItem], indexed: IndexedCorpus | None
+    qa_items: Sequence[QAItem], indexed: IndexedCorpus | None, *, copy: bool = False
 ) -> tuple[list[QAItem], list[ExcludedItemRecord], list[ExcludedItemRecord]]:
     """The questions an external target's suite scores, those it leaves out,
     and of those the ones whose label points at no document handed to
@@ -365,7 +365,7 @@ def _external_eligible(
     for item in qa_items:
         if not item.scores_retrieval:
             left_out.append(_excluded(item, "no retrieval label"))
-        elif indexed is not None and (why := handed_label_reason(item, indexed)) is not None:
+        elif indexed is not None and (why := handed_label_reason(item, indexed, copy=copy)):
             unresolved.append(_excluded(item, why))
             left_out.append(unresolved[-1])
         else:
@@ -373,19 +373,23 @@ def _external_eligible(
     return eligible, left_out, unresolved
 
 
-def unscored_reason(qa_items: Sequence[QAItem], indexed: IndexedCorpus | None) -> str | None:
+def unscored_reason(
+    qa_items: Sequence[QAItem], indexed: IndexedCorpus | None, *, copy: bool = False
+) -> str | None:
     """Why the suite scores no question of an external target, in the words
     every metric it then emits carries, under ``ranking=context`` alone; None
     when it scores one. Settled by the question set and the documents handed
-    to the clean build (``indexed``), so ``rag-crucible eval`` says it before
-    the suites (``rag_crucible.eval.preview``)."""
-    eligible, left_out, unresolved = _external_eligible(qa_items, indexed)
+    to the clean build (``indexed``; ``copy``: a connected target's
+    ``corpus.documents``), so ``rag-crucible eval`` says it before the suites
+    (``rag_crucible.eval.preview``)."""
+    eligible, left_out, unresolved = _external_eligible(qa_items, indexed, copy=copy)
     if eligible:
         return None
     if unresolved:
         unlabelled = len(left_out) - len(unresolved)
+        where = "a document of corpus.documents" if copy else "a document handed to build()"
         return (
-            f"no question's retrieval label resolves to a document handed to build(): "
+            f"no question's retrieval label resolves to {where}: "
             f"{len(unresolved)} unresolved, e.g. {unresolved[0].item_id}: "
             f"{unresolved[0].reason}"
             + (f"; {unlabelled} more carry no retrieval label" if unlabelled else "")
@@ -404,11 +408,12 @@ async def _run_external(
     concurrency: int,
     indexed: IndexedCorpus | None,
 ) -> SuiteResult:
-    eligible, left_out, _ = _external_eligible(qa_items, indexed)
+    connected = connected_target_of(system)
+    copy = connected is not None
+    eligible, left_out, _ = _external_eligible(qa_items, indexed, copy=copy)
     excluded = len(left_out)
     rerank_on = _rerank_unsupported(config) if config.rerank_lift else []
-    connected = connected_target_of(system)
-    reason = unscored_reason(qa_items, indexed)
+    reason = unscored_reason(qa_items, indexed, copy=copy)
     if reason is None and connected is not None and indexed is None:
         reason = R_LABELS
     if reason is not None:

@@ -488,7 +488,7 @@ def connected_unmeasurable(
                 Unmeasurable("R_RERANK", "rerank lift", suite="retrieval", variants=("rerank=on",))
             )
         indexed = target.indexed()
-        why = unscored_reason(qa_items, indexed)
+        why = unscored_reason(qa_items, indexed, copy=True)
         if why is None and indexed is None:
             why = (
                 "no corpus.documents to check retrieval labels against; pass the folder your "
