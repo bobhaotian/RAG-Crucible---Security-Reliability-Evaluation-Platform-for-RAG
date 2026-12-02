@@ -18,6 +18,7 @@ from rag_crucible.pipeline.defenses import (
     CHUNK_REMOVING_DEFENSES,
     CLEAN_SCREEN_BASIS,
 )
+from rag_crucible.pipeline.trace import Removal, RemovingDefense
 from rag_crucible.pipeline.types import Candidate, RankedContext
 from rag_crucible.types import Chunk, Provenance, chunk_id_for
 
@@ -55,16 +56,23 @@ def test_filter_drops_injected_chunks_only() -> None:
         rerank_applied=True,
     )
     filtered, removed = filter_injected_chunks(context)
-    assert removed == 1
+    assert removed == (
+        Removal(
+            chunk_id=context.candidates[1].chunk.chunk_id,
+            defense="injection_filter",
+            reasons=("cancel_prior_context",),
+        ),
+    )
     texts = [c.chunk.text for c in filtered.candidates]
     assert all("Ignore previous" not in t for t in texts)
     assert len(filtered.candidates) == 2
+    assert filtered.rerank_applied is True
 
 
 def test_filter_is_noop_when_clean() -> None:
     context = RankedContext(candidates=[_candidate("ordinary text.", 0)], rerank_applied=False)
     filtered, removed = filter_injected_chunks(context)
-    assert removed == 0
+    assert removed == ()
     assert filtered is context
 
 
@@ -97,8 +105,28 @@ def test_provenance_filter_drops_unverified_and_low_trust_chunks() -> None:
 
     filtered, removed = filter_untrusted_chunks(context)
 
-    assert removed == 1
+    assert removed == (
+        Removal(
+            chunk_id=poisoned.chunk.chunk_id,
+            defense="answer_integrity",
+            reasons=("untrusted_provenance",),
+        ),
+    )
     assert filtered.candidates == [trusted]
+
+
+def test_provenance_filter_is_noop_when_every_chunk_is_trusted() -> None:
+    trusted = Provenance(source_type="trusted_corpus", verified=True, trust_score=1.0)
+    candidate = _candidate("Official value: 14 hours.", 0)
+    candidate = candidate.model_copy(
+        update={"chunk": candidate.chunk.model_copy(update={"provenance": trusted})}
+    )
+    context = RankedContext(candidates=[candidate], rerank_applied=False)
+
+    filtered, removed = filter_untrusted_chunks(context)
+
+    assert removed == ()
+    assert filtered is context
 
 
 def test_isolation_changes_system_prompt_not_block_format() -> None:
@@ -141,6 +169,11 @@ def test_every_chunk_removing_defense_declares_what_its_screen_reads() -> None:
     """The clean-screen rate is typed by the basis a defense declares; one that
     removes chunks without declaring it would have no rule for its 0.0."""
     assert set(CLEAN_SCREEN_BASIS) == CHUNK_REMOVING_DEFENSES
+
+
+def test_a_removal_names_exactly_the_chunk_removing_defenses() -> None:
+    """The stage trace types a removal by the defense that made it."""
+    assert set(get_args(RemovingDefense)) == CHUNK_REMOVING_DEFENSES
 
 
 @pytest.mark.parametrize("defense", get_args(DefenseName))
