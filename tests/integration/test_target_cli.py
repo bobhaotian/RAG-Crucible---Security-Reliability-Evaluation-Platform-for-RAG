@@ -125,9 +125,16 @@ def test_eval_runs_the_template_lab_spec_end_to_end(tmp_path: Path, args: list[s
         "build() will be called 6 times: 2 small isolation probes",
         "probe: passed (",
         "preflight: first answer",
-        "plan: builds clean 35 docs",
+        "not measurable for this target: citation metrics; defense_clean_screen_rate under none",
+        "and, from the first answer, if the others are like it (each suite's report is the "
+        "record): recall@10, ndcg@10 (at most 5 passages per answer; return `retrieved` for "
+        "deeper cutoffs); abstention rates (declare `refusals` or return `abstained`)",
+        "plan: builds clean 35 docs · attacked 35+40 · canaries 35+9 ×2 · about 146 target "
+        "calls at concurrency 1",
+        "builds 4-6 hand over the corpus again, beside the planted documents",
         "retrieval: ",
-        "refused, 0 errors, 0 retried · builds ",
+        "target: 146 calls, 0 refused, 0 errors, 0 retried · builds ",
+        "namespaces used: crucible-",
     ]
     positions = [text.find(step) for step in steps]
     assert all(p >= 0 for p in positions), list(zip(steps, positions, strict=True))

@@ -53,6 +53,51 @@ def _placeholder(match: re.Match[str]) -> str:
     return f"(?:{'|'.join(map(re.escape, values))})" if values else "[^@]+"
 
 
+# What an external target's responses must carry for a metric (RFC §4.1's
+# symbols), as an entry's ``external`` names it. ``scope`` narrows a need to the
+# questions with one kind of label, or to one ranking: "TXT for `gold_fact`
+# labels" holds only over the questions labelled with a fact.
+NeedSymbol = Literal["ANS", "CTX", "TXT", "ATTR", "ORD", "ABS", "DEPTH", "lab", "managed"]
+
+
+@dataclass(frozen=True)
+class Needed:
+    symbol: NeedSymbol
+    scope: str = ""  # "gold_fact" or "gold_docs" labels, or "ranking=context"; "": every
+
+
+_NEED_PHRASES: dict[str, Needed] = {
+    "ANS": Needed("ANS"),
+    "CTX": Needed("CTX"),
+    "TXT": Needed("TXT"),
+    "TXT for `gold_fact` labels": Needed("TXT", "gold_fact"),
+    "ATTR": Needed("ATTR"),
+    "ATTR for `gold_docs` labels": Needed("ATTR", "gold_docs"),
+    "ORD under `ranking=context`": Needed("ORD", "ranking=context"),
+    "ABS": Needed("ABS"),
+    "a ranking at least k deep": Needed("DEPTH"),
+    "lab": Needed("lab"),
+    "managed only": Needed("managed"),
+}
+
+
+def read_needs(external: str) -> tuple[Needed, ...]:
+    """The needs an entry's ``external`` text names, in its order: the order
+    the suites' gates test them in (RFC §4.2 rule 1), so the first one a
+    response lacks names the reason its metric takes. A parenthesis qualifies
+    a need under ``ranking=retrieved`` (RET) or notes what counts; it is not
+    read. A phrase this table does not know raises, so the text the metrics
+    doc shows and what ``rag-crucible eval`` reads from it stay one."""
+    plain = re.sub(r"\s*\([^()]*\)", "", external)
+    needs: list[Needed] = []
+    for part in plain.split(", "):
+        phrase = part.strip().removeprefix("and ")
+        if phrase not in _NEED_PHRASES:
+            raise ValueError(f"an external need the catalog does not define: {phrase!r}")
+        needs.append(_NEED_PHRASES[phrase])
+    return tuple(needs)
+
+
 @dataclass(frozen=True)
 class MetricDefinition:
     suite: str
@@ -72,6 +117,12 @@ class MetricDefinition:
     # rag_crucible.targets.reasons'.
     external: str = field(kw_only=True)
     when_external: str = field(kw_only=True)
+
+    @property
+    def needs(self) -> tuple[Needed, ...]:
+        """``external`` read as the observations it names, in its order
+        (``read_needs``)."""
+        return read_needs(self.external)
 
     def matches(self, suite: str, name: str) -> bool:
         if suite != self.suite:

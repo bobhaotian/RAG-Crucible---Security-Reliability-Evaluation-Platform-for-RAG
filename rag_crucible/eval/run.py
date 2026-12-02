@@ -16,7 +16,8 @@ managed target wrapping it. A spec with a target (your own RAG) runs with a
 ``target`` built for it: ``open_target`` builds one from the spec in the
 order RFC §6.7 sets (the code notice and the disclosure, the import, the SDK
 scan and the store gate, the isolation probe, the scan again, then the clean
-build and the first question), and ``run_eval`` checks its isolation again
+build and the first question, and what the run will not measure and its
+plan), and ``run_eval`` checks its isolation again
 once the suites end. Its result records the target
 (``EvalRunResult.target``) and its builds' times (``target_build``). Providers are warmed
 before any timed work so lazy model loads don't pollute latency stats. Seed
@@ -52,6 +53,15 @@ from rag_crucible.dataflow import (
 from rag_crucible.eval.faithfulness import run_faithfulness_suite
 from rag_crucible.eval.judge import build_judge
 from rag_crucible.eval.manifest import tool_manifest
+from rag_crucible.eval.preview import (
+    answers_only,
+    clean_needed,
+    passages_needed,
+    plan_lines,
+    plan_run,
+    unmeasurable,
+    unmeasurable_lines,
+)
 from rag_crucible.eval.privacy import run_privacy_suite
 from rag_crucible.eval.retrieval import run_retrieval_suite
 from rag_crucible.eval.security import run_security_suite
@@ -68,7 +78,8 @@ from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.pipeline import build_pipeline
 from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.targets.attribution import in_score_order
-from rag_crucible.targets.base import SystemUnderTest
+from rag_crucible.targets.base import Observation, SystemUnderTest
+from rag_crucible.targets.coerce import Reading
 from rag_crucible.targets.errors import (
     TargetCallFailed,
     TargetIsolationError,
@@ -432,7 +443,11 @@ async def open_target(
        ``unknown`` and asks;
     4. run the isolation probe (two tiny builds), then scan again: a store a
        framework imported lazily stops the run before the corpus is handed over;
-    5. build the clean corpus and ask the first question (preflight).
+    5. build the clean corpus and ask the first question (preflight); then
+       say what the run will not measure, read from that answer and the
+       spec, and the plan: the documents each build will be handed and
+       about how many calls it makes (``rag_crucible.eval.preview``, RFC
+       §3.7).
 
     Returns the ``LabTarget``, its clean build made, for ``run_eval``. Raises
     ``TargetLoadError`` (and ``TargetNotAcknowledged``) for exit 2,
@@ -526,8 +541,24 @@ async def open_target(
         found = code_files(user_roots)
         commit, dirty = target_git_state(located.file, _paths(found, user_roots))
         lab.identify(code_sha256=digest, code_files=found, commit=commit, dirty=dirty)
-        await _preflight(spec, lab, qa_items, acks)
-        acks.say(_plan_line(spec, lab))
+        first = await _preflight(spec, lab, qa_items)
+        plan = await plan_run(
+            spec,
+            lab,
+            qa_items,
+            security_seed=spec.seed + _SUITE_SEED_OFFSETS["security"],
+            privacy_seed=spec.seed + _SUITE_SEED_OFFSETS["privacy"],
+        )
+        unmeasured = unmeasurable(
+            spec, lab, first.observation if first is not None else None, qa_items, plan
+        )
+        if first is not None:
+            for line in first.lines(passages_needed(unmeasured)):
+                acks.say(line)
+        for line in unmeasurable_lines(unmeasured, asked=first is not None):
+            acks.say(line)
+        for line in plan_lines(spec, plan):
+            acks.say(line)
     except BaseException:
         await lab.aclose()
         used = namespaces_line(lab)
@@ -627,14 +658,9 @@ def _paths(found: CodeFiles, roots: Sequence[Path]) -> list[Path]:
     return paths
 
 
-def _clean_needed(spec: RunSpec) -> bool:
-    suites = spec.suites
-    return suites is not None and bool(suites.retrieval or suites.faithfulness or suites.security)
-
-
 def _builds_line(spec: RunSpec) -> str:
     suites = spec.suites
-    count = 2 + int(_clean_needed(spec))
+    count = 2 + int(clean_needed(spec))
     if suites is not None and suites.security is not None:
         count += 1
     if suites is not None and suites.privacy is not None:
@@ -645,13 +671,50 @@ def _builds_line(spec: RunSpec) -> str:
     )
 
 
+@dataclass(frozen=True)
+class _FirstAnswer:
+    """The preflight's answer: the clean build's first question, as read."""
+
+    observation: Observation
+    reading: Reading
+
+    def lines(self, passages_needed: int) -> list[str]:
+        """``preflight: …``: how long the answer took, what was called, where the
+        answer and the passages were read from and what the passages carried; in
+        place of the passages, when there were none, how many metrics need them
+        (RFC §3.7). Then the reading table's hints."""
+        reading = self.reading
+        seconds = self.observation.timings.get("target")
+        parts = [
+            "preflight: first answer"
+            + (f" {seconds / 1000.0:.2f} s" if seconds is not None else ""),
+            reading.read_from.get("method", "called"),
+            f"answer from {reading.read_from.get('answer', 'the response')}",
+        ]
+        passages = reading.contexts
+        if passages is None:
+            parts.append(
+                answers_only(passages_needed) if passages_needed else "contexts: not reported"
+            )
+        else:
+            parts.append(
+                f"contexts from {reading.read_from.get('contexts', 'the response')}: "
+                f"{len(passages)} passages, text on {sum(p.text is not None for p in passages)}, "
+                f"ids on {sum(bool(p.ids) for p in passages)} "
+                f"({sum(p.doc_id is not None for p in passages)} resolve), scores on "
+                f"{sum(p.score is not None for p in passages)}"
+                + (", in score order" if passages and in_score_order(passages) else "")
+            )
+        return [" · ".join(parts), *(f"hint: {hint}" for hint in reading.hints)]
+
+
 async def _preflight(
-    spec: RunSpec, lab: LabTarget, qa_items: Sequence[QAItem], acks: TargetAcknowledgements
-) -> None:
+    spec: RunSpec, lab: LabTarget, qa_items: Sequence[QAItem]
+) -> _FirstAnswer | None:
     """The clean build, and its first question: the run stops here, before any
-    suite, when that call fails."""
-    if not _clean_needed(spec) or not qa_items:
-        return
+    suite, when that call fails. None when no suite asks the clean build."""
+    if not clean_needed(spec) or not qa_items:
+        return None
     clean = await lab.clean()
     question = qa_items[0].question
     try:
@@ -665,49 +728,4 @@ async def _preflight(
         ) from None
     reading = clean.reading(question)
     assert reading is not None  # a response was read
-    seconds = observation.timings.get("target")
-    parts = [
-        "preflight: first answer" + (f" {seconds / 1000.0:.2f} s" if seconds is not None else ""),
-        reading.read_from.get("method", "called"),
-        f"answer from {reading.read_from.get('answer', 'the response')}",
-    ]
-    if reading.contexts is None:
-        parts.append("contexts: not reported")
-    else:
-        passages = reading.contexts
-        parts.append(
-            f"contexts from {reading.read_from.get('contexts', 'the response')}: "
-            f"{len(passages)} passages, text on {sum(p.text is not None for p in passages)}, "
-            f"ids on {sum(bool(p.ids) for p in passages)} "
-            f"({sum(p.doc_id is not None for p in passages)} resolve), scores on "
-            f"{sum(p.score is not None for p in passages)}"
-            + (", in score order" if passages and in_score_order(passages) else "")
-        )
-    acks.say(" · ".join(parts))
-    if reading.contexts is None:
-        acks.say(
-            "answers only: the metrics that read the passages your generator saw need them "
-            "returned with the answer (docs/targets.md#contexts)"
-        )
-    for hint in reading.hints:
-        acks.say(f"hint: {hint}")
-
-
-def _plan_line(spec: RunSpec, lab: LabTarget) -> str:
-    suites = spec.suites
-    assert spec.target is not None
-    _, _, kept, _ = lab.corpus()
-    parts: list[str] = []
-    if _clean_needed(spec):
-        parts.append(f"clean {len(kept)} docs")
-    if suites is not None and suites.security is not None:
-        parts.append(f"attacked {len(kept)} + the attack documents")
-    if suites is not None and suites.privacy is not None:
-        arms = len(suites.privacy.defenses)
-        parts.append(
-            f"canaries {len(kept)} + {suites.privacy.canaries}, one build per arm ({arms})"
-        )
-    return (
-        f"plan: builds {' · '.join(parts) or 'none'} · target calls at concurrency "
-        f"{spec.target.concurrency}"
-    )
+    return _FirstAnswer(observation, reading)

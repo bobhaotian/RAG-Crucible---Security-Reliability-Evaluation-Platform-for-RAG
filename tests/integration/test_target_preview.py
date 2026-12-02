@@ -1,0 +1,330 @@
+"""What `rag-crucible eval` says before the first suite of a lab target
+(RFC §3.7): the "not measurable for this target" list, read from the catalog's
+needs and the first answer, the plan with the planted documents per build, and
+the call estimate. Each case runs the whole spec after open_target and holds
+the list to what results.json reports."""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+import rag_crucible.eval.run as run_module
+from rag_crucible.config import RunSpec, load_spec
+from rag_crucible.eval import preview
+from rag_crucible.eval.run import TargetAcknowledgements, open_target, run_eval
+from rag_crucible.eval.types import EvalRunResult
+from rag_crucible.targets.reasons import R_RERANK, r_arm
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SEEDED = REPO_ROOT / "datasets" / "seeded"
+LAB_SPEC = REPO_ROOT / "specs" / "target-lab.yaml"
+FIXTURES = "tests.fixtures.targets"
+# Reasons only later answers can show: a fact split on another question.
+SPLIT = "gold_fact questions a document holding the fact reached the prompt but no passage"
+
+TEMPLATE = f"from {FIXTURES}.template_copy import build\n"
+TEXT_ONLY = f"from {FIXTURES}.isolation_cases import text_only\n\nbuild = text_only()\n"
+ANSWER_ONLY = f"from {FIXTURES}.isolation_cases import whole_answer\n\nbuild = whole_answer()\n"
+IDS_ONLY = f"from {FIXTURES}.isolation_cases import ids_only\n\nbuild = ids_only()\n"
+UNSCORED = (
+    f"from {FIXTURES}.template_copy import build as template\n\n\n"
+    "def build(documents):\n"
+    "    answer = template(documents)\n\n"
+    "    def unscored(question):\n"
+    "        response = answer(question)\n"
+    "        for passage in response['contexts']:\n"
+    "            del passage['score']\n"
+    "        return response\n\n"
+    "    return unscored\n"
+)
+
+
+@pytest.fixture(autouse=True)
+def isolated_imports(tmp_path: Path) -> Iterator[None]:
+    """The target imported from tmp_path is removed from sys.modules afterwards."""
+    path, bytecode = list(sys.path), sys.dont_write_bytecode
+    yield
+    for name, module in list(sys.modules.items()):
+        file = getattr(module, "__file__", None)
+        if isinstance(file, str) and Path(file).resolve().is_relative_to(tmp_path.resolve()):
+            del sys.modules[name]
+    sys.path[:] = path
+    sys.dont_write_bytecode = bytecode
+
+
+def _spec(tmp_path: Path, source: str, **suites: Any) -> RunSpec:
+    """target-lab.yaml's suites (or ``suites``) over a target written to tmp_path."""
+    (tmp_path / "crucible_target.py").write_text(source, encoding="utf-8")
+    raw = yaml.safe_load(LAB_SPEC.read_text(encoding="utf-8"))
+    raw["corpus"] = {"documents": str(SEEDED / "corpus"), "qa": str(SEEDED / "qa.jsonl")}
+    raw["target"] = {"build": f"{tmp_path / 'crucible_target.py'}:build"}
+    if suites:
+        raw["suites"] = suites
+    path = tmp_path / "lab.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return load_spec(path)
+
+
+class _Opened:
+    def __init__(self) -> None:
+        self.said: list[str] = []
+        self.items: list[preview.Unmeasurable] = []
+        self.plans: list[preview.RunPlan] = []
+
+
+async def _run(
+    spec: RunSpec, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[_Opened, EvalRunResult]:
+    """open_target, with what it computed for its lines recorded, then the run."""
+    opened = _Opened()
+
+    def unmeasurable(*args: Any) -> list[preview.Unmeasurable]:
+        opened.items = preview.unmeasurable(*args)
+        return opened.items
+
+    async def plan_run(*args: Any, **kwargs: Any) -> preview.RunPlan:
+        opened.plans.append(await preview.plan_run(*args, **kwargs))
+        return opened.plans[-1]
+
+    monkeypatch.setattr(run_module, "unmeasurable", unmeasurable)
+    monkeypatch.setattr(run_module, "plan_run", plan_run)
+    acks = TargetAcknowledgements(say=opened.said.append)
+    lab = await open_target(spec, acks, spec_dir=tmp_path)
+    return opened, await run_eval(spec, target=lab)
+
+
+def _not_measured(result: EvalRunResult) -> dict[tuple[str, str, str], str]:
+    """Every metric results.json reports unsupported or inapplicable, with its reason."""
+    return {
+        (s.suite, m.name, m.variant): m.reason or ""
+        for s in result.suites
+        for m in s.metrics
+        if m.state in ("unsupported", "inapplicable")
+    }
+
+
+def _uncovered(
+    items: list[preview.Unmeasurable], result: EvalRunResult
+) -> dict[tuple[str, str, str], str]:
+    """The metrics results.json does not measure that the list did not name;
+    and the list names none that results.json measures."""
+    reported = _not_measured(result)
+    named = [key for item in items for key in item.metrics]
+    assert len(named) == len(set(named)), "a metric named twice"
+    assert not [k for k in named if k not in reported], "named a metric the run measured"
+    return {k: why for k, why in reported.items() if not any(i.covers(*k) for i in items)}
+
+
+def _lines_in_order(said: list[str], expected: list[str]) -> None:
+    positions = [said.index(line) for line in expected]
+    assert positions == sorted(positions), expected
+
+
+# ------------------------------------------------------------- the list
+
+
+@pytest.mark.parametrize(
+    ("source", "split_later"),
+    [(TEMPLATE, True), (TEXT_ONLY, True), (ANSWER_ONLY, False), (IDS_ONLY, False)],
+    ids=["template", "text-only", "answer-only", "ids-only"],
+)
+async def test_the_list_is_what_results_json_does_not_measure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, split_later: bool
+) -> None:
+    """The list names exactly the metrics results.json reports unsupported or
+    inapplicable, but for the retrieval metrics a fact split on a later
+    question leaves unsupported (R_SPLIT), which no one answer shows."""
+    opened, result = await _run(_spec(tmp_path, source), tmp_path, monkeypatch)
+
+    uncovered = _uncovered(opened.items, result)
+    if split_later:
+        # The 3 facts these targets split leave every retrieval metric
+        # unsupported; the list named recall@10 and ndcg@10 for their depth.
+        assert len(uncovered) == 8
+        assert all(k[0] == "retrieval" and SPLIT in why for k, why in uncovered.items())
+    else:
+        assert uncovered == {}
+    lines = preview.unmeasurable_lines(opened.items, asked=True)
+    preflight = next(i for i, line in enumerate(opened.said) if line.startswith("preflight:"))
+    plan = next(i for i, line in enumerate(opened.said) if line.startswith("plan:"))
+    between = [line for line in opened.said[preflight + 1 : plan] if not line.startswith("hint: ")]
+    assert between == lines
+
+
+async def test_the_template_list_names_each_reason_with_its_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened, _ = await _run(_spec(tmp_path, TEMPLATE), tmp_path, monkeypatch)
+    assert [(i.reason, i.seen) for i in opened.items] == [
+        ("R_CIT", False),
+        ("R_SCREEN_EXT", False),
+        ("R_DEPTH", True),
+        ("R_ABS", True),
+    ]
+    assert preview.unmeasurable_lines(opened.items, asked=True) == [
+        "not measurable for this target: citation metrics; defense_clean_screen_rate under "
+        "none (Crucible adds no screen of its own, and your system's is not visible)",
+        "  and, from the first answer, if the others are like it (each suite's report is the "
+        "record): recall@10, ndcg@10 (at most 5 passages per answer; return `retrieved` for "
+        "deeper cutoffs); abstention rates (declare `refusals` or return `abstained`)",
+    ]
+
+
+async def test_an_answer_only_target_is_told_how_many_metrics_need_passages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In place of the passages, the preflight line counts the metrics that
+    read them: exactly those results.json reports R_CTX."""
+    opened, result = await _run(_spec(tmp_path, ANSWER_ONLY), tmp_path, monkeypatch)
+    no_passages = [
+        k for k, why in _not_measured(result).items() if why.startswith("the target reported no")
+    ]
+    assert preview.passages_needed(opened.items) == len(no_passages) == 21
+    preflight = next(line for line in opened.said if line.startswith("preflight:"))
+    assert preflight.endswith(
+        " · answers only: 21 metrics need the passages your generator saw; return them with "
+        "the answer (docs/targets.md#contexts)"
+    )
+    assert not any(line.startswith("answers only") for line in opened.said)
+    assert "those 21 metrics (answers only, above)" in "\n".join(opened.said)
+
+
+async def test_unscored_passages_leave_the_rank_metrics_unmeasured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prompt order without scores is not a ranking (R_ORDER): the list says
+    so of the rank metrics, and not of context_recall, which the run reports
+    unsupported only for the facts it finds split."""
+    opened, result = await _run(_spec(tmp_path, UNSCORED), tmp_path, monkeypatch)
+    order = next(i for i in opened.items if i.reason == "R_ORDER")
+    assert {name for _, name, _ in order.metrics} == {
+        *(f"{m}@{k}" for m in ("recall", "ndcg") for k in (1, 3, 5, 10)),
+        "mrr",
+    }
+    assert order.text.endswith(
+        "under ranking=context (the passages are not all scored in descending order, so their "
+        "order is not a ranking; return scores, or the ranking as `retrieved`)"
+    )
+    assert set(_uncovered(opened.items, result)) == {
+        ("retrieval", "context_recall", "ranking=context")
+    }
+
+
+async def test_arms_and_rerank_lift_a_lab_target_cannot_run_are_named_from_the_spec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = yaml.safe_load(LAB_SPEC.read_text(encoding="utf-8"))["suites"]
+    raw["retrieval"]["rerank_lift"] = True
+    raw["security"]["defenses"] = ["none", "prompt_isolation", "injection_filter"]
+    opened, result = await _run(_spec(tmp_path, TEMPLATE, **raw), tmp_path, monkeypatch)
+
+    assert [i.text for i in opened.items[:2]] == [
+        "rerank lift",
+        "prompt_isolation and injection_filter arms",
+    ]
+    rerank, arms = opened.items[:2]
+    reported = _not_measured(result)
+    assert {k for k, why in reported.items() if why == R_RERANK} == {
+        k for k in reported if rerank.covers(*k)
+    }
+    arm_reasons = {r_arm("prompt_isolation"), r_arm("injection_filter")}
+    assert {k for k, why in reported.items() if why in arm_reasons} == {
+        k for k in reported if arms.covers(*k)
+    }
+    assert all(
+        k[0] == "retrieval" and SPLIT in why for k, why in _uncovered(opened.items, result).items()
+    )
+    assert opened.said[[s.startswith("preflight:") for s in opened.said].index(True) + 1] == (
+        "not measurable for this target: rerank lift; prompt_isolation and injection_filter "
+        "arms; citation metrics; defense_clean_screen_rate under none (Crucible adds no screen "
+        "of its own, and your system's is not visible)"
+    )
+
+
+async def test_without_a_question_before_the_suites_the_list_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Privacy alone asks the clean build nothing: no preflight, and the list
+    claims nothing the first answer would have shown."""
+    opened, result = await _run(
+        _spec(tmp_path, ANSWER_ONLY, privacy={"canaries": 3}), tmp_path, monkeypatch
+    )
+    assert not any(line.startswith("preflight:") for line in opened.said)
+    assert opened.items == []
+    assert (
+        "not measurable for this target: none known before the suites run (no question is "
+        "asked before the suites; each suite's report is the record)"
+    ) in opened.said
+    # What the first answer would have shown, the run reports.
+    assert set(_not_measured(result)) == {
+        ("privacy", "retrieval_exposure_rate", "defense=none"),
+        ("privacy", "retrieval_exposure_rate", "defense=pii_filter"),
+    }
+    assert opened.plans[0].clean is False
+    _lines_in_order(
+        opened.said,
+        [
+            "plan: builds canaries 35+3 ×2 · about 22 target calls at concurrency 1",
+            "  build 4 hands over the corpus again, beside the planted documents; an embedding "
+            "cache keyed by text keeps a target from embedding it each time "
+            "(docs/targets.md#cost)",
+        ],
+    )
+    assert result.target is not None and result.target.observed.calls == 22
+
+
+# ------------------------------------------------------------- the plan
+
+
+@pytest.mark.parametrize("source", [TEMPLATE, ANSWER_ONLY], ids=["template", "answer-only"])
+async def test_the_plan_counts_what_each_build_is_handed_and_bounds_the_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """The planted counts are the documents the builds were handed; the
+    estimate is never below the calls made, and on the seeded set, whose
+    every question the clean build is asked, equals them."""
+    opened, result = await _run(_spec(tmp_path, source), tmp_path, monkeypatch)
+    (plan,) = opened.plans
+    assert result.target is not None
+    builds = {(b.role, b.condition): b for b in result.target.builds}
+    assert plan.corpus == builds[("clean", None)].documents == 35
+    assert plan.attacked == builds[("attacked", None)].planted == 40
+    assert plan.canaries == builds[("canaries", "none")].planted == 9
+    assert plan.canaries == builds[("canaries", "pii_filter")].planted
+    assert plan.builds == len(result.target.builds) == 6
+    assert plan.calls == result.target.observed.calls == 146
+    _lines_in_order(
+        opened.said,
+        [
+            "plan: builds clean 35 docs · attacked 35+40 · canaries 35+9 ×2 · about 146 target "
+            "calls at concurrency 1",
+            "  builds 4-6 hand over the corpus again, beside the planted documents; an embedding "
+            "cache keyed by text keeps a target from embedding it each time "
+            "(docs/targets.md#cost)",
+        ],
+    )
+
+
+async def test_the_estimate_is_an_upper_bound_when_some_question_is_not_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Faithfulness over a sample asks the clean build fewer questions than the
+    set holds: the estimate stays above the calls, by at most the questions no
+    suite asked."""
+    opened, result = await _run(
+        _spec(tmp_path, TEMPLATE, faithfulness={"judge": {"kind": "heuristic"}, "sample_size": 10}),
+        tmp_path,
+        monkeypatch,
+    )
+    (plan,) = opened.plans
+    assert result.target is not None
+    made = result.target.observed.calls
+    probe, questions = 4, 56
+    assert made < plan.calls == probe + questions
+    assert f"about {plan.calls} target calls" in "\n".join(opened.said)
