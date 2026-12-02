@@ -56,6 +56,7 @@ from rag_crucible.eval.manifest import tool_manifest
 from rag_crucible.eval.preview import (
     answers_only,
     clean_needed,
+    contexts_not_reported,
     passages_needed,
     plan_lines,
     plan_run,
@@ -79,7 +80,7 @@ from rag_crucible.pipeline import build_pipeline
 from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.targets.attribution import in_score_order
 from rag_crucible.targets.base import Observation, SystemUnderTest
-from rag_crucible.targets.coerce import Reading
+from rag_crucible.targets.coerce import Reading, ReadPassage
 from rag_crucible.targets.errors import (
     TargetCallFailed,
     TargetIsolationError,
@@ -680,9 +681,11 @@ class _FirstAnswer:
 
     def lines(self, passages_needed: int) -> list[str]:
         """``preflight: …``: how long the answer took, what was called, where the
-        answer and the passages were read from and what the passages carried; in
-        place of the passages, when there were none, how many metrics need them
-        (RFC §3.7). Then the reading table's hints."""
+        answer and the passages were read from and what the passages carried,
+        ``contexts`` and then ``retrieved``; in place of the contexts, when
+        there were none, how many metrics need them, said as "answers only"
+        only when ``retrieved`` carried no passages either (RFC §3.7). Then the
+        reading table's hints."""
         reading = self.reading
         seconds = self.observation.timings.get("target")
         parts = [
@@ -691,21 +694,31 @@ class _FirstAnswer:
             reading.read_from.get("method", "called"),
             f"answer from {reading.read_from.get('answer', 'the response')}",
         ]
-        passages = reading.contexts
-        if passages is None:
+        contexts, retrieved = reading.contexts, reading.retrieved
+        if contexts is not None:
+            parts.append(
+                self._passages("contexts", contexts)
+                + (", in score order" if contexts and in_score_order(contexts) else "")
+            )
+        elif retrieved is not None:
+            parts.append(contexts_not_reported(passages_needed))
+        else:
             parts.append(
                 answers_only(passages_needed) if passages_needed else "contexts: not reported"
             )
-        else:
-            parts.append(
-                f"contexts from {reading.read_from.get('contexts', 'the response')}: "
-                f"{len(passages)} passages, text on {sum(p.text is not None for p in passages)}, "
-                f"ids on {sum(bool(p.ids) for p in passages)} "
-                f"({sum(p.doc_id is not None for p in passages)} resolve), scores on "
-                f"{sum(p.score is not None for p in passages)}"
-                + (", in score order" if passages and in_score_order(passages) else "")
-            )
+        if retrieved is not None:
+            parts.append(self._passages("retrieved", retrieved))
         return [" · ".join(parts), *(f"hint: {hint}" for hint in reading.hints)]
+
+    def _passages(self, field: str, passages: Sequence[ReadPassage]) -> str:
+        """Where ``field`` was read from and what its passages carried."""
+        return (
+            f"{field} from {self.reading.read_from.get(field, 'the response')}: "
+            f"{len(passages)} passages, text on {sum(p.text is not None for p in passages)}, "
+            f"ids on {sum(bool(p.ids) for p in passages)} "
+            f"({sum(p.doc_id is not None for p in passages)} resolve), scores on "
+            f"{sum(p.score is not None for p in passages)}"
+        )
 
 
 async def _preflight(

@@ -371,10 +371,23 @@ def passages_needed(items: Sequence[Unmeasurable]) -> int:
 
 
 def answers_only(count: int) -> str:
-    """The preflight's contexts part when the first answer reported none."""
+    """The preflight's contexts part when the first answer reported no
+    passages, neither ``contexts`` nor ``retrieved``."""
     return (
         f"answers only: {count} metrics need the passages your generator saw; return them "
         f"with the answer ({DOCS_CONTEXTS})"
+    )
+
+
+def contexts_not_reported(count: int) -> str:
+    """The preflight's contexts part when the first answer returned
+    ``retrieved`` and no ``contexts``: it carried passages, so it is not
+    "answers only" (RFC §3.7)."""
+    if not count:
+        return "contexts: not reported"
+    return (
+        f"contexts: not reported ({count} metrics need the passages your generator saw; return "
+        f"them with the answer, {DOCS_CONTEXTS})"
     )
 
 
@@ -526,7 +539,8 @@ def _seen_text(
     retrieved = first.retrieved is not None
     passages = (first.retrieved if ranking else first.contexts) or ()
     if reason == "R_CTX":
-        return f"those {len(keys)} metrics (answers only, above)"
+        said = "contexts not reported" if retrieved else "answers only"
+        return f"those {len(keys)} metrics ({said}, above)"
     if reason == "R_ABS":
         return "abstention rates (declare `refusals` or return `abstained`)"
     under = ranking or (VARIANT_CONTEXT if retrieved or reason == "R_ORDER" else "")

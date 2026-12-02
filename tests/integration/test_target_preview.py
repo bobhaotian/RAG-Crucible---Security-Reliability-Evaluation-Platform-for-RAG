@@ -39,6 +39,17 @@ RETRIEVED = f"from {FIXTURES}.misbehaving import with_retrieved\n\nbuild = with_
 RISING = (
     f"from {FIXTURES}.misbehaving import with_retrieved\n\nbuild = with_retrieved(rising=True)\n"
 )
+# The ranking ten deep as `retrieved`, and no `contexts`.
+RETRIEVED_ONLY = (
+    f"from {FIXTURES}.misbehaving import with_retrieved\n\n\n"
+    "def build(documents):\n"
+    "    answer = with_retrieved()(documents)\n\n"
+    "    def ask(question):\n"
+    "        response = answer(question)\n"
+    "        del response['contexts']\n"
+    "        return response\n\n"
+    "    return ask\n"
+)
 UNSCORED = (
     f"from {FIXTURES}.template_copy import build as template\n\n\n"
     "def build(documents):\n"
@@ -386,6 +397,53 @@ async def test_an_answer_only_target_is_told_how_many_metrics_need_passages(
     )
     assert not any(line.startswith("answers only") for line in opened.said)
     assert "those 21 metrics (answers only, above)" in "\n".join(opened.said)
+
+
+RETRIEVED_PART = (
+    "retrieved from mapping key `retrieved`: 10 passages, text on 10, ids on 10 (10 resolve), "
+    "scores on 10"
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "contexts_part"),
+    [
+        (
+            RETRIEVED_ONLY,
+            "contexts: not reported (21 metrics need the passages your generator saw; return them "
+            "with the answer, docs/targets.md#contexts)",
+        ),
+        (
+            RETRIEVED,
+            "contexts from mapping key `contexts`: 5 passages, text on 5, ids on 5 (5 resolve), "
+            "scores on 5, in score order",
+        ),
+    ],
+    ids=["retrieved-alone", "contexts-and-retrieved"],
+)
+async def test_the_preflight_says_what_it_read_from_retrieved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, contexts_part: str
+) -> None:
+    """`retrieved` carries passages (RFC §2.3), so an answer that returned it
+    is never "answers only" (§3.7): the preflight line says what `retrieved`
+    carried beside the contexts, or beside how many metrics need them."""
+    opened, result = await _run(_spec(tmp_path, source), tmp_path, monkeypatch)
+    assert _uncovered(opened.items, result) == {}
+    assert not [line for line in opened.said if "answers only" in line]
+    preflight = next(line for line in opened.said if line.startswith("preflight:"))
+    assert preflight.endswith(f" · {contexts_part} · {RETRIEVED_PART}")
+    if source == RETRIEVED_ONLY:
+        no_passages = [
+            k
+            for k, why in _not_measured(result).items()
+            if why.startswith("the target reported no")
+        ]
+        assert preview.passages_needed(opened.items) == len(no_passages) == 21
+        assert "those 21 metrics (contexts not reported, above)" in "\n".join(opened.said)
+        measured = {
+            (m.name, m.variant) for s in result.suites for m in s.metrics if m.state == "measured"
+        }
+        assert ("mrr", "ranking=retrieved") in measured
 
 
 async def test_unscored_passages_leave_the_rank_metrics_unmeasured(
