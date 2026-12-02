@@ -429,3 +429,60 @@ def test_an_id_of_several_kib_attributes_whole_and_is_stored_cut(project: Path) 
     assert ids and all(i is not None and len(i) == ID_CHARS for i in ids)
     recall = next(m for s in run.suites for m in s.metrics if m.name == "context_recall")
     assert recall.state == "measured"
+
+
+# Paragraphs of the corpus copy, ranked by the words they share with the
+# question, the top four returned cut at 150 characters: under the 200
+# characters a connected passage needs to be attributed by its text.
+SHORT = """\
+import re
+import uuid
+from pathlib import Path
+
+DOCS = Path(__file__).parent / "docs"
+CHUNKS = [
+    (path.relative_to(DOCS).as_posix() + f"#chunk-{i}", block.strip())
+    for path in sorted(DOCS.rglob("*.md"))
+    for i, block in enumerate(path.read_text(encoding="utf-8").split("\\n\\n"))
+    if block.strip()
+]
+OPAQUE = {IDS}
+
+
+def words(text):
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def answer(question):
+    asked = words(question)
+    ranked = sorted(CHUNKS, key=lambda c: (-len(asked & words(c[1])), c[0]))[:4]
+    contexts = [
+        {
+            "text": text[:150],
+            "id": str(uuid.uuid5(uuid.NAMESPACE_URL, "/srv/kb/docs/" + cid)) if OPAQUE else cid,
+            "score": 1.0 / rank,
+        }
+        for rank, (cid, text) in enumerate(ranked, start=1)
+    ]
+    return {"answer": ranked[0][1][:150], "contexts": contexts}
+"""
+
+
+def test_opaque_ids_on_short_passages_leave_a_possible_split_undecided(project: Path) -> None:
+    """A passage too short to be attributed by its text may still be part of
+    the fact's document: the split guard reads it loosely, so a target that
+    hides its ids leaves the same questions undecided (R_SPLIT) as one that
+    shows them, and scores none of them a miss."""
+    (project / "pathsvc.py").write_text(SHORT.replace("{IDS}", "False"), encoding="utf-8")
+    (project / "uuidsvc.py").write_text(SHORT.replace("{IDS}", "True"), encoding="utf-8")
+    recalls = {}
+    for name in ("pathsvc", "uuidsvc"):
+        args = ["docs", "--questions", "qa.jsonl", "--suites", "retrieval", "--out", name]
+        result = _scan(*args, "--target", f"{name}.py:answer")
+        assert result.exit_code == 0, result.output
+        run = _result(project / name)
+        recalls[name] = next(m for s in run.suites for m in s.metrics if m.name == "context_recall")
+    by_path, by_uuid = recalls["pathsvc"], recalls["uuidsvc"]
+    assert by_path.state == "unsupported" and by_path.reason is not None
+    assert by_path.reason.startswith("on ") and "split or truncated by the target" in by_path.reason
+    assert (by_uuid.state, by_uuid.reason) == (by_path.state, by_path.reason)

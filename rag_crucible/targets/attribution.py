@@ -42,7 +42,11 @@ folder the live system indexed that Crucible loads only to check labels:
 2. **Else by text**, as in a lab, but only a passage of 200 or more
    normalised characters: the copy may not hold every source the live system
    does, and a short line found in one corpus file may be in many live ones.
-3. **Else** unknown.
+3. **Else** unknown. The documents it may be part of all the same, its text
+   of any length inside them or an id naming one under any prefix, are kept
+   as ``maybe_from``, which only the split guard reads (``fact_split``): the
+   floor errs toward unknown when a passage is credited, and must not turn a
+   fact the target may have cut into a scored miss.
 """
 
 from __future__ import annotations
@@ -357,12 +361,15 @@ class ConnectedAttribution:
                 if len(tally.unresolved_examples) < UNRESOLVED_EXAMPLES:
                     tally.unresolved_examples.append(raw[:UNRESOLVED_CHARS])
         normalized = normalize_text(read.text) if read.text is not None else None
-        if normalized is not None and not read.joined and len(normalized) >= CONNECTED_TEXT_FLOOR:
+        holders: tuple[HandedDocument, ...] = ()
+        if normalized is not None and not read.joined:
             holders = tuple(d for d in self.documents if normalized in d.normalized)
-            if holders:
+            if holders and len(normalized) >= CONNECTED_TEXT_FLOOR:
                 tally.by_text += 1
                 return _attributed_passage(read, holders)
         tally.unattributed += 1
+        named = (self.resolution(raw) for raw in read.ids)
+        maybe = {d.doc_id for d in holders} | {r.document.doc_id for r in named if r is not None}
         return Passage(
             text=read.text,
             doc_id=None,
@@ -370,6 +377,7 @@ class ConnectedAttribution:
             raw_id=read.raw_id,
             score=read.score,
             joined=read.joined,
+            maybe_from=frozenset(maybe) if maybe and not read.joined else None,
         )
 
 
@@ -496,16 +504,17 @@ def relevance(passages: Iterable[Passage], item: QAItem) -> Relevance:
 def fact_split(passages: Iterable[Passage], item: QAItem, holders: frozenset[str]) -> bool:
     """A ``gold_fact`` question undecided between a split and a miss: a
     document holding the fact (``holders``, Crucible doc_ids) is attributed
-    among the passages while no passage holds the whole fact (RFC §4.5). The
-    target may have split or truncated the fact, or returned another part of
-    its document and not the fact's own; the passages cannot tell which."""
+    among the passages, or a connected passage attributed to none may be part
+    of one (``maybe_from``), while no passage holds the whole fact (RFC §4.5).
+    The target may have split or truncated the fact, or returned another part
+    of its document and not the fact's own; the passages cannot tell which."""
     if item.gold_fact is None:
         return False
     fact = normalize_text(item.gold_fact)
     listed = list(passages)
     if any(p.text is not None and fact in normalize_text(p.text) for p in listed):
         return False
-    return any(p.owners is not None and p.owners & holders for p in listed)
+    return any(bool((p.owners or p.maybe_from or frozenset()) & holders) for p in listed)
 
 
 def fact_holders(item: QAItem, handed: Iterable[HandedDocument]) -> frozenset[str]:

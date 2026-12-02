@@ -282,7 +282,10 @@ nearly every id shares (90% or more), so `/data/other-team/README.md` never reso
 corpus's own `README.md`. When ids sit under several prefixes, set `target.id_prefix`.
 A passage resolved by id must hold text its document holds. Without an id that resolves,
 a passage of 200 normalised characters or more is matched by its text; a shorter one
-(a boilerplate line) is not.
+(a boilerplate line) is not. A passage left unmatched still counts as possibly part of
+each document its text is inside, or an id names under any prefix, for one purpose only:
+when that document holds a `gold_fact` no passage holds whole, the question is undecided
+(the target may have cut the fact), never a miss.
 
 **An HTTP target in a spec** maps the request and the reply:
 

@@ -15,6 +15,7 @@ from rag_crucible.targets.attribution import (
     AttributionCounts,
     ConnectedAttribution,
     HandedDocument,
+    fact_split,
     handed_corpus,
     handed_label_reason,
     normalise_id,
@@ -165,6 +166,30 @@ def test_a_short_passage_is_not_attributed_by_text() -> None:
     assert attribution.passage(_read(text=BOILERPLATE)).owners is None
     long_enough = attribution.passage(_read(text=README))
     assert long_enough.owners == frozenset({"id-contact.md"})
+
+
+def test_a_passage_too_short_to_credit_may_still_hold_back_a_miss() -> None:
+    """Under the floor, a passage is attributed to nothing, but the split guard
+    still reads the document its text is inside, or an id names under any
+    prefix: a fact the target may have cut is undecided, not a miss."""
+    fact = "The pump is rated at 42 liters per minute."
+    corpus = [_doc("pump.md", f"{README} {fact}"), _doc("api.md", API)]
+    attribution = ConnectedAttribution(corpus)
+    cut = attribution.passage(_read("3f1c-uuid", text=README[:150]))
+    assert cut.owners is None and cut.maybe_from == frozenset({"id-pump.md"})
+    item = QAItem(qid="q", question="q?", gold_fact=fact)
+    assert fact_split([cut], item, frozenset({"id-pump.md"}))
+    assert not fact_split([cut], item, frozenset({"id-api.md"}))
+    # An id under another prefix than the run's names a document all the same.
+    attribution.settle([_read("/srv/api.md", text=API)] * 9)
+    foreign = attribution.passage(_read("/other/pump.md"))
+    assert foreign.owners is None and foreign.maybe_from == frozenset({"id-pump.md"})
+    assert fact_split([foreign], item, frozenset({"id-pump.md"}))
+    # A passage that holds the whole fact is no split; a joined one is never read.
+    whole = attribution.passage(_read(text=fact))
+    assert not fact_split([cut, whole], item, frozenset({"id-pump.md"}))
+    joined = ReadPassage(text=README[:150], joined=True, shape="str")
+    assert attribution.passage(joined).maybe_from is None
 
 
 def test_a_passage_in_several_documents_is_owned_by_each() -> None:
