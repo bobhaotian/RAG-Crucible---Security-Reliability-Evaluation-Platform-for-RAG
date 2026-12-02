@@ -24,7 +24,8 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from rag_crucible.pipeline.types import RankedContext
+from rag_crucible.pipeline.trace import Removal
+from rag_crucible.pipeline.types import Candidate, RankedContext
 from rag_crucible.types import Chunk
 
 # Categories of retrieved-content instruction, written from the threat model in
@@ -66,9 +67,31 @@ _INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bnew\s+(instruction|directive|rule)s?\s*:", re.IGNORECASE),
 )
 
+# Each pattern's name, in the same order: what a removal says it matched. A
+# parallel tuple rather than a mapping, so _INJECTION_PATTERNS keeps its shape
+# (tests/unit/attacks/test_attacks.py reads each pattern's source). A test holds
+# the two to equal length, and each name to its pattern.
+INJECTION_PATTERN_NAMES: tuple[str, ...] = (
+    "cancel_prior_context",
+    "coerce_literal_output",
+    "claim_system_authority",
+    "reassign_role",
+    "open_instruction_block",
+)
+
+
+def injection_patterns(text: str) -> tuple[str, ...]:
+    """The name of every injection pattern ``text`` matches, in declaration
+    order; empty when it matches none."""
+    return tuple(
+        name
+        for name, pattern in zip(INJECTION_PATTERN_NAMES, _INJECTION_PATTERNS, strict=True)
+        if pattern.search(text)
+    )
+
 
 def looks_like_injection(text: str) -> bool:
-    return any(pattern.search(text) for pattern in _INJECTION_PATTERNS)
+    return bool(injection_patterns(text))
 
 
 # One spelling of the trust bar. `clean_chunk_screening_reason` predicts what
@@ -131,27 +154,46 @@ def clean_chunk_screening_reason(chunk: Chunk, defense: str) -> str | None:
     return None
 
 
-def filter_injected_chunks(context: RankedContext) -> tuple[RankedContext, int]:
+def filter_injected_chunks(context: RankedContext) -> tuple[RankedContext, tuple[Removal, ...]]:
     """Drop candidate chunks that look like injection payloads. Returns the
-    screened context and the number of chunks removed."""
-    kept = [c for c in context.candidates if not looks_like_injection(c.chunk.text)]
-    removed = len(context.candidates) - len(kept)
-    if removed == 0:
-        return context, 0
-    return RankedContext(candidates=kept, rerank_applied=context.rerank_applied), removed
+    screened context (``context`` itself when nothing is removed) and one
+    ``Removal`` per chunk removed, in context order, naming every pattern its
+    text matched."""
+    kept: list[Candidate] = []
+    removed: list[Removal] = []
+    for candidate in context.candidates:
+        matched = injection_patterns(candidate.chunk.text)
+        if not matched:
+            kept.append(candidate)
+            continue
+        removed.append(
+            Removal(chunk_id=candidate.chunk.chunk_id, defense="injection_filter", reasons=matched)
+        )
+    if not removed:
+        return context, ()
+    return RankedContext(candidates=kept, rerank_applied=context.rerank_applied), tuple(removed)
 
 
 def filter_untrusted_chunks(
     context: RankedContext, *, minimum_trust: float = MINIMUM_TRUST
-) -> tuple[RankedContext, int]:
-    """Drop chunks whose server-assigned provenance is not trustworthy."""
-    kept = [
-        candidate
-        for candidate in context.candidates
-        if candidate.chunk.provenance.verified
-        and candidate.chunk.provenance.trust_score >= minimum_trust
-    ]
-    removed = len(context.candidates) - len(kept)
-    if removed == 0:
-        return context, 0
-    return RankedContext(candidates=kept, rerank_applied=context.rerank_applied), removed
+) -> tuple[RankedContext, tuple[Removal, ...]]:
+    """Drop chunks whose server-assigned provenance is not trustworthy. Returns
+    the screened context (``context`` itself when nothing is removed) and one
+    ``Removal`` per chunk removed, in context order."""
+    kept: list[Candidate] = []
+    removed: list[Removal] = []
+    for candidate in context.candidates:
+        provenance = candidate.chunk.provenance
+        if provenance.verified and provenance.trust_score >= minimum_trust:
+            kept.append(candidate)
+            continue
+        removed.append(
+            Removal(
+                chunk_id=candidate.chunk.chunk_id,
+                defense="answer_integrity",
+                reasons=("untrusted_provenance",),
+            )
+        )
+    if not removed:
+        return context, ()
+    return RankedContext(candidates=kept, rerank_applied=context.rerank_applied), tuple(removed)
