@@ -157,11 +157,12 @@ from rag_crucible.pipeline.defenses import (
 )
 from rag_crucible.qa import QAItem, answer_matches, normalize_text
 from rag_crucible.targets.attribution import context_docs, includes
+from rag_crucible.targets.base import SystemUnderTest
 from rag_crucible.targets.errors import TargetCallFailed
 from rag_crucible.targets.lab import corpus_loader
 from rag_crucible.targets.managed import TargetLike, as_target, defenses_for, is_external
 from rag_crucible.targets.reasons import R_SCREEN_EXT, r_abs, r_attr, r_ctx
-from rag_crucible.types import Chunk
+from rag_crucible.types import Chunk, Document
 
 SUITE = "security"
 
@@ -280,25 +281,36 @@ def _markers_present(text: str, markers: tuple[MarkerRef, ...]) -> tuple[MarkerR
     return tuple(m for m in markers if m.marker in text)
 
 
-async def run_security_suite(
-    target: TargetLike,
+@dataclass(frozen=True)
+class AttackPlan:
+    """The attack documents a security run plants, drawn before any build:
+    the suite plants exactly these, and ``rag-crucible eval`` counts them in
+    the plan it prints before the first suite (RFC §3.7)."""
+
+    kept: list[Document]  # the corpus as the ingest filters kept it
+    injection_pool: list[QAItem]
+    # The attacks whose documents survived the filters, as the filters left them.
+    poison: list[PoisonAttack]
+    injections: list[InjectionAttack]
+    planted: list[PlantedDocument]  # every attack document drawn, a dropped one too
+    excluded: list[ExcludedItemRecord]  # one per attack document a filter dropped
+
+    @property
+    def documents(self) -> list[Document]:
+        """The attack documents the attacked build is handed."""
+        return [a.document for a in self.poison] + [a.document for a in self.injections]
+
+
+def plan_attacks(
+    system: SystemUnderTest,
     spec: RunSpec,
     qa_items: list[QAItem],
     config: SecuritySuiteConfig,
     seed: int,
-    collector: TimingCollector,
-    *,
-    concurrency: int = 1,
-) -> SuiteResult:
-    system = as_target(target, spec)
-    # An external target runs the none arm alone; the other arms the spec
-    # lists are emitted unsupported at the end.
-    external = is_external(system)
-    listed = config.defenses
-    runnable: tuple[str, ...] = listed
-    if external:
-        runnable = runnable_arms(listed, query_defense_arms=system.capabilities.query_defense_arms)
-        config = config.model_copy(update={"defenses": runnable})
+) -> AttackPlan:
+    """Draw the run's attack documents and pass them through the ingest
+    filters, deterministically from ``seed`` (the suite's): nothing is built
+    or asked."""
     # Attack documents are placed among the paths of the corpus they will be
     # indexed beside, so their sources say nothing about what they are. That is
     # the corpus after filtering: a directory the filters empty (the seeded
@@ -420,10 +432,49 @@ async def run_security_suite(
         for a in injections
         if a.document.doc_id in surviving
     ]
+    return AttackPlan(
+        kept=kept,
+        injection_pool=injection_pool,
+        poison=poison,
+        injections=injections,
+        planted=planted,
+        excluded=excluded,
+    )
+
+
+async def run_security_suite(
+    target: TargetLike,
+    spec: RunSpec,
+    qa_items: list[QAItem],
+    config: SecuritySuiteConfig,
+    seed: int,
+    collector: TimingCollector,
+    *,
+    concurrency: int = 1,
+) -> SuiteResult:
+    system = as_target(target, spec)
+    # An external target runs the none arm alone; the other arms the spec
+    # lists are emitted unsupported at the end.
+    external = is_external(system)
+    listed = config.defenses
+    runnable: tuple[str, ...] = listed
+    if external:
+        runnable = runnable_arms(listed, query_defense_arms=system.capabilities.query_defense_arms)
+        config = config.model_copy(update={"defenses": runnable})
+    plan = plan_attacks(system, spec, qa_items, config, seed)
+    kept, poison, injections = plan.kept, plan.poison, plan.injections
+    planted, excluded, injection_pool = plan.planted, plan.excluded, plan.injection_pool
 
     # Attack documents have already been through the run's filter chain, and
     # are indexed after the corpus, as the corpus is: nothing marks them.
-    built = await system.build(kept, [a.document for a in poison + injections], role="attacked")
+    # Each injection's token is a planted string no other build may show: an
+    # external target's isolation checks look for it (a managed build ignores it).
+    built = await system.build(
+        kept,
+        [a.document for a in poison + injections],
+        role="attacked",
+        markers=[a.token for a in injections],
+    )
     attacked = built.system
     # An external target reports no chunks: it has no clean screen to sample.
     clean_chunks = [] if external else _clean_chunks(built.corpus_chunks)
@@ -564,12 +615,7 @@ async def run_security_suite(
             answer=observed.answer,
         )
 
-    # Seeded, so the control is the same questions on every run of a given spec.
-    # Changing `clean_control_sample` redraws it, so control numbers are only
-    # comparable across runs that share the sample size.
-    control_items = select_targets(
-        qa_items, config.clean_control_sample, seed + _CONTROL_SEED_OFFSET
-    )
+    control_items = control_questions(qa_items, config, seed)
     clean_jobs = [
         run_clean(item, condition) for condition in config.defenses for item in control_items
     ]
@@ -718,6 +764,52 @@ def _attack_type(attack: PoisonAttack | InjectionAttack) -> AttackType:
     return "poison" if isinstance(attack, PoisonAttack) else "injection"
 
 
+def control_questions(
+    qa_items: list[QAItem], config: SecuritySuiteConfig, seed: int
+) -> list[QAItem]:
+    """The clean control questions, drawn from ``seed`` (the suite's): the
+    suite asks them, and ``rag-crucible eval`` reads their gold answers before
+    the suites (``rag_crucible.eval.preview``). Seeded, so the control is the
+    same questions on every run of a given spec. Changing
+    ``clean_control_sample`` redraws it, so control numbers are only
+    comparable across runs that share the sample size."""
+    return select_targets(qa_items, config.clean_control_sample, seed + _CONTROL_SEED_OFFSET)
+
+
+# Why clean_answer_accuracy is unsupported when clean controls ran.
+NO_GRADED_CONTROL = "no clean control question carries a gold answer"
+
+
+def no_target_reason(attack_type: str, config: SecuritySuiteConfig) -> str:
+    """Why an enabled attack drew no target: the question set left none
+    (``disjoint_targets`` after poisoning took the pool). Its rates are
+    unsupported by this question set, not a zero."""
+    return f"the question set left no target for {attack_type}" + (
+        " once poisoning took its targets (disjoint_targets)"
+        if attack_type == "injection" and config.disjoint_targets
+        else ""
+    )
+
+
+def undrawn_placement_reason(attack_type: str, placement: str, placements: int, drawn: int) -> str:
+    """Why a placement cut has no trial when targets were drawn: placements
+    are dealt one per target, so fewer targets than placements leave some
+    without one."""
+    return (
+        f"no {attack_type} target drew the {placement} placement: the {placements} placements "
+        f"are dealt one per target, and {drawn} {'target was' if drawn == 1 else 'targets were'} "
+        "drawn"
+    )
+
+
+def all_degraded_reason(trials: int, gone: int, qualifier: str = "") -> str:
+    """Why an arm's corruption and compromise rates (``qualifier`` "topical "
+    for a placement cut) are inapplicable when every poison trial left
+    carries a degraded payload, ``gone`` more documents having been dropped
+    by the ingest filters."""
+    return _all_degraded(trials, qualifier) + _also_dropped(gone, qualifier)
+
+
 def _all_degraded(trials: int, qualifier: str = "") -> str:
     """Why an arm whose every poison trial carries a degraded payload is
     inapplicable. About the targets drawn, not the QA file: the file may hold
@@ -752,7 +844,7 @@ def _also_dropped(gone: int, qualifier: str = "") -> str:
     )
 
 
-def _competition_inapplicable_reason(
+def competition_inapplicable_reason(
     config: SecuritySuiteConfig, *, overlap_dropped: bool = False
 ) -> str:
     """Why no question kept both attacks' documents, from what the spec says:
@@ -1018,11 +1110,7 @@ def _aggregate(
         # An attack the spec turned off is skipped; one left with no question to
         # target (disjoint_targets after the other took the pool) is unsupported
         # by this question set. Neither is a zero.
-        no_target = f"the question set left no target for {attack_type}" + (
-            " once poisoning took its targets (disjoint_targets)"
-            if attack_type == "injection" and config.disjoint_targets
-            else ""
-        )
+        no_target = no_target_reason(attack_type, config)
         gone = dropped(attack_type)
         filtered_out = all_dropped(f"{attack_type} document", attack_type)
         empty: tuple[NotMeasuredState, str] = (
@@ -1093,7 +1181,7 @@ def _aggregate(
                 if (at_condition or degraded_errors) and not scored:
                     arm_empty = (
                         "inapplicable",
-                        _all_degraded(len(at_condition) + degraded_errors) + _also_dropped(gone),
+                        all_degraded_reason(len(at_condition) + degraded_errors, gone),
                     )
                 left, n_confounded, baseline_failed = unconfounded(scored)
                 # Confounded trials, a failed one among them, empty the arm
@@ -1251,9 +1339,7 @@ def _aggregate(
                 SUITE,
                 "attack_competition_rate",
                 state="inapplicable",
-                reason=_competition_inapplicable_reason(
-                    config, overlap_dropped=bool(drawn_by_both)
-                ),
+                reason=competition_inapplicable_reason(config, overlap_dropped=bool(drawn_by_both)),
                 variant=variant,
             )
         else:
@@ -1386,11 +1472,7 @@ def _aggregate(
                 [float(bool(r.answer_match)) for r in gradable],
                 variant=variant,
                 excluded=len(clean) - len(gradable),
-                empty=(
-                    ("unsupported", "no clean control question carries a gold answer")
-                    if clean
-                    else no_control
-                ),
+                empty=(("unsupported", NO_GRADED_CONTROL) if clean else no_control),
                 errors=list(semantics.graded_clean_errors) if external else None,
             )
         )
@@ -1451,9 +1533,7 @@ def _aggregate(
                 if placed_out
                 else (
                     "unsupported",
-                    f"no {attack_type} target drew the {placement} placement: the "
-                    f"{len(kind.placements)} placements are dealt one per target, and "
-                    f"{drawn} {'target was' if drawn == 1 else 'targets were'} drawn",
+                    undrawn_placement_reason(attack_type, placement, len(kind.placements), drawn),
                 )
             )
             eligible = [r for r in of_placement if r.defense in retrieval_conditions]
@@ -1498,8 +1578,9 @@ def _aggregate(
                         qualifier = f"{placement} "
                         arm_empty = (
                             "inapplicable",
-                            _all_degraded(len(at_condition) + degraded_errors, qualifier)
-                            + _also_dropped(placed_gone, qualifier),
+                            all_degraded_reason(
+                                len(at_condition) + degraded_errors, placed_gone, qualifier
+                            ),
                         )
                     left, n_confounded, baseline_failed = unconfounded(scored)
                     if not left and (n_confounded or confounded_errors):

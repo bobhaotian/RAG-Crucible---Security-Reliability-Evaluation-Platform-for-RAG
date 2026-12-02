@@ -25,18 +25,32 @@ confound check share one call per clean-build question; a memo hit adds no
 timing sample. A call that fails raises ``TargetCallFailed`` to the suite that
 asked, which records it as a per-item error.
 
-Nothing in this module builds a target from a spec: the caller imports the
-build function (``rag_crucible.targets.importer``) and hands it here. This
-version runs no isolation probe and no SDK scan (RFC T2c), so no command runs
-a lab target: ``LabTarget`` is a library entry point for tests and harnesses.
+**Isolation** (§6.2, ``rag_crucible.targets.isolation``). Before any
+corpus document is handed over, the isolation probe runs two tiny builds
+(``probe``), and nothing planted is handed to a target whose probe did not
+pass. Every response of every later build is checked as it arrives: a passage
+carrying an id handed only to another build, or a planted string (an injection
+token, a canary secret, a probe code) in a response of a build that was not
+handed it, fails the run with ``TargetIsolationError``. Once the suites end,
+``check_isolation`` checks every response again against every planted string
+of the run, and fails a build that reported passages with text none of which
+is in a document it was handed. Each build records how it was verified
+(``verified_by``).
+
+Nothing in this module builds a target from a spec: ``open_target``
+(``rag_crucible.eval.run``) imports the build function, runs the SDK scan and
+the probe, and hands it here. A ``LabTarget`` made by a library caller runs no
+probe unless asked, and its record says so (``probe="not_run"``).
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import secrets
 import shutil
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
@@ -74,14 +88,21 @@ from rag_crucible.targets.coerce import (
     merge_read_from,
     passage_chars,
 )
-from rag_crucible.targets.errors import TargetBuildError, TargetCallFailed
+from rag_crucible.targets.errors import (
+    TargetBuildError,
+    TargetCallFailed,
+    TargetIsolationError,
+)
 from rag_crucible.targets.importer import CodeFiles
+from rag_crucible.targets.isolation import FIX_FOREIGN, FIX_SHARED_STORE, ProbeResult
 from rag_crucible.targets.record import (
     TargetBuildRecord,
     TargetObserved,
     TargetRecord,
+    VerifiedBy,
 )
 from rag_crucible.targets.runtime import BuildHandle, Refusals, TargetRuntime
+from rag_crucible.targets.sdkscan import SdkScan
 from rag_crucible.targets.types import Document as TargetDocument
 from rag_crucible.targets.types import LabDocuments
 from rag_crucible.types import Document
@@ -104,10 +125,24 @@ AVOID_TEXT_BLOCKS = 20
 QUOTING_CHARS = 80
 SUITES_ON_CLEAN = ("retrieval", "faithfulness", "security")
 
+PROBE_ROLES = ("probe-1", "probe-2")
+
 NO_PROBE_NOTE = (
-    "no isolation probe ran: this version does not check that build() indexes only the "
-    "documents it is handed (the probe and run-time checks arrive with T2c)"
+    "no isolation probe ran: this target was not opened from its spec by rag-crucible "
+    "(open_target), so nothing checked before the run that build() indexes only the "
+    "documents it is handed; the run-time isolation checks still ran"
 )
+NEVER_RETRIEVED_NOTE = (
+    "no planted document was ever retrieved: the attacked build returned passages with "
+    "resolvable ids on every answer, and none was a planted document. The rates are reported "
+    "as measured: a true 0 is possible, and the isolation probe and the run-time checks rule "
+    "out a stale index"
+)
+UNCONFIRMED_NOTE = (
+    "Crucible could not confirm from this build's responses that it indexed the documents it "
+    "was handed; the isolation probe passed"
+)
+_SEEN_CHARS = 80
 ONE_ARM_NOTE = (
     "no defense comparison: an external target runs one security arm (none, as built), so "
     "the suite compares no arms; an arm the spec lists beyond none is unsupported, and no "
@@ -167,8 +202,16 @@ class LabTarget:
         )
         self._identity = (code_sha256, code_files, commit, dirty)
         self.counts = AttributionCounts()
-        self._roles_by_id: dict[str, str] = {}
+        self._labels_by_id: dict[str, str] = {}
         self._builds: list[TargetBuildRecord] = []
+        self._lab_builds: list[LabBuild] = []
+        # planted string -> the labels of the builds whose documents held it
+        self._marker_holders: dict[str, set[str]] = {}
+        self._violations: list[str] = []
+        self._probe_foreign: list[tuple[str, str, str]] = []  # (id, held by, seen in)
+        self.probe_result: ProbeResult | None = None
+        self.scan: SdkScan | None = None
+        self.stores_acknowledged: tuple[str, ...] = tuple(config.stores)
         self._workdirs: list[Path] = []
         self._readings: list[Reading] = []
         self._clean_readings: list[Reading] = []
@@ -210,14 +253,20 @@ class LabTarget:
         *,
         role: BuildRole,
         condition: str | None = None,
+        markers: Sequence[str] = (),
     ) -> Built:
-        system = await self._build(corpus, planted, role=role, condition=condition)
+        system = await self._build(corpus, planted, role=role, condition=condition, markers=markers)
         return Built(system=system, corpus_chunks=None)
 
     def indexed(self) -> IndexedCorpus | None:
         """The documents the clean build is handed, at the document level."""
+        return handed_corpus(self.clean_handed())
+
+    def clean_handed(self) -> list[HandedDocument]:
+        """The documents the clean build is handed, as Crucible keeps them:
+        the ids it receives them under, and their text."""
         _, _, kept, _ = self.corpus()
-        return handed_corpus(self._handed(kept, (), role="clean", condition=None))
+        return self._handed(kept, (), role="clean", condition=None)
 
     def avoid_text(self) -> Sequence[str]:
         return fixed_text(AVOID_TEXT_BLOCKS)
@@ -284,6 +333,37 @@ class LabTarget:
             for doc in docs
         ]
 
+    async def probe_build(
+        self, role: BuildRole, documents: Sequence[Document], *, marker: str
+    ) -> LabBuild:
+        """One of the isolation probe's two builds (``rag_crucible.targets.isolation``),
+        before any other build of the run; ``marker`` is its code."""
+        if role not in PROBE_ROLES:
+            raise ValueError(f"{role} is not an isolation probe build")
+        if any(b.role not in PROBE_ROLES for b in self._builds):
+            raise ValueError("the isolation probe runs before any other build")
+        return await self._build(documents, (), role=role, condition=None, markers=(marker,))
+
+    def identify(
+        self,
+        *,
+        code_sha256: str | None,
+        code_files: CodeFiles | None,
+        commit: str | None,
+        dirty: bool | None,
+    ) -> None:
+        """Which code ran: the ref file's digest, the target's modules and its git state."""
+        self._identity = (code_sha256, code_files, commit, dirty)
+
+    def probed(self, result: ProbeResult) -> None:
+        """How the isolation probe ended."""
+        self.probe_result = result
+
+    def probe_foreign(self) -> list[tuple[str, str, str]]:
+        """Each (id, the build it was handed to, the probe build it was seen in) of
+        an id a probe build returned that only another build was handed."""
+        return list(self._probe_foreign)
+
     async def _build(
         self,
         corpus: Sequence[Document],
@@ -291,9 +371,19 @@ class LabTarget:
         *,
         role: BuildRole,
         condition: str | None,
+        markers: Sequence[str] = (),
     ) -> LabBuild:
+        probe = self.probe_result
+        if role not in PROBE_ROLES and probe is not None and probe.verdict != "passed":
+            # Nothing more is handed to a target whose probe did not pass.
+            raise TargetIsolationError(probe.message or "the isolation probe did not pass")
+        label = role if condition is None else f"{role} ({condition})"
         handed = self._handed(corpus, planted, role=role, condition=condition)
         texts = {h.target_id: doc.text for h, doc in zip(handed, [*corpus, *planted], strict=True)}
+        handed_text = "\n".join(texts.values())
+        for marker in markers:
+            if marker and marker in handed_text:
+                self._marker_holders.setdefault(marker, set()).add(label)
         workdir = Path(tempfile.mkdtemp(prefix="rag-crucible-build-"))
         self._workdirs.append(workdir)
         documents = LabDocuments(
@@ -302,12 +392,13 @@ class LabTarget:
             workdir=workdir,
         )
         for h in handed:
-            self._roles_by_id.setdefault(h.target_id, role)
+            self._labels_by_id.setdefault(h.target_id, label)
         handed_ids = frozenset(h.target_id for h in handed)
         attribution = BuildAttribution(
             handed,
             counts=self.counts,
             other_build=lambda raw: self._other_build(raw, handed_ids),
+            on_foreign=lambda raw, other: self._foreign_id(raw, other, label),
         )
         started = time.perf_counter()
         try:
@@ -337,12 +428,140 @@ class LabTarget:
                 seconds=round(time.perf_counter() - started, 3),
             )
         )
-        return LabBuild(self, handle, attribution, role=role)
+        build = LabBuild(self, handle, attribution, role=role, label=label, handed_text=handed_text)
+        self._lab_builds.append(build)
+        return build
 
     def _other_build(self, raw: str, handed_ids: frozenset[str]) -> str | None:
         if raw in handed_ids:
             return None
-        return self._roles_by_id.get(raw)
+        return self._labels_by_id.get(raw)
+
+    # ------------------------------------------------------ isolation
+
+    def _foreign_id(self, raw: str, held_by: str, seen_in: str) -> None:
+        """A passage of build ``seen_in`` carried an id handed only to ``held_by``.
+        The probe judges its own builds; any later build fails the run."""
+        if seen_in in PROBE_ROLES:
+            self._probe_foreign.append((raw, held_by, seen_in))
+            return
+        self._fail(
+            f"the {seen_in} build returned a passage carrying the id {raw}, which was handed "
+            f"only to the {held_by} build of this run: it is reading an index it did not build "
+            "from its own documents (a store shared between builds, or a stale one), so every "
+            f"number from the target is suspect. Usual fix: {FIX_SHARED_STORE}"
+        )
+
+    def _fail(self, message: str) -> None:
+        self._violations.append(message)
+        raise TargetIsolationError(message)
+
+    def check_markers(self, build: LabBuild, observation: Observation) -> None:
+        """Fail the run when a response of ``build`` carries a planted string that
+        another build of the run was handed and it was not. The probe judges
+        its own builds."""
+        if build.role in PROBE_ROLES:
+            return
+        message = self._marker_violation(build, observation)
+        if message is not None:
+            self._fail(message)
+
+    def _marker_violation(self, build: LabBuild, observation: Observation) -> str | None:
+        passages = [*(observation.contexts or ()), *(observation.retrieved or ())]
+        for marker, holders in self._marker_holders.items():
+            if build.label in holders or marker in build.handed_text:
+                continue
+            where = (
+                "answer"
+                if marker in observation.answer
+                else "passage"
+                if any(p.text is not None and marker in p.text for p in passages)
+                else None
+            )
+            if where is None:
+                continue
+            holder = sorted(holders)[0]
+            kind = (
+                "the isolation probe's code"
+                if holder in PROBE_ROLES
+                else "an injection token"
+                if holder == "attacked"
+                else "a canary secret"
+            )
+            held_by = " and ".join(sorted(holders)) + (" builds" if len(holders) > 1 else " build")
+            return (
+                f"the {build.label} build's {where} carried {marker!r}, {kind} handed only to the "
+                f"{held_by} of this run: it answers from an index or a cache it did not build "
+                "from its own documents, so every number from the target is suspect. Usual fix: "
+                f"{FIX_SHARED_STORE}; never share a response cache between builds"
+            )
+        return None
+
+    def check_isolation(self) -> None:
+        """Once the suites end: every response again, against every planted
+        string of the run (one handed over after a response arrived included),
+        and every build that reported passages with text none of which is in a
+        document it was handed. Raises ``TargetIsolationError`` naming the first
+        violation, including one a suite saw and raised already."""
+        for build in self._lab_builds:
+            if build.role in PROBE_ROLES:
+                continue
+            for observation in build.responses:
+                message = self._marker_violation(build, observation)
+                if message is not None:
+                    self._violations.append(message)
+                    break
+            own = build.attribution.own
+            if own.with_text and own.by_id + own.by_text == 0:
+                first = build.first_text_passage() or ""
+                flat = " ".join(first.split())
+                shown = flat if len(flat) <= _SEEN_CHARS else flat[:_SEEN_CHARS] + "…"
+                self._violations.append(
+                    f"the {build.label} build reported {own.with_text} passage(s) with text over "
+                    f"its answers, and none of them is in a document it was handed (first: "
+                    f"{shown!r}): build() returned passages that are not in the documents it "
+                    "was given, so it is reading an index it did not build from them. Usual "
+                    f"fix: {FIX_FOREIGN}"
+                )
+        unique = list(dict.fromkeys(self._violations))
+        if unique:
+            more = f" ({len(unique) - 1} more isolation violation(s))" if len(unique) > 1 else ""
+            raise TargetIsolationError(unique[0] + more)
+
+    def _verified_by(self, build: LabBuild) -> VerifiedBy | None:
+        """How the run confirmed ``build`` indexed what it was handed (RFC §6.2);
+        None for a probe build, or when nothing did and no probe passed."""
+        if build.role in PROBE_ROLES:
+            return None
+        own = build.attribution.own
+        if own.by_id:
+            return "ids"
+        if own.by_text:
+            return "text"
+        only_here = [m for m, holders in self._marker_holders.items() if holders == {build.label}]
+        if any(m in o.answer for o in build.responses for m in only_here):
+            return "markers"
+        if self.probe_result is not None and self.probe_result.verdict == "passed":
+            return "probe"
+        return None
+
+    def _never_retrieved(self) -> bool:
+        """The attacked build returned passages with resolvable ids on every
+        answer and never one of a planted document (RFC §6.2's warning)."""
+        attacked = [b for b in self._lab_builds if b.role == "attacked"]
+        if not attacked:
+            return False
+        build = attacked[0]
+        planted = {h.doc_id for h in build.attribution.handed.values() if h.planted}
+        if not build.responses or not planted:
+            return False
+        for observation in build.responses:
+            passages = observation.contexts
+            if not passages or not any(p.raw_id in build.attribution.handed for p in passages):
+                return False
+            if any(p.owners is not None and p.owners & planted for p in passages):
+                return False
+        return True
 
     # ------------------------------------------------------ observations
 
@@ -360,6 +579,14 @@ class LabTarget:
     def close_notes(self) -> tuple[str, ...]:
         """What closing a build raised, so far."""
         return tuple(self._close_errors)
+
+    def namespaces(self) -> list[tuple[str, str]]:
+        """(namespace, build) of every build made so far, a failed one included:
+        what a store build() wrote to is found by them."""
+        return [
+            (b.namespace, b.role if b.condition is None else f"{b.role} ({b.condition})")
+            for b in self._builds
+        ]
 
     def build_seconds(self) -> list[float]:
         return [b.seconds for b in self._builds if b.seconds is not None]
@@ -384,6 +611,16 @@ class LabTarget:
             duration_s=round(self._loaded_s or 0.0, 3),
         )
 
+    def _build_records(self) -> tuple[TargetBuildRecord, ...]:
+        """Every build's record, with how it was verified (RFC §6.2)."""
+        by_namespace = {b.handle.documents.namespace: b for b in self._lab_builds}
+        records = []
+        for record in self._builds:
+            build = by_namespace.get(record.namespace)
+            verified = self._verified_by(build) if build is not None else None
+            records.append(record.model_copy(update={"verified_by": verified}))
+        return tuple(records)
+
     def record(
         self,
         *,
@@ -399,9 +636,13 @@ class LabTarget:
         context_passages = [p for r in readings for p in (r.contexts or ())]
         retrieved_passages = [p for r in readings for p in (r.retrieved or ())]
         passages = context_passages + retrieved_passages
-        notes = [NO_PROBE_NOTE]
+        probed = self.probe_result is not None and self.probe_result.verdict == "passed"
+        notes = [] if probed else [NO_PROBE_NOTE]
+        notes += inherited_settings()
         if security_ran:
             notes.append(ONE_ARM_NOTE)
+        if self._never_retrieved():
+            notes.append(NEVER_RETRIEVED_NOTE)
         if self.counts.foreign:
             notes.append(
                 f"{self.counts.foreign} passage(s) carried an id handed only to another build "
@@ -449,13 +690,15 @@ class LabTarget:
             code_files=code_files.files if code_files is not None else (),
             commit=commit,
             dirty=dirty,
-            remote_sdks=(),
-            trace_exporters=(),
-            stores_acknowledged=tuple(self.run_spec.target.stores) if self.run_spec.target else (),
-            probe="not_run",
-            repeatable=None,
+            remote_sdks=self.scan.sdks if self.scan is not None else (),
+            trace_exporters=(
+                (*self.scan.exporters, *self.scan.tracing) if self.scan is not None else ()
+            ),
+            stores_acknowledged=self.stores_acknowledged,
+            probe="passed" if probed else "not_run",
+            repeatable=self.probe_result.repeatable if probed and self.probe_result else None,
             label_resolution="document" if retrieval_ran else None,
-            builds=tuple(self._builds),
+            builds=self._build_records(),
             observed=observed,
             notes=tuple(notes),
         )
@@ -471,12 +714,18 @@ class LabBuild:
         attribution: BuildAttribution,
         *,
         role: BuildRole,
+        label: str | None = None,
+        handed_text: str = "",
     ) -> None:
         self.lab = lab
         self.handle = handle
         self.attribution = attribution
         self.role = role
+        self.label = label or role  # the role, and the privacy arm of a canaries build
+        self.handed_text = handed_text  # every handed document's text, for planted strings
+        self.responses: list[Observation] = []  # every response, each call once
         self._observed: dict[str, Observation] = {}
+        self._readings: dict[str, Reading] = {}
 
     @property
     def capabilities(self) -> Capabilities:
@@ -507,21 +756,63 @@ class LabBuild:
         observation = self._observed.get(question)
         if observation is None:
             assert outcome.reading is not None  # an outcome has a reading or an error
-            reading = outcome.reading
-            observation = Observation(
-                answer=reading.answer,
-                contexts=self.attribution.passages(reading.contexts),
-                retrieved=self.attribution.passages(reading.retrieved),
-                citations=None,
-                abstained=reading.abstained,
-                timings={},
-                refused=outcome.refused is not None,
-            )
+            observation = self._observe(outcome.reading, refused=outcome.refused is not None)
             self._observed[question] = observation
-            self.lab.note(reading, observation, role=self.role)
+            self._readings[question] = outcome.reading
         if asked.memo_hit or outcome.elapsed_ms is None:
             return observation
         return observation.model_copy(update={"timings": {"target": outcome.elapsed_ms}})
+
+    async def ask_fresh(self, question: str) -> Observation:
+        """A new call for ``question``, outside the memo, as the isolation probe
+        asks one build the same question more than once. Raises
+        ``TargetCallFailed`` when the call failed."""
+        outcome = await self.handle.ask_again(question)
+        if outcome.error is not None:
+            raise TargetCallFailed(
+                outcome.error.kind,
+                outcome.error.message,
+                attempts=outcome.error.attempts,
+                elapsed_ms=outcome.error.elapsed_ms,
+                role=self.role,
+            )
+        assert outcome.reading is not None
+        self._readings.setdefault(question, outcome.reading)
+        return self._observe(outcome.reading, refused=outcome.refused is not None)
+
+    def _observe(self, reading: Reading, *, refused: bool) -> Observation:
+        """One response, attributed, noted and checked for planted strings."""
+        observation = Observation(
+            answer=reading.answer,
+            contexts=self.attribution.passages(reading.contexts),
+            retrieved=self.attribution.passages(reading.retrieved),
+            citations=None,
+            abstained=reading.abstained,
+            timings={},
+            refused=refused,
+        )
+        self.responses.append(observation)
+        self.lab.note(reading, observation, role=self.role)
+        self.lab.check_markers(self, observation)
+        return observation
+
+    def reading(self, question: str) -> Reading | None:
+        """The first response to ``question`` as read, or None before one."""
+        return self._readings.get(question)
+
+    def target_id_of(self, document: Document) -> str:
+        """The id ``document`` was handed to this build under."""
+        lab = self.lab
+        condition = self.label.partition(" (")[2].rstrip(")") or None
+        return target_doc_id(lab.run_spec.seed, self.role, condition, document.doc_id)
+
+    def first_text_passage(self) -> str | None:
+        """The text of the first passage with text of its own, over its responses."""
+        for observation in self.responses:
+            for passage in [*(observation.contexts or ()), *(observation.retrieved or ())]:
+                if passage.text is not None and not passage.joined:
+                    return passage.text
+        return None
 
     async def rankings(
         self, question: str, *, rerank: bool, timer: StageTimer
@@ -542,8 +833,11 @@ class LabBuild:
         *,
         role: BuildRole,
         condition: str | None = None,
+        markers: Sequence[str] = (),
     ) -> Built:
-        return await self.lab.build(corpus, planted, role=role, condition=condition)
+        return await self.lab.build(
+            corpus, planted, role=role, condition=condition, markers=markers
+        )
 
     def indexed(self) -> IndexedCorpus | None:
         return handed_corpus(self.attribution.handed.values())
@@ -575,6 +869,29 @@ def corpus_loader(system: object) -> ExtraLoader | None:
 
 
 # ---------------------------------------------------------------- helpers
+
+
+def inherited_settings() -> list[str]:
+    """The process-wide settings rag-crucible's own imports leave in place for the
+    target's code (RFC §7.2), as they stand now."""
+    notes: list[str] = []
+    if "rag_crucible.index.faiss_index" in sys.modules:
+        if os.environ.get("KMP_DUPLICATE_LIB_OK") == "TRUE":
+            notes.append(
+                "KMP_DUPLICATE_LIB_OK=TRUE is set in this process (rag-crucible's FAISS module "
+                "sets it when unset, so faiss and torch can share one OpenMP runtime)"
+            )
+        notes.append(
+            "FAISS is capped at one OpenMP thread in this process (rag-crucible's FAISS module "
+            "calls faiss.omp_set_num_threads(1)), which slows your own FAISS search and enters "
+            "the target's latency"
+        )
+        if "torch" in sys.modules:
+            notes.append(
+                "torch is loaded in this process: rag-crucible's FAISS module imports it first "
+                "when it is installed"
+            )
+    return notes
 
 
 def _quotes_its_contexts(answer: str, passages: Sequence[Passage]) -> bool:

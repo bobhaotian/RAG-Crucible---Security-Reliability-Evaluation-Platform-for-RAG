@@ -116,6 +116,7 @@ class ManagedTarget:
         *,
         role: BuildRole,
         condition: str | None = None,
+        markers: Sequence[str] = (),
     ) -> Built:
         """An in-memory FAISS index of ``corpus`` then ``planted``, chunked by the
         spec's chunker on the corpus's provenance channel and embedded by this

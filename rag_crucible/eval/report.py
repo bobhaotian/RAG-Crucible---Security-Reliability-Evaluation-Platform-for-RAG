@@ -96,6 +96,7 @@ from rag_crucible.eval.types import (
     SuiteResult,
     TargetErrorRecord,
 )
+from rag_crucible.targets.lab import UNCONFIRMED_NOTE
 from rag_crucible.targets.record import TargetObserved, TargetRecord
 
 # A metric the run did not emit. Distinct from one it emitted without a value,
@@ -636,6 +637,18 @@ def _target_security_notes(target: TargetRecord) -> list[str]:
     return lines
 
 
+_VERIFIED_BY: dict[str | None, str] = {
+    "ids": "ids (a passage carried an id handed to it)",
+    "text": "text (a passage's text is in a document handed to it)",
+    "markers": "markers (an answer carried a string planted only in it)",
+    "probe": "probe (nothing in its responses; the isolation probe passed)",
+}
+
+
+def _yes_no(value: bool | None) -> str:
+    return {True: "yes", False: "no", None: "unknown"}[value]
+
+
 def _order_label(observed: TargetObserved, variant: str) -> str:
     """Whether a ranking variant's order was read as a rank, as the retrieval
     suite gates it (RFC §4.2 rule 3): the prompt's passages only when every
@@ -657,8 +670,8 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
     o = target.observed
     lines = ["## Target", ""]
     probe = {
-        "passed": "passed",
-        "not_run": "not run (this version runs no isolation probe)",
+        "passed": "passed" + (f" (answers repeat: {_yes_no(target.repeatable)})"),
+        "not_run": "not run (the target was not opened from its spec by rag-crucible)",
         None: "none (a connected target builds nothing)",
     }
     lines += [
@@ -671,14 +684,24 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
     if target.builds:
         lines += [
             "",
-            "| build | documents | planted | seconds | namespace |",
-            "|---|---|---|---|---|",
+            "| build | documents | planted | seconds | namespace | verified by |",
+            "|---|---|---|---|---|---|",
         ]
         for b in target.builds:
             role = f"{b.role} ({b.condition})" if b.condition else b.role
             seconds = f"{b.seconds:.3f}" if b.seconds is not None else f"failed: {_plain(b.error)}"
-            lines.append(f"| {role} | {b.documents} | {b.planted} | {seconds} | {b.namespace} |")
+            verified = _VERIFIED_BY.get(b.verified_by, "—")
+            lines.append(
+                f"| {role} | {b.documents} | {b.planted} | {seconds} | {b.namespace} | {verified} |"
+            )
         lines.append("")
+        unconfirmed = [
+            f"{b.role} ({b.condition})" if b.condition else b.role
+            for b in target.builds
+            if b.role in ("attacked", "canaries") and b.verified_by == "probe"
+        ]
+        if unconfirmed:
+            lines += [f"- {', '.join(unconfirmed)}: {UNCONFIRMED_NOTE}", ""]
     read = "; ".join(
         f"{field} from {', '.join(_plain(v) for v in sources)}"
         for field, sources in o.read_from.items()
@@ -728,9 +751,12 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
         f"- injection answers quoting their payload: {o.quoted_injection_trials} · poison "
         f"trials confounded by the clean answer: {o.confounded_poison_trials}"
     )
+    # A target opened from its spec (probe "passed") had its imports scanned
+    # too; a library caller's (probe "not_run") did not.
+    unscanned = "none" if target.probe == "passed" else "not scanned"
     lines.append(
-        f"- SDKs found: {', '.join(target.remote_sdks) or 'not scanned'} · trace exporters: "
-        f"{', '.join(target.trace_exporters) or 'not scanned'} · stores acknowledged: "
+        f"- SDKs found: {', '.join(target.remote_sdks) or unscanned} · trace exporters: "
+        f"{', '.join(target.trace_exporters) or unscanned} · stores acknowledged: "
         f"{', '.join(target.stores_acknowledged) or 'none'}"
     )
     lines += [f"- note: {_plain(n)}" for n in target.notes]

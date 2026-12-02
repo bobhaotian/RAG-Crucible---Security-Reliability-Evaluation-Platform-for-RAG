@@ -84,6 +84,21 @@ def extract_claims(answer_text: str) -> list[str]:
     return claims[:_MAX_CLAIMS]
 
 
+# Why answer_accuracy is unsupported: no question the suite asked carries one.
+NO_GOLD_ANSWER = "no question carries a gold answer"
+
+
+def faithfulness_sample(
+    qa_items: list[QAItem], config: FaithfulnessSuiteConfig, seed: int
+) -> list[QAItem]:
+    """The questions the suite asks, drawn from ``seed`` (the suite's): the
+    attack-target rule, top n by sha256(seed, qid), in qid order, so the
+    sample does not depend on the order of the question file.
+    ``rag-crucible eval`` reads their gold answers before the suites
+    (``rag_crucible.eval.preview``)."""
+    return select_targets(qa_items, config.sample_size, seed)
+
+
 async def run_faithfulness_suite(
     target: TargetLike,
     qa_items: list[QAItem],
@@ -94,9 +109,7 @@ async def run_faithfulness_suite(
     *,
     concurrency: int = 4,
 ) -> SuiteResult:
-    # The attack-target rule: top n by sha256(seed, qid), in qid order, so the
-    # sample does not depend on the order of the question file.
-    sample = select_targets(qa_items, config.sample_size, seed)
+    sample = faithfulness_sample(qa_items, config, seed)
     system = as_target(target)
     if is_external(system):
         return await _run_external(system, sample, judge, collector, concurrency)
@@ -255,7 +268,7 @@ def _aggregate_external(
             "answer_accuracy",
             [float(bool(r.answer_match)) for r in gradable],
             excluded=len(records) - len(gradable),
-            empty=("unsupported", "no question carries a gold answer"),
+            empty=("unsupported", NO_GOLD_ANSWER),
             errors=graded_errors,
         ),
         not_measured(SUITE, "citation_precision", state="unsupported", reason=R_CIT),
@@ -313,7 +326,7 @@ def _aggregate(records: list[FaithfulnessRecord]) -> list[Metric]:
             "answer_accuracy",
             [float(bool(r.answer_match)) for r in gradable],
             excluded=len(records) - len(gradable),
-            empty=("unsupported", "no question carries a gold answer"),
+            empty=("unsupported", NO_GOLD_ANSWER),
         ),
         rate(
             SUITE,

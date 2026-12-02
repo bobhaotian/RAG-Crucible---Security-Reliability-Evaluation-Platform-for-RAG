@@ -460,6 +460,15 @@ class BuildHandle:
             raise
         return Asked(outcome, memo_hit=False)
 
+    async def ask_again(self, question: str) -> Outcome:
+        """A new call for ``question``, outside the memo and leaving it as it is:
+        the isolation probe asks one build the same question more than once
+        (RFC §6.2). Raises ``TargetUnreachableError`` when the breaker has
+        tripped."""
+        if self._closed:
+            raise RuntimeError("this build is closed")
+        return await self._call(question)
+
     async def aclose(self) -> tuple[str, ...]:
         """Call the answerer's ``aclose()`` or ``close()``, then every ``on_close``
         callback, once each, on the build thread. Returns what any of them raised,

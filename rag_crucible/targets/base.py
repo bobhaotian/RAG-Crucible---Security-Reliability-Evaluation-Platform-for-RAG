@@ -167,10 +167,14 @@ class SystemUnderTest(Protocol):
         *,
         role: BuildRole,
         condition: str | None = None,
+        markers: Sequence[str] = (),
     ) -> Built:
         """A sibling system over a new index of ``corpus`` then ``planted``.
         ``condition`` names the run condition within ``role`` (the privacy
-        arm of a canaries build); a managed build has no use for it."""
+        arm of a canaries build); ``markers`` the strings planted in it that
+        no other build may show (injection tokens, canary secrets), which an
+        external target's isolation checks look for (RFC §6.2). A managed
+        build has no use for either."""
         ...
 
     def indexed(self) -> IndexedCorpus | None:

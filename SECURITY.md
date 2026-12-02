@@ -85,6 +85,40 @@ them, so run the stack only on a machine you trust. Authentication, an
 allowlist of corpus roots and providers, quotas and a sandboxed worker are planned
 before any hosted or multi-user use ([docs/ROADMAP.md](docs/ROADMAP.md)).
 
+## A spec with a target runs your code
+
+A spec with a target (`target.build`, your own RAG) runs Python code with your
+privileges: `rag-crucible eval` imports the file it names, in its own process, and calls
+its `build()` with the corpus, the planted attack documents and the synthetic canaries.
+It is accepted from the command line only: the API refuses such a spec whatever it
+names, and the result store does not take one yet. Naming the target in your own spec,
+or on your own command line, is your consent to run it, so there is no acknowledgement
+prompt; before the import, `eval` prints a one-line code notice naming each file it
+imports and its sha256, as information, and does not wait on it. Run a spec someone else
+wrote only if you would run its target's code yourself.
+
+What `eval` checks before it hands that code anything planted, and what it cannot:
+
+- **The SDKs the code imports**, read from the modules the process holds after the
+  import and again after the isolation probe's builds. A vector-store SDK that can be
+  remote or persistent (`pinecone`, `qdrant_client`, `chromadb`, a Postgres driver, …)
+  needs `--allow-store NAME` or `target.stores: [NAME]`, which `--yes` and
+  `RAG_CRUCIBLE_ASSUME_YES=1` do not answer: build() is handed planted attack documents
+  and canaries, and must write them only to a new in-memory or namespaced index. A model
+  API (`boto3` and `google.cloud` among them, which are stores too), an HTTP client in
+  your own modules, a trace exporter or a tracing variable that is set makes the target's
+  flow `unknown`, and `eval` asks as for any flow that leaves.
+- **The isolation probe**: two tiny builds, before any corpus, attack or canary document
+  is handed over, must each show the probe document they were handed and not the other's.
+  Both are built before either is asked, as a run builds one corpus before an earlier
+  one is asked. A store shared between builds, a global or a fixed path each build
+  replaces (read on every question or loaded on the first), a cache keyed by the
+  question or a saved index loaded in build() stops the run there; so does a build whose
+  answers never show the probe's code, since nothing could then be checked. Every
+  response of every later build is checked too.
+- **None of this is a sandbox.** The code runs with your privileges and can open any
+  connection; the SDK scan is a heuristic and the disclosure is not enforcement.
+
 ## Findings about third parties
 
 Running rag-crucible against a hosted model, a third-party defense or guardrail, a
@@ -140,6 +174,10 @@ rag-crucible collects no telemetry. What leaves the machine depends on the provi
 - **A Qdrant server** (`index.store: qdrant`, at `QDRANT_URL`) holds every corpus chunk
   with its source path, section, offsets, tags and provenance, and its vector, and is
   sent each question's vector.
+- **A target** (a spec with `target.build`): your own code receives, in this process,
+  the corpus document text, the planted attack documents, the synthetic canaries and the
+  questions. Where it sends them is not known to rag-crucible: the disclosure says so, and
+  lists the SDKs and trace exporters the code imports ([above](#a-spec-with-a-target-runs-your-code)).
 
 Every command that builds a provider prints these flows for its spec before it sends
 anything, with each destination's locality ([README](README.md#what-leaves-the-machine)).

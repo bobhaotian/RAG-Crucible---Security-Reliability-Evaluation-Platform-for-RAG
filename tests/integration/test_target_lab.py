@@ -2,7 +2,9 @@
 
 The acceptance harness builds a ``LabTarget`` from specs/target-lab.yaml (the
 template's build(), imported by T2a's importer) and runs every suite through
-``run_eval``; no command does, in this version. Then one misbehaving target
+``run_eval``, as a library caller would: no isolation probe runs, so its record
+says so (`rag-crucible eval` opens the target with the probe first,
+tests/integration/test_target_cli.py). Then one misbehaving target
 per way a target can fall short (tests/fixtures/targets/misbehaving.py), each
 checked for the state and reason the RFC names, never a number it did not
 observe."""
@@ -169,7 +171,7 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
         ("canaries", "pii_filter"),
     ]
     assert result.target.code_sha256 == code_sha256(located.file)
-    assert result.target.probe == "not_run"  # this version runs no isolation probe
+    assert result.target.probe == "not_run"  # a library caller's LabTarget ran no probe
     # Every metric is measured, or carries the state and §4.3 reason verbatim,
     # and every state is one its catalog entry names.
     measured = 0

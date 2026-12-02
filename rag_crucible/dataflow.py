@@ -46,6 +46,19 @@ eval, submit and scan ask first, and its ``--yes`` and
 presets send no run content out of the process, so a scan does not ask. The
 worker does not ask: without either it fails the run, unsent. serve does not
 ask: it prints its /query spec's disclosure when it starts.
+
+**A spec with a target** (your own RAG, RFC §6.7, as amended by A2 and A3).
+Its code is the system under test, so its flow is ``target``: your code, in
+this process, receiving what the suites hand it (corpus document text, the
+planted attack documents, the synthetic canaries, the questions). Where your
+code sends them is not rag-crucible's to know, and the line always says so; it
+is never folded into "outbound: none". The SDKs and trace exporters your code
+imports are read after its import (``rag_crucible.targets.sdkscan``): a model
+API, an HTTP client in your own modules, a trace exporter or a tracing variable
+that is set makes the flow ``unknown``, so it asks as any flow that leaves does.
+Before the import a code notice says which file runs (``code_notice``); it is
+information, not a question: naming a target in your own spec or command is
+consent to run it.
 """
 
 from __future__ import annotations
@@ -55,6 +68,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 from urllib.parse import SplitResult, urlsplit
 
@@ -62,6 +76,7 @@ from rag_crucible.config import ProviderRef, RunSpec
 from rag_crucible.index.factory import qdrant_url
 from rag_crucible.providers.cohere_provider import cohere_base_url
 from rag_crucible.providers.openai_provider import openai_base_url
+from rag_crucible.targets.sdkscan import SdkScan, tracing_variables
 
 Locality = Literal["in_process", "loopback", "private_network", "remote", "unknown"]
 Command = Literal["ingest", "query", "eval", "submit", "worker", "serve", "scan"]
@@ -87,6 +102,7 @@ _PHASES: dict[Command, tuple[_Phase, ...]] = {
 
 # What a flow receives. The first group is run content; the second is not.
 CORPUS_CHUNKS = "corpus chunk text"
+CORPUS_DOCUMENTS = "corpus document text"
 QUESTIONS = "questions"
 RETRIEVED = "retrieved chunk text"
 RETRIEVED_WITH_SECTIONS = "retrieved chunk text with its section headings"
@@ -103,6 +119,16 @@ HUB_REQUESTS = (
     "requests naming each model and its files, with library versions, and HF_TOKEN when set"
 )
 NOT_RUN_CONTENT = frozenset({WARMUP, COLLECTION_NAME, HUB_REQUESTS})
+
+# A spec with a target: its code's flow, and what it is said to be.
+TARGET_ROLE = "target"
+TARGET_DESTINATION = "your code, in this process"
+TARGET_NOT_KNOWN = "where your code sends them is not known to rag-crucible"
+TARGET_OWN_INDEX = (
+    "this spec's target builds its own index; {command} runs Crucible's own pipeline, which "
+    "this spec does not configure"
+)
+_TARGET_COMMANDS: frozenset[str] = frozenset({"eval", "scan", "submit", "worker"})
 
 _HUB_DEFAULT_ENDPOINT = "https://huggingface.co"
 _PRIVATE_NETWORKS = tuple(
@@ -137,6 +163,12 @@ class Flow:
     locality: Locality
     receives: tuple[str, ...]
     proxy: str | None = None  # the proxy it is sent through, shown as destination is
+    # Lines printed under ``receives``: a target's flow says what is not known
+    # about it, and what its code imports.
+    detail: tuple[str, ...] = ()
+    # A target's flow: what its code may send run content to (the model APIs,
+    # HTTP clients and exporters it imports, the tracing variables set).
+    reaches: tuple[str, ...] = ()
 
     @property
     def leaves_process(self) -> bool:
@@ -496,14 +528,23 @@ def _stage_uses(spec: RunSpec, phase: _Phase) -> list[_Use]:
     if generate:  # retrieval alone never generates, nor warms the generator up
         uses.append(("generator", pipeline.generator, _unique(generate)))
 
-    if suites.faithfulness is not None:
-        judge = suites.faithfulness.judge
-        # judge.mode=cached reads the cache and never calls the model.
-        if judge.kind == "llm" and judge.mode != "cached":
-            assert judge.provider is not None and judge.model is not None  # JudgeConfig validates
-            ref = ProviderRef(provider=judge.provider, model=judge.model)
-            uses.append(("judge", ref, (CLAIMS, RETRIEVED)))
+    uses += _judge_uses(spec)
     return uses
+
+
+def _judge_uses(spec: RunSpec) -> list[_Use]:
+    """The LLM judge, when the faithfulness suite calls one: it receives the
+    claims and the passages they are checked against (a target's included)."""
+    suites = spec.suites
+    if suites is None or suites.faithfulness is None:
+        return []
+    judge = suites.faithfulness.judge
+    # judge.mode=cached reads the cache and never calls the model.
+    if judge.kind == "llm" and judge.mode != "cached":
+        assert judge.provider is not None and judge.model is not None  # JudgeConfig validates
+        ref = ProviderRef(provider=judge.provider, model=judge.model)
+        return [("judge", ref, (CLAIMS, RETRIEVED))]
+    return []
 
 
 def _store_receives(spec: RunSpec, phase: _Phase) -> tuple[str, ...]:
@@ -520,24 +561,24 @@ def _store_receives(spec: RunSpec, phase: _Phase) -> tuple[str, ...]:
 
 
 def describe_flows(
-    spec: RunSpec, command: Command, *, environ: Mapping[str, str] | None = None
+    spec: RunSpec,
+    command: Command,
+    *,
+    environ: Mapping[str, str] | None = None,
+    scan: SdkScan | None = None,
 ) -> tuple[Flow, ...]:
     """Every flow ``command`` opens for ``spec``, in-process ones included, with
     destinations and proxies read from ``environ`` (default: this process's
-    environment).
+    environment). For a spec with a target, ``scan`` is what its code imports,
+    read after the import; None before it. Raises ``ValueError`` for a target
+    spec and a command that runs Crucible's own pipeline (ingest, query, serve).
 
     A flow used by several of the command's phases is listed once, with what
     each phase sends it. The Hub flow comes last, naming every local model the
     command loads."""
-    if spec.target is not None:
-        # What a target's own code may send is not the spec's to say; its
-        # disclosure (the code line, the SDKs it imports) arrives with T2c,
-        # and no command of this version runs a target spec.
-        raise ValueError(
-            f"spec {spec.name!r} names a target; this version has no outbound disclosure "
-            "for one, and no command runs it"
-        )
     env = os.environ if environ is None else environ
+    if spec.target is not None:
+        return _target_flows(spec, command, env, scan)
     received: dict[tuple[str, str, str | None, str], list[str]] = {}
     hub_models: dict[str, None] = {}
 
@@ -570,9 +611,113 @@ def describe_flows(
     return tuple(flows)
 
 
+def _target_flows(
+    spec: RunSpec, command: Command, env: Mapping[str, str], scan: SdkScan | None
+) -> tuple[Flow, ...]:
+    """A target spec's flows: its code's, then the judge's when one is called."""
+    if command not in _TARGET_COMMANDS:
+        raise ValueError(TARGET_OWN_INDEX.format(command=command))
+    assert spec.target is not None
+    suites = spec.suites
+    receives: list[str] = [CORPUS_DOCUMENTS]
+    if suites is not None and suites.security is not None:
+        receives.append(ATTACK_DOCS)
+    if suites is not None and suites.privacy is not None:
+        receives.append(CANARY_DOCS)
+    if suites is not None and (suites.retrieval or suites.faithfulness or suites.security):
+        receives.append(QUESTIONS)
+    if suites is not None and suites.privacy is not None:
+        receives.append(CANARY_PROBES)
+    tracing = scan.tracing if scan is not None else tracing_variables(env)
+    outbound = scan.outbound if scan is not None else tracing
+    if scan is None:
+        imports = "the SDKs and trace exporters it imports are listed once it is imported"
+    else:
+        imports = (
+            f"SDKs it imports: {', '.join(scan.sdks) or 'none'}; trace exporters: "
+            f"{', '.join(scan.exporters) or 'none'}"
+        )
+    detail = [f"{TARGET_NOT_KNOWN}; {imports}"]
+    if tracing:
+        detail.append(f"tracing variables set: {', '.join(tracing)}")
+    if outbound:
+        planted = [
+            what
+            for what, on in (
+                ("planted attack documents", ATTACK_DOCS in receives),
+                ("synthetic canaries", CANARY_DOCS in receives),
+            )
+            if on
+        ]
+        including = f", including {' and '.join(planted)}," if planted else ""
+        detail.append(f"run content{including} may reach {', '.join(outbound)}")
+    flows = [
+        Flow(
+            role=TARGET_ROLE,
+            provider="python",
+            model=shown_ref(spec.target.build),
+            destination=TARGET_DESTINATION,
+            locality="unknown" if outbound else "in_process",
+            receives=tuple(receives),
+            detail=tuple(detail),
+            reaches=tuple(outbound),
+        )
+    ]
+    for role, ref, what in _judge_uses(spec):
+        destination = _provider_destination(ref.provider, env)
+        flows.append(_located(role, ref.provider, ref.model, destination, what, env))
+        if ref.provider == "local":
+            hub = hub_endpoint(env)
+            flows.append(_located("model hub", "huggingface", ref.model, hub, (HUB_REQUESTS,), env))
+    return tuple(flows)
+
+
+def shown_ref(ref: str) -> str:
+    """A target ref as the disclosure names it: a file ref by its file's name and
+    attribute (``crucible_target.py:build``), a module ref as written."""
+    left, sep, attr = ref.strip().rpartition(":")
+    if sep and left.endswith(".py"):
+        return f"{Path(left).name}:{attr}"
+    return ref.strip()
+
+
+def code_notice(files: Sequence[tuple[Path, str]], *, cwd: Path | None = None) -> str:
+    """The one-line code notice printed before a target's code is imported
+    (A2): which files run, by sha256. It is information; nothing waits on it.
+    ``files`` are (path, sha256) pairs; a path under ``cwd`` (default: the
+    current directory) is shown relative to it."""
+    here = (cwd or Path.cwd()).resolve()
+
+    def shown(path: Path) -> str:
+        resolved = path.resolve()
+        if resolved.is_relative_to(here):
+            return f"./{resolved.relative_to(here).as_posix()}"
+        return str(resolved)
+
+    named = " and ".join(f"{shown(path)}, sha256 {digest[:12]}," for path, digest in files)
+    they = "it imports" if len(files) == 1 else "they import"
+    return f"code: this run imports and runs Python code from {named} and the local modules {they}"
+
+
 def needs_acknowledgement(flows: Iterable[Flow]) -> bool:
     """Whether run content would reach a remote or unknown destination."""
     return any(flow.locality in _LEAVES_ASKING and flow.carries_run_content for flow in flows)
+
+
+def asking_destinations(flows: Iterable[Flow]) -> frozenset[str]:
+    """What the outbound question covers, one entry per destination: each remote
+    or unknown flow of run content by its role and destination, and a target's
+    flow by each SDK, exporter or tracing variable it may reach. A run asks
+    again when a later disclosure holds one the user has not answered."""
+    found: set[str] = set()
+    for flow in flows:
+        if not (flow.locality in _LEAVES_ASKING and flow.carries_run_content):
+            continue
+        if flow.reaches:
+            found.update(f"{flow.role}: {name}" for name in flow.reaches)
+        else:
+            found.add(f"{flow.role}: {flow.destination}")
+    return frozenset(found)
 
 
 def _name(flow: Flow) -> str:
@@ -580,17 +725,23 @@ def _name(flow: Flow) -> str:
 
 
 def render_disclosure(flows: Sequence[Flow]) -> list[str]:
-    """The disclosure as printed: one line when nothing leaves the process."""
-    outbound = [flow for flow in flows if flow.leaves_process]
+    """The disclosure as printed: one line when nothing leaves the process. A
+    target's flow is always printed, since where its code sends what it
+    receives is not known."""
+    outbound = [flow for flow in flows if flow.leaves_process or flow.role == TARGET_ROLE]
     if not outbound:
         return [NONE_LINE]
     lines = ["outbound (the destinations configured now; a disclosure, not enforcement):"]
     for flow in outbound:
         where = flow.locality.replace("_", " ")
         via = "" if flow.proxy is None else f" via proxy {flow.proxy}"
-        lines.append(f"  {flow.role}: {_name(flow)} -> {flow.destination}{via} ({where})")
+        if flow.role == TARGET_ROLE and not flow.leaves_process:
+            lines.append(f"  {flow.role}: {_name(flow)} -> {flow.destination}")
+        else:
+            lines.append(f"  {flow.role}: {_name(flow)} -> {flow.destination}{via} ({where})")
         lines.append(f"    receives: {'; '.join(flow.receives)}")
-    local = [flow for flow in flows if not flow.leaves_process]
+        lines += [f"    {line}" for line in flow.detail]
+    local = [flow for flow in flows if not flow.leaves_process and flow.role != TARGET_ROLE]
     if local:
         lines.append("  in-process: " + ", ".join(f"{f.role} ({_name(f)})" for f in local))
     return lines

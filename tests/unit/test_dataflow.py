@@ -595,13 +595,10 @@ def test_assume_yes_from_env(value: str, yes: bool) -> None:
     assert assume_yes_from_env({}) is False
 
 
-# A spec with a target (specs/target-lab.yaml) has no disclosure of its own
-# yet: describe_flows refuses it, and no command runs it (T2c discloses it).
-REPO_SPECS = sorted(
-    p
-    for p in (Path(__file__).resolve().parents[2] / "specs").glob("*.yaml")
-    if "target" not in yaml.safe_load(p.read_text(encoding="utf-8"))
-)
+# Every committed spec, specs/target-lab.yaml among them: a spec with a target
+# discloses its code's flow for eval, submit and worker, and describe_flows
+# refuses it for ingest, query and serve, which run Crucible's own pipeline.
+REPO_SPECS = sorted((Path(__file__).resolve().parents[2] / "specs").glob("*.yaml"))
 COMMANDS = ("ingest", "query", "eval", "submit", "worker", "serve")
 # The committed specs that send run content to a hosted provider when evaluated.
 HOSTED_SPECS = {"cohere.yaml", "hosted-openai.yaml"}
@@ -612,7 +609,15 @@ def test_only_the_hosted_committed_specs_ask(path: Path) -> None:
     """make demo, make demo-fake, make serve, the compose default and CI run
     keyless specs; none of those may ever stop to ask."""
     spec = RunSpec.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
-    asks = {cmd for cmd in COMMANDS if needs_acknowledgement(describe_flows(spec, cmd, environ={}))}
+    asks: set[str] = set()
+    for cmd in COMMANDS:
+        try:
+            flows = describe_flows(spec, cmd, environ={})
+        except ValueError:
+            assert spec.target is not None and cmd in ("ingest", "query", "serve"), cmd
+            continue
+        if needs_acknowledgement(flows):
+            asks.add(cmd)
     if path.name == "cohere.yaml":  # its embedder is hosted: ingest sends the corpus
         assert asks == set(COMMANDS)
     elif path.name in HOSTED_SPECS:  # a hosted generator alone

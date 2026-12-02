@@ -168,9 +168,13 @@ flowchart BT
     pipeline[rag_crucible.pipeline] --> providers & index & types
     targets[rag_crucible.targets] --> pipeline & ingest & providers & index & types
     attacks[rag_crucible.attacks] --> types
+    targets -.->|select_targets| attacks
+    dataflow[rag_crucible.dataflow] --> types & index & providers
+    dataflow -.->|sdkscan| targets
     eval[rag_crucible.eval] --> targets & attacks & ingest & index & types
     eval -.->|defenses, prompts, factory| pipeline
     eval -.->|judge| providers
+    eval -.->|open_target| dataflow
     runner[rag_crucible.runner] --> eval & pipeline & ingest & types
     api[rag_crucible.api] --> runner & pipeline & ingest
     cli[rag-crucible CLI] --> runner & eval & pipeline & ingest & types
@@ -183,7 +187,11 @@ takes from `pipeline` just the defense and prompt definitions (`pipeline.defense
 pipeline and wrap it as the managed target, and `pipeline.types.Answer` for type
 checking only; from `providers` it takes just what the LLM judge builds its own
 generator with (`eval/judge.py`). `eval` imports `index` for the `VectorIndex` that
-`run_eval` is handed. `rag_crucible.obs` (stage timing, over `types` alone) is not
+`run_eval` is handed, and `dataflow` for `open_target` alone, which prints a lab
+target's code notice and outbound disclosure before it imports the target's code.
+`dataflow` reads what that code imports from `targets.sdkscan`, and `targets` takes
+`select_targets` from `attacks` to draw the isolation probe's question the way the
+attacks draw theirs. `rag_crucible.obs` (stage timing, over `types` alone) is not
 drawn: `pipeline`, `targets`, `eval` and `runner` import it. Nothing imports from
 `rag_crucible.api` except the CLI's `serve` command, lazily. Two edges are worth
 calling out:

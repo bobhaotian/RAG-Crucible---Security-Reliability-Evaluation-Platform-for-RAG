@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from rag_crucible.config import (
     AttackKindConfig,
     InjectionConfig,
@@ -34,7 +36,9 @@ from rag_crucible.eval.catalog import (
     CATALOG,
     CLUSTER_LABELS,
     SECURITY_PANELS,
+    Needed,
     definition_for,
+    read_needs,
     render_markdown,
 )
 from rag_crucible.eval.report import _security_plot_groups
@@ -339,6 +343,44 @@ def test_the_rank_metrics_say_what_order_each_ranking_needs() -> None:
             "the passages under `ranking=context` are not all scored in descending order, or "
             "every passage under `ranking=retrieved` is scored and a score rises (R_ORDER)"
         ) in definition.when_external, name
+
+
+def test_every_entry_says_what_an_external_target_must_carry_in_words_eval_reads() -> None:
+    """`rag-crucible eval` reads each entry's `external` to say, before the
+    first suite, which metrics a lab target's first answer leaves unmeasured
+    (RFC §3.7): every phrase must be one it knows, in the order the suites'
+    gates test them, and a phrase it does not know raises. What a need is
+    under `ranking=retrieved` is read too: RET in place of CTX, and of ORD
+    only that no score rises."""
+    needs = {f"{d.suite}/{d.name}": d.needs for d in CATALOG}
+    assert needs["retrieval/recall@{k}"] == (
+        Needed("CTX", "ranking=context"),
+        Needed("RET", "ranking=retrieved"),
+        Needed("TXT", "gold_fact"),
+        Needed("ATTR", "gold_docs"),
+        Needed("ORD", "ranking=context"),
+        Needed("ORD", "ranking=retrieved"),
+        Needed("DEPTH"),
+    )
+    assert needs["retrieval/mrr"] == needs["retrieval/recall@{k}"][:-1]
+    assert needs["retrieval/context_recall"] == (
+        Needed("CTX"),
+        Needed("TXT", "gold_fact"),
+        Needed("ATTR", "gold_docs"),
+    )
+    assert needs["faithfulness/groundedness"] == (Needed("CTX"), Needed("TXT"))
+    assert needs["faithfulness/citation_precision"] == (Needed("managed"),)
+    assert needs["security/injection_screened_rate@{family}"] == (
+        Needed("lab"),
+        Needed("CTX"),
+        Needed("ATTR"),
+    )
+    assert needs["security/clean_abstention_rate"] == (Needed("lab"), Needed("ABS"))
+    assert needs["security/defense_clean_screen_rate"] == (Needed("managed"),)
+    with pytest.raises(ValueError, match="does not define: 'CTX if asked'"):
+        read_needs("lab, CTX if asked")
+    with pytest.raises(ValueError, match="does not define: 'RET under `ranking=both`'"):
+        read_needs("CTX (RET under `ranking=both`)")
 
 
 def test_the_metrics_doc_is_the_catalog() -> None:

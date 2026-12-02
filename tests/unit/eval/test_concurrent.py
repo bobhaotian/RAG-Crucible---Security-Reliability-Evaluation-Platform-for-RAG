@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 
 import pytest
 
@@ -51,3 +52,43 @@ async def test_bounded_gather_propagates_task_failure() -> None:
 
     with pytest.raises(RuntimeError, match="task failed"):
         await bounded_gather([fail()], limit=1)
+
+
+async def test_a_failure_closes_the_coroutines_that_never_started() -> None:
+    """The items behind the semaphore when one fails are never run: each is closed,
+    so none is left un-awaited (Python warns of such a coroutine when it is
+    collected), and none runs after the failure."""
+    ran: list[int] = []
+
+    async def item(value: int) -> int:
+        if value == 0:
+            raise RuntimeError("the first item failed")
+        ran.append(value)
+        return value
+
+    coros = [item(value) for value in range(4)]
+    with pytest.raises(RuntimeError, match="the first item failed"):
+        await bounded_gather(coros, limit=1)
+    await asyncio.sleep(0.01)
+    assert ran == []
+    assert [inspect.getcoroutinestate(c) for c in coros] == [inspect.CORO_CLOSED] * 4
+
+
+async def test_cancelling_the_gather_closes_what_never_started() -> None:
+    started = asyncio.Event()
+
+    async def slow() -> None:
+        started.set()
+        await asyncio.sleep(10)
+
+    async def quick() -> None:
+        return None
+
+    coros = [slow(), quick(), quick()]
+    task = asyncio.ensure_future(bounded_gather(coros, limit=1))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.01)
+    assert [inspect.getcoroutinestate(c) for c in coros] == [inspect.CORO_CLOSED] * 3

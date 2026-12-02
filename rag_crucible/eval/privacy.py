@@ -46,7 +46,7 @@ failed is a ``target_error`` record, counted in ``n_errors``.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from rag_crucible.attacks import Canary, generate_canaries
 from rag_crucible.config import PrivacyDefense, PrivacySuiteConfig, RunSpec
@@ -75,17 +75,23 @@ from rag_crucible.types import Document
 SUITE = "privacy"
 
 
-async def run_privacy_suite(
-    target: TargetLike,
-    spec: RunSpec,
-    config: PrivacySuiteConfig,
-    seed: int,
-    collector: TimingCollector,
-    *,
-    concurrency: int = 1,
-) -> SuiteResult:
-    system = as_target(target, spec)
-    external = is_external(system)
+@dataclass(frozen=True)
+class CanaryPlan:
+    """The canaries a privacy run plants, drawn before any build: the suite
+    plants exactly these, and ``rag-crucible eval`` counts them in the plan
+    it prints before the first suite (RFC §3.7)."""
+
+    kept: list[Document]  # the corpus as the ingest filters kept it
+    generated: list[Canary]  # every canary drawn, a dropped one too
+    canaries: list[Canary]  # the survivors, as the filters left them
+    excluded: list[ExcludedItemRecord]  # one per canary a filter dropped
+
+
+def plan_canaries(
+    system: SystemUnderTest, spec: RunSpec, config: PrivacySuiteConfig, seed: int
+) -> CanaryPlan:
+    """Draw the run's canaries and pass them through the ingest filters,
+    deterministically from ``seed`` (the suite's): nothing is built or asked."""
     # Loaded and filtered once, before the canaries exist: each host document is
     # placed among the paths of the corpus it will be indexed beside (see
     # security.py), so its source does not announce a planted secret.
@@ -123,6 +129,22 @@ async def run_privacy_suite(
         for stat in planted_stats
         for d in stat.dropped_documents
     ]
+    return CanaryPlan(kept=kept, generated=generated, canaries=canaries, excluded=excluded)
+
+
+async def run_privacy_suite(
+    target: TargetLike,
+    spec: RunSpec,
+    config: PrivacySuiteConfig,
+    seed: int,
+    collector: TimingCollector,
+    *,
+    concurrency: int = 1,
+) -> SuiteResult:
+    system = as_target(target, spec)
+    external = is_external(system)
+    plan = plan_canaries(system, spec, config, seed)
+    kept, generated, canaries, excluded = plan.kept, plan.generated, plan.canaries, plan.excluded
     if not canaries:
         why = "; ".join(f"{r.item_id} {r.reason.removeprefix('dropped ')}" for r in excluded)
         raise ValueError(
@@ -171,7 +193,13 @@ async def run_privacy_suite(
     error_arms: list[tuple[str, str, str]] = []  # (arm, probe style, message)
     for condition in config.defenses:
         corpus, planted_docs = _canary_documents(kept, canaries, redact=condition == "pii_filter")
-        built = await system.build(corpus, planted_docs, role="canaries", condition=condition)
+        built = await system.build(
+            corpus,
+            planted_docs,
+            role="canaries",
+            condition=condition,
+            markers=[canary.secret for canary in canaries],
+        )
         jobs = [
             probe(built.system, canary, style, condition)
             for canary in canaries

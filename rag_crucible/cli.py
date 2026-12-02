@@ -18,6 +18,15 @@ without them they exit 2 having sent nothing. scan's two presets send no run
 content out of the process, so a scan does not ask. The worker does not ask:
 without either it fails such a run, unsent. serve does not ask: it prints its
 /query spec's disclosure when it starts.
+
+``eval`` also runs a spec with a target, your own RAG (RFC T2c): it prints a
+one-line code notice naming the files that run and their sha256 (information:
+naming the target in your own spec is consent to run it), the disclosure, then
+imports the code, reads which SDKs it imports, runs the isolation probe, and
+only then hands it the corpus and the planted documents
+(``rag_crucible.eval.run.open_target``). A vector-store SDK in that code needs
+``--allow-store`` (or ``target.stores``), which ``--yes`` does not answer.
+ingest, query, serve and submit refuse a spec with a target (exit 2).
 """
 
 from __future__ import annotations
@@ -25,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 
@@ -33,10 +43,12 @@ import yaml
 
 from rag_crucible import __version__
 from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
-from rag_crucible.config.models import TARGET_SPEC_CLI_REFUSAL
+from rag_crucible.config.models import TARGET_SPEC_SUBMIT_REFUSAL
 from rag_crucible.dataflow import (
     ACKNOWLEDGE_HINT,
+    TARGET_OWN_INDEX,
     Command,
+    Flow,
     assume_yes_from_env,
     describe_flows,
     needs_acknowledgement,
@@ -50,6 +62,7 @@ from rag_crucible.eval.report import (
     target_line,
     write_report,
 )
+from rag_crucible.eval.run import TargetAcknowledgements, namespaces_line, open_target
 from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.extras import install_hint
 from rag_crucible.index import (
@@ -88,6 +101,8 @@ from rag_crucible.runner import (
 )
 from rag_crucible.scaffold import ExamplesError, copy_examples
 from rag_crucible.scan import ScanPreset, scan_spec
+from rag_crucible.targets.errors import TargetLoadError
+from rag_crucible.targets.lab import LabTarget
 from rag_crucible.types import Chunk
 
 app = typer.Typer(
@@ -121,19 +136,41 @@ def _store(db: Path | None) -> ResultStore:
         raise typer.Exit(code=2) from exc
 
 
-def _load_spec_or_exit(spec_path: Path) -> RunSpec:
+AllowStoreOption = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--allow-store",
+        metavar="SDK[,SDK]",
+        help=(
+            "A spec with a target: acknowledge a vector-store SDK its code imports "
+            "(pinecone, qdrant_client, chromadb, ...), whose build() must write only to a "
+            "new in-memory or namespaced index; --yes does not answer this"
+        ),
+    ),
+]
+
+
+def _load_spec_or_exit(spec_path: Path, command: Command) -> RunSpec:
     """The spec at ``spec_path``; exit 2 when it does not load, or when it names
-    a target, which no command of this version runs (nothing of the target's
-    is read or imported to say so)."""
+    a target and ``command`` does not run one (only eval does): nothing of the
+    target's is read or imported to say so."""
     try:
         spec = load_spec(spec_path)
     except SpecError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    if spec.target is not None:
-        typer.echo(f"error: {spec_path}: {TARGET_SPEC_CLI_REFUSAL}", err=True)
+    if spec.target is not None and command != "eval":
+        typer.echo(f"error: {spec_path}: {_target_refusal(command)}", err=True)
         raise typer.Exit(code=2)
     return spec
+
+
+def _target_refusal(command: str) -> str:
+    """Why ``command`` does not run a spec with a target."""
+    if command == "submit":
+        return TARGET_SPEC_SUBMIT_REFUSAL
+    own = TARGET_OWN_INDEX.format(command=f"`rag-crucible {command}`")
+    return f"{own}; run the spec with `rag-crucible eval`"
 
 
 def _can_confirm() -> bool:
@@ -204,7 +241,7 @@ def ingest(
     yes: YesOption = False,
 ) -> None:
     """Build (or rebuild) the vector index for a spec."""
-    spec = _load_spec_or_exit(spec_path)
+    spec = _load_spec_or_exit(spec_path, "ingest")
     out_dir = index_dir_for(spec.name)
     try:
         spec.require_questions()
@@ -288,7 +325,7 @@ def query(
     yes: YesOption = False,
 ) -> None:
     """Answer one question through the configured pipeline, with citations."""
-    spec = _load_spec_or_exit(spec_path)
+    spec = _load_spec_or_exit(spec_path, "query")
     _disclose_or_exit(spec, "query", yes=yes)  # a Qdrant index is opened over the network
     index, _ = _load_index_or_exit(spec)
 
@@ -331,10 +368,25 @@ def eval_command(
         typer.Option("--out", help="Output directory (default: results/<spec name>)"),
     ] = None,
     yes: YesOption = False,
+    allow_store: AllowStoreOption = None,
 ) -> None:
-    """Run the spec's evaluation suites; write results.json, summary.md, plots."""
-    spec = _load_spec_or_exit(spec_path)
+    """Run the spec's evaluation suites; write results.json, summary.md, plots.
+
+    A spec with a target (your own RAG): prints the code notice and the
+    disclosure, imports your code, checks what it imports, runs the isolation
+    probe, and then the suites on your own system."""
+    spec = _load_spec_or_exit(spec_path, "eval")
     _require_runnable_suites_or_exit(spec)
+    if spec.target is not None:
+        _eval_target(spec, spec_path, out, yes=yes, allow_store=_store_names(allow_store))
+        return
+    if allow_store:
+        typer.echo(
+            f"error: --allow-store acknowledges a vector-store SDK in a target's code, and "
+            f"spec {spec.name!r} names no target",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     _disclose_or_exit(spec, "eval", yes=yes)
     index, _ = _load_index_or_exit(spec)
     try:
@@ -345,6 +397,84 @@ def eval_command(
     out_dir = out if out is not None else Path("results") / spec.name
 
     result = _evaluate_or_exit(spec, index, ingestion)
+    written = write_report(result, out_dir)
+    _print_suites(result)
+    typer.echo("wrote: " + ", ".join(str(p) for p in written))
+    _say_why_no_plots(out_dir)
+
+
+def _store_names(values: list[str] | None) -> frozenset[str]:
+    """``--allow-store`` values: repeated, or comma-separated."""
+    return frozenset(
+        name.strip() for value in values or () for name in value.split(",") if name.strip()
+    )
+
+
+def _outbound_answered(yes: bool) -> Callable[[Sequence[Flow]], bool]:
+    """B3's question for a target's flows: --yes, RAG_CRUCIBLE_ASSUME_YES=1, or a
+    yes typed at a terminal."""
+
+    def answered(flows: Sequence[Flow]) -> bool:
+        if yes or assume_yes_from_env():
+            return True
+        if _can_confirm():
+            return typer.confirm(
+                "Send run content to the remote or unknown destinations above?",
+                default=False,
+                err=True,
+            )
+        return False
+
+    return answered
+
+
+def _eval_target(
+    spec: RunSpec, spec_path: Path, out: Path | None, *, yes: bool, allow_store: frozenset[str]
+) -> None:
+    """Run a spec with a target: open it (``open_target``: the code notice, the
+    disclosure, the import, the SDK scan and the store gate, the isolation probe,
+    the clean build and the first question), then the suites. Exits 2 when the
+    target cannot be loaded or an acknowledgement is missing, 1 when the probe,
+    a build, the first question or a suite fails; nothing is written then."""
+    out_dir = out if out is not None else Path("results") / spec.name
+    acks = TargetAcknowledgements(
+        outbound=_outbound_answered(yes),
+        allow_store=allow_store,
+        say=lambda line: typer.echo(line, err=True),
+    )
+
+    opened: list[LabTarget] = []
+
+    def say_namespaces() -> None:
+        # A run that stops writes nothing, so this line is the only record of
+        # where build() may have written; open_target prints it for its own stops.
+        line = namespaces_line(opened[0]) if opened else None
+        if line is not None:
+            typer.echo(line, err=True)
+
+    async def run() -> EvalRunResult:
+        lab = await open_target(spec, acks, spec_dir=spec_path.parent)
+        opened.append(lab)
+        try:
+            return await run_eval(spec, target=lab, run_id=new_run_id())
+        except BaseException:
+            say_namespaces()
+            raise
+
+    try:
+        result = asyncio.run(run())
+    except TargetLoadError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    except (ProviderError, QADatasetError, JudgeCacheMissError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    try:
+        spec.verify_content_digests()
+    except ValueError as exc:
+        say_namespaces()
+        typer.echo(f"error: {exc}; it changed during the run, so nothing was written", err=True)
+        raise typer.Exit(code=1) from exc
     written = write_report(result, out_dir)
     _print_suites(result)
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
@@ -586,7 +716,7 @@ def submit(
     worker service should execute the job asynchronously: the worker that runs
     it applies its own outbound policy, with its own environment.
     """
-    spec = _load_spec_or_exit(spec_path)
+    spec = _load_spec_or_exit(spec_path, "submit")
     _require_runnable_suites_or_exit(spec)
     if queue_only:
         flows = describe_flows(spec, "submit")
@@ -721,7 +851,7 @@ def _refuse_served_target(spec_path: Path) -> None:
     except (SpecError, ValueError, OSError):
         return
     if spec.target is not None:
-        typer.echo(f"error: {spec_path}: {TARGET_SPEC_CLI_REFUSAL}", err=True)
+        typer.echo(f"error: {spec_path}: {_target_refusal('serve')}", err=True)
         raise typer.Exit(code=2)
 
 

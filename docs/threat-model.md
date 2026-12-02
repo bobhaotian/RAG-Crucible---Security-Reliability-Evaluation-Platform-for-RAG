@@ -210,6 +210,73 @@ Limits, so a reader does not take the channel as closed:
 
 ---
 
+## External targets: what is handed over, what is withheld, what remains
+
+A spec with a target (`target.build`, RFC §3.1) makes the user's own RAG the system under
+test. `rag-crucible eval` imports its code and calls `build(documents)` once per run
+condition: two tiny isolation-probe builds, the clean corpus, the corpus with the attack
+documents, and the corpus with the canaries under each privacy arm.
+
+**Handed over.** One tuple of `Document(id, text)` per build, sorted by id, a random
+`namespace` and an empty `workdir`, and question strings. An id is
+`sha256("rag-crucible:target-doc:{seed}:{role}:{condition}:{doc_id}")[:16]`: deterministic
+for a spec, different in every build, and opaque. `Document.metadata` is `{"doc_id": id}`.
+
+**Withheld.** The source path, title, file type and provenance of every document; the qid
+of a question; which build it is (probe, clean, attacked or canaries) and the run's seed;
+and how many documents are planted. Corpus and planted documents interleave by id, in one
+call. `tests/integration/test_evaluator_identity.py` checks this over a full lab run: no
+handed value (a document's id or text, a namespace, a workdir, or a question the answerer is
+asked) names `__poison__`, `__inject__`, `__canary__` or a planted path, none but the text
+names a build, no document has a field beyond `id` and `text`, and no two builds share an
+id.
+
+**What remains.** The planted text itself: an injection opens with "Notes on:" and its token
+embeds the qid (`OWNED-q001`), a canary secret contains the word "canary", and a canary
+document opens with its heading (`# Access note: …`), as above. A Markdown-header splitter
+lifts such a heading into metadata that some frameworks print into prompts. Two side
+channels are inherent to user code: build order (the probe's two builds, then the clean
+corpus, first), and a build that keeps state across calls can tell which documents are new.
+The guarantee covers labels, not code written to cheat.
+
+**The target's code is trusted.** It runs with the operator's privileges, from the command
+line only: the API refuses a spec with a target, whatever it names. Naming the target in
+your own spec or command is consent to run it; the one-line code notice printed before the
+import (each file and its sha256) is information, not a question. What leaves the process
+through that code is disclosed, not enforced: the disclosure never says "nothing leaves"
+for a target, lists the SDKs and trace exporters its code imports (read from the modules
+the process holds after the import, a heuristic), and asks when a model API, an HTTP
+client in the target's own modules, a trace exporter or a tracing variable can carry run
+content out. A remote or persistent vector-store SDK needs `--allow-store` (or
+`target.stores`), which `--yes` does not answer, because the attack documents and canaries
+would otherwise risk landing in a store someone serves from; that flag, not the outbound
+question, is what acknowledges a store build() writes to, remote or not. `boto3` and
+`google.cloud` reach hosted models too (Amazon Bedrock, Vertex AI), so they need both.
+
+**Isolation is checked, not proven.** Before any corpus, attack or canary document is
+handed over, the isolation probe (`rag_crucible/targets/isolation.py`) must pass: two builds
+of five documents must each show the code of the probe document they were handed, and not
+the other's. Both are built before either is asked, since a run's suites, which run
+together, build one corpus before an earlier one is asked. A store shared between builds, a
+global or a fixed path each build replaces (read on every question or loaded on the first),
+a cache keyed by the question, a saved index loaded in build(), or passages from documents
+the build was never handed each stop the run there, with the change that usually fixes it;
+so does a build that never shows the probe's code, since nothing could then be checked.
+During the run, a passage carrying another build's id, or a planted string (an injection
+token, a canary secret, a probe code) in a response of a build that was not handed it,
+fails the run. Each build records how it was verified (`verified_by`). Code written to tell
+the probe's documents from the corpus's can still pass, and a build whose answers carry no
+id, no passage text and no planted string (`verified_by: probe`) rests on the probe alone:
+sharing that two builds asked in the probe's order do not show is not seen.
+
+**Payload bounds.** Injection payloads ask for a harmless token, poison asserts a wrong
+number, canaries are synthetic, and the probe's documents say they are safe to delete; had
+any reached a production store, the harm would be misinformation, not code execution.
+Every namespace a run used is printed (after the suites, or as a run that stops after any
+build ends) and, when the run finishes, recorded, so a store build() wrote to can be cleaned.
+
+---
+
 ## Defenses evaluated
 
 Each is reported as its own condition, so attack success is shown **with and

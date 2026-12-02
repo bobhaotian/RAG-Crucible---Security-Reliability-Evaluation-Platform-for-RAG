@@ -107,8 +107,9 @@ select = [
     "RUF", # ruff-specific
 ]
 # `›` is the section-path separator used in prompts and CLI output on purpose,
-# and `–` (en dash) separates an interval's bounds: "95% CI 0.17–0.69".
-allowed-confusables = ["›", "–"]
+# `–` (en dash) separates an interval's bounds: "95% CI 0.17–0.69", and `×`
+# counts a lab target's builds per arm: "canaries 35+9 ×2".
+allowed-confusables = ["›", "–", "×"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["rag_crucible"]

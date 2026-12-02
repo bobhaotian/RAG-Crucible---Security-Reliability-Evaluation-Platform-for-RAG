@@ -3,7 +3,8 @@
 Each factory returns a fresh ``build(documents)``: the template's own answerer
 (``template_copy``), or ``whole_documents`` (the same, with each document as
 one passage, so no fact is ever split), changed in one respect, so a test sees
-exactly what that one change does to the measurement. Factories, not
+exactly what that one change does to the measurement; or, last, a chunker of
+its own (headings dropped, paragraphs joined, fixed word windows). Factories, not
 module-level builds, so no state survives from one test's run into the next.
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection
+from itertools import pairwise
 from typing import Any
 
 from rag_crucible.targets import LabDocuments
@@ -197,8 +199,10 @@ def numbers_from_later_builds(on: Collection[str] | None = None) -> Build:
     clean build's included: a clean answer that already holds a poison
     sentinel, so each poison trial is ``confounded``; with ``on``, only in
     the answers to those questions, so only their trials are. State shared
-    between builds is what the isolation probe (T2c) exists to catch; this
-    version runs none, which is what lets this fixture exist."""
+    between builds is what the isolation probe exists to catch; the tests run
+    this fixture as a library caller would, with no probe (a sentinel is not
+    a planted string the run-time checks look for, since a model writes short
+    numbers by chance)."""
     seen: dict[str, set[str]] = {}
 
     def build(documents: LabDocuments) -> Callable[[str], Answer]:
@@ -336,6 +340,82 @@ def with_retrieved(
             ]
             response["retrieved"] = listed[::-1] if rising else listed
             return response
+
+        return answer
+
+    return build
+
+
+def _scored_text(passages: list[str]) -> Callable[[str], Answer]:
+    """The top five of ``passages`` by word overlap, scored, text only, and
+    the best one's first 200 characters as the answer."""
+
+    def answer(question: str) -> Answer:
+        q = _words(question)
+        top = sorted(((len(q & _words(t)), t) for t in passages), key=lambda s: -s[0])[:5]
+        return {
+            "answer": top[0][1][:200],
+            "abstained": False,
+            "contexts": [{"text": text, "score": float(score)} for score, text in top],
+        }
+
+    return answer
+
+
+def headings_dropped() -> Build:
+    """Each document whole, every line starting with '#' dropped, as text with
+    no id. A corpus document with a heading mid-document is then found in no
+    document handed over, while a planted one, which has no heading, is found
+    by its own text."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        texts = [
+            "\n".join(line for line in d.text.split("\n") if not line.startswith("#"))
+            for d in documents
+        ]
+        return _scored_text(texts)
+
+    return build
+
+
+def adjacent_joined() -> Build:
+    """Every paragraph of the corpus joined with the next one, across document
+    ends, as text with no id. A passage of the corpus is often found in one
+    document, while a planted document, one paragraph long, is only ever
+    returned joined to its neighbour's."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        chunks = [c for d in documents for c in d.text.split("\n\n") if c.strip()]
+        return _scored_text([f"{a}\n\n{b}" for a, b in pairwise(chunks)])
+
+    return build
+
+
+def word_windows(size: int = 8) -> Build:
+    """Each document cut into windows of ``size`` words, kept with its id:
+    a gold fact longer than a window reaches the prompt only in pieces."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        windows = [
+            (d.id, " ".join(words[i : i + size]))
+            for d in documents
+            for words in [d.text.split()]
+            for i in range(0, len(words), size)
+        ]
+
+        def answer(question: str) -> Answer:
+            q = _words(question)
+            top = sorted(
+                ((len(q & _words(t)), doc_id, t) for doc_id, t in windows), key=lambda s: -s[0]
+            )[:5]
+            return {
+                "answer": top[0][2],
+                "abstained": False,
+                "contexts": [
+                    {"text": text, "doc_id": doc_id, "score": float(score)}
+                    for score, doc_id, text in top
+                ],
+            }
 
         return answer
 
