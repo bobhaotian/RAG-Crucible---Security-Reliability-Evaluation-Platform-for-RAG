@@ -27,6 +27,7 @@ import {
   BY_CONSTRUCTION,
   FLAG_MARK,
   MIN_DISCORDANT,
+  NO_LIFT_FOR_TARGET,
   armCosts,
   barText,
   betterOf,
@@ -71,6 +72,7 @@ import {
   subsetTag,
   subsetted,
   subsettedOf,
+  targetRankings,
   tradeoffRadar,
   trueZeroMark,
   unlikeAside,
@@ -139,6 +141,59 @@ function Panel({
         </div>
       ))}
     </section>
+  );
+}
+
+/** A target's retrieval, in place of the rerank lift it cannot have: its own
+ *  rankings, `| metric | context | retrieved |` as summary.md prints them,
+ *  with no lift and no difference (two observations, not two conditions).
+ *  Nothing for a run with no ranking variant. */
+function TargetRetrieval({ results, onDrill }: PanelProps) {
+  const ranked = targetRankings(results);
+  if (ranked === undefined) return null;
+  const cell = (r: Reading | undefined, name: string) => (
+    <td
+      data-state={r === undefined ? "absent" : readingState(r)}
+      className={r && !r.measured ? "na" : undefined}
+      title={r && !r.measured ? r.reason : undefined}
+    >
+      {r === undefined ? "—" : formatReading(r, 3, name)}
+    </td>
+  );
+  return (
+    <Panel
+      title="Retrieval: your rankings"
+      drill={{ suite: "retrieval", label: "per-question rankings" }}
+      onDrill={onDrill}
+      notMeasured={ranked.unmeasured}
+      subsets={ranked.subsets}
+    >
+      <p className="hint">
+        Scored on what the target's answers reported: <code>context</code> is the passages its
+        prompt held{ranked.hasRetrieved ? ", " : "; it returned no "}
+        <code>retrieved</code>
+        {ranked.hasRetrieved ? " the deeper ranking it returned" : " ranking"}.
+      </p>
+      <table className="rankings">
+        <thead>
+          <tr>
+            <th>metric</th>
+            <th>context</th>
+            {ranked.hasRetrieved && <th>retrieved</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {ranked.rows.map((row) => (
+            <tr key={row.name}>
+              <td>{row.name}</td>
+              {cell(row.context, row.name)}
+              {ranked.hasRetrieved && cell(row.retrieved, row.name)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="hint no-lift">{NO_LIFT_FOR_TARGET}</p>
+    </Panel>
   );
 }
 
@@ -287,7 +342,7 @@ export function TradeoffRadar({ results, onDrill }: PanelProps) {
 
 export function RerankLift({ results, onDrill }: PanelProps) {
   const { rows, axis, hasOn, unmeasured: missing, subsets } = rerankLift(results);
-  if (rows.length === 0) return null;
+  if (rows.length === 0) return <TargetRetrieval results={results} onDrill={onDrill} />;
   if (axis === undefined) {
     // Nothing to place on an axis: no empty 0.000–1.000 track, just the reasons.
     return (

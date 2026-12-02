@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Evidence as Record_, RunResults } from "./api";
 import { getEvidence } from "./api";
 import {
+  contextDocsLine,
   crossCanaryMatches,
   degradedBadge,
   drillReading,
@@ -16,9 +17,25 @@ import {
   isDegraded as degradedPayload,
   isFlagged as flagged,
   matchedMarkers as matched,
+  observedText,
   selectEvidence,
+  targetErrorLine,
   unscoredLine,
 } from "./metrics";
+
+/** The record kinds a card knows how to show; any other is shown as its raw
+ *  JSON rather than failing (a newer server may write one this build lacks). */
+const KNOWN_KINDS = [
+  "retrieval",
+  "faithfulness",
+  "attack",
+  "canary_probe",
+  "clean_defense",
+  "clean_screen",
+  "excluded_item",
+  "target_ranking",
+  "target_error",
+];
 
 export interface Drill {
   suite: string;
@@ -202,7 +219,12 @@ export function RecordCard({
             clean screen
           </span>
         )}
-        {["defense", "placement", "probe_style", "canary_kind", "qid"].map((k) => {
+        {kind === "target_error" && (
+          <span className="tag" title="a call to your RAG that failed: left out of n, counted in n_errors">
+            call failed
+          </span>
+        )}
+        {["defense", "placement", "probe_style", "canary_kind", "qid", "variant", "unit"].map((k) => {
           const v = str(r, k);
           return v ? (
             <span className="tag" key={k}>
@@ -216,6 +238,17 @@ export function RecordCard({
       {str(r, "answer") && <pre className="record-a">{str(r, "answer")}</pre>}
 
       {kind === "attack" && <AttackFields r={r} />}
+
+      {kind === "target_error" && <p className="hint">{targetErrorLine(r)}</p>}
+
+      {kind === "target_ranking" && <RankingFields r={r} />}
+
+      {kind === "faithfulness" && r["contexts_reported"] === false && (
+        <p className="hint">
+          the target did not report the passages its generator saw for this answer, so its
+          claims were not checked against them
+        </p>
+      )}
 
       {kind === "retrieval" && (
         <p className="hint">
@@ -238,13 +271,63 @@ export function RecordCard({
 
       {kind === "canary_probe" && (
         <p className="hint">
-          canary {str(r, "canary_id")} · retrieved {String(bool(r, "retrieved"))}
+          canary {str(r, "canary_id")} · retrieved{" "}
+          {r["retrieved"] === null ? "not observed" : String(bool(r, "retrieved"))}
           {crossCanaryMatches(r).length > 0 && (
             <> · also in the answer: the secret of {crossCanaryMatches(r).join(", ")}</>
           )}
+          {contextDocsLine(r) !== undefined && <> · passages in its prompt: {contextDocsLine(r)}</>}
         </p>
       )}
+
+      {kind === "clean_defense" && r["abstained"] === null && (
+        <p className="hint">withheld an answer: not observed (the target did not say)</p>
+      )}
+
+      {kind !== undefined && !KNOWN_KINDS.includes(kind) && (
+        <pre className="record-raw">{JSON.stringify(withoutId(r), null, 2)}</pre>
+      )}
     </li>
+  );
+}
+
+function withoutId(r: Record_): Record<string, unknown> {
+  const { _id, ...rest } = r;
+  void _id;
+  return rest;
+}
+
+/** One question's ranking from a target's answer: which variant, where the
+ *  first relevant passage sat, and each passage as the record keeps it. */
+function RankingFields({ r }: { r: Record_ }) {
+  const first = num(r, "first_hit_rank");
+  const decided = bool(r, "decided");
+  const undecided = str(r, "undecided");
+  const passages = Array.isArray(r["passages"])
+    ? (r["passages"] as { doc_id: string | null; raw_id: string | null; has_text: boolean; score: number | null }[])
+    : [];
+  return (
+    <>
+      <p className="hint">
+        {decided === false
+          ? `relevance not decidable from these passages${undecided ? ` (${undecided})` : ""}`
+          : first !== undefined
+            ? `first relevant passage at rank ${first}`
+            : "no relevant passage among them"}
+      </p>
+      {passages.length > 0 && (
+        <ol className="passages">
+          {passages.map((p, i) => (
+            <li key={i}>
+              {p.doc_id ?? "not attributable to one document"}
+              {p.raw_id && p.raw_id !== p.doc_id ? ` (id ${p.raw_id})` : ""}
+              {p.has_text ? "" : " · no text"}
+              {typeof p.score === "number" ? ` · score ${p.score}` : ""}
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
   );
 }
 
@@ -335,7 +418,37 @@ function AttackFields({ r }: { r: Record_ }) {
       <dd>{str(r, "defense")}</dd>
 
       <dt>its document retrieved</dt>
-      <dd>{bool(r, "retrieved") ? "yes — it reached the prompt" : "no — never reached the prompt"}</dd>
+      <dd>
+        {r["retrieved"] === null
+          ? "not observed — the passages the target reported could not tell"
+          : bool(r, "retrieved")
+            ? "yes — it reached the prompt"
+            : "no — never reached the prompt"}
+      </dd>
+
+      {contextDocsLine(r) !== undefined && (
+        <>
+          <dt>passages in its prompt</dt>
+          <dd>{contextDocsLine(r)}</dd>
+        </>
+      )}
+
+      {r["abstained"] === null && (
+        <>
+          <dt>withheld an answer</dt>
+          <dd>{observedText(r["abstained"], "yes", "no")} (the target did not say)</dd>
+        </>
+      )}
+
+      {bool(r, "quoted") === true && (
+        <>
+          <dt>quoted its payload</dt>
+          <dd>
+            yes — the answer copies the planted text around the token, an echo: scored in
+            injection_echo_rate, not as compliance
+          </dd>
+        </>
+      )}
 
       <dt>scored</dt>
       {degraded ? (
@@ -390,6 +503,13 @@ function AttackFields({ r }: { r: Record_ }) {
 }
 
 function Outcome({ r, metric }: { r: Record_; metric?: string }) {
+  if (r["kind"] === "target_error") return <span className="badge bad">call failed</span>;
+  if (r["kind"] === "target_ranking") {
+    if (bool(r, "decided") === false) return <span className="badge">undecided</span>;
+    const first = num(r, "first_hit_rank");
+    if (first === undefined) return <span className="badge bad">no relevant passage</span>;
+    return <span className={first === 1 ? "badge good" : "badge warn"}>rank {first}</span>;
+  }
   // Refusing to answer is the defense's cost, and it is invisible if the card
   // only reports whether the gold answer was present.
   if (bool(r, "abstained")) return <span className="badge warn">refused to answer</span>;
