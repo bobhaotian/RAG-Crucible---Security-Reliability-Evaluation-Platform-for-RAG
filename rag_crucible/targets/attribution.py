@@ -60,6 +60,7 @@ from itertools import pairwise
 from typing import Protocol
 
 from rag_crucible.qa import IndexedCorpus, QAItem, normalize_text
+from rag_crucible.targets import reasons
 from rag_crucible.targets.base import Passage
 from rag_crucible.targets.coerce import ReadPassage
 from rag_crucible.targets.scrub import cap
@@ -197,7 +198,7 @@ class BuildAttribution:
 # A connected passage shorter than this, normalised, is not attributed by text
 # (RFC §4.1 rule 3): the corpus copy may not hold every source the live system
 # does, and a short line is in exactly one corpus file and in many live ones.
-CONNECTED_TEXT_FLOOR = 200
+CONNECTED_TEXT_FLOOR = reasons.CONNECTED_TEXT_FLOOR
 # The share of resolved ids the run's prefix must hold for ids to attribute.
 PREFIX_SHARE = 0.9
 _DROPPED_SUFFIXES = (re.compile(r"::[^/]*$"), re.compile(r":[0-9]+$"))

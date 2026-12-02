@@ -93,12 +93,12 @@ from rag_crucible.targets.errors import TargetCallFailed
 from rag_crucible.targets.lab import lab_target_of
 from rag_crucible.targets.managed import TargetLike, as_target, is_external
 from rag_crucible.targets.reasons import (
-    ATTR_CONNECTED,
     R_LABELS,
     R_RERANK,
     TXT_NO_TEXT,
     TXT_NOT_FOUND,
     r_attr,
+    r_attr_connected,
     r_ctx,
     r_depth,
     r_order,
@@ -458,7 +458,7 @@ async def _run_external(
         # most of them share, so no answer's attribution depends on call order.
         attributed = connected.attribute([(item.question, o) for item, o in answered])
         answered = [(item, o) for (item, _), o in zip(answered, attributed, strict=True)]
-        attr = partial(_connected_attr, hint=connected.attr_hint())
+        attr = partial(r_attr_connected, hint=connected.attr_hint())
 
     holders = {item.qid: _holders(system, item) for item, _ in answered}
     messages = [e.message for e in errors]
@@ -565,12 +565,6 @@ def _external_metrics(
         metrics.append(scored(f"ndcg@{k}", [ndcg_at_k(r, k) for r in ranks], deep))
     metrics.append(scored("mrr", [reciprocal_rank(r) for r in ranks], rank_gate))
     return metrics
-
-
-def _connected_attr(k: int, n: int, *, hint: str) -> str:
-    """R_ATTR for a connected target: ids resolve under corpus.documents, and
-    the prefixes seen, when they resolved under several."""
-    return r_attr(k, n, ATTR_CONNECTED, hint)
 
 
 def _rerank_unsupported(config: RetrievalSuiteConfig) -> list[Metric]:

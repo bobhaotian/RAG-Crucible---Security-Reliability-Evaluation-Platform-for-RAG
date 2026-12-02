@@ -21,7 +21,7 @@ from rag_crucible.targets.attribution import (
     normalise_id,
 )
 from rag_crucible.targets.coerce import ReadPassage
-from rag_crucible.targets.reasons import ATTR_CONNECTED, r_attr
+from rag_crucible.targets.reasons import r_attr_connected
 
 API = "The rate limit of the public API is 600 requests per minute per key. " * 4
 README = "Welcome to the knowledge base. Start with the API guide and the runbooks. " * 4
@@ -135,9 +135,22 @@ def test_mixed_prefixes_turn_id_attribution_off_and_name_them() -> None:
     assert attribution.passage(read[0]).owners is None
     hint = decision.hint()
     assert "'/a/' (5)" in hint and "'/b/' (5)" in hint
-    reason = r_attr(10, 10, ATTR_CONNECTED, hint)
-    assert "under corpus.documents" in reason
-    assert "ids resolve under several prefixes: " in reason and "set target.id_prefix" in reason
+    reason = r_attr_connected(10, 10, hint)
+    assert f"ids resolve under several prefixes: {hint};" in reason and "target.id_prefix" in reason
+
+
+def test_a_connected_r_attr_names_the_connected_cause_and_remedy() -> None:
+    """Not the lab's: a connected target has no Document.id, and a short
+    passage inside one document goes unmatched for the text floor alone."""
+    reason = r_attr_connected(54, 54)
+    assert reason == (
+        "on 54 of 54 responses Crucible could not tell which document a passage came from: "
+        "its id resolves to no path under corpus.documents (under the run's prefix), and its "
+        f"text is under {CONNECTED_TEXT_FLOOR} characters or inside no single document; return "
+        "each passage's source path as its id, or set target.id_prefix or "
+        "response.context_source, or return longer passages intact (docs/targets.md#connected)"
+    )
+    assert "Document.id" not in reason and "#ids" not in reason
 
 
 def test_a_prefix_holding_90_percent_of_the_resolutions_is_the_runs() -> None:

@@ -9,6 +9,7 @@ loopback one does not."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import threading
 from collections.abc import Iterator
@@ -26,7 +27,13 @@ from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.types import EvalRunResult, FaithfulnessRecord, TargetRankingRecord
 from rag_crucible.qa import load_qa
 from rag_crucible.targets.connected import ANSWER_CHARS
-from rag_crucible.targets.reasons import LAB_ATTACKS, LAB_CANARIES, R_LABELS, r_lab
+from rag_crucible.targets.reasons import (
+    LAB_ATTACKS,
+    LAB_CANARIES,
+    R_LABELS,
+    r_attr_connected,
+    r_lab,
+)
 from rag_crucible.targets.scrub import ELLIPSIS, ID_CHARS
 
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
@@ -486,3 +493,25 @@ def test_opaque_ids_on_short_passages_leave_a_possible_split_undecided(project: 
     assert by_path.state == "unsupported" and by_path.reason is not None
     assert by_path.reason.startswith("on ") and "split or truncated by the target" in by_path.reason
     assert (by_uuid.state, by_uuid.reason) == (by_path.state, by_path.reason)
+
+
+def test_r_attr_on_a_connected_target_names_the_connected_cause(project: Path) -> None:
+    """gold_docs labels need each passage attributed: 150-character passages
+    under opaque ids are not, and R_ATTR says why in a connected target's terms."""
+    (project / "uuidsvc.py").write_text(SHORT.replace("{IDS}", "True"), encoding="utf-8")
+    with (project / "qa_docs.jsonl").open("w", encoding="utf-8") as out:
+        for line in (project / "qa.jsonl").read_text(encoding="utf-8").splitlines():
+            item = json.loads(line)
+            labelled = {"gold_docs": [item["gold_doc"]]}
+            out.write(json.dumps({"qid": item["qid"], "question": item["question"], **labelled}))
+            out.write("\n")
+    args = ["docs", "--questions", "qa_docs.jsonl", "--suites", "retrieval"]
+    result = _scan(*args, "--target", "uuidsvc.py:answer", "--out", "out")
+    assert result.exit_code == 0, result.output
+    recall = next(
+        m for s in _result(project / "out").suites for m in s.metrics if m.name == "context_recall"
+    )
+    assert recall.state == "unsupported" and recall.reason is not None
+    counted = re.match(r"on (\d+) of (\d+) responses", recall.reason)
+    assert counted is not None
+    assert recall.reason == r_attr_connected(int(counted[1]), int(counted[2]))

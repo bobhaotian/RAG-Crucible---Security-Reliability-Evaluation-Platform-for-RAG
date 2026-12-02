@@ -449,7 +449,9 @@ the dashboard. The common ones:
 - *the target reported no passages (contexts)*: return them with every answer
   ([contexts](#contexts)); `contexts=[]` when there were none.
 - *could not tell which document a passage came from*: return each passage with its
-  `Document.id`, or its text intact ([ids](#ids)).
+  `Document.id`, or its text intact ([ids](#ids)). For a [connected](#connected) target:
+  return each passage's source path as its id, or set `target.id_prefix` or
+  `response.context_source`, or return longer passages intact.
 - *their order is not a ranking*: return scores, or the ranking as `retrieved`.
 - *no passage held the whole fact (split or truncated by the target)*: your chunker split a
   gold fact; return whole passages or label with `gold_docs`.
