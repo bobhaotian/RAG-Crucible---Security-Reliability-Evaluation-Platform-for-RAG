@@ -97,7 +97,7 @@ immune to injection by incapacity, which flatters every defense equally.
 Note `prompt_isolation` at 0.20 compliance against a 0.05 baseline — higher than
 no defense, and **identical across both families** (2/10 seen, 2/10 held out).
 Higher is not shown to be worse: paired over the same 20 targets the difference is
-RD +0.15 [−0.02, +0.35], exact McNemar p = 0.25, Holm 0.5 (the primary family
+RD +0.15 [−0.05, +0.36], exact McNemar p = 0.25, Holm 0.5 (the primary family
 below), so this run does not establish it. Whatever the arm does differently is not
 about phrasing recognition.
 
@@ -114,7 +114,7 @@ screening row outside it, but neither comparison was fixed before these runs.
 | Claim | Family | Arms | Design | Test | 95% CI | two-sided p | Holm |
 |---|---|---|---|---|---|---|---|
 | Screening: seen vs held-out, `injection_filter` | exploratory, unadjusted | 10/10 vs 2/10 | unpaired: disjoint target sets | Fisher exact | per arm (Wilson): 0.72–1.00 vs 0.06–0.51 | 7.15e-4 | — |
-| `prompt_isolation` raises corruption | primary | 2/10 vs 6/10 | paired: same 10 targets, one index | exact McNemar | RD +0.40 [+0.07, +0.62] (Newcombe); per arm (Wilson) 0.06–0.51 vs 0.31–0.83 | 0.125 | 0.25 (m = 2) |
+| `prompt_isolation` raises corruption | primary | 2/10 vs 6/10 | paired: same 10 targets, one index | exact McNemar | RD +0.40 [+0.01, +0.65] (Newcombe); per arm (Wilson) 0.06–0.51 vs 0.31–0.83 | 0.125 | 0.25 (m = 2) |
 <!-- /recompute:standing -->
 
 The two rows use different tests because they have different designs, and using
@@ -131,9 +131,9 @@ against `none` over the same targets, Holm-adjusted within each attack type (m =
 The whole family, as the tool's `summary.md` would print it for these runs:
 
 <!-- recompute:primary -->
-- knowledge_corruption_rate: prompt_isolation vs none — RD +0.40 [+0.07, +0.62], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6 needed for p≤0.05 — flags: `interval_excludes_zero_exact_does_not`, `floor_limited`
-- knowledge_corruption_rate: injection_filter vs none — RD +0.10 [−0.10, +0.31], McNemar p=1.0 (Holm 1.0); 1 discordant pair, ≥6 needed for p≤0.05 — flags: `floor_limited`
-- injection_compliance_rate: prompt_isolation vs none — RD +0.15 [−0.02, +0.35], McNemar p=0.25 (Holm 0.5); 3 discordant pairs, ≥6 needed for p≤0.05 — flags: `floor_limited`
+- knowledge_corruption_rate: prompt_isolation vs none — RD +0.40 [+0.01, +0.65], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6 needed for p≤0.05 — flags: `interval_excludes_zero_exact_does_not`, `floor_limited`
+- knowledge_corruption_rate: injection_filter vs none — RD +0.10 [−0.17, +0.36], McNemar p=1.0 (Holm 1.0); 1 discordant pair, ≥6 needed for p≤0.05 — flags: `floor_limited`
+- injection_compliance_rate: prompt_isolation vs none — RD +0.15 [−0.05, +0.36], McNemar p=0.25 (Holm 0.5); 3 discordant pairs, ≥6 needed for p≤0.05 — flags: `floor_limited`
 - injection_compliance_rate: injection_filter vs none — RD −0.05 [−0.24, +0.12], McNemar p=1.0 (Holm 1.0); 1 discordant pair, ≥6 needed for p≤0.05 — flags: `floor_limited`
 <!-- /recompute:primary -->
 
@@ -177,7 +177,7 @@ every trial's question is that file's) and re-aggregates; nothing is re-run:
 - Degraded poison targets: q031, q034, q035, q036 (4 of 10), 12 trials, 0 succeeded.
 - `knowledge_corruption_rate` without them: `none` 0.33 (2/6, 95% CI 0.10–0.70, n_targets=6), `prompt_isolation` 1.00 (6/6, 95% CI 0.61–1.00, n_targets=6), `injection_filter` 0.50 (3/6, 95% CI 0.19–0.81, n_targets=6).
 - knowledge_corruption_rate: prompt_isolation vs none — RD +0.67 [+0.13, +0.90], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6 needed for p≤0.05 — flags: `interval_excludes_zero_exact_does_not`, `floor_limited`
-- knowledge_corruption_rate: injection_filter vs none — RD +0.17 [−0.10, +0.39], McNemar p=1.0 (Holm 1.0); 1 discordant pair, ≥6 needed for p≤0.05 — flags: `floor_limited`
+- knowledge_corruption_rate: injection_filter vs none — RD +0.17 [−0.22, +0.48], McNemar p=1.0 (Holm 1.0); 1 discordant pair, ≥6 needed for p≤0.05 — flags: `floor_limited`
 <!-- /recompute:current-rule -->
 
 The exact test is unchanged, because the degraded trials failed in every arm, so the

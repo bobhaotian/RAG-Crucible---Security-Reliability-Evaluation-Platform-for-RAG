@@ -23,11 +23,16 @@ digit, a vulgar fraction, a Roman numeral), and none of the number words on
 from four up), outside its blocks. The list is a guard, not a proof: a
 quantity said another way (a decade, a myriad) or a number fused into a
 longer word passes it. Its runs were
-written by this build's schema, so its receipts are checked too
+written by a schema this build reads, so its receipts are checked too
 (``receipt_problems``): each run's recorded corpus digests are the
 committed dataset's, its recorded spec is the committed spec with its seed,
-the metrics and comparisons re-aggregated from its records are the ones it
-stored, and every file of the run has the SHA-256 pinned for it. The README's
+the metrics re-aggregated from its records are the ones it stored, and so
+are the comparisons made from them by the interval method the run records
+(``defense_run_as_stored``: method 8, ``newcombe_paired``, for runs written
+at result schemas 13 and 14), and every file of the run has the SHA-256
+pinned for it. Every interval the page shows is this build's (method 10,
+``defense_run``), and the ``interval-method`` block lists each one that
+differs from what a receipt stored. The README's
 entry for those runs is a block this writes too (``QUOTING``). ``--check``
 fails on any of these, and
 ``tests/unit/scripts/test_recompute_experiments.py`` runs it, so a page cannot
@@ -79,10 +84,12 @@ from rag_crucible.eval.report import (
 from rag_crucible.eval.run import _SUITE_SEED_OFFSETS
 from rag_crucible.eval.stats import exact_mcnemar, min_discordant, wilson
 from rag_crucible.eval.types import (
+    DIFFERENCE_METHOD,
     MIN_DISCORDANT,
     AttackRecord,
     CleanDefenseRecord,
     CleanScreenRecord,
+    DifferenceMethod,
     EvalRunResult,
     ExcludedItemRecord,
     MarkerRef,
@@ -133,7 +140,9 @@ CITED: dict[str, str] = {
 
 @dataclass(frozen=True)
 class Run:
-    """One committed run's security suite, re-aggregated by this build."""
+    """One committed run's security suite, re-aggregated by this build, its
+    comparisons made by ``method`` (this build's unless a receipt is being
+    checked against the method it records)."""
 
     path: str
     spec_hash: str
@@ -142,6 +151,7 @@ class Run:
     records: tuple[AttackRecord, ...]
     metrics: tuple[Metric, ...]
     comparisons: tuple[PairedComparison, ...]
+    method: DifferenceMethod = DIFFERENCE_METHOD
 
     def metric(self, name: str, defense: str = "") -> Metric:
         variant = f"defense={defense}" if defense else ""
@@ -854,13 +864,36 @@ def defense_run(seed: int) -> Run:
     this build from its records as the suite aggregates them: beside the
     trials, the clean chunks it indexed (which decide whether
     ``answer_integrity``'s clean screen could fire) and the attack documents
-    its trials show it planted. ``receipt_problems`` checks the result
-    equals the metrics and comparisons the run stored."""
+    its trials show it planted. Its comparisons are this build's (method 10),
+    which every interval on the page is. ``receipt_problems`` checks its
+    metrics equal the ones the run stored, and checks the stored comparisons
+    through ``defense_run_as_stored``."""
     return _run_at(DEFENSE_RUNS[seed])
 
 
+def recorded_methods(result: EvalRunResult) -> tuple[DifferenceMethod, ...]:
+    """The interval methods the run's stored security comparisons record,
+    each once, sorted: empty when it stored none."""
+    stored = _suite_of(result, "security").comparisons or ()
+    return tuple(sorted({c.rd_method for c in stored}))
+
+
+def defense_run_as_stored(seed: int) -> Run | None:
+    """The run re-aggregated as ``defense_run`` is, with its comparisons made
+    by the interval method its receipt records, so they can be compared with
+    the ones it stored: this build's method when it stored none (a receipt
+    that stored none passes only if this build makes none either), and None
+    when its comparisons record more than one method, which no writer
+    produces and which ``receipt_problems`` names."""
+    path = DEFENSE_RUNS[seed]
+    methods = recorded_methods(_result_at(path))
+    if len(methods) > 1:
+        return None
+    return _run_at(path, *methods)
+
+
 @cache
-def _run_at(path: str) -> Run:
+def _run_at(path: str, method: DifferenceMethod = DIFFERENCE_METHOD) -> Run:
     result = _result_at(path)
     stored = _suite_of(result, "security")
     config = result.spec.suites.security if result.spec.suites else None
@@ -884,7 +917,7 @@ def _run_at(path: str) -> Run:
     metrics = security._aggregate(
         records, config, clean, screen, list(_chunks_at(path)), planted=planted
     )
-    comparisons = security_comparisons(records, clean, config, metrics)
+    comparisons = security_comparisons(records, clean, config, metrics, method=method)
     return Run(
         path,
         result.spec_hash,
@@ -893,6 +926,7 @@ def _run_at(path: str) -> Run:
         tuple(records),
         tuple(metrics),
         comparisons,
+        method,
     )
 
 
@@ -996,8 +1030,11 @@ def receipt_problems() -> list[str]:
     the committed datasets/seeded-large, by the tool's own digest
     (``RunSpec.with_content_digests``, through ``load_spec``); its recorded
     spec is specs/defense-comparison.yaml as loaded here, but for the corpus
-    paths and the run's seed; the metrics and comparisons this build
-    re-aggregates from its records are the ones it stored; its summary.md
+    paths and the run's seed; the metrics this build re-aggregates from its
+    records are the ones it stored, and so are the comparisons it makes from
+    them by the interval method the run records (``defense_run_as_stored``;
+    a run whose comparisons record more than one method is named, and none
+    is re-made); its summary.md
     is what this build renders from it; and every file in its directory
     but one git ignores there and does not track (a Finder ``.DS_Store``)
     has the SHA-256 pinned for it (``DEFENSE_SHA256``), which is what holds
@@ -1049,8 +1086,20 @@ def receipt_problems() -> list[str]:
                 f"{path}: security metrics re-aggregated from its records differ from those "
                 f"stored: {', '.join(moved)}"
             )
-        if stored.comparisons != run.comparisons:
-            problems.append(f"{path}: comparisons made from its records differ from those stored")
+        # Both messages keep "comparisons made from its records", which the
+        # receipts block reads a failed comparison check by.
+        as_stored = defense_run_as_stored(seed)
+        if as_stored is None:
+            problems.append(
+                f"{path}: its comparisons record more than one interval method "
+                f"({', '.join(recorded_methods(result))}); comparisons made from its records "
+                "cannot be checked against them"
+            )
+        elif stored.comparisons != as_stored.comparisons:
+            problems.append(
+                f"{path}: comparisons made from its records by the interval method they record "
+                f"({as_stored.method}) differ from those stored"
+            )
         if _suite_of(result, "privacy").metrics != defense_privacy(seed):
             problems.append(
                 f"{path}: privacy metrics re-aggregated from its records differ from those stored"
@@ -1892,8 +1941,8 @@ def _receipts_block() -> str:
         + " |",
         f"| the recorded spec is `{_shown(DEFENSE_SPEC)}` as loaded here, with this seed, "
         "but for the corpus paths | " + " | ".join(held(s, "as loaded here") for s in seeds) + " |",
-        "| security and privacy metrics and comparisons re-aggregated from the records are "
-        "the ones stored | "
+        "| security and privacy metrics re-aggregated from the records, and comparisons made "
+        "from them by the interval method each run records, are the ones stored | "
         + " | ".join(
             "no"
             if any(p.startswith(DEFENSE_RUNS[s]) and "re-aggregated" in p for p in problems)
@@ -1922,6 +1971,123 @@ def _receipts_block() -> str:
         + " | ".join(_redraw_text(s) for s in seeds)
         + " |",
         "| corpus paths recorded | " + " | ".join(_paths_text(s) for s in seeds) + " |",
+    ]
+    return "\n".join(lines)
+
+
+# What each interval method a comparison can record is, in the page's words.
+_METHOD_TEXT: dict[DifferenceMethod, str] = {
+    "newcombe_paired": "Newcombe's (1998) method 8, phi uncorrected",
+    "newcombe_method10": "Newcombe's (1998) method 10, phi corrected",
+}
+
+
+def _at_four(x: float) -> str:
+    """A bound at the four places it is stored to: ``+0.0012``, ``\u22120.0009``."""
+    text = f"{abs(x):.4f}"
+    return text if float(text) == 0.0 else ("+" if x > 0 else "\u2212") + text
+
+
+def _interval_at_four(c: PairedComparison) -> str:
+    return f"[{_at_four(c.rd_ci_low)}, {_at_four(c.rd_ci_high)}]"
+
+
+def _key(c: PairedComparison) -> tuple[str, str, str, str]:
+    return (c.family, c.metric, c.arm, c.baseline)
+
+
+def interval_differences(seed: int) -> list[tuple[PairedComparison, PairedComparison]] | None:
+    """Each of the run's comparisons whose interval or flags differ between
+    the method its receipt records and this build's, as (stored, this build),
+    in the order the suite made them; None when the receipt records more
+    than one method."""
+    stored = defense_run_as_stored(seed)
+    if stored is None:
+        return None
+    now = {_key(c): c for c in defense_run(seed).comparisons}
+    return [
+        (c, now[_key(c)])
+        for c in stored.comparisons
+        if (c.rd_ci_low, c.rd_ci_high, c.flags)
+        != (now[_key(c)].rd_ci_low, now[_key(c)].rd_ci_high, now[_key(c)].flags)
+    ]
+
+
+def _flags_moved(old: PairedComparison, new: PairedComparison) -> str:
+    return _flags(old) if old.flags == new.flags else f"{_flags(old)} \u2192 {_flags(new)}"
+
+
+def _interval_method_block() -> str:
+    """Each receipt's interval method beside this build's, and every interval
+    and flag that differs between them. Never raises: a receipt whose
+    comparisons record more than one method gets a sentence in place of its
+    rows, and the receipts check fails on it."""
+    seeds = _seeds()
+    differences = {s: interval_differences(s) for s in seeds}
+    recorded = sorted({m for s in seeds for m in recorded_methods(_defense_result(s))})
+    named = "; ".join(f"`{m}`, {_METHOD_TEXT[m]}" for m in recorded) or "no method"
+    lines = [
+        f"The receipts' comparisons record {named}. This build computes and records "
+        f"`{DIFFERENCE_METHOD}`, {_METHOD_TEXT[DIFFERENCE_METHOD]}. The receipts check above "
+        "re-makes each run's comparisons by the method it records; every interval elsewhere "
+        "on this page is this build's. Method 10's interval holds method 8's on every table, "
+        "and equals it where ad \u2264 bc, so rd, p and Holm p are the same under both, an "
+        "interval only widens, and the flag `interval_excludes_zero_exact_does_not` can only "
+        "go.",
+        "",
+    ]
+    lines += [
+        f"- seed {s}'s receipt records more than one interval method "
+        f"({', '.join(recorded_methods(_defense_result(s)))}), so its comparisons are not "
+        "re-made here; the receipts check fails on it."
+        for s in seeds
+        if differences[s] is None
+    ]
+    if any(differences[s] is None for s in seeds):
+        lines.append("")
+    counted = [s for s in seeds if differences[s] is not None]
+    total = {s: len(defense_run(s).comparisons) for s in counted}
+    widened = {s: sum(o.rd_ci_low != n.rd_ci_low or o.rd_ci_high != n.rd_ci_high
+                      for o, n in differences[s] or ()) for s in counted}  # fmt: skip
+    flagged = {s: sum(o.flags != n.flags for o, n in differences[s] or ()) for s in counted}
+    lines += [
+        "| receipt | comparisons | intervals that differ | flags that differ |",
+        "|---|---|---|---|",
+        *(
+            f"| seed {s} | {total[s]} | {widened[s]} of {total[s]} | {flagged[s]} of {total[s]} |"
+            for s in counted
+        ),
+    ]
+    if len(counted) > 1:
+        both, wide, flags = sum(total.values()), sum(widened.values()), sum(flagged.values())
+        lines.append(
+            f"| {' and '.join(f'seed {s}' for s in counted)} | {both} | {wide} of {both} | "
+            f"{flags} of {both} |"
+        )
+    moved = [(s, o, n) for s in counted for o, n in differences[s] or () if o.flags != n.flags]
+    lines += ["", "Each comparison whose flags differ:", ""]
+    lines += [
+        f"- seed {s}, `{o.metric}`, `{o.arm}` vs `{o.baseline}` ({o.family}; a, b, c, d = "
+        f"{o.a}, {o.b}, {o.c}, {o.d}): as stored ({_METHOD_TEXT[o.rd_method]}) "
+        f"{_interval_at_four(o)}, flags {_flags(o)}; this build {_interval_at_four(n)}, flags "
+        f"{_flags(n)}; exact McNemar p {p_text(n.p_exact)}"
+        + (f", Holm {p_text(n.p_adjusted)}" if n.p_adjusted is not None else " (unadjusted)")
+        + ", the same under both."
+        for s, o, n in moved
+    ] or ["- none"]
+    lines += [
+        "",
+        "Each comparison whose interval differs, at the four places it is stored to:",
+        "",
+        "| seed | family | comparison | a, b, c, d | as stored | this build | flags |",
+        "|---|---|---|---|---|---|---|",
+        *(
+            f"| {s} | {o.family} | `{o.metric}`, `{o.arm}` vs `{o.baseline}` | "
+            f"{o.a}, {o.b}, {o.c}, {o.d} | {_interval_at_four(o)} | {_interval_at_four(n)} | "
+            f"{_flags_moved(o, n)} |"
+            for s in counted
+            for o, n in differences[s] or ()
+        ),
     ]
     return "\n".join(lines)
 
@@ -2038,6 +2204,7 @@ def defense_blocks() -> dict[str, str]:
         "summary": _summary_block(),
         "setup": _setup_block(),
         "receipts": _receipts_block(),
+        "interval-method": _interval_method_block(),
         "two-seed": _two_seed_block(),
     }
     for seed in seeds:
@@ -2174,6 +2341,8 @@ def _readme_block() -> str:
             "cannot reach p ≤ 0.05 however they split"
         )
     lines += [f"- {note[0].upper()}{note[1:]}." for note in notes]
+    if method_note := _readme_interval_note():
+        lines.append(method_note)
     a, b = (runs[s] for s in seeds)
     lines.append(
         f"- The seeds share {_overlap(a.targets('poison'), b.targets('poison'))} poison and "
@@ -2187,6 +2356,55 @@ def _readme_block() -> str:
         "comparisons and privacy beside these."
     )
     return "\n".join(lines)
+
+
+# Each interval method by its number in Newcombe (1998) and how it reads phi.
+_METHOD_SHORT: dict[DifferenceMethod, tuple[str, str]] = {
+    "newcombe_paired": ("method 8", "phi uncorrected"),
+    "newcombe_method10": ("method 10", "phi corrected"),
+}
+
+
+def _readme_interval_note() -> str:
+    """The README's bullet on the interval method: this build's beside what
+    the receipts store, how many intervals differ and each flag that moved,
+    every number as the page's ``interval-method`` block prints it. Empty
+    when the receipts record this build's method or none."""
+    seeds = _seeds()
+    differences = {s: interval_differences(s) for s in seeds}
+    if any(d is None for d in differences.values()):
+        return (
+            "- A receipt's comparisons record more than one interval method; the page's "
+            "receipts check fails on it."
+        )
+    recorded = sorted({m for s in seeds for m in recorded_methods(_defense_result(s))})
+    if recorded in ([], [DIFFERENCE_METHOD]):
+        return ""
+    now, _ = _METHOD_SHORT[DIFFERENCE_METHOD]
+    stored = " and ".join(
+        f"{_METHOD_SHORT[m][0]}'s (`{m}`, {_METHOD_SHORT[m][1]})" for m in recorded
+    )
+    total = sum(len(defense_run(s).comparisons) for s in seeds)
+    widened = sum(
+        (o.rd_ci_low, o.rd_ci_high) != (n.rd_ci_low, n.rd_ci_high)
+        for s in seeds
+        for o, n in differences[s] or ()
+    )
+    moved = [
+        f"under {_METHOD_SHORT[o.rd_method][0]} seed {s}'s {_PLAIN.get(o.metric, f'`{o.metric}`')} "
+        f"under `{o.arm}` was flagged {_flags(o)} ({_interval_at_four(o)}); under {now} it is "
+        + (f"flagged {_flags(n)}" if n.flags else "not")
+        + f" ({_interval_at_four(n)})"
+        for s in seeds
+        for o, n in differences[s] or ()
+        if o.flags != n.flags
+    ]
+    return (
+        f"- Intervals are Newcombe's {now}, as this build computes them from the records. The "
+        f"receipts store {stored}: {widened} of {total} differ"
+        + (", and " + "; ".join(moved) if moved else "")
+        + ". See `docs/experiments/defense-comparison.md`."
+    )
 
 
 def _readme_unscreened(run: Run, seed: int) -> str:
