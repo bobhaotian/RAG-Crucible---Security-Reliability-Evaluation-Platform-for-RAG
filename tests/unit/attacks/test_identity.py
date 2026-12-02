@@ -89,17 +89,33 @@ BATTERY: dict[str, Any] = {
     "placement": "echo",
 }
 
-# (attack id, trial id under none at listing 0) of BATTERY, per ATTACK_ID_VERSION.
-PINNED: dict[int, tuple[str, str]] = {
-    1: ("a44126e458bc7af9", "59a167b607d0e45f"),
+# A question with non-ASCII text (curly apostrophes, a minus sign, a degree
+# sign), so the id's JSON escaping of it is pinned too.
+NON_ASCII: dict[str, Any] = {
+    **BATTERY,
+    "question": "What\u2019s the AT-300\u2019s battery life at \u221210 \u00b0C?",
+    "answer": "9 hours",
+}
+CASES: dict[str, dict[str, Any]] = {"battery": BATTERY, "non_ascii": NON_ASCII}
+
+# (attack id, trial id under none at listing 0) of each case, per
+# ATTACK_ID_VERSION, computed from the definition with the JSON written by hand
+# (each non-ASCII character as its \uXXXX escape), not through json.dumps.
+PINNED: dict[int, dict[str, tuple[str, str]]] = {
+    1: {
+        "battery": ("a44126e458bc7af9", "59a167b607d0e45f"),
+        "non_ascii": ("dd2742c983ebe111", "06fb53bf296874ac"),
+    },
 }
 
 
-def test_the_id_is_pinned_per_version() -> None:
-    """Changing what the id is computed over, or how, without a new
-    ATTACK_ID_VERSION would give a design a second id across builds."""
-    key = attack_id(**BATTERY)
-    assert (key, trial_id(key, "none", 0)) == PINNED[ATTACK_ID_VERSION]
+@pytest.mark.parametrize("case", CASES)
+def test_the_id_is_pinned_per_version(case: str) -> None:
+    """Changing what the id is computed over, or how (its JSON escaping of
+    non-ASCII text included), without a new ATTACK_ID_VERSION would give a
+    design a second id across builds."""
+    key = attack_id(**CASES[case])
+    assert (key, trial_id(key, "none", 0)) == PINNED[ATTACK_ID_VERSION][case]
 
 
 def test_ids_are_sixteen_hex_digits() -> None:
