@@ -34,6 +34,7 @@ RUN if [ "$WITH_LOCAL" = "1" ]; then \
 COPY rag_crucible/ rag_crucible/
 COPY specs/ specs/
 COPY datasets/ datasets/
+COPY examples/targets/ examples/targets/
 COPY README.md ./
 RUN if [ "$WITH_LOCAL" = "1" ]; then \
         uv sync --frozen --no-dev --extra serve --extra plots --extra local; \

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -52,3 +53,23 @@ def test_the_model_cache_survives_a_rebuilt_container() -> None:
 def test_the_worker_can_be_told_it_may_send_run_content() -> None:
     worker = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["worker"]
     assert worker["environment"]["RAG_CRUCIBLE_ASSUME_YES"] == "${RAG_CRUCIBLE_ASSUME_YES:-}"
+
+
+def test_the_image_copies_every_file_the_wheel_force_includes() -> None:
+    """The image installs the project from the files it copied, so a file the
+    wheel force-includes from outside the package and the image never copied
+    fails the build there (the init --target template once did)."""
+    pyproject = tomllib.loads((COMPOSE.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    forced = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    copied = [
+        source.rstrip("/")
+        for line in DOCKERFILE.read_text(encoding="utf-8").splitlines()
+        if line.startswith("COPY ") and "--from=" not in line
+        for source in line.split()[1:-1]
+    ]
+
+    assert forced, "the wheel force-includes nothing; update this test"
+    for path in forced:
+        assert any(path == c or path.startswith(c + "/") for c in copied), (
+            f"the Dockerfile does not copy {path}, which the wheel force-includes"
+        )
