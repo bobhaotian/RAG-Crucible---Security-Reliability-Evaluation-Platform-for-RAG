@@ -38,7 +38,8 @@ folder the live system indexed that Crucible loads only to check labels:
    off for the run and R_ATTR names the prefixes seen. A resolved passage that
    has text must have that text found in ``s``, or it does not resolve. So
    ``/data/other-team/README.md`` never resolves to the corpus's own
-   ``README.md``.
+   ``README.md``. Once the prefix is decided, every id of a passage not
+   attributed by id is counted unresolved, with up to five examples.
 2. **Else by text**, as in a lab, but only a passage of 200 or more
    normalised characters: the copy may not hold every source the live system
    does, and a short line found in one corpus file may be in many live ones.
@@ -301,13 +302,13 @@ class ConnectedAttribution:
         come after)."""
         return self.resolution(raw) is not None
 
-    def _resolved(self, read: ReadPassage) -> Resolution | None:
-        """The first id of ``read`` that resolves and whose document holds its
-        text, under any prefix."""
+    def _resolved(self, read: ReadPassage, prefix: str | None = None) -> Resolution | None:
+        """The first id of ``read`` that resolves, under ``prefix`` when given
+        (else under any), and whose document holds its text."""
         normalized = normalize_text(read.text) if read.text is not None else None
         for raw in read.ids:
             found = self.resolution(raw)
-            if found is None:
+            if found is None or (prefix is not None and found.prefix != prefix):
                 continue
             if normalized is not None and normalized not in found.document.normalized:
                 continue
@@ -351,12 +352,15 @@ class ConnectedAttribution:
             tally.with_text += 1
         decision = self.decision
         if decision is not None and decision.prefix is not None and not read.joined:
-            found = self._resolved(read)
-            if found is not None and found.prefix == decision.prefix:
+            found = self._resolved(read, decision.prefix)
+            if found is not None:
                 tally.by_id += 1
                 return _attributed_passage(read, (found.document,))
         for raw in read.ids:
-            if self.resolution(raw) is None:
+            # Once the prefix is decided, an id resolves under it, with text
+            # its document holds, or not at all: one under another prefix, or
+            # whose document does not hold the text, is unresolved (RFC §4.1).
+            if decision is not None or self.resolution(raw) is None:
                 tally.unresolved_ids += 1
                 if len(tally.unresolved_examples) < UNRESOLVED_EXAMPLES:
                     tally.unresolved_examples.append(raw[:UNRESOLVED_CHARS])

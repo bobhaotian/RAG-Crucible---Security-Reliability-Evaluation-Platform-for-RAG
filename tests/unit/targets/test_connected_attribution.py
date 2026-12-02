@@ -107,9 +107,24 @@ def test_one_prefix_for_the_run_and_a_foreign_one_does_not_resolve() -> None:
     passage = attribution.passage(read[-1], counts)
     assert passage.owners is None
     assert counts.unattributed == 1
+    # Refused for its prefix, it is an unresolved id, counted and shown.
+    assert (counts.unresolved_ids, counts.unresolved_examples) == (
+        1,
+        ["/data/other-team/README.md"],
+    )
     owned = attribution.passage(read[0], counts)
     assert owned.owners == frozenset({"id-api.md"}) and owned.source == "api.md"
-    assert counts.by_id == 1
+    assert counts.by_id == 1 and counts.unresolved_ids == 1
+    # Under a foreign prefix but attributed by its text: its id is still unresolved.
+    by_text = attribution.passage(_read("/data/other-team/api.md", text=API), counts)
+    assert by_text.owners == frozenset({"id-api.md", "id-kb/api.md"})
+    # Under the run's prefix, but its document does not hold its text.
+    attribution.passage(_read("/srv/kb/docs/api.md", text="Not in it."), counts)
+    assert counts.unresolved_ids == 3
+    assert counts.unresolved_examples[1:] == ["/data/other-team/api.md", "/srv/kb/docs/api.md"]
+    # An id under the run's prefix wins over one under another, whichever comes first.
+    both = attribution.passage(_read("/data/other-team/api.md", "/srv/kb/docs/api.md", text=API))
+    assert both.owners == frozenset({"id-api.md"})
 
 
 def test_mixed_prefixes_turn_id_attribution_off_and_name_them() -> None:
