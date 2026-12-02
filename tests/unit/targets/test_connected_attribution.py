@@ -5,6 +5,8 @@ from 200 normalised characters up."""
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from rag_crucible.qa import QAItem, normalize_text
@@ -12,6 +14,7 @@ from rag_crucible.targets.attribution import (
     CONNECTED_TEXT_FLOOR,
     DOCS_NOT_IN_COPY,
     FACT_NOT_IN_COPY,
+    UNRESOLVED_CHARS,
     AttributionCounts,
     ConnectedAttribution,
     HandedDocument,
@@ -22,6 +25,7 @@ from rag_crucible.targets.attribution import (
 )
 from rag_crucible.targets.coerce import ReadPassage
 from rag_crucible.targets.reasons import r_attr_connected
+from rag_crucible.targets.scrub import ELLIPSIS
 
 API = "The rate limit of the public API is 600 requests per minute per key. " * 4
 README = "Welcome to the knowledge base. Start with the API guide and the runbooks. " * 4
@@ -137,6 +141,21 @@ def test_mixed_prefixes_turn_id_attribution_off_and_name_them() -> None:
     assert "'/a/' (5)" in hint and "'/b/' (5)" in hint
     reason = r_attr_connected(10, 10, hint)
     assert f"ids resolve under several prefixes: {hint};" in reason and "target.id_prefix" in reason
+
+
+def test_a_prefix_of_several_kib_is_named_cut_at_200_characters() -> None:
+    """R_ATTR's hint, and the record's note that reads it, name each prefix
+    seen: one of 5,000 characters is cut at 200, so the hint stays short."""
+    attribution = _attribution()
+    prefixes = ["/" + "a" * 4998 + "/", "/" + "b" * 4998 + "/"]
+    read = [_read(prefix + "api.md") for prefix in prefixes for _ in range(5)]
+    decision = attribution.settle(read)
+    assert decision.mixed and [n for _, n in decision.counts] == [5, 5]
+    hint = decision.hint()
+    shown = re.findall(r"'([^']*)' \(5\)", hint)
+    assert shown == [p[: UNRESOLVED_CHARS - 1] + ELLIPSIS for p in prefixes]
+    assert all(len(s) == UNRESOLVED_CHARS == 200 for s in shown)
+    assert len(hint) < 500
 
 
 def test_a_connected_r_attr_names_the_connected_cause_and_remedy() -> None:

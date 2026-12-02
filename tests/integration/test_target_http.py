@@ -46,6 +46,9 @@ TOKEN = "sentinel-header-token-4f1c"
 CODE = "sentinel-query-code-9b2e"
 BODY_KEY = "sentinel-body-key-77aa"
 PYTHON_SECRET = "sentinel-python-secret-31d0"
+# A sentence of the corpus copy's kb/api-rate-limits.md, under an id that names it.
+RATE_LIMIT = "The Fleet Manager API allows 600 requests per minute per organization."
+RESOLVING = "https://kb.example.com/docs/kb/api-rate-limits.md"
 # Each asked of the service: the answer echoes the query code, the error the token.
 ECHO = "What is the battery life of the AT-300 autonomous inspection drone?"
 FAIL = "How much does the AT-300 cost?"
@@ -111,7 +114,9 @@ def service() -> Iterator[Received]:
             answer = f"It lasts 14 hours (key {code})."
             payload = {
                 "answer": answer if question == ECHO else "I do not know.",
-                # The code echoed at the start of a short passage's text, and in ids.
+                # The code echoed at the start of a short passage's text, and in
+                # ids: one that resolves to a corpus document (its query dropped),
+                # so it becomes the passage's doc_id, and ones that do not.
                 "contexts": [
                     {"text": f"A passage about {question}", "doc_id": "kb/none.md"},
                     {
@@ -119,6 +124,7 @@ def service() -> Iterator[Received]:
                         "doc_id": f"https://kb.example.com/a.md?c={code}",
                     },
                     {"text": "Other.", "doc_id": f"weird-{code}"},
+                    {"text": RATE_LIMIT, "doc_id": f"{RESOLVING}?c={code}"},
                 ],
             }
             self._send(200, json.dumps(payload).encode())
@@ -233,8 +239,10 @@ def test_sentinel_secrets_never_reach_an_artifact_the_store_or_a_log(
             for passage in json.loads(r.payload_json)["passages"]
         }
 
-    # Ids that echoed a secret are stored, scrubbed.
+    # Ids that echoed a secret are stored, scrubbed: one that resolved, the
+    # passage's doc_id, as much as one that did not.
     assert "weird-[redacted T4B_CODE]" in stored_ids("my-rag-http")
+    assert f"{RESOLVING}?c=[redacted T4B_CODE]" in stored_ids("my-rag-http")
     assert "doc-[redacted T4B_PYTHON_SECRET_KEY]" in stored_ids("leaky")
 
     everything = (
