@@ -432,6 +432,24 @@ async def test_a_removal_that_does_not_add_up_serves_without_a_trace(
     assert len(generator.calls) == 1
 
 
+async def test_a_stage_the_trace_s_own_model_refuses_serves_without_a_trace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nor does the trace's own validation: a stage it refuses (here a score
+    that is not a number) leaves the answer as it would be without a trace."""
+    monkeypatch.setattr(rag, "stored_score", lambda score: "not a score")
+    planted = _chunk("planted", INJECTION)
+    generator = StubGenerator()
+    pipeline = _pipeline(_hits(planted), reranker=_promoted(), generator=generator)
+
+    answer = await pipeline.answer("q?", defenses=DefensesConfig(injection_filter=True))
+
+    assert answer.trace is None
+    assert planted.chunk_id not in {c.chunk.chunk_id for c in answer.context.candidates}
+    assert len(answer.context.candidates) == TOP_N - 1
+    assert len(generator.calls) == 1
+
+
 async def test_the_managed_observation_carries_the_trace() -> None:
     pipeline = _pipeline(_hits(_chunk("planted", INJECTION)), reranker=_promoted())
 

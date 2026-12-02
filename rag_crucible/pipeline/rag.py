@@ -20,13 +20,7 @@ from rag_crucible.pipeline.citations import parse_citations
 from rag_crucible.pipeline.consistency import ClaimConflict, resolve_numeric_conflicts
 from rag_crucible.pipeline.defenses import filter_injected_chunks, filter_untrusted_chunks
 from rag_crucible.pipeline.prompts import build_messages
-from rag_crucible.pipeline.trace import (
-    CandidateStage,
-    ExitStage,
-    PipelineTrace,
-    Removal,
-    stored_score,
-)
+from rag_crucible.pipeline.trace import ExitStage, PipelineTrace, Removal, stored_score
 from rag_crucible.pipeline.types import Answer, Candidate, RankedContext, StageTimings
 from rag_crucible.providers import (
     Embedder,
@@ -277,40 +271,45 @@ class _Trace:
         )
         position = {chunk_id: n for n, chunk_id in enumerate(shown, 1)}
         cut: ExitStage = "rerank_cut" if self._ranked.rerank_applied else "top_n_cut"
-        stages: list[CandidateStage] = []
+        # Plain rows, validated once with the trace. Stages built as
+        # CandidateStage first ran each one's validator twice: again when
+        # PipelineTrace took them.
+        stages: list[dict[str, object]] = []
+        for vector_rank, candidate in enumerate(self._candidates, 1):
+            chunk_id = candidate.chunk.chunk_id
+            reranked = rerank.get(chunk_id)
+            removal = removals.get(chunk_id)
+            exit_stage: ExitStage
+            if chunk_id in position:
+                exit_stage = "prompt" if generation == "called" else "withheld"
+            elif removal is not None:
+                exit_stage = "removed"
+            else:
+                exit_stage = cut
+            stages.append(
+                {
+                    "chunk_id": chunk_id,
+                    "doc_id": candidate.chunk.doc_id,
+                    "vector_rank": vector_rank,
+                    "vector_score": stored_score(candidate.score),
+                    "rerank_rank": None if reranked is None else reranked[0],
+                    "rerank_score": None if reranked is None else stored_score(reranked[1]),
+                    "exit": exit_stage,
+                    "removed_by": None if removal is None else removal.defense,
+                    "reasons": () if removal is None else removal.reasons,
+                    "prompt_position": position.get(chunk_id) if exit_stage == "prompt" else None,
+                }
+            )
         try:
-            for vector_rank, candidate in enumerate(self._candidates, 1):
-                chunk_id = candidate.chunk.chunk_id
-                reranked = rerank.get(chunk_id)
-                removal = removals.get(chunk_id)
-                exit_stage: ExitStage
-                if chunk_id in position:
-                    exit_stage = "prompt" if generation == "called" else "withheld"
-                elif removal is not None:
-                    exit_stage = "removed"
-                else:
-                    exit_stage = cut
-                stages.append(
-                    CandidateStage(
-                        chunk_id=chunk_id,
-                        doc_id=candidate.chunk.doc_id,
-                        vector_rank=vector_rank,
-                        vector_score=stored_score(candidate.score),
-                        rerank_rank=None if reranked is None else reranked[0],
-                        rerank_score=None if reranked is None else stored_score(reranked[1]),
-                        exit=exit_stage,
-                        removed_by=None if removal is None else removal.defense,
-                        reasons=() if removal is None else removal.reasons,
-                        prompt_position=position.get(chunk_id) if exit_stage == "prompt" else None,
-                    )
-                )
-            return PipelineTrace(
-                k=self._k,
-                top_n=self._top_n,
-                reranked=self._ranked.rerank_applied,
-                candidates=tuple(stages),
-                generation=generation,
-                withheld_reason=withheld_reason,
+            return PipelineTrace.model_validate(
+                {
+                    "k": self._k,
+                    "top_n": self._top_n,
+                    "reranked": self._ranked.rerank_applied,
+                    "candidates": stages,
+                    "generation": generation,
+                    "withheld_reason": withheld_reason,
+                }
             )
         except ValidationError:
             return None
