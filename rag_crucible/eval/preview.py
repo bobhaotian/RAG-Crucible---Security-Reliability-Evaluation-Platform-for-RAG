@@ -19,11 +19,16 @@ carry, RFC §4.4) and its needs are tested on the first answer, in the order
 the suites' gates test them on every answer in a metric's scope
 (``rag_crucible.eval.capability``, rule 1); the first need the answer lacks
 names the reason. ATTR for a planted document (the security and privacy
-suites' retrieval rates, ``attribution.includes``) is read on the first
-answer only when no passage of it can be told to come from one document:
-then no planted document can be found among an answer's passages like it.
-When one can and another cannot, whether a planted document is found turns
-on each attacked answer, and the list says that instead of naming the rates.
+suites' retrieval rates, ``attribution.includes``) names them only when no
+passage of the first answer could be attributed, whatever document it came
+from: each is one joined contexts string, or carries neither text nor an id
+that resolves. A planted document is found only by its own id or its own
+text, which no answer of the clean build shows: a passage whose text is in no
+document handed over decides nothing (a planted document's own text may
+still be found), and one found in a corpus document says nothing of how a
+planted document is cut. Unless every passage of the first answer was
+attributed by an id that resolves, the list says that whether one is found
+is read only by the suites, and names none of the rates for it.
 ATTR for ``gold_docs`` labels is the retrieval suite's own
 rule (``attribution.relevance``, which the suite calls too), read by the label
 of the question the preflight asked: a rank metric lacks it when a passage
@@ -46,8 +51,8 @@ target's chunker, R_SPLIT; text a passage's document does not hold on a later
 answer; R_ATTR for a ``gold_docs`` label the question the preflight asked does
 not carry: an attributed passage, or one several documents hold, before a
 passage of no handed document or the gold one, since which documents are gold
-each question's own label says; R_ATTR for a planted document beside a
-passage that cannot be attributed) is not named.
+each question's own label says; R_ATTR for a planted document, found by its
+own id or text) is not named.
 
 **The list cannot read as complete.** Whatever it names from the spec, it
 ends on a line that says it was read from the first answer and that each
@@ -56,10 +61,10 @@ when it shows nothing, ``and no others known before the suites run (…; each
 suite's report is the record)`` (``none known …`` when the spec settles
 nothing either). Each limit of the first answer that applies is said on that
 line, whatever else the list names (``first_answer_limits``: a ``gold_docs``
-label its question does not carry, a planted document beside a passage of no
-single document); with none and nothing shown, that the first answer carried
-what the metrics read; with no question asked, that. The list never says a
-metric will be measured.
+label its question does not carry, a planted document when a passage of the
+first answer was not attributed by its id); with none and nothing shown,
+that the first answer carried what the metrics read; with no question asked,
+that. The list never says a metric will be measured.
 
 **The plan** counts the documents each build is handed: the planted ones are
 drawn by the suites' own functions (``plan_attacks``, ``plan_canaries``), with
@@ -114,6 +119,11 @@ RECORD = "each suite's report is the record"
 SEEN = f"from the first answer, if the others are like it ({RECORD})"
 NOT_ASKED = "no question is asked before the suites"
 CARRIED = "the first answer carried what the metrics read"
+PLANTED_WHY = (
+    "a planted document is found among an answer's passages only by its own id or text, which the "
+    "first answer, like every answer of the clean build, does not show, so whether one is found "
+    "is read only by the"
+)
 GOLD_DOCS_WHY = (
     "whether a passage is relevant to a gold_docs label the first answer's question does not "
     "carry is read only by the retrieval suite"
@@ -431,26 +441,25 @@ def first_answer_limits(
     """Why the first answer cannot show what a metric the list does not name
     will read, each reason that applies: a ``gold_docs`` label the question
     asked does not carry, whose relevance the retrieval suite alone reads; a
-    passage of the first answer no single document holds beside one it does,
-    so whether a planted document is found turns on each attacked answer."""
+    passage of the first answer not attributed by an id that resolves, when
+    the list does not name the planted rates: a planted document is found
+    only by its own id or text, which no answer of the clean build shows."""
     reasons: list[str] = []
     if gold_docs_unread(spec, lab, qa_items):
         reasons.append(GOLD_DOCS_WHY)
     passages = first.contexts if first is not None else None
-    if passages and _unattributed(passages) and not _never_attributed(passages):
+    # None: the planted rates are named R_CTX; never attributed: R_ATTR.
+    if passages is not None and not _never_attributed(passages):
+        ids = frozenset(h.target_id for h in lab.clean_handed())
         keys = emitted(spec, lab, plan.families)
         planted = [
             suite
             for suite in ("security", "privacy")
             if any(k[0] == suite and Needed("ATTR") in _definition(k).needs for k in keys)
         ]
-        if planted:
+        if planted and not _attributed_by_id(passages, ids):
             suites = _and(planted) + (" suites" if len(planted) > 1 else " suite")
-            reasons.append(
-                "a passage of the first answer cannot be told to come from one document, so "
-                f"whether a planted document is among an answer's passages is read only by the "
-                f"{suites}"
-            )
+            reasons.append(f"{PLANTED_WHY} {suites}")
     return reasons
 
 
@@ -599,7 +608,7 @@ def _lacks(
             if key[1] == CONTEXT_RECALL:  # undecided: none relevant, one cannot be told
                 return found.hit is None
             return not found.rank_decided  # one that cannot be told before the first relevant
-        case "ATTR":  # a planted document: found only by a passage attributed to it alone
+        case "ATTR":  # a planted document: found only by its own id or text
             return _never_attributed(passages)
         case "ORD" if retrieved:  # list order is the rank, unless a score rises
             return passages is not None and scores_rise(passages)
@@ -619,16 +628,23 @@ def _cutoff(name: str) -> int:
     return int(name.rsplit("@", 1)[1])
 
 
-def _unattributed(passages: Sequence[Passage]) -> bool:
-    """Some passage cannot be told to come from one document."""
-    return any(p.owners is None or len(p.owners) > 1 for p in passages)
-
-
 def _never_attributed(passages: Sequence[Passage] | None) -> bool:
-    """No passage can be told to come from any document handed over: no
-    planted document is then found among answers like these
-    (``attribution.includes`` is None for every one)."""
-    return bool(passages) and all(p.owners is None for p in passages or ())
+    """No passage could be told to come from a document, whatever document it
+    came from: each is one joined contexts string, or carries neither text
+    nor an id that resolves. No planted document is then found among answers
+    like these (``attribution.includes`` is None for every one). A passage
+    whose text is in no document handed over does not decide it: a planted
+    document's own text may still be found."""
+    return bool(passages) and all(
+        p.owners is None and (p.joined or p.text is None) for p in passages or ()
+    )
+
+
+def _attributed_by_id(passages: Sequence[Passage], ids: frozenset[str]) -> bool:
+    """Every passage was attributed by an id the clean build was handed (one
+    or more passages): a planted document's passage is then found by its own
+    id, if the attacked answers are like these."""
+    return bool(passages) and all(p.raw_id is not None and p.raw_id in ids for p in passages)
 
 
 def _seen_text(

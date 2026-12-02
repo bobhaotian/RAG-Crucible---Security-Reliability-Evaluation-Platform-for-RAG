@@ -116,6 +116,17 @@ SNIPPET_FIRST = (
 )
 # The whole documents joined into one string: one passage, never attributed.
 JOINED = f"from {FIXTURES}.misbehaving import joined_contexts\n\nbuild = joined_contexts()\n"
+# Text with no id, each document whole with its heading lines dropped: a
+# corpus passage is found in no document, a planted one by its own text.
+HEADINGS_DROPPED = (
+    f"from {FIXTURES}.misbehaving import headings_dropped\n\nbuild = headings_dropped()\n"
+)
+# Text with no id, each paragraph joined with the next across document ends:
+# the first answer's passages are each found in one document, a planted
+# document, one paragraph long, never alone.
+ADJACENT_JOINED = (
+    f"from {FIXTURES}.misbehaving import adjacent_joined\n\nbuild = adjacent_joined()\n"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -155,6 +166,7 @@ class _Opened:
     def __init__(self) -> None:
         self.said: list[str] = []
         self.items: list[preview.Unmeasurable] = []
+        self.limits: list[str] = []
         self.plans: list[preview.RunPlan] = []
 
 
@@ -172,7 +184,12 @@ async def _run(
         opened.plans.append(await preview.plan_run(*args, **kwargs))
         return opened.plans[-1]
 
+    def first_answer_limits(*args: Any) -> list[str]:
+        opened.limits = preview.first_answer_limits(*args)
+        return opened.limits
+
     monkeypatch.setattr(run_module, "unmeasurable", unmeasurable)
+    monkeypatch.setattr(run_module, "first_answer_limits", first_answer_limits)
     monkeypatch.setattr(run_module, "plan_run", plan_run)
     acks = TargetAcknowledgements(say=opened.said.append)
     lab = await open_target(spec, acks, spec_dir=tmp_path)
@@ -210,24 +227,26 @@ def _lines_in_order(said: list[str], expected: list[str]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "split_later"),
+    ("source", "split_later", "planted"),
     [
-        (TEMPLATE, True),
-        (TEXT_ONLY, True),
-        (ANSWER_ONLY, False),
-        (IDS_ONLY, False),
-        (RETRIEVED, False),
-        (RISING, False),
+        (TEMPLATE, True, False),
+        (TEXT_ONLY, True, True),
+        (ANSWER_ONLY, False, False),
+        (IDS_ONLY, False, False),
+        (RETRIEVED, False, False),
+        (RISING, False, False),
     ],
     ids=["template", "text-only", "answer-only", "ids-only", "retrieved", "retrieved-rising"],
 )
 async def test_the_list_is_what_results_json_does_not_measure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, split_later: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, split_later: bool, planted: bool
 ) -> None:
     """The list names exactly the metrics results.json reports unsupported or
     inapplicable, but for the retrieval metrics a fact split on a later
     question leaves unsupported (R_SPLIT), which no one answer shows; under
-    both rankings when the first answer returns `retrieved`."""
+    both rankings when the first answer returns `retrieved`. A first answer
+    whose passages are not all attributed by id (text only) says a planted
+    document's retrieval is read by the suites alone."""
     opened, result = await _run(_spec(tmp_path, source), tmp_path, monkeypatch)
 
     uncovered = _uncovered(opened.items, result)
@@ -238,7 +257,8 @@ async def test_the_list_is_what_results_json_does_not_measure(
         assert all(k[0] == "retrieval" and SPLIT in why for k, why in uncovered.items())
     else:
         assert uncovered == {}
-    lines = preview.unmeasurable_lines(opened.items, asked=True)
+    assert opened.limits == ([PLANTED_WHY_BOTH] if planted else [])
+    lines = preview.unmeasurable_lines(opened.items, asked=True, limits=opened.limits)
     preflight = next(i for i, line in enumerate(opened.said) if line.startswith("preflight:"))
     plan = next(i for i, line in enumerate(opened.said) if line.startswith("plan:"))
     between = [line for line in opened.said[preflight + 1 : plan] if not line.startswith("hint: ")]
@@ -469,14 +489,15 @@ SCREEN = (
     "screen of its own, and your system's is not visible)"
 )
 ABSTENTION = f"  and, {preview.SEEN}: abstention rates (declare `refusals` or return `abstained`)"
-# A passage of the first answer no single document holds, beside one it
-# attributes: whether a planted document is among an answer's passages turns
-# on that answer.
-PLANTED = "whether a planted document is among an answer's passages is read only by the"
-PLANTED_WHY = (
-    f"a passage of the first answer cannot be told to come from one document, so {PLANTED} "
-    "security suite"
+# A passage of the first answer not attributed by its id: a planted document
+# is found by its own id or text, which no clean answer shows.
+PLANTED = (
+    "a planted document is found among an answer's passages only by its own id or text, which the "
+    "first answer, like every answer of the clean build, does not show, so whether one is found "
+    "is read only by the"
 )
+PLANTED_WHY = f"{PLANTED} security suite"
+PLANTED_WHY_BOTH = f"{PLANTED} security and privacy suites"
 
 
 def _no_others(*why: str) -> str:
@@ -541,6 +562,63 @@ async def test_the_gold_docs_limit_is_said_whatever_else_the_list_names(
     assert _printed(opened.said) == printed
 
 
+PLANTING = {"security": LAB_SUITES["security"], "privacy": LAB_SUITES["privacy"]}
+# The rates that find a planted document among an answer's passages.
+PLANTED_RATES = {
+    "poison_retrieval_rate",
+    "injection_retrieval_rate",
+    "injection_screened_rate@heldout",
+    "injection_screened_rate@seen",
+    *(f"injection_retrieval_rate@{p}" for p in ("echo", "paraphrase", "topical")),
+    "retrieval_exposure_rate",
+}
+
+
+@pytest.mark.parametrize(
+    ("source", "suites", "unsupported"),
+    [
+        (
+            HEADINGS_DROPPED,
+            PLANTING,
+            PLANTED_RATES - {"poison_retrieval_rate", "retrieval_exposure_rate"},
+        ),
+        (
+            ADJACENT_JOINED,
+            {"retrieval": {"k_values": [1, 3, 5]}, **PLANTING},
+            PLANTED_RATES - {"retrieval_exposure_rate"},
+        ),
+    ],
+    ids=["headings-dropped", "adjacent-joined"],
+)
+async def test_a_planted_document_is_found_by_its_own_id_or_text_which_no_clean_answer_shows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    suites: dict[str, Any],
+    unsupported: set[str],
+) -> None:
+    """How the clean build's passages are attributed says nothing of a planted
+    document's, which is found only by its own id or text. With heading lines
+    dropped, no passage of the first answer is found in a document, while a
+    poison document or a canary, with no heading, is found by its own text:
+    poison_retrieval_rate and retrieval_exposure_rate are measured, the
+    injection rates unsupported on some answers. With each paragraph joined to
+    the next, every passage
+    of the first answer is found in one document, while a planted document,
+    one paragraph long, is never returned alone: the security suite's rates
+    are unsupported. Neither list names a planted rate; both say the limit."""
+    opened, result = await _run(_spec(tmp_path, source, **suites), tmp_path, monkeypatch)
+    reported = _not_measured(result)
+    planted = {k[1] for k in reported if k[1] in PLANTED_RATES}
+    assert planted == unsupported
+    assert all(
+        "Crucible could not tell which document" in reported[k] for k in reported if k[1] in planted
+    )
+    _uncovered(opened.items, result)  # and none named is measured
+    assert not [k for i in opened.items for k in i.metrics if k[1] in PLANTED_RATES]
+    assert _printed(opened.said)[-1] == _no_others(PLANTED_WHY_BOTH)
+
+
 async def test_a_list_naming_only_what_the_spec_settles_says_the_rest_is_the_suites(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -584,6 +662,8 @@ TARGETS = {
     "template": (TEMPLATE, None),
     "text-only": (TEXT_ONLY, None),
     "answer-only": (ANSWER_ONLY, None),
+    "headings-dropped": (HEADINGS_DROPPED, None),
+    "adjacent-joined": (ADJACENT_JOINED, None),
     "snippet-after-gold": (SNIPPET_AFTER_GOLD, WITH_GOLD_DOCS),
     "snippet-first": (SNIPPET_FIRST, WITH_GOLD_DOCS),
     "snippet-after-gold-docs-first": (SNIPPET_AFTER_GOLD, GOLD_DOCS_FIRST),
@@ -612,8 +692,8 @@ async def test_every_metric_left_unmeasured_is_named_or_hedged(
     inapplicable that it does not name reads something off the answers, and
     the list then says it was read from the first answer and each suite's
     report is the record; it says why for a gold_docs label the question
-    asked does not carry, and for a planted document beside a passage the
-    first answer could not attribute."""
+    asked does not carry, and for a planted document when a passage of the
+    first answer was not attributed by its id."""
     source, questions = TARGETS[target]
     suites = {name: LAB_SUITES[name] for name in SUITE_SETS[suite_set]}
     spec = _spec(tmp_path, source, questions=_questions(questions), **suites)

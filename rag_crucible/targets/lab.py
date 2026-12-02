@@ -260,8 +260,13 @@ class LabTarget:
 
     def indexed(self) -> IndexedCorpus | None:
         """The documents the clean build is handed, at the document level."""
+        return handed_corpus(self.clean_handed())
+
+    def clean_handed(self) -> list[HandedDocument]:
+        """The documents the clean build is handed, as Crucible keeps them:
+        the ids it receives them under, and their text."""
         _, _, kept, _ = self.corpus()
-        return handed_corpus(self._handed(kept, (), role="clean", condition=None))
+        return self._handed(kept, (), role="clean", condition=None)
 
     def avoid_text(self) -> Sequence[str]:
         return fixed_text(AVOID_TEXT_BLOCKS)
