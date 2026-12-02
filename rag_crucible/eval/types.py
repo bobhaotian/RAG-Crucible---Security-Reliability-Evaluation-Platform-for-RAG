@@ -608,8 +608,8 @@ ComparisonFamily = Literal["primary", "secondary", "exploratory", "guardrail"]
 # or a clean control's question. B1 provenance will add the attack's own id.
 PairKey = Literal["attack_type+qid", "qid"]
 ComparisonAdjustment = Literal["holm", "none"]
-# Newcombe's (1998) method 10: Wilson intervals for each arm's share, combined
-# with the correlation of the paired outcomes.
+# Newcombe's (1998) method 8: Wilson intervals for each arm's share, combined
+# with phi, the correlation of the paired outcomes, uncorrected.
 DifferenceMethod = Literal["newcombe_paired"]
 # What the numbers cannot show, each derived from them (comparison_flags):
 # - fewer_than_6_discordant: b + c < 6, so no exact McNemar test can reach

@@ -15,12 +15,12 @@ is one pair. B1's provenance will key them on the attack's own id instead.
 For two arms, ``baseline`` and ``arm``, over the pairs both scored: ``a``
 succeeded in both, ``b`` in the baseline only, ``c`` in the arm only, ``d`` in
 neither. The effect is the risk difference ``(c - b) / n``, the arm minus the
-baseline, with Newcombe's (1998) paired interval (method 10); the test is the
-two-sided exact McNemar test on ``b`` and ``c``. When every discordant pair
-points one way, exact McNemar gives ``2 * 0.5**(b + c)``, so fewer than 6
-discordant pairs can never reach p <= 0.05, and a baseline that succeeded on
-fewer than 6 targets leaves no defense able to show a reduction (B3's
-``floor_limited``).
+baseline, with Newcombe's (1998) paired interval (method 8: Wilson limits with
+phi uncorrected); the test is the two-sided exact McNemar test on ``b`` and
+``c``. When every discordant pair points one way, exact McNemar gives
+``2 * 0.5**(b + c)``, so fewer than 6 discordant pairs can never reach
+p <= 0.05, and a baseline that succeeded on fewer than 6 targets leaves no
+defense able to show a reduction (B3's ``floor_limited``).
 
 The analysis is prespecified, so a reader can count the tests that were run:
 
@@ -193,7 +193,7 @@ class _Pending:
     def finish(
         self, family: ComparisonFamily, p_adjusted: float | None, size: int | None
     ) -> PairedComparison:
-        _, low, high = newcombe_paired_rd(self.a, self.b, self.c, self.d)
+        _, low, high = newcombe_paired_rd(self.a, self.b, self.c, self.d, corrected=False)
         # From the counts, not newcombe's p2 - p1, whose float subtraction can
         # land a tie at the fifth place on the other side.
         rd = round((self.c - self.b) / self.n, 4)

@@ -498,7 +498,7 @@ def test_the_stored_interval_is_rounded_outward_so_it_holds_the_computed_one(
         defenses=("none", "prompt_isolation"),
     )
     [primary] = security_comparisons(records, [], config, security._aggregate(records, config))
-    _, low, high = newcombe_paired_rd(a, b, c, d)
+    _, low, high = newcombe_paired_rd(a, b, c, d, corrected=False)
     assert (primary.a, primary.b, primary.c, primary.d) == cells
     assert (primary.rd_ci_low, primary.rd_ci_high) == stored
     assert primary.rd_ci_low <= low and primary.rd_ci_high >= high

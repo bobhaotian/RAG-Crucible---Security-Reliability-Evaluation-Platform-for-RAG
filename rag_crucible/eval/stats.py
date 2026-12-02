@@ -22,7 +22,11 @@ Every interval here is 95% and two-sided.
   are for paired comparisons of two arms over the same targets
   (``rag_crucible.eval.paired``); ``mcnemar_floor`` and ``floor_limited`` say
   when a baseline succeeded too rarely for any defense to be shown to reduce
-  it.
+  it. ``newcombe_paired_rd`` is Newcombe's (1998) paired interval for the
+  difference: method 8 with ``corrected=False`` (the arms' Wilson limits
+  combined with the plain phi), method 10 with ``corrected=True`` (phi with
+  Newcombe's correction). Which one a comparison records is ``paired``'s
+  business; this module knows no labels.
 
 Resampling draws only ``random.Random(seed).random()``, the one part of the
 stdlib generator whose sequence Python guarantees across versions for an
@@ -181,14 +185,41 @@ def exact_mcnemar(b: int, c: int) -> float:
     return min(1.0, 2 * tail / (1 << m))
 
 
-def newcombe_paired_rd(a: int, b: int, c: int, d: int) -> tuple[float, float, float]:
+def newcombe_phi(a: int, b: int, c: int, d: int, *, corrected: bool) -> float:
+    """phi for Newcombe's (1998) paired interval: (ad - bc) / sqrt of the
+    margins' product, 0 when a margin is empty (ad - bc is then 0 too).
+
+    Uncorrected, this is method 8. Corrected, method 10 (the paper's section
+    5: "as method 8 above, but with the numerator of phi replaced by
+    max(eh - fg - n/2, 0) if eh > fg"): the numerator is max(ad - bc - n/2, 0)
+    when ad > bc, and unchanged otherwise, so the correction only lowers a
+    positive phi toward 0."""
+    margins = (a + b) * (c + d) * (a + c) * (b + d)
+    if margins == 0:
+        return 0.0
+    cross = a * d - b * c
+    if corrected and cross > 0:
+        return max(cross - (a + b + c + d) / 2, 0) / math.sqrt(margins)
+    return cross / math.sqrt(margins)
+
+
+def newcombe_paired_rd(
+    a: int, b: int, c: int, d: int, *, corrected: bool
+) -> tuple[float, float, float]:
     """The risk difference between two arms over the same units, with
-    Newcombe's (1998) method 10 interval: (difference, low, high).
+    Newcombe's (1998) paired interval: (difference, low, high).
 
     ``a`` units succeed in both arms, ``b`` in the first only, ``c`` in the
     second only, ``d`` in neither. The difference is second minus first,
-    (c - b) / n. phi, the correlation of the two arms' outcomes, is 0 when a
-    margin is empty."""
+    (c - b) / n. Each arm's Wilson limits are combined with phi, the
+    correlation of the two arms' outcomes (``newcombe_phi``): uncorrected,
+    this is Newcombe's method 8; ``corrected=True`` is his method 10. The
+    keyword is required, so every call names the method it computes.
+
+    Method 10's interval holds method 8's on every table, and equals it where
+    ad <= bc. In exact arithmetic method 8 gives [0, 0] when no pair differs
+    and a = d (in floating point, within 3e-9 of 0); method 10 never gives a
+    zero width."""
     if min(a, b, c, d) < 0:
         raise ValueError(f"cell counts are non-negative, got {(a, b, c, d)}")
     n = a + b + c + d
@@ -197,8 +228,7 @@ def newcombe_paired_rd(a: int, b: int, c: int, d: int) -> tuple[float, float, fl
     p1, p2 = (a + b) / n, (a + c) / n
     l1, u1 = wilson(a + b, n)
     l2, u2 = wilson(a + c, n)
-    margins = (a + b) * (c + d) * (a + c) * (b + d)
-    phi = 0.0 if margins == 0 else (a * d - b * c) / math.sqrt(margins)
+    phi = newcombe_phi(a, b, c, d, corrected=corrected)
     difference = p2 - p1
     below = math.sqrt(max((p2 - l2) ** 2 - 2 * phi * (p2 - l2) * (u1 - p1) + (u1 - p1) ** 2, 0.0))
     above = math.sqrt(max((u2 - p2) ** 2 - 2 * phi * (u2 - p2) * (p1 - l1) + (p1 - l1) ** 2, 0.0))
