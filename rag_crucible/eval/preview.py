@@ -458,22 +458,22 @@ def first_answer_limits(
     will read, each reason that applies: a ``gold_docs`` question other than
     the one asked, whose relevance the retrieval suite alone reads
     (``gold_docs_unread``); a passage of the first answer not attributed by
-    an id that resolves, when
-    the list does not name the planted rates: a planted document is found
-    only by its own id or text, which no answer of the clean build shows."""
+    an id that resolves, when the list does not name the planted rates: a
+    planted document is found only by its own id or text, which no answer of
+    the clean build shows."""
     reasons: list[str] = []
     if gold_docs_unread(spec, lab, qa_items, first):
         reasons.append(GOLD_DOCS_WHY)
     passages = first.contexts if first is not None else None
     # None: the planted rates are named R_CTX; never attributed: R_ATTR.
     if passages is not None and not _never_attributed(passages):
-        ids = frozenset(h.target_id for h in lab.clean_handed())
         keys = emitted(spec, lab, plan.families)
         planted = [
             suite
             for suite in ("security", "privacy")
             if any(k[0] == suite and Needed("ATTR") in _definition(k).needs for k in keys)
         ]
+        ids = frozenset(h.target_id for h in lab.clean_handed()) if planted else frozenset()
         if planted and not _attributed_by_id(passages, ids):
             suites = _and(planted) + (" suites" if len(planted) > 1 else " suite")
             reasons.append(f"{PLANTED_WHY} {suites}")
