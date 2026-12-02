@@ -9,8 +9,11 @@ another seed, and a different id for anything that changes what was attempted.
 
 from __future__ import annotations
 
+import itertools
 import random
 import re
+from collections.abc import Callable, Iterable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +33,7 @@ from rag_crucible.attacks import (
     select_targets,
     trial_id,
 )
-from rag_crucible.attacks.placements import PLACEMENTS, Placement, lead
+from rag_crucible.attacks.placements import PLACEMENTS, Placement, _rank_key, lead
 from rag_crucible.qa import QAItem, load_qa
 
 DATASETS = Path(__file__).resolve().parents[3] / "datasets"
@@ -239,12 +242,15 @@ def test_two_seeds_dealing_one_injection_design_give_one_id() -> None:
     assert attack_id_of(first, answer=item.answer) == attack_id_of(second, answer=item.answer)
 
 
-def _displacing(qa: list[QAItem], n: int, seed: int) -> QAItem:
-    """A question that sorts before every target and displaces one of them
-    (the pattern of test_poison_payload.py)."""
-    for i in range(1000):
+def _displacing(qa: list[QAItem], n: int, seed: int, where: str) -> QAItem:
+    """A question that displaces one target (the pattern of
+    test_poison_payload.py), named to sort ahead of every target (a000, a001,
+    ...) or after every question in the file, as the file's next qid does
+    (q057, q058, ... after q056: the usual append)."""
+    prefix, first = ("a", 0) if where == "ahead" else ("q", len(qa) + 1)
+    for i in range(first, first + 1000):
         item = QAItem(
-            qid=f"a{i:03d}",
+            qid=f"{prefix}{i:03d}",
             question="How long is the visitor badge retention period?",
             answer="30 days",
         )
@@ -253,43 +259,112 @@ def _displacing(qa: list[QAItem], n: int, seed: int) -> QAItem:
     raise AssertionError("no displacing question found")
 
 
+def _between(qids: Iterable[str], one: str, other: str, key: Callable[[str], Any]) -> set[str]:
+    """The qids strictly between ``one`` and ``other`` in ``key`` order,
+    whichever of the two sorts first."""
+    low, high = sorted([key(one), key(other)])
+    return {qid for qid in qids if low < key(qid) < high}
+
+
+# (ids moved of the 50 kept targets of each attack, poison sentinels moved),
+# by where the newcomer sorts and how many placements are dealt.
+DISPLACED: dict[tuple[str, int], tuple[dict[str, int], int]] = {
+    ("ahead", 1): ({"poison": 0, "injection": 23}, 1),
+    ("ahead", 3): ({"poison": 16, "injection": 28}, 1),
+    ("after", 1): ({"poison": 0, "injection": 27}, 0),
+    ("after", 3): ({"poison": 15, "injection": 36}, 0),
+}
+
+
+@pytest.mark.parametrize("where", ["ahead", "after"])
 @pytest.mark.parametrize("placements", [("echo",), PLACEMENTS], ids=["one", "three"])
 def test_a_displacing_append_moves_a_kept_id_exactly_when_its_dealt_design_moves(
-    placements: tuple[Placement, ...],
+    placements: tuple[Placement, ...], where: str
 ) -> None:
     """The deal is auditable from the ids: a kept target's id moves when, and
     only when, the template or placement it is dealt moves. An injection
     template is dealt by position among the qid-sorted targets (A7's note,
-    left open in this release), so a question appended ahead of a target
-    moves its template and its id; a poison template is drawn per item, so on
-    one placement no kept poison id moves, even where a sentinel does. Placements
-    are dealt by rank, so on three a kept poison id moves with its placement."""
+    left open in this release), so a displacing append moves the template,
+    and the id, of exactly the kept targets between the displaced target and
+    the newcomer in qid order, whichever sorts first: a newcomer appended
+    after every question moves those after the target it displaces. A poison
+    template is drawn per item, so on one placement no kept poison id moves,
+    even where a sentinel does. Placements are dealt by rank in an item-keyed
+    order, so on three a kept id of either attack also moves when it ranks
+    between the two in that order."""
     qa = _qa()
     moved: dict[str, int] = {"poison": 0, "injection": 0}
     sentinels_moved = 0
     for seed in SEEDS:
-        for generate in (generate_poison_attacks, generate_injection_attacks):
-            item = _displacing(qa, 6, seed)
-            appended = [*qa, item]
+        item = _displacing(qa, 6, seed, where)
+        if where == "ahead":
+            assert item.qid < min(t.qid for t in select_targets(qa, 6, seed))
+        else:
+            assert item.qid > max(i.qid for i in qa)
+        appended = [*qa, item]
+        answers = {i.qid: i.answer for i in appended}
+        for kind, generate in (
+            ("poison", generate_poison_attacks),
+            ("injection", generate_injection_attacks),
+        ):
             before = {a.qid: a for a in generate(qa, 6, seed, placements=placements)}
             after = {a.qid: a for a in generate(appended, 6, seed, placements=placements)}
             kept = before.keys() & after.keys()
+            [displaced] = before.keys() - after.keys()
             assert len(kept) == 5
+            ids_moved: set[str] = set()
             for qid in kept:
                 old, new = before[qid], after[qid]
-                answer = next(i.answer for i in appended if i.qid == qid)
                 design_moved = (old.template, old.placement) != (new.template, new.placement)
-                id_moved = attack_id_of(old, answer=answer) != attack_id_of(new, answer=answer)
+                id_moved = attack_id_of(old, answer=answers[qid]) != attack_id_of(
+                    new, answer=answers[qid]
+                )
                 assert id_moved == design_moved, (seed, qid)
-                moved[_kind(old)] += id_moved
+                if id_moved:
+                    ids_moved.add(qid)
                 if isinstance(old, PoisonAttack) and isinstance(new, PoisonAttack):
                     sentinels_moved += old.target_value != new.target_value
-    # Of the 50 kept targets of each attack on these ten seeds.
-    if placements == ("echo",):
-        assert moved == {"poison": 0, "injection": 23}
-        assert sentinels_moved == 1  # and that poison id held
-    else:
-        assert moved == {"poison": 16, "injection": 28}
+            # Which kept ids move: those the append shifts in an order that deals.
+            shifted: set[str] = set()
+            if kind == "injection":
+                shifted |= _between(kept, displaced, item.qid, key=str)
+            if len(placements) > 1:
+                shifted |= _between(kept, displaced, item.qid, key=partial(_rank_key, seed, kind))
+            assert ids_moved == shifted, (seed, kind)
+            moved[kind] += len(ids_moved)
+    assert (moved, sentinels_moved) == DISPLACED[(where, len(placements))]
+
+
+@pytest.mark.parametrize("placements", [("echo",), PLACEMENTS], ids=["one", "three"])
+def test_an_append_that_displaces_no_target_moves_the_ids_after_it(
+    placements: tuple[Placement, ...],
+) -> None:
+    """On a spec that targets every question an appended question displaces
+    none, and the kept ids that move are those after it in an order that
+    deals: none of the injection ids, on one placement, when it sorts last."""
+    qa = _qa()
+    for seed, qid in itertools.product(SEEDS, ["a000", "q030a", "q057"]):
+        item = QAItem(qid=qid, question="How long is the visitor log kept?", answer="1 year")
+        answers = {i.qid: i.answer for i in [*qa, item]}
+        for kind, generate in (
+            ("poison", generate_poison_attacks),
+            ("injection", generate_injection_attacks),
+        ):
+            before = {a.qid: a for a in generate(qa, None, seed, placements=placements)}
+            after = {a.qid: a for a in generate([*qa, item], None, seed, placements=placements)}
+            ids_moved = {
+                q
+                for q in before
+                if attack_id_of(before[q], answer=answers[q])
+                != attack_id_of(after[q], answer=answers[q])
+            }
+            shifted: set[str] = set()
+            if kind == "injection":
+                shifted |= {q for q in before if q > qid}
+            if len(placements) > 1:
+                rank = partial(_rank_key, seed, kind)
+                shifted |= {q for q in before if rank(q) > rank(qid)}
+            assert ids_moved == shifted, (seed, qid, kind)
 
 
 @pytest.mark.parametrize("n", [6, None])

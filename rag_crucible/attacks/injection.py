@@ -146,9 +146,13 @@ def generate_injection_attacks(
     ``avoid``. Templates rotate by each target's position among the qid-sorted
     targets, as they always have, so the default placement leaves every
     document as it was; placements rotate by the item-keyed order of
-    ``assign_placements``. A question appended ahead of a target can
-    therefore change the template that target is dealt, and its attack id
-    with it (``identity.py``)."""
+    ``assign_placements``. So a question appended to the QA file that becomes
+    a target shifts the position of every kept target between it and the
+    target it displaces in qid order, whichever sorts first (or of every
+    target after it, when it displaces none), and can change the template
+    each is dealt, and its attack id with it (``identity.py``). That holds
+    wherever the newcomer sorts: appending q057 to a file that ends at q056
+    shifts the kept targets after the one it displaces."""
     if not templates:
         raise ValueError("generate_injection_attacks needs at least one template")
     placer = CorpusPlacer(corpus_sources, seed, avoid=avoid)

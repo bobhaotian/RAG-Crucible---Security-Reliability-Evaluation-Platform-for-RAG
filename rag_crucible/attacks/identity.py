@@ -15,10 +15,16 @@ becomes a target can change the template or placement a kept target is dealt,
 and its id with it: an injection template is dealt by position among the
 qid-sorted targets (``injection.py``), and on a spec with more than one
 placement, placements are dealt by rank in an item-keyed order
-(``placements.py``). The id moves exactly when the dealt design does, so the
-deal can be audited from the ids and templates of two runs. A poison
-template is drawn per item, so on a single-placement spec a kept poison
-target keeps its id across such an append, even when its sentinel moves.
+(``placements.py``). The kept targets it can move are those whose place it
+changes in the order that deals the template or the placement: those between
+it and the target it displaces, or, when it displaces none (a spec that targets
+every question), those after it. That holds wherever it sorts: a question
+appended at the end of the file, and so last in qid order, still shifts the
+kept targets after the one it displaces. The id moves exactly when the dealt
+design does, so the deal can be audited from the ids and templates of two
+runs. A poison template is drawn per item, so on a single-placement spec a
+kept poison target keeps its id across such an append, even when its sentinel
+moves.
 
 A trial is one attack asked under one arm: its id adds the arm and the arm's
 listing, its 0-based occurrence in ``security.defenses`` (listing an arm twice
