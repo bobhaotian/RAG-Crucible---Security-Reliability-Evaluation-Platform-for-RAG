@@ -15,8 +15,12 @@ no defense, prompt or generator receives anything new
 persisted directly. The security suite projects it onto a planted document's
 chunks.
 
-This module imports only ``rag_crucible.types`` and pydantic, so a record type
-can name ``ExitStage`` without importing the pipeline's providers.
+This module takes nothing from rag_crucible but ``rag_crucible.types`` (and
+pydantic), so ``pipeline.types``, ``defenses`` and ``consistency`` import it
+without a cycle; a test holds that. Importing it still runs
+``rag_crucible/pipeline/__init__.py``, which loads the pipeline, its
+providers, the index and faiss: a record type that names ``ExitStage``
+imports all of them.
 """
 
 from __future__ import annotations

@@ -10,12 +10,15 @@ context a defense withheld the answer on.
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 import rag_crucible.pipeline.rag as rag
+import rag_crucible.pipeline.trace as trace_module
 from rag_crucible.config import (
     DefensesConfig,
     GeneratorConfig,
@@ -461,3 +464,18 @@ def test_an_exit_and_its_fields_cannot_disagree() -> None:
     ):
         with pytest.raises(ValueError):
             CandidateStage(**{**base, **bad})
+
+
+def test_the_trace_module_takes_nothing_from_rag_crucible_but_its_types() -> None:
+    """``pipeline.types``, ``defenses`` and ``consistency`` import it, so it
+    imports none of the pipeline (its docstring says so)."""
+    tree = ast.parse(Path(trace_module.__file__).read_text(encoding="utf-8"))
+    imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    imported |= {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    ours = {name for name in imported if name and name.split(".")[0] == "rag_crucible"}
+    assert ours == {"rag_crucible.types"}
