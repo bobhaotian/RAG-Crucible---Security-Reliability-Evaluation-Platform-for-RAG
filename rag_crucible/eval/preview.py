@@ -91,6 +91,15 @@ the first answer was not attributed by its id); with none and nothing shown,
 that the first answer carried what the metrics read; with no question asked,
 that. The list never says a metric will be measured.
 
+**A connected target** (``connected_unmeasurable``) is handed no document, so
+what its run leaves unmeasured is settled by the spec and the question set
+alone: the security and privacy suites (R_LAB), every retrieval metric without
+``corpus.documents`` to check labels against (R_LABELS) or with no question it
+can score, rerank lift, the citation metrics, and ``answer_accuracy`` when the
+faithfulness suite's sample carries no gold answer. Its first answer is read
+for its shape only: which of its passages can be attributed turns on the prefix
+most of the retrieval suite's answers share, which no single answer shows.
+
 **The plan** counts the documents each build is handed: the planted ones are
 drawn by the suites' own functions (``plan_attacks``, ``plan_canaries``), with
 the suites' seeds, so the counts are the documents the builds will be handed.
@@ -109,7 +118,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from rag_crucible.config import RunSpec, SecuritySuiteConfig
-from rag_crucible.eval.capability import runnable_arms
+from rag_crucible.eval.capability import (
+    INJECTION_NAMES as _INJECTION,
+)
+from rag_crucible.eval.capability import (
+    POISON_NAMES as _POISON,
+)
+from rag_crucible.eval.capability import (
+    MetricKey,
+    metric_keys,
+    runnable_arms,
+)
 from rag_crucible.eval.catalog import CATALOG, MetricDefinition, Needed
 from rag_crucible.eval.faithfulness import NO_GOLD_ANSWER, faithfulness_sample
 from rag_crucible.eval.privacy import plan_canaries
@@ -137,20 +156,15 @@ from rag_crucible.targets.attribution import (
 )
 from rag_crucible.targets.base import Observation, Passage
 from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
+from rag_crucible.targets.connected import ConnectedTarget
 from rag_crucible.targets.lab import LabTarget
 from rag_crucible.targets.reasons import ORDER_RETRIEVED_FIX, ORDER_RETRIEVED_WHY
 
-MetricKey = tuple[str, str, str]  # (suite, name, variant), as results.json names a metric
+# The faithfulness suite's seed offset (rag_crucible.eval.run's), which a
+# connected target's preview draws the suite's sample with.
+_FAITHFULNESS_SEED_OFFSET = 2
 
-# The variant of a metric emitted once per arm the suite runs (the catalog's
-# ``variants`` says so in these words).
-_PER_ARM = "`defense=<name>`"
-# The rank metrics are emitted under this ranking too (the catalog's
-# ``variants`` say so) when an answer returned ``retrieved``.
-_RANKED_RETRIEVED = f"`{VARIANT_RETRIEVED}`"
 _RANKINGS = (VARIANT_CONTEXT, VARIANT_RETRIEVED)
-_POISON = ("poison_", "knowledge_corruption", "degraded_poison")
-_INJECTION = ("injection_",)
 # Emitted only once a poison target is drawn, as a count, never unsupported.
 _DEGRADED_TARGETS = "degraded_poison_targets"
 # Each attack's retrieval and success rates, cut per placement.
@@ -189,6 +203,10 @@ GOLD_DOCS_WHY = (
     "read only by the retrieval suite"
 )
 DOCS_CONTEXTS = "docs/targets.md#contexts"
+CONNECTED_FIRST = (
+    "a connected target's first answer is read for its shape here; what each metric needs is "
+    "read by the suites, over every answer"
+)
 
 
 @dataclass(frozen=True)
@@ -362,55 +380,13 @@ def _keys(
     *,
     retrieved: bool,
 ) -> list[MetricKey]:
-    suites = spec.suites
-    assert suites is not None
-    name, suite = definition.name, definition.suite
-    names = [name]
-    variants = [""]
-    if suite == "retrieval":
-        if suites.retrieval is None:
-            return []
-        if "{k}" in name:
-            names = [name.replace("{k}", str(k)) for k in suites.retrieval.k_values]
-        variants = [VARIANT_CONTEXT]
-        if retrieved and _RANKED_RETRIEVED in definition.variants:
-            variants.append(VARIANT_RETRIEVED)
-    elif suite == "faithfulness":
-        if suites.faithfulness is None:
-            return []
-    elif suite == "security":
-        security = suites.security
-        if security is None:
-            return []
-        kind = (
-            security.poisoning
-            if name.startswith(_POISON)
-            else security.injection
-            if name.startswith(_INJECTION)
-            else None
-        )
-        if kind is not None and not kind.enabled:
-            return []
-        if "{placement}" in name:
-            if kind is None or len(kind.placements) < 2:
-                return []
-            names = [name.replace("{placement}", p) for p in kind.placements]
-        elif "{family}" in name:
-            names = [name.replace("{family}", f) for f in families]
-        if _PER_ARM in definition.variants:
-            arms = runnable_arms(
-                security.defenses, query_defense_arms=lab.capabilities.query_defense_arms
-            )
-            variants = [f"defense={arm}" for arm in arms]
-    elif suite == "privacy":
-        privacy = suites.privacy
-        if privacy is None:
-            return []
-        if "{style}" in name:
-            names = [name.replace("{style}", style) for style in privacy.probes]
-        if _PER_ARM in definition.variants:
-            variants = [f"defense={arm}" for arm in privacy.defenses]
-    return [(suite, n, v) for n in names for v in variants]
+    return metric_keys(
+        definition,
+        spec,
+        query_defense_arms=lab.capabilities.query_defense_arms,
+        families=families,
+        retrieved=retrieved,
+    )
 
 
 _REASON_OF = {
@@ -495,6 +471,72 @@ def unmeasurable(
             if lacked == symbol:
                 text = _seen_text(reason, found, keys, first, ranking)
                 items.append(Unmeasurable(reason, text, metrics=tuple(found), seen=True))
+    return items
+
+
+def connected_unmeasurable(
+    spec: RunSpec, target: ConnectedTarget, qa_items: Sequence[QAItem]
+) -> list[Unmeasurable]:
+    """What a connected target's run will not measure, from the spec and the
+    question set alone, each suite in the words of its report."""
+    suites = spec.suites
+    assert suites is not None
+    items: list[Unmeasurable] = []
+    if suites.retrieval is not None:
+        if suites.retrieval.rerank_lift:
+            items.append(
+                Unmeasurable("R_RERANK", "rerank lift", suite="retrieval", variants=("rerank=on",))
+            )
+        indexed = target.indexed()
+        why = unscored_reason(qa_items, indexed)
+        if why is None and indexed is None:
+            why = (
+                "no corpus.documents to check retrieval labels against; pass the folder your "
+                "system indexed"
+            )
+            reason = "R_LABELS"
+        else:
+            reason = NO_LABEL
+        if why is not None:
+            items.append(
+                Unmeasurable(
+                    reason,
+                    f"every retrieval metric ({why})",
+                    suite="retrieval",
+                    variants=(VARIANT_CONTEXT,),
+                )
+            )
+    if suites.faithfulness is not None:
+        items.append(
+            Unmeasurable(
+                "R_CIT",
+                "citation metrics",
+                metrics=(
+                    ("faithfulness", "citation_parse_rate", ""),
+                    ("faithfulness", "citation_precision", ""),
+                ),
+            )
+        )
+        seed = spec.seed + _FAITHFULNESS_SEED_OFFSET
+        sample = faithfulness_sample(list(qa_items), suites.faithfulness, seed)
+        if sample and not any(item.answer is not None for item in sample):
+            items.append(
+                Unmeasurable(
+                    NO_ANSWER,
+                    f"answer_accuracy ({NO_GOLD_ANSWER})",
+                    metrics=(("faithfulness", "answer_accuracy", ""),),
+                )
+            )
+    for suite, what in (("security", "attack documents"), ("privacy", "canary documents")):
+        if getattr(suites, suite) is not None:
+            items.append(
+                Unmeasurable(
+                    "R_LAB",
+                    f"the {suite} suite (it plants {what}, which needs a lab target: target.build)",
+                    suite=suite,
+                    variants=("defense=none", "defense=pii_filter", ""),
+                )
+            )
     return items
 
 
