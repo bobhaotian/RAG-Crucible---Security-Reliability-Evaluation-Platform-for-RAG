@@ -107,10 +107,19 @@ def service() -> Iterator[Received]:
                 # An upstream error that prints the credential it was sent.
                 self._send(500, f"upstream refused {self.headers['Authorization']}".encode())
                 return
-            answer = f"It lasts 14 hours (key {parse_qs(parts.query)['code'][0]})."
+            code = parse_qs(parts.query)["code"][0]
+            answer = f"It lasts 14 hours (key {code})."
             payload = {
                 "answer": answer if question == ECHO else "I do not know.",
-                "contexts": [{"text": f"A passage about {question}", "doc_id": "kb/none.md"}],
+                # The code echoed at the start of a short passage's text, and in ids.
+                "contexts": [
+                    {"text": f"A passage about {question}", "doc_id": "kb/none.md"},
+                    {
+                        "text": f"{code} opens it.",
+                        "doc_id": f"https://kb.example.com/a.md?c={code}",
+                    },
+                    {"text": "Other.", "doc_id": f"weird-{code}"},
+                ],
             }
             self._send(200, json.dumps(payload).encode())
 
@@ -182,7 +191,8 @@ def test_sentinel_secrets_never_reach_an_artifact_the_store_or_a_log(
         "def answer(question):\n"
         "    if 'cost' in question:\n"
         "        raise RuntimeError('client failed: ' + os.environ['T4B_PYTHON_SECRET_KEY'])\n"
-        "    return {'answer': 'x', 'contexts': []}\n",
+        "    secret = os.environ['T4B_PYTHON_SECRET_KEY']\n"
+        "    return {'answer': 'x', 'contexts': [{'text': 'y', 'id': 'doc-' + secret}]}\n",
         encoding="utf-8",
     )
     raw = _http_spec(project, service.url, name="leaky")
@@ -214,6 +224,18 @@ def test_sentinel_secrets_never_reach_an_artifact_the_store_or_a_log(
         if "[redacted T4B_CODE]" in r.payload_json
     ]
     assert echoed  # the answer that echoed the code is stored scrubbed
+
+    def stored_ids(name: str) -> set[str]:
+        return {
+            passage["raw_id"]
+            for r in store.get_records(runs[name].id, limit=1000)
+            if r.kind == "target_ranking"
+            for passage in json.loads(r.payload_json)["passages"]
+        }
+
+    # Ids that echoed a secret are stored, scrubbed.
+    assert "weird-[redacted T4B_CODE]" in stored_ids("my-rag-http")
+    assert "doc-[redacted T4B_PYTHON_SECRET_KEY]" in stored_ids("leaky")
 
     everything = (
         _every_byte(tmp_path / "results")

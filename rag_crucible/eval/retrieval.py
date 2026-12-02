@@ -106,6 +106,7 @@ from rag_crucible.targets.reasons import (
     r_split,
     r_txt,
 )
+from rag_crucible.targets.scrub import ID_CHARS, cap
 
 SUITE = "retrieval"
 
@@ -345,9 +346,11 @@ def _holders(system: SystemUnderTest, item: QAItem) -> frozenset[str]:
 
 
 def _ref(passage: Passage) -> PassageRef:
+    """A passage as a record stores it: its id cut at 1 KiB (a reply of up to
+    4 MiB could carry one of several MiB)."""
     return PassageRef(
         doc_id=passage.doc_id,
-        raw_id=passage.raw_id,
+        raw_id=cap(passage.raw_id, ID_CHARS) if passage.raw_id is not None else None,
         has_text=passage.text is not None,
         score=passage.score,
     )

@@ -28,6 +28,7 @@ MIN_ENV_SECRET_CHARS = 8
 ERROR_CHARS = 500  # an error message, as stored
 HEAD_MIN_CHARS = 100  # what a cut leaves of an error's own text, however long its tail
 EXCERPT_CHARS = 300  # a response excerpt, as stored
+ID_CHARS = 1024  # a passage's id, or the prefix ids resolved under, as stored
 ELLIPSIS = "…"
 
 

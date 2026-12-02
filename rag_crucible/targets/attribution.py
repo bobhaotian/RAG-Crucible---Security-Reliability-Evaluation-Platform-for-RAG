@@ -57,6 +57,7 @@ from typing import Protocol
 from rag_crucible.qa import IndexedCorpus, QAItem, normalize_text
 from rag_crucible.targets.base import Passage
 from rag_crucible.targets.coerce import ReadPassage
+from rag_crucible.targets.scrub import cap
 
 UNRESOLVED_EXAMPLES = 5
 UNRESOLVED_CHARS = 200
@@ -246,7 +247,7 @@ class PrefixDecision:
 
 
 def _shown_prefix(prefix: str) -> str:
-    return repr(prefix) if prefix else "'' (none)"
+    return repr(cap(prefix, UNRESOLVED_CHARS)) if prefix else "'' (none)"
 
 
 class ConnectedAttribution:

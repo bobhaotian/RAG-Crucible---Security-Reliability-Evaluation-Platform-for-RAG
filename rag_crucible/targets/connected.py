@@ -26,13 +26,13 @@ describes that folder, not what the live system indexed, and the run's record
 says so.
 
 **What is scored, and what is stored.** An answer's text and its passages'
-are scrubbed of secrets (``Scrubber``: an HTTP target's resolved ``${NAME}``
+texts and ids are scrubbed of secrets (``Scrubber``: an HTTP target's resolved ``${NAME}``
 values, and the secret-named environment variables) before anything reads
 them, and are then scored whole: an HTTP reply is already bounded at 4 MiB
 when it is read. Only what a record stores is cut (RFC §6.5): an HTTP target's
 answer at 64 KiB, with every claim read from it (``stored_answer``), the cuts
-counted in the record's notes. No passage text is stored, only its id, its
-document and its score.
+counted in the record's notes. No passage text is stored, only its id (cut at
+1 KiB, as the run's prefix is), its document and its score.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ from rag_crucible.targets.lab import (
 )
 from rag_crucible.targets.record import TargetObserved, TargetRecord
 from rag_crucible.targets.runtime import BuildHandle, Refusals, TargetRuntime
-from rag_crucible.targets.scrub import Scrubber, cap
+from rag_crucible.targets.scrub import ID_CHARS, Scrubber, cap
 from rag_crucible.targets.sdkscan import SdkScan
 from rag_crucible.types import Document
 
@@ -438,7 +438,11 @@ class ConnectedTarget:
             foreign_passages=0,
             unresolved_ids=totals.unresolved_ids,
             unresolved_examples=tuple(totals.unresolved_examples),
-            id_prefix=decision.prefix if decision is not None else None,
+            id_prefix=(
+                cap(decision.prefix, ID_CHARS)
+                if decision is not None and decision.prefix is not None
+                else None
+            ),
             depth=_depths(readings),
             ordered=_orders(readings),
             scores_rise=_rises(readings),
@@ -505,7 +509,13 @@ def _scrubbed_passages(
         return None
     return tuple(
         passage.model_copy(
-            update={"text": scrubber.text(passage.text) if passage.text is not None else None}
+            update={
+                "text": scrubber.text(passage.text) if passage.text is not None else None,
+                # Before attribution, so every id stored, shown as an unresolved
+                # example or read as a prefix is scrubbed.
+                "ids": tuple(scrubber.text(i) for i in passage.ids),
+                "doc_id": scrubber.text(passage.doc_id) if passage.doc_id is not None else None,
+            }
         )
         for passage in passages
     )

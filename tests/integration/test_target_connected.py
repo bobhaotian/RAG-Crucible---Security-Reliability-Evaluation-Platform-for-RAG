@@ -23,10 +23,11 @@ from typer.testing import CliRunner
 
 from rag_crucible.cli import app
 from rag_crucible.eval.migrate import load_result_json
-from rag_crucible.eval.types import EvalRunResult, FaithfulnessRecord
+from rag_crucible.eval.types import EvalRunResult, FaithfulnessRecord, TargetRankingRecord
 from rag_crucible.qa import load_qa
 from rag_crucible.targets.connected import ANSWER_CHARS
 from rag_crucible.targets.reasons import LAB_ATTACKS, LAB_CANARIES, R_LABELS, r_lab
+from rag_crucible.targets.scrub import ELLIPSIS, ID_CHARS
 
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
 
@@ -387,3 +388,44 @@ def test_a_passage_over_16_kib_is_scored_whole_over_http_as_in_python(project: P
     assert all(len(a) > ANSWER_CHARS for a in answers["python"])
     assert "4 answer(s) stored cut at 65536 characters" in " ".join(by_http.target.notes)
     assert not any("cut at" in note for note in by_python.target.notes)
+
+
+LONG_IDS = """\
+from pathlib import Path
+
+from http_service import connect
+
+inner = connect(Path(__file__).parent / "docs")
+PREFIX = "/" + "x" * 5000 + "/"
+
+
+def answer(question):
+    reply = inner(question)
+    for passage in reply["contexts"]:
+        passage["doc_id"] = PREFIX + passage["doc_id"]
+    return reply
+"""
+
+
+def test_an_id_of_several_kib_attributes_whole_and_is_stored_cut(project: Path) -> None:
+    """Ids under a 5,000-character prefix resolve, read whole; the record keeps
+    each id, and the prefix, cut at 1 KiB."""
+    (project / "longids.py").write_text(LONG_IDS, encoding="utf-8")
+    result = _scan("docs", "--questions", "qa.jsonl", "--target", "longids.py:answer")
+    assert result.exit_code == 0, result.output
+    run = _result(next((project.parent / "results").iterdir()))
+    assert run.target is not None
+    observed = run.target.observed
+    assert observed.attributed_by_id == observed.passages > 0
+    assert observed.id_prefix is not None and len(observed.id_prefix) == ID_CHARS
+    assert observed.id_prefix.endswith(ELLIPSIS)
+    ids = [
+        p.raw_id
+        for s in run.suites
+        for r in s.records
+        if isinstance(r, TargetRankingRecord)
+        for p in r.passages
+    ]
+    assert ids and all(i is not None and len(i) == ID_CHARS for i in ids)
+    recall = next(m for s in run.suites for m in s.metrics if m.name == "context_recall")
+    assert recall.state == "measured"
