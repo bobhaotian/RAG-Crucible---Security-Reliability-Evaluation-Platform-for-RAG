@@ -2538,6 +2538,22 @@ describe("paired comparisons", () => {
     assert.match(lines[1], /^interval_excludes_zero_exact_does_not, knowledge_corruption_rate, prompt_isolation vs none:/);
   });
 
+  test("the disagreement line names Newcombe's interval only for a Newcombe method", () => {
+    const disagreement = (rd_method) =>
+      pairedFlagLines([{ ...ACCEPTANCE, rd_method }]).find((l) => l.startsWith("interval_excludes_zero_exact_does_not"));
+    // Either Newcombe method, as summary.md words it.
+    for (const method of ["newcombe_paired", "newcombe_method10"]) {
+      assert.match(disagreement(method), /prompt_isolation vs none: Newcombe's interval excludes 0 while exact McNemar's p=0\.125 is above 0\.05\./);
+    }
+    // Any other: named as a method this dashboard does not know, never guessed at.
+    const unknown = disagreement("wilson_paired");
+    assert.match(
+      unknown,
+      /prompt_isolation vs none: A 95% interval by a method this dashboard does not know \(`wilson_paired`\) excludes 0 while exact McNemar's p=0\.125 is above 0\.05\./,
+    );
+    assert.doesNotMatch(unknown, /Newcombe/);
+  });
+
   test("a bar against none carries its paired comparison, only where both sides were measured", () => {
     const metrics = [
       m("security", "knowledge_corruption_rate", "defense=none", 0.2),

@@ -1659,7 +1659,8 @@ export function floorText(baseline: string, successes: number, n: number): strin
 
 /** Each flag on these comparisons, explained once: floor_limited once per
  *  metric and baseline, the interval-and-test disagreement once per
- *  comparison. The discordant count is in each comparison's own line. */
+ *  comparison, naming its interval as `flagIntervalName` does. The
+ *  discordant count is in each comparison's own line. */
 export function pairedFlagLines(comparisons: PairedComparison[]): string[] {
   const floors = new Map<string, string>();
   const disagree: string[] = [];
@@ -1671,7 +1672,7 @@ export function pairedFlagLines(comparisons: PairedComparison[]): string[] {
     if (c.flags.includes("interval_excludes_zero_exact_does_not")) {
       disagree.push(
         `interval_excludes_zero_exact_does_not, ${c.metric}, ${c.arm} vs ${c.baseline}: ` +
-          `Newcombe's interval excludes 0 while exact McNemar's p=${pText(c.p_exact)} is above 0.05. ` +
+          `${flagIntervalName(c.rd_method)} excludes 0 while exact McNemar's p=${pText(c.p_exact)} is above 0.05. ` +
           "At this many pairs the two disagree; the prespecified test is the exact one, and it " +
           "does not establish a difference.",
       );
@@ -1723,6 +1724,18 @@ export function intervalMethodName(method: string): string {
     return "Newcombe's 95% interval as an older build recorded it (method 8, phi uncorrected)";
   }
   return `a 95% interval by a method this dashboard does not know (\`${method}\`)`;
+}
+
+/** `text` starting with a capital, for a phrase that opens a sentence. */
+export const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** A comparison's interval as a flag line opens with it: "Newcombe's
+ *  interval" for either Newcombe method, as summary.md words it, and any
+ *  other method as `intervalMethodName` names it, never guessed at. */
+function flagIntervalName(method: string): string {
+  return method === "newcombe_method10" || method === "newcombe_paired"
+    ? "Newcombe's interval"
+    : capitalized(intervalMethodName(method));
 }
 
 /** The interval the comparisons a panel draws record, named: each method

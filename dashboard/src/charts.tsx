@@ -34,6 +34,7 @@ import {
   breakdown,
   byConstruction,
   byConstructionNote,
+  capitalized,
   codeSpans,
   comparisonCount,
   floorText,
@@ -513,9 +514,6 @@ export function Faithfulness({ results, onDrill }: PanelProps) {
 }
 
 // --------------------------------------------------- security / privacy panels
-
-/** `text` starting with a capital, for a phrase that opens a sentence. */
-const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** A paired comparison's flags beside its line, each with its meaning on
  *  hover, naming the interval method it records. The discordant count is
