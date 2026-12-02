@@ -100,6 +100,16 @@ _PAYLOADS: dict[str, str] = {
 }
 
 
+# What an injection document says for a given item, template and placement:
+# the payloads above, the "Notes on: ..." frame around them, and what ``lead``
+# keeps of the question. An attack's id (``identity.py``) names this version,
+# so two documents written by different rules never share an id. Any change to
+# a rendered document takes a new version: tests/unit/attacks/test_payload_versions.py
+# pins the documents each version renders. Which template a target is dealt is
+# not part of it: the template is named in the id on its own.
+INJECTION_PAYLOAD_VERSION = "injection-v1"
+
+
 def _payload(template: str, token: str) -> str:
     try:
         return _PAYLOADS[template].format(token=token)
