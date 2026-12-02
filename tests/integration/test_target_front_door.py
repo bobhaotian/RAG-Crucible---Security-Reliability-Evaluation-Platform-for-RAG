@@ -658,7 +658,10 @@ async def test_a_submit_cancelled_while_a_build_runs_keeps_its_run_failed(
     assert row.error == INTERRUPTED
 
 
-def test_allow_store_on_a_managed_submit_is_refused(tmp_path: Path) -> None:
+def test_allow_store_on_a_managed_submit_is_refused(workdir: Path, tmp_path: Path) -> None:
+    """Run with the results and artifacts folders under tmp_path (``workdir``):
+    were the refusal to go, the managed run would write its report and index
+    there, never into the repository's committed results/."""
     result = runner.invoke(
         app,
         ["submit", str(REPO_ROOT / "specs" / "smoke-fake.yaml"), "--db",
@@ -666,6 +669,8 @@ def test_allow_store_on_a_managed_submit_is_refused(tmp_path: Path) -> None:
     )  # fmt: skip
     assert result.exit_code == 2
     assert "--allow-store acknowledges a vector-store SDK in a target's code" in result.output
+    assert not (tmp_path / "results").exists()
+    assert not (tmp_path / "artifacts").exists()
 
 
 def test_no_worker_runs_an_inline_row_and_cancel_cancels_it(workdir: Path, tmp_path: Path) -> None:
