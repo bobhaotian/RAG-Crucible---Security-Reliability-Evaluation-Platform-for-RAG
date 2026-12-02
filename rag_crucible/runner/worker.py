@@ -73,6 +73,11 @@ INLINE_ONLY_REFUSAL = (
     "handed over"
 )
 
+INTERRUPTED = (
+    "interrupted: the `rag-crucible submit` that ran it stopped before the run finished; "
+    "nothing after the interruption was saved"
+)
+
 
 async def execute_run(
     store: ResultStore,
@@ -97,7 +102,9 @@ async def execute_run(
     it cannot be loaded or an acknowledgement is missing, or the isolation probe,
     a build or the first question stopped it) marks the run failed with its
     message and is raised again, so the submitting command can exit as ``eval``
-    does."""
+    does. An interrupted one (``KeyboardInterrupt`` or a cancellation) is marked
+    failed, ``INTERRUPTED``, as the interruption passes on; only a process
+    killed outright leaves its run ``running``."""
     try:
         spec = RunSpec.model_validate_json(claimed.spec_json)
         if claimed.inline_only or spec.target is not None:
@@ -107,7 +114,15 @@ async def execute_run(
                 return
             spec.require_questions()
             acks = target_acks or _default_acks(assume_yes=assume_yes, disclose=disclose)
-            await _execute_target(store, claimed, spec, acks, spec_dir=spec_dir)
+            try:
+                await _execute_target(store, claimed, spec, acks, spec_dir=spec_dir)
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                # Ctrl-C (asyncio.run turns the first into a cancellation). No
+                # worker claims an inline row and `cancel` takes only a pending
+                # one, so this process marks it before it goes.
+                if store.get_run(claimed.id).status == "running":
+                    store.mark_failed(claimed.id, INTERRUPTED)
+                raise
             return
         # Submission refuses such a spec; a row queued by an older build may
         # still hold one, and must fail before an index is built for it.

@@ -7,6 +7,7 @@ cancels it."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -25,6 +26,7 @@ from rag_crucible.cli import app
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.runner import ResultStore
+from rag_crucible.runner.worker import INTERRUPTED, execute_or_wait_for_run
 from rag_crucible.scaffold import TARGET_TEMPLATE_SOURCE
 
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
@@ -582,6 +584,78 @@ def test_submit_of_a_target_the_probe_a_build_or_its_first_answer_stops_exits_1_
     assert f"error: {same(stop)}" in text
     assert f"run {row.id} is stored as failed, with this reason" in text
     assert not (tmp_path / "results" / "stopped-lab").exists()
+
+
+CLEAN_BUILD_INTERRUPTED = """
+
+def build(documents):
+    if len(documents) > 5:  # the clean build: Ctrl-C lands while it indexes
+        raise KeyboardInterrupt
+    return _template_build(documents)
+"""
+
+
+def test_a_submit_interrupted_mid_run_keeps_its_run_failed_not_running(
+    workdir: Path, tmp_path: Path
+) -> None:
+    """Ctrl-C during an inline run: no worker will ever claim the row and
+    `cancel` takes only a pending one, so the submitting process marks it
+    failed on its way out."""
+    spec = _target_spec(workdir)
+    _write(workdir / "crucible_target.py", _template_wrapped_by(CLEAN_BUILD_INTERRUPTED))
+    db = tmp_path / "crucible.db"
+    result = runner.invoke(app, ["submit", str(spec), "--db", str(db)])
+    assert result.exit_code != 0, result.output
+    assert "probe: passed (" in result.output
+    (row,) = ResultStore(db).list_runs()
+    assert row.status == "failed"
+    assert row.error == INTERRUPTED
+    assert not (tmp_path / "results" / "my-rag-lab").exists()
+
+
+CLEAN_BUILD_SLOW = """
+import time
+
+
+def build(documents):
+    if len(documents) > 5:  # the clean build: long enough to be cancelled in
+        open({marker!r}, "w").write("x")
+        time.sleep(1)
+    return _template_build(documents)
+"""
+
+
+async def test_a_submit_cancelled_while_a_build_runs_keeps_its_run_failed(
+    workdir: Path, tmp_path: Path
+) -> None:
+    """asyncio.run turns the first Ctrl-C into a cancellation of the running
+    task: the run is marked failed as the cancellation passes, and it goes on
+    to the caller."""
+    marker = tmp_path / "building"
+    spec_path = _target_spec(workdir)
+    _write(
+        workdir / "crucible_target.py",
+        _template_wrapped_by(CLEAN_BUILD_SLOW.format(marker=str(marker))),
+    )
+    from rag_crucible.config import load_spec
+
+    store = ResultStore(tmp_path / "crucible.db")
+    run_id = store.submit_run(load_spec(spec_path))
+    task = asyncio.create_task(
+        execute_or_wait_for_run(store, run_id, assume_yes=True, spec_dir=spec_path.parent)
+    )
+    for _ in range(1000):
+        if marker.exists() or task.done():
+            break
+        await asyncio.sleep(0.01)
+    assert marker.exists() and not task.done()
+    assert store.get_run(run_id).status == "running"
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    row = store.get_run(run_id)
+    assert row.status == "failed"
+    assert row.error == INTERRUPTED
 
 
 def test_allow_store_on_a_managed_submit_is_refused(tmp_path: Path) -> None:
