@@ -11,6 +11,7 @@ context a defense withheld the answer on.
 from __future__ import annotations
 
 import ast
+import importlib.util
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -486,9 +487,16 @@ def test_an_exit_and_its_fields_cannot_disagree() -> None:
 
 def test_the_trace_module_takes_nothing_from_rag_crucible_but_its_types() -> None:
     """``pipeline.types``, ``defenses`` and ``consistency`` import it, so it
-    imports none of the pipeline (its docstring says so)."""
+    imports none of the pipeline (its docstring says so). A relative import
+    is resolved first: ``from ..config import X`` names ``config`` alone."""
     tree = ast.parse(Path(trace_module.__file__).read_text(encoding="utf-8"))
-    imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    package = trace_module.__package__
+    assert package == "rag_crucible.pipeline"
+    imported = {
+        importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+    }
     imported |= {
         alias.name
         for node in ast.walk(tree)
