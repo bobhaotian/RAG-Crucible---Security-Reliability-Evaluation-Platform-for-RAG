@@ -331,6 +331,7 @@ def test_a_lab_targets_canonical_json_carries_none_of_the_connected_keys() -> No
         ({"url": "http://127.0.0.1/ask", "stores": ["pinecone"]}, "runs no code here"),
         ({"url": "http://127.0.0.1/ask", "timeout_s": None}, "a number of seconds"),
         ({"answer": "x.py:answer", "load": "y.py:load"}, "handed no document"),
+        ({"answer": "x.py:answer", "stores": ["pinecone"]}, "handed no document; drop it"),
         ({"answer": "x.py:answer", "method": "GET"}, "needs target.url"),
         ({"build": "x.py:build", "id_prefix": "/srv/"}, "a connected target's passage ids"),
     ],

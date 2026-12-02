@@ -502,6 +502,11 @@ class TargetConfig(StrictConfig):
                     raise ValueError(
                         f"target.{key} {why}, and a connected target is handed no document"
                     )
+            if kind == "answer" and self.stores:
+                raise ValueError(
+                    "target.stores acknowledges a vector store build() may write the planted "
+                    "documents to, and a connected target is handed no document; drop it"
+                )
         if kind == "url":
             for key, why in (
                 ("app_dir", "puts a Python target's folder on sys.path"),
