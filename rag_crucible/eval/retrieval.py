@@ -42,6 +42,7 @@ question's ranking is a ``target_ranking`` record; a failed call is a
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from rag_crucible.config import RetrievalSuiteConfig
@@ -334,14 +335,12 @@ def _ref(passage: Passage) -> PassageRef:
     )
 
 
-async def _run_external(
-    system: SystemUnderTest,
-    qa_items: list[QAItem],
-    config: RetrievalSuiteConfig,
-    collector: TimingCollector,
-    concurrency: int,
-    indexed: IndexedCorpus | None,
-) -> SuiteResult:
+def _external_eligible(
+    qa_items: Sequence[QAItem], indexed: IndexedCorpus | None
+) -> tuple[list[QAItem], list[ExcludedItemRecord], list[ExcludedItemRecord]]:
+    """The questions an external target's suite scores, those it leaves out,
+    and of those the ones whose label points at no document handed to
+    ``build()``."""
     eligible: list[QAItem] = []
     left_out: list[ExcludedItemRecord] = []
     unresolved: list[ExcludedItemRecord] = []
@@ -353,22 +352,45 @@ async def _run_external(
             left_out.append(unresolved[-1])
         else:
             eligible.append(item)
+    return eligible, left_out, unresolved
+
+
+def unscored_reason(qa_items: Sequence[QAItem], indexed: IndexedCorpus | None) -> str | None:
+    """Why the suite scores no question of an external target, in the words
+    every metric it then emits carries, under ``ranking=context`` alone; None
+    when it scores one. Settled by the question set and the documents handed
+    to the clean build (``indexed``), so ``rag-crucible eval`` says it before
+    the suites (``rag_crucible.eval.preview``)."""
+    eligible, left_out, unresolved = _external_eligible(qa_items, indexed)
+    if eligible:
+        return None
+    if unresolved:
+        unlabelled = len(left_out) - len(unresolved)
+        return (
+            f"no question's retrieval label resolves to a document handed to build(): "
+            f"{len(unresolved)} unresolved, e.g. {unresolved[0].item_id}: "
+            f"{unresolved[0].reason}"
+            + (f"; {unlabelled} more carry no retrieval label" if unlabelled else "")
+        )
+    return (
+        f"no question carries a retrieval label (gold_fact or gold_docs); "
+        f"{len(qa_items)} question(s) loaded"
+    )
+
+
+async def _run_external(
+    system: SystemUnderTest,
+    qa_items: list[QAItem],
+    config: RetrievalSuiteConfig,
+    collector: TimingCollector,
+    concurrency: int,
+    indexed: IndexedCorpus | None,
+) -> SuiteResult:
+    eligible, left_out, _ = _external_eligible(qa_items, indexed)
     excluded = len(left_out)
     rerank_on = _rerank_unsupported(config) if config.rerank_lift else []
-    if not eligible:
-        if unresolved:
-            unlabelled = excluded - len(unresolved)
-            reason = (
-                f"no question's retrieval label resolves to a document handed to build(): "
-                f"{len(unresolved)} unresolved, e.g. {unresolved[0].item_id}: "
-                f"{unresolved[0].reason}"
-                + (f"; {unlabelled} more carry no retrieval label" if unlabelled else "")
-            )
-        else:
-            reason = (
-                f"no question carries a retrieval label (gold_fact or gold_docs); "
-                f"{len(qa_items)} question(s) loaded"
-            )
+    reason = unscored_reason(qa_items, indexed)
+    if reason is not None:
         unsupported = [
             not_measured(
                 SUITE,
