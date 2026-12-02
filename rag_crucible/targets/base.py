@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Protocol, TypeGuard, runti
 from pydantic import ConfigDict, PlainValidator
 
 from rag_crucible.config import DefenseName
+from rag_crucible.pipeline.trace import PipelineTrace
 from rag_crucible.pipeline.types import Citation
 from rag_crucible.types import Chunk, Document, StrictModel
 
@@ -85,11 +86,16 @@ class Observation(StrictModel):
     abstained: bool | None
     timings: Mapping[str, float]  # stage -> ms; {} for an answer reused from the memo
     refused: bool = False  # a target's declared refusal (target.refusals)
+    # Managed only: what Crucible's pipeline did to each chunk it retrieved
+    # (pipeline.trace). An external target's stages run inside its own code,
+    # so it leaves this None.
+    trace: PipelineTrace | None = None
 
     @classmethod
     def of_answer(cls, answer: Answer) -> Observation:
         """A managed answer: its context in prompt order, its citations and
-        abstention, and its stage timings, rerank only when the stage ran."""
+        abstention, its stage timings, rerank only when the stage ran, and its
+        stage trace."""
         timings = {
             "embed_query": answer.timings.embed_query_ms,
             "retrieve": answer.timings.retrieve_ms,
@@ -104,6 +110,7 @@ class Observation(StrictModel):
             citations=tuple(answer.citations),
             abstained=answer.abstained,
             timings=timings,
+            trace=answer.trace,
         )
 
     def require_contexts(self) -> tuple[Passage, ...]:

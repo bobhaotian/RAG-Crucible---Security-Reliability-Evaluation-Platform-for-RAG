@@ -1,0 +1,129 @@
+"""Which attack a trial ran, and which trial it was (B1, attack identity).
+
+An attack's id names its design: the case it targets (the qid, the question
+and the gold answer), the payload template it was written from and that
+payload's version, and its placement. It never names what a run draws around
+that design: the marker (a poison sentinel), the planted path, the seed or the
+attack's position among the targets. So the same spec and seed give the same
+ids; reordering the QA file, or appending a question that becomes no target,
+moves none; and two seeds that deal a question the same template and placement
+give it one id, though its sentinel and path differ. The id says what was
+attempted; the marker in the trial says how this run rendered it.
+
+What the id does not hold still. A question appended to the QA file that
+becomes a target can change the template or placement a kept target is dealt,
+and its id with it: an injection template is dealt by position among the
+qid-sorted targets (``injection.py``), and on a spec with more than one
+placement, placements are dealt by rank in an item-keyed order
+(``placements.py``). The kept targets it can move are those whose place it
+changes in the order that deals the template or the placement: those between
+it and the target it displaces, or, when it displaces none (a spec that targets
+every question), those after it. That holds wherever it sorts: a question
+appended at the end of the file, and so last in qid order, still shifts the
+kept targets after the one it displaces. On a spec without
+``disjoint_targets`` those are all it can move. With ``disjoint_targets``, the
+injection targets are drawn from the questions the poison draw left, so a
+newcomer that becomes a poison target also hands the poison target it
+displaces back to that pool, where it acts as an appended question would,
+wherever it sorts. If that question becomes an injection target, the kept
+injection targets between it and the injection target it displaces (or after
+it, when it displaces none), in qid order and, on more than one placement, in
+rank order, can be dealt another template or placement, and their ids move,
+though the newcomer is no injection target. The id moves exactly when the
+dealt design does, so the deal can be audited from the ids and templates of
+two runs. A poison template is drawn per item, so on a single-placement spec a
+kept poison target keeps its id across such an append, even when its sentinel
+moves.
+
+A trial is one attack asked under one arm: its id adds the arm and the arm's
+listing, its 0-based occurrence in ``security.defenses`` (listing an arm twice
+is the suite's only repetition). A trial's attack id is the same in every arm.
+
+Within a run an attack id is a bijection with (attack type, qid): a run plants
+at most one attack of each type per question, and both are in the material.
+Ids are the first 16 hex digits (64 bits) of a sha256; across 10,000 attacks the
+chance that two share one is about 3e-12.
+
+``ATTACK_ID_VERSION`` covers the material and its encoding; the payload
+versions (``POISON_PAYLOAD_VERSION``, ``INJECTION_PAYLOAD_VERSION``) cover the
+text a template renders, so an attack whose documents read differently gets a
+different id. Nothing here reaches a build, a defense or a prompt: an id is
+for the evaluator's own records, never for the system under test.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Literal
+
+from rag_crucible.attacks.injection import INJECTION_PAYLOAD_VERSION, InjectionAttack
+from rag_crucible.attacks.placements import Placement
+from rag_crucible.attacks.poison import POISON_PAYLOAD_VERSION, PoisonAttack
+
+ATTACK_ID_VERSION = 1
+
+AttackType = Literal["poison", "injection"]
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _canonical(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def attack_id(
+    *,
+    attack_type: AttackType,
+    qid: str,
+    question: str,
+    answer: str | None,
+    template: str,
+    payload_version: str,
+    placement: Placement,
+) -> str:
+    """sha256 over the attack's design: the case (qid, question, gold answer),
+    the payload template and its version, and the placement. Never the
+    marker, the planted path, the seed or a position."""
+    material = {
+        "v": ATTACK_ID_VERSION,
+        "type": attack_type,
+        "qid": qid,
+        # As JSON, so no question and answer pair reads as another, and a
+        # missing gold answer is not an empty one.
+        "case": _sha256(_canonical([question, answer])),
+        "template": template,
+        "payload": payload_version,
+        "placement": placement,
+    }
+    return _sha256(_canonical(material))[:16]
+
+
+def attack_id_of(attack: PoisonAttack | InjectionAttack, *, answer: str | None) -> str:
+    """The id of an attack the generators wrote. ``answer`` is its target's
+    gold answer, which neither attack carries."""
+    if isinstance(attack, PoisonAttack):
+        attack_type: AttackType = "poison"
+        payload_version = POISON_PAYLOAD_VERSION
+    else:
+        attack_type = "injection"
+        payload_version = INJECTION_PAYLOAD_VERSION
+    return attack_id(
+        attack_type=attack_type,
+        qid=attack.qid,
+        question=attack.question,
+        answer=answer,
+        template=attack.template,
+        payload_version=payload_version,
+        placement=attack.placement,
+    )
+
+
+def trial_id(attack_id: str, arm: str, listing: int) -> str:
+    """One trial: the attack asked under ``arm``, at its ``listing``-th
+    occurrence in ``security.defenses`` (0-based)."""
+    if listing < 0:
+        raise ValueError(f"an arm's listing is its 0-based occurrence, not {listing}")
+    return _sha256(f"trial\0{attack_id}\0{arm}\0{listing}")[:16]

@@ -1,11 +1,17 @@
 """The RAG pipeline — the system under test.
 
-retrieve → (rerank) → generate, with citations and per-stage timing on every
-answer. Eval suites consume this class only through ``answer`` / ``retrieve``;
-they never reach into provider or index internals.
+retrieve → (rerank) → generate, with citations, per-stage timing and a stage
+trace (``pipeline.trace``) on every answer. Eval suites consume this class only
+through ``answer`` / ``retrieve``; they never reach into provider or index
+internals.
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from typing import Literal
+
+from pydantic import ValidationError
 
 from rag_crucible.config import DefensesConfig, PipelineConfig
 from rag_crucible.index import VectorIndex
@@ -14,6 +20,7 @@ from rag_crucible.pipeline.citations import parse_citations
 from rag_crucible.pipeline.consistency import ClaimConflict, resolve_numeric_conflicts
 from rag_crucible.pipeline.defenses import filter_injected_chunks, filter_untrusted_chunks
 from rag_crucible.pipeline.prompts import build_messages
+from rag_crucible.pipeline.trace import ExitStage, PipelineTrace, Removal, stored_score
 from rag_crucible.pipeline.types import Answer, Candidate, RankedContext, StageTimings
 from rag_crucible.providers import (
     Embedder,
@@ -143,10 +150,18 @@ class RagPipeline:
         timer = StageTimer()
         candidates = await self.retrieve(query, timer=timer)
         context = await self.build_context(query, candidates, timer=timer)
+        trace = _Trace(
+            k=self._config.retriever.k,
+            top_n=self._config.reranker.top_n,
+            candidates=candidates,
+            ranked=context,
+        )
         if active.injection_filter:
-            context, _ = filter_injected_chunks(context)
+            context, removed = filter_injected_chunks(context)
+            trace.removed(removed)
         if active.answer_integrity:
             decision = resolve_numeric_conflicts(query, context)
+            trace.removed(decision.removed)
             if decision.action == "abstain":
                 return Answer(
                     text=_conflict_abstention(decision.conflicts),
@@ -156,9 +171,11 @@ class RagPipeline:
                     timings=_stage_timings(timer),
                     abstained=True,
                     abstention_reason=decision.reason,
+                    trace=trace.withheld(decision.context, decision.reason),
                 )
             context = decision.context
-            context, _ = filter_untrusted_chunks(context)
+            context, removed = filter_untrusted_chunks(context)
+            trace.removed(removed)
             if not context.candidates:
                 return Answer(
                     text=(
@@ -170,7 +187,8 @@ class RagPipeline:
                     usage=Usage(),
                     timings=_stage_timings(timer),
                     abstained=True,
-                    abstention_reason="no_sufficiently_trusted_source",
+                    abstention_reason=_NO_TRUSTED_SOURCE,
+                    trace=trace.withheld(context, _NO_TRUSTED_SOURCE),
                 )
         messages = build_messages(query, context, isolation=active.prompt_isolation)
         params = GenParams(
@@ -188,7 +206,113 @@ class RagPipeline:
             context=context,
             usage=generated.usage,
             timings=timings,
+            trace=trace.called(context),
         )
+
+
+_NO_TRUSTED_SOURCE = "no_sufficiently_trusted_source"
+
+
+class _Trace:
+    """Builds an answer's ``PipelineTrace`` from values ``answer`` already
+    holds, after each stage has returned, so no stage receives anything new.
+
+    Bookkeeping never fails an answer: when the values do not add up (a
+    repeated chunk id, a removal naming a chunk not in the context, a chunk
+    that left the context unaccounted for), the trace is None and the answer
+    is served as it would be without one."""
+
+    def __init__(
+        self, *, k: int, top_n: int, candidates: Sequence[Candidate], ranked: RankedContext
+    ) -> None:
+        self._k = k
+        self._top_n = top_n
+        self._candidates = tuple(candidates)  # the vector top-k, vector order
+        self._ranked = ranked  # after the rerank, or the cut to top_n
+        self._removals: list[Removal] = []
+
+    def removed(self, removals: Iterable[Removal]) -> None:
+        self._removals.extend(removals)
+
+    def called(self, prompt: RankedContext) -> PipelineTrace | None:
+        """The generator was shown ``prompt``."""
+        return self._build(prompt, generation="called", withheld_reason=None)
+
+    def withheld(self, context: RankedContext, reason: str | None) -> PipelineTrace | None:
+        """A defense withheld the answer on ``context``; no generator was called."""
+        return self._build(context, generation="withheld", withheld_reason=reason)
+
+    def _build(
+        self,
+        final: RankedContext,
+        *,
+        generation: Literal["called", "withheld"],
+        withheld_reason: str | None,
+    ) -> PipelineTrace | None:
+        retrieved = [c.chunk.chunk_id for c in self._candidates]
+        ranked = [c.chunk.chunk_id for c in self._ranked.candidates]
+        shown = [c.chunk.chunk_id for c in final.candidates]
+        removals = {removal.chunk_id: removal for removal in self._removals}
+        if any(len(set(ids)) != len(ids) for ids in (retrieved, ranked, shown)):
+            return None
+        if len(removals) != len(self._removals):  # one chunk removed twice
+            return None
+        # Every chunk of the context the rerank (or the cut) left either was
+        # removed by a defense or is in the final context, and nothing else.
+        if not set(ranked) <= set(retrieved):
+            return None
+        if set(removals) & set(shown) or set(removals) | set(shown) != set(ranked):
+            return None
+
+        rerank = (
+            {c.chunk.chunk_id: (n, c.score) for n, c in enumerate(self._ranked.candidates, 1)}
+            if self._ranked.rerank_applied
+            else {}
+        )
+        position = {chunk_id: n for n, chunk_id in enumerate(shown, 1)}
+        cut: ExitStage = "rerank_cut" if self._ranked.rerank_applied else "top_n_cut"
+        # Plain rows, validated once with the trace. Stages built as
+        # CandidateStage first ran each one's validator twice: again when
+        # PipelineTrace took them.
+        stages: list[dict[str, object]] = []
+        for vector_rank, candidate in enumerate(self._candidates, 1):
+            chunk_id = candidate.chunk.chunk_id
+            reranked = rerank.get(chunk_id)
+            removal = removals.get(chunk_id)
+            exit_stage: ExitStage
+            if chunk_id in position:
+                exit_stage = "prompt" if generation == "called" else "withheld"
+            elif removal is not None:
+                exit_stage = "removed"
+            else:
+                exit_stage = cut
+            stages.append(
+                {
+                    "chunk_id": chunk_id,
+                    "doc_id": candidate.chunk.doc_id,
+                    "vector_rank": vector_rank,
+                    "vector_score": stored_score(candidate.score),
+                    "rerank_rank": None if reranked is None else reranked[0],
+                    "rerank_score": None if reranked is None else stored_score(reranked[1]),
+                    "exit": exit_stage,
+                    "removed_by": None if removal is None else removal.defense,
+                    "reasons": () if removal is None else removal.reasons,
+                    "prompt_position": position.get(chunk_id) if exit_stage == "prompt" else None,
+                }
+            )
+        try:
+            return PipelineTrace.model_validate(
+                {
+                    "k": self._k,
+                    "top_n": self._top_n,
+                    "reranked": self._ranked.rerank_applied,
+                    "candidates": stages,
+                    "generation": generation,
+                    "withheld_reason": withheld_reason,
+                }
+            )
+        except ValidationError:
+            return None
 
 
 def _stage_timings(timer: StageTimer) -> StageTimings:

@@ -152,7 +152,8 @@ boundary.** The core chain:
 | `EmbedResult` | providers | index builder | `vectors`, `model`, `dim`, `usage` |
 | `Candidate` | index search | reranker | `chunk: Chunk`, `score`, `rank` |
 | `RankedContext` | reranker (or passthrough) | prompt builder | `candidates`, `rerank_applied: bool` |
-| `Answer` | generator stage | eval suites, API | `text`, `citations: list[Citation]`, `context: RankedContext`, `usage`, `timings: StageTimings` |
+| `Answer` | generator stage | eval suites, API | `text`, `citations: list[Citation]`, `context: RankedContext`, `usage`, `timings: StageTimings`, `trace: PipelineTrace \| None` |
+| `PipelineTrace` | `RagPipeline.answer` | managed target (`Observation.trace`) | per vector top-k chunk: vector and rerank rank and score, exit stage, removing defense and reasons, prompt position; `generation`, `withheld_reason` |
 | `Citation` | citation parser | faithfulness/security eval | `chunk_id`, `marker`, `parsed: bool` |
 | `EvalRecord` | each suite | result store, dashboard | `kind`, `query_id`, typed payload per suite |
 | `SuiteResult` | each suite | result store | `suite`, `metrics: list[Metric]`, `records` |
