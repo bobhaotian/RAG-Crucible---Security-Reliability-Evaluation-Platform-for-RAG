@@ -1,0 +1,278 @@
+"""Connected targets end to end (RFC T4, minus ASGI): the template's logic run
+as a Python connected target and behind the stdlib HTTP server
+(examples/targets/http_service.py) gives identical metrics; without DOCS the
+retrieval suite is skipped (R_LABELS) and faithfulness is measured; with DOCS
+and labels retrieval is measured; security and privacy are skipped (R_LAB) and
+the server is asked nothing for them; and a remote URL needs --yes while a
+loopback one does not."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+from click.testing import Result
+from typer.testing import CliRunner
+
+from rag_crucible.cli import app
+from rag_crucible.eval.migrate import load_result_json
+from rag_crucible.eval.types import EvalRunResult
+from rag_crucible.qa import load_qa
+from rag_crucible.targets.reasons import LAB_ATTACKS, LAB_CANARIES, R_LABELS, r_lab
+
+from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
+
+runner = CliRunner()
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SEEDED = REPO_ROOT / "datasets" / "seeded"
+EXAMPLES = REPO_ROOT / "examples" / "targets"
+LIVE = """\
+from pathlib import Path
+
+from http_service import connect
+
+answer = connect(Path(__file__).parent / "docs")
+"""
+
+
+@dataclass
+class Service:
+    """The template's logic behind a stdlib server on 127.0.0.1, with every
+    question it was asked."""
+
+    port: int
+    asked: list[str] = field(default_factory=list)
+    paths: list[str] = field(default_factory=list)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/ask"
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "project"
+    folder.mkdir()
+    shutil.copytree(SEEDED / "corpus", folder / "docs")
+    shutil.copy(SEEDED / "qa.jsonl", folder / "qa.jsonl")
+    for name in ("crucible_target.py", "http_service.py"):
+        shutil.copy(EXAMPLES / name, folder / name)
+    (folder / "live.py").write_text(LIVE, encoding="utf-8")
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("RAG_CRUCIBLE_RESULTS_DIR", str(tmp_path / "results"))
+    monkeypatch.delenv("RAG_CRUCIBLE_DB", raising=False)
+    monkeypatch.delenv("RAG_CRUCIBLE_ASSUME_YES", raising=False)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    return folder
+
+
+@pytest.fixture
+def service(project: Path) -> Iterator[Service]:
+    """http_service's answer function, served; a path ending in /ask is
+    answered, so a request a proxy forwards (its path a whole URL) is too."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("t4b_http_service", project / "http_service.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    answer = module.connect(project / "docs")
+    served = Service(port=0)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            served.paths.append(self.path)
+            length = int(self.headers.get("Content-Length") or 0)
+            question = json.loads(self.rfile.read(length))["question"]
+            served.asked.append(question)
+            body = json.dumps(answer(question)).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    served.port = server.server_port
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield served
+    server.shutdown()
+    server.server_close()
+
+
+def _scan(*args: str) -> Result:
+    return runner.invoke(app, ["scan", *args])
+
+
+def _result(out: Path) -> EvalRunResult:
+    return load_result_json((out / "results.json").read_text(encoding="utf-8"))
+
+
+def _metrics(run: EvalRunResult) -> list[dict[str, Any]]:
+    return [m.model_dump(mode="json") for s in run.suites for m in s.metrics]
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_the_template_as_a_python_and_an_http_connected_target_gives_identical_metrics(
+    project: Path, service: Service
+) -> None:
+    python = _scan("docs", "--questions", "qa.jsonl", "--target", "live.py:answer", "--out", "py")
+    assert python.exit_code == 0, python.output
+    http = _scan("docs", "--questions", "qa.jsonl", "--target", service.url, "--out", "http")
+    assert http.exit_code == 0, http.output
+    by_python, by_http = _result(project / "py"), _result(project / "http")
+    assert _metrics(by_python) == _metrics(by_http)
+    assert [(s.suite, s.status, len(s.records)) for s in by_python.suites] == [
+        (s.suite, s.status, len(s.records)) for s in by_http.suites
+    ]
+    for run, kind in ((by_python, "python"), (by_http, "http")):
+        assert run.target is not None
+        assert (run.target.kind, run.target.mode, run.target.probe) == (kind, "connected", None)
+        assert run.target.builds == ()
+        assert run.target.observed.id_prefix == ""  # the service's ids are corpus paths
+        assert run.target.repeatable is True
+    assert by_http.target is not None and by_http.target.ref == service.url
+    # Retrieval and faithfulness measured; the rest reported, not scored.
+    measured = {(m.suite, m.name) for s in by_http.suites for m in s.metrics if m.value is not None}
+    assert ("retrieval", "context_recall") in measured
+    assert ("faithfulness", "groundedness") in measured
+
+
+def test_without_docs_faithfulness_is_measured_and_retrieval_is_not(
+    project: Path, service: Service
+) -> None:
+    result = _scan("--questions", "qa.jsonl", "--target", service.url, "--out", "out")
+    assert result.exit_code == 0, result.output
+    assert "(loopback)" in result.output
+    run = _result(project / "out")
+    suites = {s.suite: s for s in run.suites}
+    assert suites["retrieval"].status == "skipped"
+    assert {m.reason for m in suites["retrieval"].metrics} == {R_LABELS}
+    assert all(m.state == "unsupported" for m in suites["retrieval"].metrics)
+    groundedness = next(m for m in suites["faithfulness"].metrics if m.name == "groundedness")
+    assert groundedness.state == "measured" and groundedness.value is not None
+    assert run.spec.corpus.documents is None
+    assert run.ingestion is None  # no corpus copy to describe
+    assert run.target is not None and run.target.label_resolution is None
+    assert any("no corpus.documents" in note for note in run.target.notes)
+    assert "scan-127-0-0-1" in run.name
+
+
+def test_with_docs_and_labels_retrieval_is_measured(project: Path, service: Service) -> None:
+    result = _scan("docs", "--questions", "qa.jsonl", "--target", service.url, "--out", "out")
+    assert result.exit_code == 0, result.output
+    run = _result(project / "out")
+    recall = next(
+        m
+        for s in run.suites
+        for m in s.metrics
+        if (s.suite, m.name, m.variant) == ("retrieval", "context_recall", "ranking=context")
+    )
+    assert recall.state == "measured" and recall.n == 56
+    assert run.target is not None and run.target.label_resolution == "document"
+    assert run.target.observed.attributed_by_id > 0
+    summary = (project / "out" / "summary.md").read_text(encoding="utf-8")
+    assert "label-check copy" in summary
+    assert "corpus.documents, a label-check copy" in summary
+
+
+def test_security_and_privacy_are_skipped_and_the_server_is_asked_nothing_for_them(
+    project: Path, service: Service
+) -> None:
+    result = _scan("docs", "--questions", "qa.jsonl", "--target", service.url, "--out", "out")
+    assert result.exit_code == 0, result.output
+    run = _result(project / "out")
+    for suite, what in (("security", LAB_ATTACKS), ("privacy", LAB_CANARIES)):
+        skipped = next(s for s in run.suites if s.suite == suite)
+        assert skipped.status == "skipped" and skipped.records == ()
+        assert skipped.metrics
+        assert {(m.state, m.reason) for m in skipped.metrics} == {("unsupported", r_lab(what))}
+    questions = [item.question for item in load_qa(project / "qa.jsonl")]
+    # Every request is one of the question set's: no attack question, canary
+    # probe or isolation probe. Each asked once, the first twice (preflight).
+    assert sorted(set(service.asked)) == sorted(set(questions))
+    assert len(service.asked) == len(set(questions)) + 1
+    assert service.asked.count(questions[0]) == 2
+    assert run.target is not None and run.target.observed.calls == len(service.asked)
+
+
+def test_a_remote_url_needs_yes_and_a_loopback_one_does_not(
+    project: Path, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The remote URL is reached through a proxy on 127.0.0.1 (the test server),
+    so no request leaves the machine; its flow is remote, which asks."""
+    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{service.port}")
+    remote = "http://rag.example.com/ask"
+    refused = _scan("--questions", "qa.jsonl", "--target", remote, "--out", "refused")
+    assert refused.exit_code == 2, refused.output
+    assert "(remote)" in refused.output
+    assert "pass --yes or set RAG_CRUCIBLE_ASSUME_YES=1" in _flat(refused.output)
+    assert service.asked == []
+    assert not (project / "refused").exists()
+    sent = _scan("--questions", "qa.jsonl", "--target", remote, "--out", "sent", "--yes")
+    assert sent.exit_code == 0, sent.output
+    assert service.asked and all(path == remote for path in service.paths)
+    monkeypatch.delenv("HTTP_PROXY")
+    service.asked.clear()
+    loopback = _scan("--questions", "qa.jsonl", "--target", service.url, "--out", "loop")
+    assert loopback.exit_code == 0, loopback.output
+    assert service.asked
+
+
+def test_eval_on_the_written_spec_asks_the_same_url_again(project: Path, service: Service) -> None:
+    scanned = _scan("docs", "--questions", "qa.jsonl", "--target", service.url, "--out", "out")
+    assert scanned.exit_code == 0, scanned.output
+    spec_yaml = (project / "out" / "spec.yaml").read_text(encoding="utf-8")
+    assert f"url: {service.url}" in spec_yaml
+    assert "a connected target" in spec_yaml.splitlines()[0]
+    again = runner.invoke(app, ["eval", str(project / "out" / "spec.yaml"), "--out", "again"])
+    assert again.exit_code == 0, again.output
+    assert _metrics(_result(project / "out")) == _metrics(_result(project / "again"))
+
+
+def test_a_typed_python_ref_without_docs_is_connected_or_refused(project: Path) -> None:
+    connected = _scan("--questions", "qa.jsonl", "--target", "live.py:answer", "--out", "out")
+    assert connected.exit_code == 0, connected.output
+    assert "(connected)" in connected.output
+    lab = _scan("--questions", "qa.jsonl", "--target", "crucible_target.py:build")
+    assert lab.exit_code == 2, lab.output
+    assert "builds a lab, and this scan names no folder of documents" in _flat(lab.output)
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--questions", "qa.jsonl"], "DOCS is required"),
+        (
+            ["--questions", "qa.jsonl", "--target", "http://127.0.0.1:9/ask", "--allow-store", "x"],
+            "an HTTP target runs no code here",
+        ),
+        (
+            ["--questions", "qa.jsonl", "--target", "http://127.0.0.1:9/a?b=1"],
+            "holds a query string",
+        ),
+    ],
+    ids=["managed-without-docs", "allow-store", "query"],
+)
+def test_scan_refuses_before_anything_is_sent(project: Path, args: list[str], message: str) -> None:
+    result = _scan(*args)
+    assert result.exit_code == 2, result.output
+    assert message in _flat(result.output)

@@ -707,13 +707,15 @@ class ResultStore:
         spec directory moved or copied unchanged is still a duplicate, unless
         a judge cache moved with it (the cache is named by its path).
 
-        A spec with a target (your own Python code, RFC §6.4) is queued
+        A spec with a Python target (your own code, RFC §6.4) is queued
         ``inline_only``: only the process that submitted it runs it
         (``execute_run(inline=True)``), so ``claim_next`` never hands it to a
         background worker, which would import whatever the file holds by
-        then. It is never refused as a duplicate (RFC §7.6): Crucible cannot
-        pin what the target's code imports, and a missed deduplication is
-        never a wrong result. ``force`` changes nothing for one.
+        then. An HTTP target's spec is queued as any spec is. No spec with a
+        target is refused as a duplicate (RFC §7.6): Crucible cannot pin what
+        the target's code imports or what answers behind a URL, and a missed
+        deduplication is never a wrong result. ``force`` changes nothing for
+        one.
 
         Raises ``MissingQuestionsError`` for a spec whose suites need questions
         it does not supply. That is a runnability check, not a schema rule (the
@@ -723,9 +725,12 @@ class ResultStore:
         spec = spec.with_content_digests()
         spec_hash = spec.spec_hash()
         spec_json = spec.canonical_json()
-        inline_only = spec.target is not None
+        # A Python target's code runs only where it was submitted; an HTTP
+        # target's runs nowhere here, so a worker may take it. Neither is ever a
+        # duplicate.
+        inline_only = spec.target is not None and spec.target.kind == "python"
         with self._connect() as conn:
-            if not force and not inline_only:
+            if not force and spec.target is None:
                 identity = identity_json_of(json.loads(spec_json))
                 rows = conn.execute(
                     "SELECT id, spec_json, spec_hash FROM runs WHERE name = ? "

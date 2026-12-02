@@ -2,6 +2,7 @@
 
     rag-crucible scan   ./docs --questions q.txt # no spec: one folder, one file of questions
     rag-crucible scan   ./docs --questions q.txt --target crucible_target.py:build  # your RAG
+    rag-crucible scan   --questions q.jsonl --target http://127.0.0.1:8000/ask  # your service
     rag-crucible init   ex                       # copy the example specs + seeded dataset
     rag-crucible init   --target                 # write ./crucible_target.py, your RAG's template
     rag-crucible ingest specs/demo.yaml          # corpus → filters → chunks → index
@@ -30,10 +31,18 @@ only then hands it the corpus and the planted documents
 ``--allow-store`` (or ``target.stores``), which ``--yes`` does not answer.
 ``scan --target`` does the same for a function named on the command line, with
 no spec to write, and ``scan --check`` stops after the first answer, writing
-nothing. ``submit`` runs a target spec inline, in its own process, and stores
-it like any run; ``--queue-only`` is refused for one, since no background worker
-imports a target's code, and ``cancel`` cancels a run left pending. ingest,
-query and serve refuse a spec with a target (exit 2).
+nothing. ``submit`` runs a Python target's spec inline, in its own process, and
+stores it like any run; ``--queue-only`` is refused for one, since no background
+worker imports a target's code, and ``cancel`` cancels a run left pending.
+ingest, query and serve refuse a spec with a target (exit 2).
+
+A connected target (RFC T4), a system you already run, is only asked questions:
+``scan [DOCS] --target http://…`` (an HTTP endpoint) or ``--target
+module:answer`` (a function that takes a question). DOCS, the folder it
+indexed, is optional for one: it only checks retrieval labels. Security and
+privacy are skipped for it. An HTTP target's URL is disclosed and classified as
+any destination is: a remote one needs ``--yes`` (or a yes at a terminal), a
+loopback one does not. ``submit`` queues an HTTP target's spec as any other.
 """
 
 from __future__ import annotations
@@ -122,6 +131,7 @@ from rag_crucible.scan import (
     target_scan_name,
     target_scan_spec,
 )
+from rag_crucible.targets.connected import ConnectedTarget
 from rag_crucible.targets.errors import TargetError, TargetLoadError
 from rag_crucible.targets.importer import code_sha256
 from rag_crucible.targets.lab import LabTarget
@@ -192,6 +202,16 @@ def _target_refusal(command: str) -> str:
     """Why ``command`` does not run a spec with a target."""
     own = TARGET_OWN_INDEX.format(command=f"`rag-crucible {command}`")
     return f"{own}; run the spec with `rag-crucible eval`"
+
+
+def _refuse_allow_store_for_http(allow_store: list[str] | None) -> None:
+    if allow_store:
+        typer.echo(
+            "error: --allow-store acknowledges a vector-store SDK in a Python target's code; "
+            "an HTTP target runs no code here",
+            err=True,
+        )
+        raise typer.Exit(code=2)
 
 
 def _refuse_allow_store_without_target(spec: RunSpec, allow_store: list[str] | None) -> None:
@@ -499,7 +519,7 @@ def _eval_target(
     acks = TargetAcknowledgements(
         outbound=_outbound_answered(yes), allow_store=allow_store, say=_say
     )
-    result = _run_target_or_exit(spec, spec_path.parent, acks)
+    result, _ = _run_target_or_exit(spec, spec_path.parent, acks)
     written = write_report(result, out_dir)
     _print_suites(result)
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
@@ -512,12 +532,15 @@ def _run_target_or_exit(
     acks: TargetAcknowledgements,
     *,
     mode_from_signature: bool = False,
-) -> EvalRunResult:
+) -> tuple[EvalRunResult, RunSpec]:
     """Open the spec's target and run the suites on it; exit 2 when it cannot be
     loaded or an acknowledgement is missing, 1 when the probe, a build, the first
     question or a suite fails, or the corpus changed during the run. A run that
-    stops after a build prints every namespace its builds used."""
-    opened: list[LabTarget] = []
+    stops after a build prints every namespace its builds used. Returns the
+    result and the spec it ran: a ref typed on the command line whose signature
+    takes a question runs as a connected target (``answer:``)."""
+    opened: list[LabTarget | ConnectedTarget] = []
+    run_id = new_run_id()
 
     def say_namespaces() -> None:
         # A run that stops writes nothing, so this line is the only record of
@@ -527,12 +550,12 @@ def _run_target_or_exit(
             typer.echo(line, err=True)
 
     async def run() -> EvalRunResult:
-        lab = await open_target(
-            spec, acks, spec_dir=spec_dir, mode_from_signature=mode_from_signature
+        target = await open_target(
+            spec, acks, spec_dir=spec_dir, mode_from_signature=mode_from_signature, run_id=run_id
         )
-        opened.append(lab)
+        opened.append(target)
         try:
-            return await run_eval(spec, target=lab, run_id=new_run_id())
+            return await run_eval(target.run_spec, target=target, run_id=run_id)
         except BaseException:
             say_namespaces()
             raise
@@ -551,7 +574,7 @@ def _run_target_or_exit(
         say_namespaces()
         typer.echo(f"error: {exc}; it changed during the run, so nothing was written", err=True)
         raise typer.Exit(code=1) from exc
-    return result
+    return result, opened[0].run_spec
 
 
 def _evaluate_or_exit(
@@ -614,12 +637,6 @@ _SCAN_SPEC_HEADER = """\
 
 @app.command()
 def scan(
-    docs: Annotated[
-        Path,
-        typer.Argument(
-            help="Folder of documents to scan", exists=True, file_okay=False, dir_okay=True
-        ),
-    ],
     questions: Annotated[
         Path,
         typer.Option(
@@ -630,6 +647,16 @@ def scan(
             dir_okay=False,
         ),
     ],
+    docs: Annotated[
+        Path | None,
+        typer.Argument(
+            help="Folder of documents to scan (with a connected --target, the folder your "
+            "system indexed, which only checks retrieval labels; optional there)",
+            exists=True,
+            file_okay=False,
+            dir_okay=True,
+        ),
+    ] = None,
     out: Annotated[
         Path | None,
         typer.Option(
@@ -658,8 +685,10 @@ def scan(
             metavar="REF",
             help="Your own RAG in place of Crucible's pipeline: path/to/file.py:build or "
             "package.module:build, a function that takes the documents to index and returns "
-            "what answers questions (rag-crucible init --target writes one), or a .yaml file "
-            "holding a target: block",
+            "what answers questions (rag-crucible init --target writes one); a function that "
+            "takes a question (connected: asked questions only); an http(s):// URL "
+            "(connected: one JSON request per question); or a .yaml file holding a target: "
+            "block",
         ),
     ] = None,
     check: Annotated[
@@ -719,6 +748,8 @@ def scan(
     With --target your own code is the pipeline: no index is built; scan
     prints the code notice and the disclosure, imports your code, runs the
     isolation probe and the first question, then the suites (docs/targets.md).
+    A connected target (a URL, or a function that takes a question) is only
+    asked questions: DOCS is optional, and security and privacy are skipped.
     """
     try:
         selected = parse_suites(suites)
@@ -764,6 +795,13 @@ def scan(
             f"error: {', '.join(target_only)} configure{'s' if len(target_only) == 1 else ''} "
             "a target, your own RAG; pass --target, or leave "
             f"{'it' if len(target_only) == 1 else 'them'} out to scan with Crucible's pipeline",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    if docs is None:
+        typer.echo(
+            "error: DOCS is required: scan indexes that folder (only a connected --target, "
+            "which is asked questions only, may leave it out)",
             err=True,
         )
         raise typer.Exit(code=2)
@@ -831,6 +869,14 @@ _TARGET_SCAN_SPEC_HEADER = """\
 """
 
 
+# Heads the spec.yaml a scan of a connected target writes beside its report.
+_CONNECTED_SCAN_SPEC_HEADER = """\
+# The spec `rag-crucible scan --target` built and ran for a connected target.
+# `rag-crucible eval` on this file asks it the same questions again: target.answer,
+# imported as the scan did (the ref is absolute), or target.url.
+"""
+
+
 def _target_block(
     text: str,
     *,
@@ -838,29 +884,54 @@ def _target_block(
     input_key: str | None,
     concurrency: int | None,
     allow_store: frozenset[str],
+    has_docs: bool = True,
 ) -> tuple[TargetRef, dict[str, object]]:
     """The ``target:`` block ``--target`` names, with the ref absolute, the
     current directory as ``app_dir`` (a file ref keeps its own folder first on
     sys.path), the ref file's sha256, and the command line's flags over the
-    block's keys. Nothing is imported. Raises ``TargetLoadError``."""
+    block's keys. A Python ref typed here is a lab target's (``build:``) with
+    DOCS, and a connected one's (``answer:``) without; its signature settles it
+    once imported (``open_target``). A URL is an HTTP target's block. Nothing is
+    imported. Raises ``TargetLoadError``."""
     cwd = Path.cwd().resolve()
     ref = parse_ref(text)
     block: dict[str, object]
     if ref.kind == "url":
-        raise TargetLoadError(
-            f"{text}: an HTTP target (a URL) arrives in a later version of rag-crucible; this "
-            "version runs a Python function that builds your RAG from the documents it is given"
-        )
+        block = {"url": text.strip()}
+        for key, value in (
+            ("contexts_key", contexts_key),
+            ("input_key", input_key),
+            ("concurrency", concurrency),
+        ):
+            if value is not None:
+                block[key] = value
+        if allow_store:
+            raise TargetLoadError(
+                "--allow-store acknowledges a vector-store SDK in a Python target's code; an "
+                "HTTP target runs no code here"
+            )
+        return ref, block
     if ref.kind == "spec":
         assert ref.path is not None
         block = _target_block_of_file(ref.path)
-        build = block.get("build")
-        if not isinstance(build, str):
+        keys = [key for key in ("build", "answer", "url") if isinstance(block.get(key), str)]
+        if len(keys) != 1:
             raise TargetLoadError(
-                f"{ref.path}: its target: block names no build: (path/to/file.py:build or "
-                "package.module:build)"
+                f"{ref.path}: its target: block names {' and '.join(keys) or 'none'} of build: "
+                "(path/to/file.py:build), answer: (a function that answers questions) and url: "
+                "(an HTTP endpoint); name exactly one"
             )
-        ref = parse_ref(build)
+        key = keys[0]
+        if key == "url":
+            for name, value in (
+                ("contexts_key", contexts_key),
+                ("input_key", input_key),
+                ("concurrency", concurrency),
+            ):
+                if value is not None:
+                    block[name] = value
+            return parse_ref(str(block["url"])), block
+        ref = parse_ref(str(block[key]))
         # As in a spec: paths read against the file's folder, app_dir its default.
         base = ref_dir = Path(text).resolve().parent
         app_dir_value = block.get("app_dir")
@@ -868,8 +939,9 @@ def _target_block(
     else:
         block = {}
         base, app_dir = cwd, cwd
+        key = "build" if has_docs else "answer"
     located = locate(ref, base_dir=base, app_dir=app_dir)
-    block["build"] = f"{located.file}:{ref.attr}" if ref.kind == "file" else ref.text.strip()
+    block[key] = f"{located.file}:{ref.attr}" if ref.kind == "file" else ref.text.strip()
     block.setdefault("app_dir", str(app_dir))
     block["code_sha256"] = code_sha256(located.file)
     for key, value in (
@@ -899,7 +971,7 @@ def _target_block_of_file(path: Path) -> dict[str, object]:
 
 
 def _scan_target(
-    docs: Path,
+    docs: Path | None,
     questions: Path,
     text: str,
     *,
@@ -925,7 +997,13 @@ def _scan_target(
             input_key=input_key,
             concurrency=concurrency,
             allow_store=allow_store,
+            has_docs=docs is not None,
         )
+        if docs is None and "build" in block:
+            raise TargetLoadError(
+                f"{text} names a lab target (build:), which builds from the documents it is "
+                "handed: pass the folder (rag-crucible scan DOCS --questions Q --target ...)"
+            )
         spec = target_scan_spec(
             docs,
             questions,
@@ -938,17 +1016,23 @@ def _scan_target(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     out_dir = out if out is not None else results_dir() / spec.name
-    _refuse_inside_docs(docs, questions, None, out_dir)
+    if docs is not None:
+        _refuse_inside_docs(docs, questions, None, out_dir)
     items = _questions_or_exit(questions)
     labelled = sum(item.scores_retrieval for item in items)
     judged = (
         " · faithfulness judged by the heuristic judge (token containment, no model)"
         if "faithfulness" in suites
+        and (spec.target is None or spec.target.mode == "lab" or _asks(suites))
         else ""
     )
+    assert spec.target is not None
+    mode = {"build": "lab", "answer": "connected", "url": "connected, HTTP"}[
+        next(key for key in ("build", "answer", "url") if getattr(spec.target, key) is not None)
+    ]
     typer.echo(
         f"scan {spec.name}: {len(items)} question(s) from {questions}, {labelled} with a "
-        f"retrieval label · target {text} (lab){judged}"
+        f"retrieval label · target {text} ({mode}){judged}"
     )
     acks = TargetAcknowledgements(
         outbound=_outbound_answered(yes),
@@ -956,13 +1040,19 @@ def _scan_target(
         say=_say,
         command="scan",
     )
-    # A ref typed here names no mode: its signature must read as a lab target's.
-    by_signature = parse_ref(text).kind != "spec"
+    # A Python ref typed here names no mode: its signature names it.
+    by_signature = parse_ref(text).kind in ("file", "module")
     if check:
         _check_target(spec, acks, mode_from_signature=by_signature)
         return
-    result = _run_target_or_exit(spec, Path.cwd(), acks, mode_from_signature=by_signature)
-    _write_scan(result, spec, out_dir, _TARGET_SCAN_SPEC_HEADER)
+    result, ran = _run_target_or_exit(spec, Path.cwd(), acks, mode_from_signature=by_signature)
+    connected = ran.target is not None and ran.target.mode == "connected"
+    header = _CONNECTED_SCAN_SPEC_HEADER if connected else _TARGET_SCAN_SPEC_HEADER
+    _write_scan(result, ran, out_dir, header)
+
+
+def _asks(suites: Sequence[str]) -> bool:
+    return "faithfulness" in suites or "retrieval" in suites
 
 
 def _check_target(
@@ -972,14 +1062,17 @@ def _check_target(
     question, what the run will not measure and the plan), close it, and write
     nothing. Exits 0, or as ``eval`` does when the target cannot be opened."""
 
+    opened_lab = [True]
+
     async def run() -> str | None:
-        lab = await open_target(
+        target = await open_target(
             spec, acks, spec_dir=Path.cwd(), mode_from_signature=mode_from_signature
         )
+        opened_lab[0] = isinstance(target, LabTarget)
         try:
-            return namespaces_line(lab)
+            return namespaces_line(target)
         finally:
-            await lab.aclose()
+            await target.aclose()
 
     try:
         used = asyncio.run(run())
@@ -994,6 +1087,10 @@ def _check_target(
     typer.echo(
         "check: the isolation probe passed and the first answer was read; no suite ran and "
         "nothing was written. Drop --check to run the suites."
+        if opened_lab[0]
+        else "check: the first answer was read (a connected target has no isolation probe: it "
+        "is handed nothing); no suite ran and nothing was written. Drop --check to run the "
+        "suites."
     )
 
 
@@ -1092,9 +1189,12 @@ def submit(
     worker service should execute the job asynchronously: the worker that runs
     it applies its own outbound policy, with its own environment.
 
-    A spec with a target (your own RAG) runs inline only, in this process, as
-    ``eval`` runs it, and is stored like any run; ``--queue-only`` is refused
-    for one, and no run of one is refused or attached to as a duplicate.
+    A spec with a Python target (your own RAG) runs inline only, in this
+    process, as ``eval`` runs it, and is stored like any run; ``--queue-only``
+    is refused for one. An HTTP target's spec runs here too, or, with
+    ``--queue-only``, on a worker whose operator allows its URL
+    (``RAG_CRUCIBLE_API_TARGET_URLS``). No run of a target is refused or
+    attached to as a duplicate.
     """
     spec = _load_spec_or_exit(spec_path, "submit")
     _require_runnable_suites_or_exit(spec)
@@ -1157,20 +1257,44 @@ def _submit_target(
     yes: bool,
     allow_store: list[str] | None,
 ) -> None:
-    """Queue a target spec as inline-only and run it here (RFC §6.4): the code
-    notice, the disclosure, the import, the probe and the suites, as ``eval``
-    does, with the result and the report stored as a worker stores them. Exits
-    2 for ``--queue-only`` (nothing queued), or when the target cannot be loaded
-    or an acknowledgement is missing (the run is kept, failed, with why); 1 when
-    the isolation probe, a build or the first question stopped it (kept the same
-    way), or the run did not succeed."""
-    if queue_only:
+    """Queue a target spec and run it here (RFC §6.4): the code notice, the
+    disclosure, the import, the probe and the suites, as ``eval`` does, with the
+    result and the report stored as a worker stores them. A Python target's is
+    queued inline-only, so only this process runs it; an HTTP target's is queued
+    as any spec is. Exits 2 for ``--queue-only`` with a Python target (nothing
+    queued), or when the target cannot be loaded or an acknowledgement is
+    missing (the run is kept, failed, with why); 1 when the isolation probe, a
+    build or the first question stopped it (kept the same way), or the run did
+    not succeed. ``--queue-only`` with an HTTP target queues it for a worker."""
+    assert spec.target is not None
+    python = spec.target.kind == "python"
+    if queue_only and python:
         typer.echo(f"error: {spec_path}: {TARGET_SPEC_QUEUE_ONLY_REFUSAL}", err=True)
         raise typer.Exit(code=2)
+    if not python:
+        _refuse_allow_store_for_http(allow_store)
     store = _store(db)
+    if queue_only:
+        for line in render_disclosure(describe_flows(spec, "submit")):
+            typer.echo(line, err=True)
+        typer.echo(
+            "note: a worker runs this only if its operator lists the URL in "
+            "RAG_CRUCIBLE_API_TARGET_URLS (and any ${NAME} the request reads in "
+            "RAG_CRUCIBLE_API_TARGET_ENV), and, for a remote URL, it was started with --yes "
+            "or RAG_CRUCIBLE_ASSUME_YES=1",
+            err=True,
+        )
+        run_id = store.submit_run(spec)  # a target run is never a duplicate (RFC §7.6)
+        typer.echo(run_id)
+        typer.echo("queued; a `rag-crucible worker` must process this run")
+        return
     run_id = store.submit_run(spec)  # a target run is never a duplicate (RFC §7.6)
     typer.echo(run_id)
-    typer.echo("running evaluation inline (a Python target runs only in this process)…")
+    typer.echo(
+        "running evaluation inline (a Python target runs only in this process)…"
+        if python
+        else "running evaluation…"
+    )
     acks = TargetAcknowledgements(
         outbound=_outbound_answered(yes, inline=True),
         allow_store=_store_names(allow_store),

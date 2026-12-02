@@ -386,31 +386,28 @@ def test_a_yaml_file_holding_a_target_block_is_read_against_its_folder(
     assert raw["target"]["app_dir"] == str(lab.resolve())
 
 
-@pytest.mark.parametrize(
-    ("source", "message"),
-    [
-        (
-            "def answer(question):\n    return 'x'\n",
-            "takes a question, so it answers questions (a connected target), which arrives in a "
-            "later version of rag-crucible",
-        ),
-        (
-            "def build(x):\n    return lambda q: 'x'\n",
-            "cannot tell whether crucible_target.py:build builds a lab (takes documents) or "
-            "answers questions; name its first parameter `documents` or `question`",
-        ),
-    ],
-    ids=["connected", "unclear"],
-)
-def test_a_ref_whose_signature_is_no_lab_targets_exits_2_before_any_build(
-    workdir: Path, source: str, message: str
-) -> None:
-    _write(workdir / "crucible_target.py", source)
-    attr = "answer" if source.startswith("def answer") else "build"
-    result = _scan("--target", f"crucible_target.py:{attr}")
+def test_a_ref_whose_signature_cannot_be_told_exits_2_before_any_build(workdir: Path) -> None:
+    _write(workdir / "crucible_target.py", "def build(x):\n    return lambda q: 'x'\n")
+    result = _scan("--target", "crucible_target.py:build")
     assert result.exit_code == 2, result.output
-    assert message in _flat(result.output)
+    assert (
+        "cannot tell whether crucible_target.py:build builds a lab (takes documents) or "
+        "answers questions; name its first parameter `documents` or `question`"
+    ) in _flat(result.output)
     assert "probe:" not in result.output
+
+
+def test_a_ref_that_takes_a_question_runs_as_a_connected_target(workdir: Path) -> None:
+    """T4: a function that takes a question is asked questions only: no probe,
+    no build, and security and privacy skipped."""
+    _write(workdir / "crucible_target.py", "def answer(question):\n    return 'x'\n")
+    result = _scan("--target", "crucible_target.py:answer", "--out", "out")
+    assert result.exit_code == 0, result.output
+    assert "takes a question, so it is a connected target" in _flat(result.output)
+    assert "probe:" not in result.output
+    run = _result(workdir / "out")
+    assert run.target is not None and run.target.mode == "connected"
+    assert {s.suite: s.status for s in run.suites}["security"] == "skipped"
 
 
 @pytest.mark.parametrize(
@@ -421,8 +418,8 @@ def test_a_ref_whose_signature_is_no_lab_targets_exits_2_before_any_build(
             "--preset picks Crucible's own pipeline; with --target your code is the pipeline",
         ),
         (
-            ["--target", "http://127.0.0.1:8000/ask"],
-            "an HTTP target (a URL) arrives in a later version of rag-crucible",
+            ["--target", "http://user:pw@127.0.0.1:8000/ask"],
+            "target.url holds user info",
         ),
         (["--target", "missing.py:build"], "no file at"),
         (["--target", "crucible_target.py:build", "--suites", "retrieval,bogus"], "bogus"),

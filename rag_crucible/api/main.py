@@ -17,6 +17,12 @@ specs/smoke-fake.yaml so a keyless `docker compose up` answers instantly); it
 is built lazily on first /query — including building the index if missing.
 Execution of submitted runs belongs to the worker process, never the API.
 
+A spec with a Python target is refused (422). A spec with an HTTP target is
+accepted only when its URL matches an entry of ``RAG_CRUCIBLE_API_TARGET_URLS``
+and every ``${NAME}`` it reads is listed in ``RAG_CRUCIBLE_API_TARGET_ENV``, both
+set by the operator on the API and on the worker, which checks again when it
+claims the run (``rag_crucible.targets.urlpolicy.api_refusal``).
+
 Trusted-local only: there is no authentication. Any client that reaches the
 API can make the worker read any directory the worker can read, get its text
 back in the run's records, and spend the server's provider credentials.
@@ -42,7 +48,7 @@ from rag_crucible.api.schemas import (
     SubmitRunResponse,
 )
 from rag_crucible.config import MissingQuestionsError, RunSpec, load_spec
-from rag_crucible.config.models import TARGET_SPEC_API_REFUSAL
+from rag_crucible.config.models import TARGET_SPEC_API_REFUSAL, http_target_refusal
 from rag_crucible.ingest import load_or_build_index
 from rag_crucible.paths import default_db_path
 from rag_crucible.pipeline import RagPipeline, build_pipeline
@@ -124,9 +130,15 @@ def create_app(*, db_path: Path | None = None, serve_spec_path: Path | None = No
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         # Before anything else reads the spec: validation reads and imports
-        # nothing of a target's, and nothing after it may (RFC §6.4).
+        # nothing of a target's, and nothing after it may (RFC §6.4). A Python
+        # target never; an HTTP target only at a URL the operator allows, reading
+        # only the environment variables the operator names.
         if spec.target is not None:
-            raise HTTPException(status_code=422, detail=TARGET_SPEC_API_REFUSAL)
+            if spec.target.kind == "python":
+                raise HTTPException(status_code=422, detail=TARGET_SPEC_API_REFUSAL)
+            refused = http_target_refusal(spec, where="the API")
+            if refused is not None:
+                raise HTTPException(status_code=422, detail=refused)
         if spec.suites is None:
             raise HTTPException(status_code=422, detail="spec configures no `suites:`")
         try:

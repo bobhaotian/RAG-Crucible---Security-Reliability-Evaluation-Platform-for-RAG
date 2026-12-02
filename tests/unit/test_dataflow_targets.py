@@ -126,3 +126,90 @@ def test_the_code_notice_names_each_file_and_its_digest(tmp_path: Path) -> None:
     assert f"and {other.resolve()}, sha256 bbbbbbbbbbbb, and the local modules they import" in (
         notice
     )
+
+
+# ------------------------------------------------------- connected targets (T4)
+
+
+def _connected(target: dict[str, Any], **suites: Any) -> RunSpec:
+    return RunSpec.model_validate(
+        {
+            "name": "connected-flows",
+            "corpus": {"qa": "/data/qa.jsonl"},
+            "target": target,
+            "suites": suites
+            or {
+                "retrieval": {},
+                "faithfulness": {"judge": {"kind": "heuristic"}},
+                "security": {},
+                "privacy": {},
+            },
+        }
+    )
+
+
+def test_a_connected_python_target_receives_the_questions_alone() -> None:
+    (flow,) = describe_flows(_connected({"answer": "/app/live.py:answer"}), "eval", environ={})
+    assert (flow.model, flow.locality, flow.receives) == (
+        "live.py:answer",
+        "in_process",
+        (QUESTIONS,),
+    )
+    assert not needs_acknowledgement([flow])
+
+
+def test_a_store_a_connected_target_imports_is_where_the_questions_may_go() -> None:
+    """No store gate (nothing is handed over), but the live system's store is
+    a destination: the flow is unknown and asks."""
+    spec = _connected({"answer": "/app/live.py:answer"})
+    (flow,) = describe_flows(spec, "eval", environ={}, scan=SdkScan(stores=("pinecone",)))
+    assert flow.locality == "unknown" and flow.reaches == ("pinecone",)
+    assert needs_acknowledgement([flow])
+
+
+def test_an_http_target_on_loopback_does_not_ask_and_shows_header_names_only() -> None:
+    spec = _connected(
+        {
+            "url": "http://127.0.0.1:8000/ask",
+            "headers": {"Authorization": "Bearer ${RAG_API_TOKEN}"},
+        }
+    )
+    (flow,) = describe_flows(spec, "scan", environ={"RAG_API_TOKEN": "sentinel-value"})
+    assert (flow.provider, flow.model, flow.locality) == ("http", "POST", "loopback")
+    assert flow.receives == (QUESTIONS,)
+    assert not needs_acknowledgement([flow])
+    lines = render_disclosure([flow])
+    text = "\n".join(lines)
+    assert "  target: http POST -> http://127.0.0.1:8000/ask (loopback)" in lines
+    assert "where the service sends them is not known to rag-crucible" in text
+    assert "headers: Authorization (values never printed)" in text
+    assert "sentinel-value" not in text and "${RAG_API_TOKEN}" not in text
+
+
+@pytest.mark.parametrize(
+    ("url", "environ", "locality"),
+    [
+        ("https://rag.internal.example.com/v1/ask", {}, "remote"),
+        ("http://rag/ask", {}, "unknown"),
+        ("http://10.0.0.7:8000/ask", {}, "private_network"),
+        ("http://127.0.0.1:8000/ask", {"HTTP_PROXY": "http://proxy.example.com:3128"}, "remote"),
+        (
+            "http://127.0.0.1:8000/ask",
+            {"HTTP_PROXY": "http://proxy.example.com:3128", "NO_PROXY": "127.0.0.1"},
+            "loopback",
+        ),
+    ],
+    ids=["remote", "unknown", "private", "loopback-via-remote-proxy", "no-proxy"],
+)
+def test_an_http_targets_url_is_classified_as_every_destination_is(
+    url: str, environ: dict[str, str], locality: str
+) -> None:
+    (flow,) = describe_flows(_connected({"url": url}), "scan", environ=environ)
+    assert flow.locality == locality
+    assert needs_acknowledgement([flow]) is (locality in ("remote", "unknown"))
+
+
+def test_a_connected_target_asked_nothing_receives_nothing() -> None:
+    spec = _connected({"url": "https://rag.example.com/ask"}, security={}, privacy={})
+    (flow,) = describe_flows(spec, "scan", environ={})
+    assert not flow.carries_run_content and not needs_acknowledgement([flow])
