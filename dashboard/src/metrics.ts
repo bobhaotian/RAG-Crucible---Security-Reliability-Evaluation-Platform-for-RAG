@@ -2892,12 +2892,13 @@ export function isExcludedItem(r: Evidence): boolean {
 }
 
 /** A target's failed call (a `target_error` record): "raised on q007 (clean
- *  build, 1 attempt, 12 ms): ValueError: …". */
-export function targetErrorLine(r: Evidence): string {
+ *  build, 1 attempt, 12 ms): ValueError: …". A connected target builds
+ *  nothing, so its record's role (`clean`: the system as it is) names no build. */
+export function targetErrorLine(r: Evidence, connected = false): string {
   const attempts = typeof r["attempts"] === "number" ? (r["attempts"] as number) : undefined;
   const ms = typeof r["elapsed_ms"] === "number" ? (r["elapsed_ms"] as number) : undefined;
   const where = [
-    field(r, "build_role") ? `${field(r, "build_role")} build` : undefined,
+    field(r, "build_role") && !connected ? `${field(r, "build_role")} build` : undefined,
     attempts !== undefined ? `${attempts} attempt${attempts === 1 ? "" : "s"}` : undefined,
     ms !== undefined ? `${Math.round(ms)} ms` : undefined,
   ].filter((x) => x !== undefined);

@@ -335,6 +335,14 @@ describe("evidence of a target's run", () => {
     const shown = text(card(r));
     assert.match(shown, /call failed/);
     assert.match(shown, /raised on injection:q007/);
+    // A connected target builds nothing: its failed call names no build.
+    const asked = { ...r, suite: "faithfulness", unit: "question", item_id: "q007", build_role: "clean" };
+    assert.equal(
+      targetErrorLine(asked, true),
+      "raised on q007 (1 attempt, 12 ms): ValueError: index not ready (crucible_target.py:12)",
+    );
+    assert.match(text(card(asked, { connected: true })), /raised on q007 \(1 attempt/);
+    assert.doesNotMatch(text(card(asked, { connected: true })), /clean build/);
   });
 
   test("a ranking record shows its rank, or that relevance was undecided", () => {
