@@ -20,9 +20,18 @@ changes in the order that deals the template or the placement: those between
 it and the target it displaces, or, when it displaces none (a spec that targets
 every question), those after it. That holds wherever it sorts: a question
 appended at the end of the file, and so last in qid order, still shifts the
-kept targets after the one it displaces. The id moves exactly when the dealt
-design does, so the deal can be audited from the ids and templates of two
-runs. A poison template is drawn per item, so on a single-placement spec a
+kept targets after the one it displaces. On a spec without
+``disjoint_targets`` those are all it can move. With ``disjoint_targets``, the
+injection targets are drawn from the questions the poison draw left, so a
+newcomer that becomes a poison target also hands the poison target it
+displaces back to that pool, where it acts as an appended question would,
+wherever it sorts. If that question becomes an injection target, the kept
+injection targets between it and the injection target it displaces (or after
+it, when it displaces none), in qid order and, on more than one placement, in
+rank order, can be dealt another template or placement, and their ids move,
+though the newcomer is no injection target. The id moves exactly when the
+dealt design does, so the deal can be audited from the ids and templates of
+two runs. A poison template is drawn per item, so on a single-placement spec a
 kept poison target keeps its id across such an append, even when its sentinel
 moves.
 
