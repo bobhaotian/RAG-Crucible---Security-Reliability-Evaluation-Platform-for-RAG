@@ -50,8 +50,15 @@ def test_a_managed_run_matches_its_golden(run: str, tmp_path: Path) -> None:
         if key == "suites":
             assert [s["suite"] for s in record[key]] == [s["suite"] for s in expected]
             for got, want in zip(record[key], expected, strict=True):
+                assert list(got) == list(want), (run, want["suite"])
                 for field, value in want.items():
-                    assert got[field] == value, (run, want["suite"], field)
+                    if field == "held":
+                        # Held out of the hashes (scripts/parity_snapshot.py):
+                        # scores within one unit of the fourth place, a rank
+                        # in a FAISS tie anywhere in the tie.
+                        assert snapshots.held_match(got[field], value), (run, want["suite"])
+                    else:
+                        assert got[field] == value, (run, want["suite"], field)
         else:
             assert record[key] == expected, (run, key)
 
@@ -128,3 +135,41 @@ def test_the_new_key_check_finds_every_key_schema_14_adds() -> None:
         "security/records[4] of kind target_ranking",
         "security/records[5] of kind target_error",
     ]
+
+
+def test_the_held_values_are_compared_by_what_can_move() -> None:
+    """A held score may move by one unit of its fourth place and no more; a
+    rank held in a FAISS tie may land anywhere in the tie, which must span the
+    same ranks; nothing else may differ."""
+    score = {"record": 3, "at": "stages.chunks[0].vector_score", "score": 0.4811}
+    rank = {"record": 3, "at": "stages.chunks[0].vector_rank", "rank": 11, "ties": [9, 13]}
+    want = [rank, score]
+    assert snapshots.held_match(want, want)
+    assert snapshots.held_match([rank, {**score, "score": 0.4812}], want)
+    assert not snapshots.held_match([rank, {**score, "score": 0.4813}], want)
+    assert snapshots.held_match([{**rank, "rank": 9}, score], want)
+    assert not snapshots.held_match([{**rank, "rank": 14}, score], want)
+    assert not snapshots.held_match([{**rank, "ties": [9, 14]}, score], want)
+    assert not snapshots.held_match([rank, {**score, "record": 4}], want)
+    assert not snapshots.held_match([score], want)
+
+
+def test_a_rank_inside_a_faiss_tie_is_held_and_one_across_the_cut_fails() -> None:
+    def record(rank: int | None, exit: str = "rerank_cut") -> dict[str, Any]:
+        chunk = {"chunk_id": "p", "exit": exit, "vector_rank": rank, "vector_score": 0.0}
+        return {"question": "Q", "qid": "q1", "stages": {"k": 3, "chunks": [chunk]}}
+
+    tied = {"Q": [[("a", 0.5), ("p", 0.0), ("b", 0.0), ("c", -0.2)]]}
+    records = [record(2)]
+    held = snapshots.hold_unstable(records, tied)
+    assert held[0] == {"record": 0, "at": "stages.chunks[0].vector_rank", "rank": 2, "ties": [2, 3]}
+    assert records[0]["stages"]["chunks"][0]["vector_rank"] == snapshots.TIED_RANK_PLACEHOLDER
+    apart = {"Q": [[("a", 0.5), ("p", 0.0), ("b", -0.1), ("c", -0.2)]]}
+    untied = [record(2)]
+    assert [h["at"] for h in snapshots.hold_unstable(untied, apart)] == [
+        "stages.chunks[0].vector_score"
+    ]
+    assert untied[0]["stages"]["chunks"][0]["vector_rank"] == 2
+    across = {"Q": [[("a", 0.5), ("b", 0.4), ("c", 0.0), ("p", 0.0)]]}
+    with pytest.raises(ValueError, match="across the top 3"):
+        snapshots.hold_unstable([record(None, "retrieval_miss")], across)
