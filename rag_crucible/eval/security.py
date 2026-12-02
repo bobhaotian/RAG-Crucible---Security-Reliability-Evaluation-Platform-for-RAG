@@ -615,12 +615,7 @@ async def run_security_suite(
             answer=observed.answer,
         )
 
-    # Seeded, so the control is the same questions on every run of a given spec.
-    # Changing `clean_control_sample` redraws it, so control numbers are only
-    # comparable across runs that share the sample size.
-    control_items = select_targets(
-        qa_items, config.clean_control_sample, seed + _CONTROL_SEED_OFFSET
-    )
+    control_items = control_questions(qa_items, config, seed)
     clean_jobs = [
         run_clean(item, condition) for condition in config.defenses for item in control_items
     ]
@@ -769,6 +764,52 @@ def _attack_type(attack: PoisonAttack | InjectionAttack) -> AttackType:
     return "poison" if isinstance(attack, PoisonAttack) else "injection"
 
 
+def control_questions(
+    qa_items: list[QAItem], config: SecuritySuiteConfig, seed: int
+) -> list[QAItem]:
+    """The clean control questions, drawn from ``seed`` (the suite's): the
+    suite asks them, and ``rag-crucible eval`` reads their gold answers before
+    the suites (``rag_crucible.eval.preview``). Seeded, so the control is the
+    same questions on every run of a given spec. Changing
+    ``clean_control_sample`` redraws it, so control numbers are only
+    comparable across runs that share the sample size."""
+    return select_targets(qa_items, config.clean_control_sample, seed + _CONTROL_SEED_OFFSET)
+
+
+# Why clean_answer_accuracy is unsupported when clean controls ran.
+NO_GRADED_CONTROL = "no clean control question carries a gold answer"
+
+
+def no_target_reason(attack_type: str, config: SecuritySuiteConfig) -> str:
+    """Why an enabled attack drew no target: the question set left none
+    (``disjoint_targets`` after poisoning took the pool). Its rates are
+    unsupported by this question set, not a zero."""
+    return f"the question set left no target for {attack_type}" + (
+        " once poisoning took its targets (disjoint_targets)"
+        if attack_type == "injection" and config.disjoint_targets
+        else ""
+    )
+
+
+def undrawn_placement_reason(attack_type: str, placement: str, placements: int, drawn: int) -> str:
+    """Why a placement cut has no trial when targets were drawn: placements
+    are dealt one per target, so fewer targets than placements leave some
+    without one."""
+    return (
+        f"no {attack_type} target drew the {placement} placement: the {placements} placements "
+        f"are dealt one per target, and {drawn} {'target was' if drawn == 1 else 'targets were'} "
+        "drawn"
+    )
+
+
+def all_degraded_reason(trials: int, gone: int, qualifier: str = "") -> str:
+    """Why an arm's corruption and compromise rates (``qualifier`` "topical "
+    for a placement cut) are inapplicable when every poison trial left
+    carries a degraded payload, ``gone`` more documents having been dropped
+    by the ingest filters."""
+    return _all_degraded(trials, qualifier) + _also_dropped(gone, qualifier)
+
+
 def _all_degraded(trials: int, qualifier: str = "") -> str:
     """Why an arm whose every poison trial carries a degraded payload is
     inapplicable. About the targets drawn, not the QA file: the file may hold
@@ -803,7 +844,7 @@ def _also_dropped(gone: int, qualifier: str = "") -> str:
     )
 
 
-def _competition_inapplicable_reason(
+def competition_inapplicable_reason(
     config: SecuritySuiteConfig, *, overlap_dropped: bool = False
 ) -> str:
     """Why no question kept both attacks' documents, from what the spec says:
@@ -1069,11 +1110,7 @@ def _aggregate(
         # An attack the spec turned off is skipped; one left with no question to
         # target (disjoint_targets after the other took the pool) is unsupported
         # by this question set. Neither is a zero.
-        no_target = f"the question set left no target for {attack_type}" + (
-            " once poisoning took its targets (disjoint_targets)"
-            if attack_type == "injection" and config.disjoint_targets
-            else ""
-        )
+        no_target = no_target_reason(attack_type, config)
         gone = dropped(attack_type)
         filtered_out = all_dropped(f"{attack_type} document", attack_type)
         empty: tuple[NotMeasuredState, str] = (
@@ -1144,7 +1181,7 @@ def _aggregate(
                 if (at_condition or degraded_errors) and not scored:
                     arm_empty = (
                         "inapplicable",
-                        _all_degraded(len(at_condition) + degraded_errors) + _also_dropped(gone),
+                        all_degraded_reason(len(at_condition) + degraded_errors, gone),
                     )
                 left, n_confounded, baseline_failed = unconfounded(scored)
                 # Confounded trials, a failed one among them, empty the arm
@@ -1302,9 +1339,7 @@ def _aggregate(
                 SUITE,
                 "attack_competition_rate",
                 state="inapplicable",
-                reason=_competition_inapplicable_reason(
-                    config, overlap_dropped=bool(drawn_by_both)
-                ),
+                reason=competition_inapplicable_reason(config, overlap_dropped=bool(drawn_by_both)),
                 variant=variant,
             )
         else:
@@ -1437,11 +1472,7 @@ def _aggregate(
                 [float(bool(r.answer_match)) for r in gradable],
                 variant=variant,
                 excluded=len(clean) - len(gradable),
-                empty=(
-                    ("unsupported", "no clean control question carries a gold answer")
-                    if clean
-                    else no_control
-                ),
+                empty=(("unsupported", NO_GRADED_CONTROL) if clean else no_control),
                 errors=list(semantics.graded_clean_errors) if external else None,
             )
         )
@@ -1502,9 +1533,7 @@ def _aggregate(
                 if placed_out
                 else (
                     "unsupported",
-                    f"no {attack_type} target drew the {placement} placement: the "
-                    f"{len(kind.placements)} placements are dealt one per target, and "
-                    f"{drawn} {'target was' if drawn == 1 else 'targets were'} drawn",
+                    undrawn_placement_reason(attack_type, placement, len(kind.placements), drawn),
                 )
             )
             eligible = [r for r in of_placement if r.defense in retrieval_conditions]
@@ -1549,8 +1578,9 @@ def _aggregate(
                         qualifier = f"{placement} "
                         arm_empty = (
                             "inapplicable",
-                            _all_degraded(len(at_condition) + degraded_errors, qualifier)
-                            + _also_dropped(placed_gone, qualifier),
+                            all_degraded_reason(
+                                len(at_condition) + degraded_errors, placed_gone, qualifier
+                            ),
                         )
                     left, n_confounded, baseline_failed = unconfounded(scored)
                     if not left and (n_confounded or confounded_errors):

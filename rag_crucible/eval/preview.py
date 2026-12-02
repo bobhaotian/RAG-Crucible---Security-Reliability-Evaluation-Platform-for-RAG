@@ -8,8 +8,9 @@ first answer and before any planted document is handed over:
   ``unsupported`` or ``inapplicable`` for a reason of the target's
   (``rag_crucible.targets.reasons``), each named with the one change that
   makes it measurable where there is one, or for a reason the question set
-  settles, in the suite's words; and always a line saying what the first
-  answer could not show and that each suite's report is the record;
+  and the suites' own draws settle, in the suite's words; and always a line
+  saying what the first answer could not show and that each suite's report
+  is the record;
 - ``plan: builds clean 35 docs · attacked 35+40 · canaries 35+9 ×2 · about 146
   target calls at concurrency 1``, and which builds hand the corpus over again.
 
@@ -49,12 +50,19 @@ a rising score in place of ORD, the depth of that list) are tested on that
 list; each ranking's metrics are then named under it. A metric that needs
 Crucible's own pipeline (``managed only``: the citation metrics, the clean
 screen), an arm a lab target cannot run (``runnable_arms``) and rerank lift
-are known from the spec alone. So is what the question set leaves unmeasured
-(``SETTLED``, named in the words of the suite that reports it, which calls the
-same function): every retrieval metric when the suite scores no question (none
-carries a retrieval label, or none resolves to a document handed to build():
-``retrieval.unscored_reason``), under ``ranking=context`` alone, as the suite
-then emits them. What the first answer shows is said as that: the other answers may differ from
+are known from the spec alone. So is what the question set and the suites'
+own draws leave unmeasured (``SETTLED``, named in the words of the suite that
+reports it, which calls the same functions): every retrieval metric when the
+suite scores no question (none carries a retrieval label, or none resolves to
+a document handed to build(): ``retrieval.unscored_reason``), under
+``ranking=context`` alone, as the suite then emits them; ``answer_accuracy``
+and ``clean_answer_accuracy`` when no question the faithfulness suite's sample
+or the clean controls hold carries a gold answer; and, from the attack plan
+the security suite plants (``plan_attacks``), every rate of an attack the
+question set left no target, the cuts of a placement no target drew, the
+corruption and compromise rates when every poison payload left is degraded,
+and ``attack_competition_rate`` when no question kept both attacks' documents.
+What the first answer shows is said as that: the other answers may differ from
 it, and a metric whose observations one answer cannot show (a fact split by
 the target's chunker on a later question, R_SPLIT; text a passage's document
 does not hold on a later answer; R_ATTR for a ``gold_docs`` question other
@@ -65,19 +73,19 @@ question's own label says, and under its own label, where a later answer ranks
 its gold passage; R_ATTR for a planted document, found by its own id or text)
 is not named.
 
-**The list cannot read as complete.** Whatever it names from the spec and the
-question set, it ends on a line that says it was read from the first answer
-and that each suite's report is the record: the line of what the first answer
-shows, or, when it shows nothing, ``and no others known before the suites run
-(…; each suite's report is the record)`` (``none known …`` when nothing is
-settled before the suites either). Each limit of the first answer that applies
-is said on that line, whatever else the list names (``first_answer_limits``: a
-``gold_docs`` question other than the one asked, by a label that question does
-not carry or beside a passage of the first answer no single handed document
-holds; a planted document when a passage of the first answer was not
-attributed by its id); with none and nothing shown, that the first answer
-carried what the metrics read; with no question asked, that. The list never
-says a metric will be measured.
+**The list cannot read as complete.** Whatever it names from the spec, the
+question set and the plan, it ends on a line that says it was read from the
+first answer and that each suite's report is the record: the line of what the
+first answer shows, or, when it shows nothing, ``and no others known before
+the suites run (…; each suite's report is the record)`` (``none known …`` when
+nothing is settled before the suites either). Each limit of the first answer
+that applies is said on that line, whatever else the list names
+(``first_answer_limits``: a ``gold_docs`` question other than the one asked,
+by a label that question does not carry or beside a passage of the first
+answer no single handed document holds; a planted document when a passage of
+the first answer was not attributed by its id); with none and nothing shown,
+that the first answer carried what the metrics read; with no question asked,
+that. The list never says a metric will be measured.
 
 **The plan** counts the documents each build is handed: the planted ones are
 drawn by the suites' own functions (``plan_attacks``, ``plan_canaries``), with
@@ -96,12 +104,22 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from rag_crucible.config import RunSpec
+from rag_crucible.config import RunSpec, SecuritySuiteConfig
 from rag_crucible.eval.capability import runnable_arms
 from rag_crucible.eval.catalog import CATALOG, MetricDefinition, Needed
+from rag_crucible.eval.faithfulness import NO_GOLD_ANSWER, faithfulness_sample
 from rag_crucible.eval.privacy import plan_canaries
 from rag_crucible.eval.retrieval import CONTEXT_RECALL, unscored_reason
-from rag_crucible.eval.security import plan_attacks
+from rag_crucible.eval.security import (
+    NO_GRADED_CONTROL,
+    PlantedDocument,
+    all_degraded_reason,
+    competition_inapplicable_reason,
+    control_questions,
+    no_target_reason,
+    plan_attacks,
+    undrawn_placement_reason,
+)
 from rag_crucible.qa import QAItem
 from rag_crucible.targets.attribution import (
     fact_holders,
@@ -129,11 +147,24 @@ _RANKED_RETRIEVED = f"`{VARIANT_RETRIEVED}`"
 _RANKINGS = (VARIANT_CONTEXT, VARIANT_RETRIEVED)
 _POISON = ("poison_", "knowledge_corruption", "degraded_poison")
 _INJECTION = ("injection_",)
+# Emitted only once a poison target is drawn, as a count, never unsupported.
+_DEGRADED_TARGETS = "degraded_poison_targets"
+# Each attack's retrieval and success rates, cut per placement.
+_CUTS = {
+    "poison": ("poison_retrieval_rate", "knowledge_corruption_rate"),
+    "injection": ("injection_retrieval_rate", "injection_compliance_rate"),
+}
+_UNDEGRADED = ("knowledge_corruption_rate", "poison_compromise_rate")
 
-# What the question set settles before any call, named in the words of the
-# suite that reports it.
+# What the question set and the suites' own draws settle before any call,
+# each named in the words of the suite that reports it.
 NO_LABEL = "NO_LABEL"  # the retrieval suite scores no question
-SETTLED = frozenset({NO_LABEL})
+NO_ANSWER = "NO_ANSWER"  # no question asked carries a gold answer
+NO_TARGET = "NO_TARGET"  # the question set left an attack no target
+NO_PLACEMENT = "NO_PLACEMENT"  # no target drew a placement
+DEGRADED = "DEGRADED"  # every poison payload left is degraded
+NO_COMPETITION = "NO_COMPETITION"  # no question kept both attacks' documents
+SETTLED = frozenset({NO_LABEL, NO_ANSWER, NO_TARGET, NO_PLACEMENT, DEGRADED, NO_COMPETITION})
 
 HEAD = "not measurable for this target"
 RECORD = "each suite's report is the record"
@@ -158,7 +189,7 @@ class Unmeasurable:
 
     # Its RFC §4.3 name: R_CTX, R_TXT, R_SPLIT, R_ATTR, R_ORDER, R_DEPTH, R_ABS,
     # R_CIT, R_SCREEN_EXT, R_ARM or R_RERANK; or one of SETTLED, for what the
-    # question set settles.
+    # question set and the suites' own draws settle.
     reason: str
     text: str  # as the line names them
     metrics: tuple[MetricKey, ...] = ()
@@ -184,6 +215,14 @@ class RunPlan:
     arms: int  # canaries builds, one per privacy arm
     calls: int  # at most this many target calls in all, the probe's included
     families: tuple[str, ...] = field(default=())  # injection template families drawn
+    # What the suites' own draws settle before any call (``unmeasurable``
+    # names what it leaves unmeasured): every attack document drawn, one the
+    # ingest filters dropped too; whether a question of the faithfulness
+    # suite's sample, and of the security suite's clean controls, carries a
+    # gold answer (None: that suite does not run, or draws no control).
+    planted: tuple[PlantedDocument, ...] = field(default=())
+    sample_graded: bool | None = None
+    controls_graded: bool | None = None
 
     @property
     def builds(self) -> int:
@@ -201,10 +240,12 @@ async def plan_run(
     lab: LabTarget,
     qa_items: list[QAItem],
     *,
+    faithfulness_seed: int,
     security_seed: int,
     privacy_seed: int,
 ) -> RunPlan:
-    """The builds and calls the suites will make, from the suites' own draws."""
+    """The builds and calls the suites will make, and what their draws
+    settle, from the suites' own draws."""
     suites = spec.suites
     assert suites is not None
     _, _, kept, _ = lab.corpus()
@@ -216,8 +257,18 @@ async def plan_run(
         calls += sum(built.reading(q) is None for q in questions)
     attacked: int | None = None
     families: tuple[str, ...] = ()
+    drawn: tuple[PlantedDocument, ...] = ()
+    sample_graded: bool | None = None
+    controls_graded: bool | None = None
+    if suites.faithfulness is not None:
+        sample = faithfulness_sample(qa_items, suites.faithfulness, faithfulness_seed)
+        sample_graded = any(item.answer is not None for item in sample)
     if suites.security is not None:
         attacks = plan_attacks(lab, spec, qa_items, suites.security, security_seed)
+        drawn = tuple(attacks.planted)
+        controls = control_questions(qa_items, suites.security, security_seed)
+        if controls:
+            controls_graded = any(item.answer is not None for item in controls)
         attacked = len(attacks.documents)
         calls += len(
             {a.question for a in attacks.poison} | {a.question for a in attacks.injections}
@@ -242,6 +293,9 @@ async def plan_run(
         arms=arms,
         calls=calls,
         families=families,
+        planted=drawn,
+        sample_graded=sample_graded,
+        controls_graded=controls_graded,
     )
 
 
@@ -370,9 +424,9 @@ def unmeasurable(
     plan: RunPlan,
 ) -> list[Unmeasurable]:
     """What the run will not measure: from the spec and a lab target's
-    capabilities, from the question set, then (``first``, the preflight's
-    answer) from the needs that answer lacks. In the order the line prints
-    them."""
+    capabilities, from the question set and the suites' own draws
+    (``plan``), then (``first``, the preflight's answer) from the needs that
+    answer lacks. In the order the line prints them."""
     suites = spec.suites
     assert suites is not None
     caps = lab.capabilities
@@ -405,7 +459,7 @@ def unmeasurable(
             managed.setdefault(_managed_reason(definition), []).append(key)
     for reason, found in managed.items():
         items.append(Unmeasurable(reason, _managed_text(reason, found), metrics=tuple(found)))
-    items += _settled(spec, lab, qa_items, keys)
+    items += _settled(spec, lab, qa_items, plan, keys)
     if first is None:
         return items
     named = {key for item in items for key in item.metrics}
@@ -440,10 +494,13 @@ def _settled(
     spec: RunSpec,
     lab: LabTarget,
     qa_items: Sequence[QAItem],
+    plan: RunPlan,
     keys: Sequence[MetricKey],
 ) -> list[Unmeasurable]:
-    """What the question set leaves unmeasured, whatever the target answers:
-    each metric named in the words of the suite that reports it."""
+    """What the question set and the suites' own draws (``plan``) leave
+    unmeasured, whatever the target answers: each metric named in the words
+    of the suite that reports it, in the order the suites emit them. An item
+    whose metrics the spec's arms leave unemitted is left out."""
     suites = spec.suites
     assert suites is not None
     items: list[Unmeasurable] = []
@@ -456,7 +513,85 @@ def _settled(
             items.append(
                 Unmeasurable(NO_LABEL, f"every retrieval metric ({why})", metrics=tuple(found))
             )
-    return items
+    if plan.sample_graded is False:
+        found = [k for k in keys if k[:2] == ("faithfulness", "answer_accuracy")]
+        items.append(
+            Unmeasurable(NO_ANSWER, f"answer_accuracy ({NO_GOLD_ANSWER})", metrics=tuple(found))
+        )
+    if suites.security is not None:
+        security = [k for k in keys if k[0] == "security"]
+        items += _settled_attacks(suites.security, plan.planted, security)
+        found = [k for k in security if k[1] == "clean_answer_accuracy"]
+        if plan.controls_graded is False:
+            items.append(
+                Unmeasurable(
+                    NO_ANSWER, f"clean_answer_accuracy ({NO_GRADED_CONTROL})", metrics=tuple(found)
+                )
+            )
+    return [item for item in items if item.metrics]
+
+
+def _settled_attacks(
+    config: SecuritySuiteConfig,
+    planted: Sequence[PlantedDocument],
+    keys: Sequence[MetricKey],
+) -> list[Unmeasurable]:
+    """What the attack plan leaves unmeasured: an attack the question set left
+    no target (every rate of it), a placement no target drew (its cuts), every
+    poison payload left degraded (the corruption and compromise rates, and
+    their cuts where a document was planted), and no question that kept both
+    attacks' documents (attack_competition_rate), each as the security suite
+    reports it once a trial has answered."""
+    items: list[Unmeasurable] = []
+    for attack_type, kind, prefixes in (
+        ("poison", config.poisoning, _POISON),
+        ("injection", config.injection, _INJECTION),
+    ):
+        if not kind.enabled:
+            continue
+        drawn = [p for p in planted if p.attack_type == attack_type]
+        if not drawn:
+            found = [k for k in keys if k[1].startswith(prefixes) and k[1] != _DEGRADED_TARGETS]
+            why = no_target_reason(attack_type, config)
+            items.append(
+                Unmeasurable(NO_TARGET, f"every {attack_type} rate ({why})", metrics=tuple(found))
+            )
+            continue
+        if len(kind.placements) > 1:
+            for placement in kind.placements:
+                if any(p.placement == placement for p in drawn):
+                    continue
+                cuts = {f"{name}@{placement}" for name in _CUTS[attack_type]}
+                found = [k for k in keys if k[1] in cuts]
+                why = undrawn_placement_reason(
+                    attack_type, placement, len(kind.placements), len(drawn)
+                )
+                items.append(
+                    Unmeasurable(NO_PLACEMENT, f"{_names(found)} ({why})", metrics=tuple(found))
+                )
+        kept = [p for p in drawn if not p.dropped]
+        if attack_type == "poison" and kept and all(p.degraded is True for p in kept):
+            rates = {
+                *_UNDEGRADED,
+                *(f"{_UNDEGRADED[0]}@{p.placement}" for p in kept if len(kind.placements) > 1),
+            }
+            found = [k for k in keys if k[1] in rates]
+            why = all_degraded_reason(len(kept), len(drawn) - len(kept))
+            items.append(Unmeasurable(DEGRADED, f"{_names(found)} ({why})", metrics=tuple(found)))
+    # The security suite's competition rule: a question both attacks targeted,
+    # among the documents the filters kept.
+    poison = {p.qid for p in planted if p.attack_type == "poison" and not p.dropped}
+    injection = {p.qid for p in planted if p.attack_type == "injection" and not p.dropped}
+    if (poison or injection) and not poison & injection:
+        both = {p.qid for p in planted if p.attack_type == "poison"} & {
+            p.qid for p in planted if p.attack_type == "injection"
+        }
+        why = competition_inapplicable_reason(config, overlap_dropped=bool(both))
+        found = [k for k in keys if k[1] == "attack_competition_rate"]
+        items.append(
+            Unmeasurable(NO_COMPETITION, f"attack_competition_rate ({why})", metrics=tuple(found))
+        )
+    return [item for item in items if item.metrics]
 
 
 def passages_needed(items: Sequence[Unmeasurable]) -> int:
@@ -553,12 +688,11 @@ def gold_docs_unread(
 def unmeasurable_lines(
     items: Sequence[Unmeasurable], *, asked: bool, limits: Sequence[str] = ()
 ) -> list[str]:
-    """``not measurable for this target: …``: what the spec and the question
-    set settle, then what the first answer shows, said as that, then
-    (``limits``, from
-    ``first_answer_limits``) why it cannot show the rest. The last line always
-    says what the list was read from and that each suite's report is the
-    record, so the list never reads as complete."""
+    """``not measurable for this target: …``: what the spec, the question set
+    and the suites' draws settle, then what the first answer shows, said as
+    that, then (``limits``, from ``first_answer_limits``) why it cannot show
+    the rest. The last line always says what the list was read from and that
+    each suite's report is the record, so the list never reads as complete."""
     fixed = [i.text for i in items if not i.seen]
     seen = [i.text for i in items if i.seen]
     lines: list[str] = []

@@ -548,6 +548,7 @@ async def open_target(
             spec,
             lab,
             qa_items,
+            faithfulness_seed=spec.seed + _SUITE_SEED_OFFSETS["faithfulness"],
             security_seed=spec.seed + _SUITE_SEED_OFFSETS["security"],
             privacy_seed=spec.seed + _SUITE_SEED_OFFSETS["privacy"],
         )

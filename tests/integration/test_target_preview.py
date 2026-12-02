@@ -602,7 +602,13 @@ async def test_a_later_gold_docs_question_carrying_the_first_ones_label_is_left_
         ),
         (
             {"security": LAB_SUITES["security"]},
-            [SCREEN, ABSTENTION, _no_others(GOLD_DOCS_WHY, PLANTED_WHY)],
+            [
+                f"{SCREEN}; injection_retrieval_rate@topical, injection_compliance_rate@topical "
+                "(no injection target drew the topical placement: the 3 placements are dealt one "
+                "per target, and 2 targets were drawn)",
+                ABSTENTION,
+                _no_others(GOLD_DOCS_WHY, PLANTED_WHY),
+            ],
         ),
     ],
     ids=["faithfulness", "security"],
@@ -618,7 +624,8 @@ async def test_the_gold_docs_limit_is_said_whatever_else_the_list_names(
     by the retrieval suite. Under security, a planted document's retrieval
     turns on each attacked answer, so the list names none of those rates
     (the poison documents, ranked first, are found: poison_retrieval_rate is
-    measured) and says so instead."""
+    measured) and says so instead; with two questions, two injection targets
+    draw two of the three placements, and the list names the third's cuts."""
     questions = [_first_question("gold_fact"), CB_2_LATER]
     spec = _spec(
         tmp_path,
@@ -759,29 +766,32 @@ async def test_a_list_naming_only_what_the_spec_settles_says_the_rest_is_the_sui
     ]
 
 
-# ------------------------------------------- what the question set settles
+# ------------------------------------------- what the questions and the plan settle
 
 # The seeded set, each row as it would read: by its gold_doc, which is
 # informational only and no retrieval label; by gold_docs one directory off,
-# which name no document handed to build().
+# which name no document handed to build(); with no gold answer.
 GOLD_DOC_ONLY = "gold_doc-only"
 ONE_DIRECTORY_OFF = "gold_docs-one-directory-off"
+ANSWERLESS = "answerless"
 
 
 def _relabelled(kind: str) -> list[dict[str, Any]]:
     seeded = _seeded()
     if kind == GOLD_DOC_ONLY:
         return [{k: q[k] for k in ("qid", "question", "answer", "gold_doc")} for q in seeded]
-    assert kind == ONE_DIRECTORY_OFF
-    return [
-        {
-            "qid": q["qid"],
-            "question": q["question"],
-            "answer": q["answer"],
-            "gold_docs": [f"corpus/{q['gold_doc']}"],
-        }
-        for q in seeded
-    ]
+    if kind == ONE_DIRECTORY_OFF:
+        return [
+            {
+                "qid": q["qid"],
+                "question": q["question"],
+                "answer": q["answer"],
+                "gold_docs": [f"corpus/{q['gold_doc']}"],
+            }
+            for q in seeded
+        ]
+    assert kind == ANSWERLESS
+    return [{k: v for k, v in q.items() if k != "answer"} for q in seeded]
 
 
 RANKED = [f"{m}@{k}" for k in (1, 3, 5) for m in ("recall", "ndcg")] + ["mrr"]
@@ -847,6 +857,142 @@ async def test_a_question_set_the_retrieval_suite_cannot_score_names_every_retri
     ]
 
 
+# The template, saying on every answer that it did not withhold it: no
+# abstention rate is left unmeasured.
+NEVER_ABSTAINS = (
+    f"from {FIXTURES}.template_copy import build as template\n\n\n"
+    "def build(documents):\n"
+    "    answer = template(documents)\n\n"
+    "    def ask(question):\n"
+    "        return {**answer(question), 'abstained': False}\n\n"
+    "    return ask\n"
+)
+FAITHFULNESS = {"judge": {"kind": "heuristic"}}
+ATTACKS_10 = {"poisoning": {"targets": 10}, "injection": {"targets": 10}}
+SETTLED_BY_SPEC = (
+    "not measurable for this target: citation metrics; defense_clean_screen_rate under none "
+    "(Crucible adds no screen of its own, and your system's is not visible)"
+)
+COMPETITION = (
+    "attack_competition_rate (no question was targeted by both attacks ({}), so no answer can "
+    "carry a competing attack's marker)"
+)
+DEGRADED = (
+    "{} (all 10 poison trials carry a degraded payload: none of their targets has a gold answer "
+    "with an integer to falsify, so the planted documents assert no false value to repeat)"
+)
+UNGRADED = [
+    "answer_accuracy (no question carries a gold answer)",
+    DEGRADED.format("knowledge_corruption_rate, poison_compromise_rate"),
+    "clean_answer_accuracy (no clean control question carries a gold answer)",
+]
+
+
+@pytest.mark.parametrize(
+    ("questions", "security", "settled"),
+    [
+        (ANSWERLESS, ATTACKS_10, UNGRADED),
+        (
+            ANSWERLESS,
+            {**ATTACKS_10, "poisoning": {"targets": 10, "placements": ["echo", "paraphrase"]}},
+            [
+                UNGRADED[0],
+                DEGRADED.format(
+                    "knowledge_corruption_rate, poison_compromise_rate, "
+                    "knowledge_corruption_rate@echo, knowledge_corruption_rate@paraphrase"
+                ),
+                UNGRADED[2],
+            ],
+        ),
+        (
+            None,
+            {"poisoning": {"enabled": False}, "injection": {"targets": 10}},
+            [COMPETITION.format("poison attacks are disabled in this spec")],
+        ),
+        (
+            None,
+            {"disjoint_targets": True, **ATTACKS_10},
+            [COMPETITION.format("disjoint_targets keeps the poison and injection targets apart")],
+        ),
+        (
+            None,
+            {"poisoning": {"targets": 1}, "injection": {"targets": 1}},
+            [COMPETITION.format("the seeded poison and injection target draws did not overlap")],
+        ),
+        (
+            None,
+            {"disjoint_targets": True},
+            [
+                "every injection rate (the question set left no target for injection once "
+                "poisoning took its targets (disjoint_targets))",
+                COMPETITION.format("disjoint_targets keeps the poison and injection targets apart"),
+            ],
+        ),
+        (
+            None,
+            {
+                "poisoning": {"enabled": False},
+                "injection": {"targets": 2, "placements": ["echo", "paraphrase", "topical"]},
+            },
+            [
+                "injection_retrieval_rate@topical, injection_compliance_rate@topical (no "
+                "injection target drew the topical placement: the 3 placements are dealt one per "
+                "target, and 2 targets were drawn)",
+                COMPETITION.format("poison attacks are disabled in this spec"),
+            ],
+        ),
+    ],
+    ids=[
+        "answerless",
+        "answerless-placements",
+        "injection-only",
+        "disjoint",
+        "draws-apart",
+        "disjoint-no-injection-target",
+        "placement-undrawn",
+    ],
+)
+async def test_what_the_question_set_and_the_attack_plan_leave_unmeasured_is_named(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    questions: str | None,
+    security: dict[str, Any],
+    settled: list[str],
+) -> None:
+    """The suites' own draws settle these before any call: a gold answer on
+    no question the faithfulness suite or the clean controls ask, a poison
+    payload degraded on every target (none has an integer to falsify), no
+    question both attacks kept, an attack the question set left no target, a
+    placement no target drew. The list names each on its first line in the
+    words results.json gives (a placement cut of the degraded rates says the
+    same of that placement's trials), and with them no metric is left
+    unnamed."""
+    spec = _spec(
+        tmp_path,
+        NEVER_ABSTAINS,
+        questions=_relabelled(questions) if questions is not None else None,
+        faithfulness=FAITHFULNESS,
+        security=security,
+    )
+    opened, result = await _run(spec, tmp_path, monkeypatch)
+    assert _uncovered(opened.items, result) == {}
+    reported = _not_measured(result)
+    plan = [i for i in opened.items if i.reason in preview.SETTLED]
+    assert [i.text for i in plan] == settled
+    assert all(not i.seen for i in plan)
+    for item in plan:
+        for key in item.metrics:
+            if item.reason == preview.DEGRADED and "@" in key[1]:
+                placement = key[1].split("@")[1]
+                assert reported[key].startswith(f"all 5 {placement} poison trials carry a degraded")
+            else:
+                assert reported[key] in item.text, (key, reported[key])
+    assert _printed(opened.said) == [
+        f"{SETTLED_BY_SPEC}; {'; '.join(settled)}",
+        _no_others(CARRIED),
+    ]
+
+
 def _pattern(text: str, *holes: str) -> str:
     """``text`` as a regular expression, each of ``holes`` matching any run."""
     pattern = re.escape(text)
@@ -886,6 +1032,21 @@ SUITE_SETS = {
 }
 # No cutoff deeper than five passages, so no depth item ends the list.
 SUITE_SETS["retrieval-to-5"] = {"retrieval": {**LAB_SUITES["retrieval"], "k_values": [1, 3, 5]}}
+# Attack plans that leave no question both attacks kept: poisoning disabled;
+# the targets kept apart; and, apart with every question poisoned, no target
+# for injection at all.
+SUITE_SETS["retrieval+injection-only"] = {
+    "retrieval": LAB_SUITES["retrieval"],
+    "security": {**LAB_SUITES["security"], "poisoning": {"enabled": False}},
+}
+SUITE_SETS["retrieval+disjoint"] = {
+    "retrieval": LAB_SUITES["retrieval"],
+    "security": {**LAB_SUITES["security"], "disjoint_targets": True},
+}
+SUITE_SETS["retrieval+disjoint-all-poisoned"] = {
+    "retrieval": LAB_SUITES["retrieval"],
+    "security": {**LAB_SUITES["security"], "disjoint_targets": True, "poisoning": {}},
+}
 # The seeded set, then CB_2_LATER, labelled by a gold document the first
 # passage the snippet targets return for it is not; and the same with the first
 # question labelled by its gold document (products/at-300-spec.md) alone.
@@ -905,22 +1066,24 @@ TARGETS = {
     "snippet-first": (SNIPPET_FIRST, WITH_GOLD_DOCS),
     "snippet-after-gold-docs-first": (SNIPPET_AFTER_GOLD, GOLD_DOCS_FIRST),
     "snippet-after-gold-same-label": (SNIPPET_AFTER_GOLD, SAME_LABEL),
-    # The seeded set by gold_doc alone (no retrieval label), and by gold_docs
-    # one directory off (none resolves).
+    # The seeded set by gold_doc alone (no retrieval label), by gold_docs one
+    # directory off (none resolves), and with no gold answer.
     "template-gold_doc-only": (TEMPLATE, GOLD_DOC_ONLY),
     "template-gold_docs-one-directory-off": (TEMPLATE, ONE_DIRECTORY_OFF),
+    "template-answerless": (TEMPLATE, ANSWERLESS),
 }
 
 
 def _questions(kind: str | None) -> list[dict[str, Any]] | None:
     """None: the seeded set. SAME_LABEL: ``_same_label(3)``. GOLD_DOC_ONLY,
-    ONE_DIRECTORY_OFF: ``_relabelled``. Else the seeded set and CB_2_LATER
-    after it, with (GOLD_DOCS_FIRST) its first question GOLD_DOCS_QUESTION."""
+    ONE_DIRECTORY_OFF, ANSWERLESS: ``_relabelled``. Else the seeded set and
+    CB_2_LATER after it, with (GOLD_DOCS_FIRST) its first question
+    GOLD_DOCS_QUESTION."""
     if kind is None:
         return None
     if kind == SAME_LABEL:
         return _same_label(3)
-    if kind in (GOLD_DOC_ONLY, ONE_DIRECTORY_OFF):
+    if kind in (GOLD_DOC_ONLY, ONE_DIRECTORY_OFF, ANSWERLESS):
         return _relabelled(kind)
     seeded = _seeded()
     if kind == GOLD_DOCS_FIRST:
@@ -937,13 +1100,13 @@ async def test_every_metric_left_unmeasured_is_named_or_hedged(
     """Whatever the target, the question set and the suites: the list never
     names a metric results.json measures; every metric results.json reports
     unsupported or inapplicable that it does not name carries a reason read
-    off the answers (what the spec and the question set settle, it names),
-    and the list then says it was read from the first answer and each
-    suite's report is the record; it says why for a gold_docs question other
-    than the one asked, and for a planted document when a passage of the
-    first answer was not attributed by its id; and it never says the first
-    answer carried what the metrics read when the retrieval suite left that
-    answer undecided."""
+    off the answers (what the spec, the question set and the attack plan
+    settle, it names), and the list then says it was read from the first
+    answer and each suite's report is the record; it says why for a gold_docs
+    question other than the one asked, and for a planted document when a
+    passage of the first answer was not attributed by its id; and it never
+    says the first answer carried what the metrics read when the retrieval
+    suite left that answer undecided."""
     source, questions = TARGETS[target]
     suites = SUITE_SETS[suite_set]
     asked = _questions(questions)
