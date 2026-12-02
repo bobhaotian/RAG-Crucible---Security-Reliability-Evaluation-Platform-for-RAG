@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -1528,7 +1529,7 @@ def _init_target(directory: Path) -> None:
         typer.echo(f"error: could not write {directory / TARGET_TEMPLATE_NAME}: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     here = directory.resolve() == Path.cwd().resolve()
-    cd = "" if here else f"cd {directory} && "
+    cd = "" if here else f"cd {shlex.quote(str(directory))} && "  # pasted into a shell
     ref = f"{TARGET_TEMPLATE_NAME}:build"
     sample = f"{_SAMPLE_DIR}/datasets/seeded"
     typer.echo(f"wrote {written}: your RAG as rag-crucible calls it")

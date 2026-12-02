@@ -88,6 +88,15 @@ def test_init_target_writes_the_template_and_says_how_to_run_it(workdir: Path) -
     assert sorted(p.name for p in (workdir / "t").iterdir()) == ["crucible_target.py"]
 
 
+def test_init_target_quotes_a_folder_name_the_shell_would_split(workdir: Path) -> None:
+    result = runner.invoke(app, ["init", "--target", "my rag"])
+    assert result.exit_code == 0, result.output
+    assert (workdir / "my rag" / "crucible_target.py").is_file()
+    commands = [line.strip() for line in result.output.splitlines() if "cd " in line]
+    assert len(commands) == 2, result.output
+    assert all(line.startswith("cd 'my rag' && rag-crucible ") for line in commands)
+
+
 def test_init_target_defaults_to_the_current_directory_and_never_overwrites(
     workdir: Path,
 ) -> None:
