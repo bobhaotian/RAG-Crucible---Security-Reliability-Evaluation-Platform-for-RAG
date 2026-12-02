@@ -891,6 +891,16 @@ def _http_reading(answerer: Answerer, raw: Any, reading: Reading) -> tuple[Readi
     if mapping is not None:
         for field_name, note in mapping.notes().items():
             read_from[field_name] = f"{note} of the reply"
+        # The table read each passage at the key the mapping wrote it to, not
+        # where the reply held it: ``passages.<name>`` says where.
+        for name, path in (
+            ("text", mapping.context_text),
+            ("id", mapping.context_id),
+            ("score", mapping.context_score),
+        ):
+            if path is not None:
+                for field_name in ("contexts", "retrieved"):
+                    read_from.pop(f"{field_name}.{name}", None)
     refused = None
     if isinstance(raw, RefusedResponse):
         refused = f"status {raw.status}"

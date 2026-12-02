@@ -63,11 +63,13 @@ from rag_crucible.targets.base import (
     Ranking,
 )
 from rag_crucible.targets.coerce import (
+    BOUND_METHOD_HINT,
     VARIANT_CONTEXT,
     VARIANT_RETRIEVED,
     Answerer,
     Reading,
     ReadPassage,
+    answering_method,
     dispatch,
     merge_read_from,
     passage_chars,
@@ -559,6 +561,12 @@ def python_answerer(obj: Any, *, ref: str, concurrency: int, input_key: str | No
         return dispatch(obj, concurrency=concurrency, input_key=input_key)
     except TargetBuildError as exc:
         message = str(exc).replace("build() returned ", "it is ", 1)
+        method = answering_method(obj)
+        if method is not None:
+            # Nothing returns it: the ref names it, method and all.
+            message = message.replace(
+                BOUND_METHOD_HINT.format(method=method), f"; name its method: {ref}.{method}"
+            )
         raise TargetLoadError(f"target.answer {ref}: {message}") from None
 
 

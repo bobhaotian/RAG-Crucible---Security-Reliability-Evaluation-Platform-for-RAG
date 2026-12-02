@@ -435,7 +435,8 @@ def test_a_ref_that_takes_a_question_runs_as_a_connected_target(workdir: Path) -
         ),
         (
             ["--target", "http://user:pw@127.0.0.1:8000/ask"],
-            "target.url holds user info",
+            "--target holds user info; put credentials in a header with ${NAME} "
+            "(target.headers): a scan reads those from a target: block",
         ),
         (["--target", "missing.py:build"], "no file at"),
         (["--target", "crucible_target.py:build", "--suites", "retrieval,bogus"], "bogus"),
@@ -460,6 +461,7 @@ def test_scan_refuses_what_it_cannot_run_before_anything_is_imported(
     result = _scan(*args)
     assert result.exit_code == 2, result.output
     assert message in _flat(result.output)
+    assert "pw@" not in result.output  # a refused URL's credentials are never printed
     assert not sentinel.exists()
     assert not (tmp_path / "results").exists()
     assert not (tmp_path / "artifacts").exists()

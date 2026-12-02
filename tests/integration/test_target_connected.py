@@ -326,15 +326,49 @@ def test_a_typed_python_ref_without_docs_is_connected_or_refused(project: Path) 
         ),
         (
             ["--questions", "qa.jsonl", "--target", "http://127.0.0.1:9/a?b=1"],
-            "holds a query string",
+            "error: --target holds a query string; put query parameters in target.params: a "
+            "scan reads those from a target: block, so write one in a .yaml file and pass "
+            "--target that file",
+        ),
+        (
+            ["--questions", "qa.jsonl", "--target", "live.py:answer", "--allow-store", "qdrant"],
+            "error: --allow-store acknowledges a store build() may write planted documents to; "
+            "with no DOCS, live.py:answer runs as a connected target, which is handed no "
+            "document, so drop it",
         ),
     ],
-    ids=["managed-without-docs", "allow-store", "query"],
+    ids=["managed-without-docs", "allow-store", "query", "allow-store-connected"],
 )
 def test_scan_refuses_before_anything_is_sent(project: Path, args: list[str], message: str) -> None:
     result = _scan(*args)
     assert result.exit_code == 2, result.output
     assert message in _flat(result.output)
+    assert "validation error" not in result.output  # one line, not a pydantic dump
+    assert len(result.output.strip().splitlines()) == 1, result.output
+
+
+def test_an_object_with_an_answering_method_is_named_by_its_method(project: Path) -> None:
+    (project / "chain.py").write_text(
+        LIVE + "\n\nclass Bot:\n    def ask(self, question):\n        return answer(question)\n"
+        "\n\nbot = Bot()\n",
+        encoding="utf-8",
+    )
+    refused = _scan("--questions", "qa.jsonl", "--target", "chain.py:bot")
+    assert refused.exit_code == 2, refused.output
+    assert "; name its method: chain.py:bot.ask" in _flat(refused.output)
+    assert "return `obj.ask`" not in refused.output
+    named = _scan("--questions", "qa.jsonl", "--target", "chain.py:bot.ask", "--out", "out")
+    assert named.exit_code == 0, named.output
+
+
+def test_a_signature_that_names_no_mode_points_at_a_spec_key(project: Path) -> None:
+    (project / "handler.py").write_text("def handle(msg):\n    return 'x'\n", encoding="utf-8")
+    result = _scan("docs", "--questions", "qa.jsonl", "--target", "handler.py:handle")
+    assert result.exit_code == 2, result.output
+    assert (
+        "name its first parameter `documents` or `question`, or annotate it, or write a spec "
+        "with target.answer: (connected) or target.build: (lab), which names the mode"
+    ) in _flat(result.output)
 
 
 # A service that returns each manual whole (about 18,600 characters), with an

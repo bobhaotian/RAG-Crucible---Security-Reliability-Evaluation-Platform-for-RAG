@@ -155,6 +155,11 @@ async def test_a_response_mapping_names_its_paths_in_read_from() -> None:
     assert reading is not None
     assert reading.read_from["answer"] == "path `result.text` of the reply"
     assert reading.read_from["contexts"] == "path `result.sources` of the reply"
+    assert reading.read_from["passages.id"] == "path `path` in each item of the reply"
+    assert reading.read_from["passages.text"] == "path `body` in each item of the reply"
+    # The keys the mapping wrote each item to are not where the reply held them.
+    assert "contexts.id" not in reading.read_from
+    assert "contexts.text" not in reading.read_from
     await target.aclose()
 
 

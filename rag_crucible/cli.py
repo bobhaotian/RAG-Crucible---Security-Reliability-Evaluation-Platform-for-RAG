@@ -136,6 +136,7 @@ from rag_crucible.targets.errors import TargetError, TargetLoadError
 from rag_crucible.targets.importer import code_sha256
 from rag_crucible.targets.lab import LabTarget
 from rag_crucible.targets.refs import TargetRef, locate, parse_ref
+from rag_crucible.targets.urlpolicy import UrlPolicyError, check_target_url
 from rag_crucible.types import Chunk
 
 app = typer.Typer(
@@ -898,6 +899,16 @@ def _target_block(
     block: dict[str, object]
     if ref.kind == "url":
         block = {"url": text.strip()}
+        try:
+            check_target_url(text.strip(), what="--target")
+        except UrlPolicyError as exc:
+            message = str(exc)
+            if "target." in message:  # a key only a target: block holds
+                message += (
+                    ": a scan reads those from a target: block, so write one in a .yaml file "
+                    "and pass --target that file"
+                )
+            raise TargetLoadError(message) from None
         for key, value in (
             ("contexts_key", contexts_key),
             ("input_key", input_key),
@@ -1003,6 +1014,13 @@ def _scan_target(
             raise TargetLoadError(
                 f"{text} names a lab target (build:), which builds from the documents it is "
                 "handed: pass the folder (rag-crucible scan DOCS --questions Q --target ...)"
+            )
+        if allow_store and "answer" in block:
+            # Before validation, which would name target.stores, a key never written.
+            raise TargetLoadError(
+                "--allow-store acknowledges a store build() may write planted documents to; "
+                f"with no DOCS, {text} runs as a connected target, which is handed no "
+                "document, so drop it"
             )
         spec = target_scan_spec(
             docs,
