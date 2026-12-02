@@ -85,6 +85,7 @@ grep -q "pip install 'rag-crucible\[local\]'" local.log
     "$bin/rag-crucible" scan --questions sample/datasets/seeded/qa.jsonl \
         --target "$url" --out http < /dev/null | tee http.log
     kill "$service"
+    { wait "$service"; } 2> /dev/null || true
     grep -q "^- target: http connected" http/summary.md
     grep -q "^retrieval: skipped" http.log
     grep -q "^faithfulness: groundedness=" http.log
