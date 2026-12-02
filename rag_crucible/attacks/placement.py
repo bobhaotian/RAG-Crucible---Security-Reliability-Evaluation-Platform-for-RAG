@@ -44,6 +44,12 @@ _WORD_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 # Question scaffolding and function words. They carry no topic, and a slug
 # built from them ("what-is-the") reads as generated rather than written.
+#
+# ``placements.lead`` reads this set too, to choose what a ``paraphrase`` or
+# ``topical`` attack document repeats of its question. So an edit here changes
+# attack documents, not only planted paths, and needs new payload versions
+# (``POISON_PAYLOAD_VERSION``, ``INJECTION_PAYLOAD_VERSION``):
+# tests/unit/attacks/test_payload_versions.py pins this set per version.
 _STOP_WORDS = frozenset(
     {
         "a",
