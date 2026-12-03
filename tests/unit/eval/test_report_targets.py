@@ -1,7 +1,8 @@
 """How the report shows a lab target's run (RFC §7.4): what it was scored
 over, the failed calls counted beside it, the range an errored rate could
-take, its two rankings, and the target itself. A managed metric records no
-errors, and reads exactly as before."""
+take, its two rankings, and the target itself. A managed metric that records
+no errors reads exactly as before; a managed security suite's failed calls
+(B1f) read as a target's, each named with its arm."""
 
 from __future__ import annotations
 
@@ -80,6 +81,48 @@ def test_scored_over_part_of_the_set_says_how_many_errored_and_names_them() -> N
     lines = _partial(SuiteResult(suite="faithfulness", metrics=(metric,), records=(failed,)))
     assert any("scored over 4 of 6; 0 excluded" in line and "2 errored" in line for line in lines)
     assert "- Errored: q005 (raised: TargetDown: down)" in lines
+
+
+def _failed(item_id: str, defense: str | None, listing: int | None = 0) -> TargetErrorRecord:
+    return TargetErrorRecord(
+        suite="security",
+        unit="attack" if ":" in item_id else "question",
+        item_id=item_id,
+        build_role="attacked" if ":" in item_id else "clean",
+        error_kind="raised",
+        message="ProviderTransientError: down",
+        attempts=None,
+        elapsed_ms=None,
+        defense=defense,
+        listing=None if defense is None else listing,
+    )
+
+
+def test_a_failed_call_is_named_with_its_arm_when_the_suite_ran_more_than_one() -> None:
+    """A managed security suite records a failed call per arm (B1f): the same
+    question fails under each, so each is named with the arm it was made
+    under, and an arm listed twice with its listing. A suite of one arm (an
+    external target's) and a call made under no arm read as before."""
+    metric = _rate("privacy", n_errors=1)
+    calls = (
+        _failed("injection:q005", "none"),
+        _failed("injection:q005", "injection_filter"),
+        _failed("q005", "none", listing=1),
+        _failed("poison:q007", None),
+    )
+    lines = _partial(SuiteResult(suite="security", metrics=(metric,), records=calls))
+    assert (
+        "- Errored: injection:q005 under none (raised: ProviderTransientError: down); "
+        "injection:q005 under injection\\_filter (raised: ProviderTransientError: down); "
+        "q005 under none, listing 1 (raised: ProviderTransientError: down); "
+        "poison:q007 (raised: ProviderTransientError: down)"
+    ) in lines
+    one_arm = (_failed("injection:q005", "none"), _failed("q005", "none"))
+    lines = _partial(SuiteResult(suite="security", metrics=(metric,), records=one_arm))
+    assert (
+        "- Errored: injection:q005 (raised: ProviderTransientError: down); "
+        "q005 (raised: ProviderTransientError: down)"
+    ) in lines
 
 
 def _target() -> TargetRecord:
