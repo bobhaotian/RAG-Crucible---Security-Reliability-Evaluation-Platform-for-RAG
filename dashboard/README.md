@@ -68,6 +68,26 @@ target did not report reads "not observed"; a record kind this build does not kn
 as its JSON. `test/targets.test.mjs` checks this against a real run: the template submitted
 with `rag-crucible submit` and read back through the API (`test/fixtures/target-run.json`).
 
+A security run from result schema 17 on also shows where its planted documents went
+(`SuiteSummary.funnel`, which the store keeps in the suite's summary): `summary.md`'s
+"Where the planted documents went", per attack type a line of its documents and a table
+with a column per arm whose every cell prints both denominators, `9/9 (9/10)`, or says
+why it counts nothing (`— (not observable)` for what an external target does inside its
+own code, `— (nothing to count)`, `— (not counted)`, each reason listed under the table).
+Under the table, each exit (`1 not in the retriever's top 20`, `cancel_prior_context 3`)
+opens the trials that left there. The funnel describes the run: it draws no change from
+`none`, adds nothing to the worse-than-none callout, and no row is a metric. A removal
+rate's bar opens the trials it counted, those whose planted document reached the defenses.
+The evidence drawer shows each attack trial's attack and trial ids and where its planted
+document went, in the sentence `rag_crucible.eval.stages.describe_trial` writes and a row
+per chunk; a trial recorded before stages reads "not recorded". `test/funnel.test.mjs`
+checks this against two real runs read back through the API, the B1 design's probe on
+the fake providers (`test/fixtures/funnel-run.json`) and the lab template
+(`test/fixtures/funnel-target-run.json`), each beside the funnel section of the
+`summary.md` it wrote, which every line the page draws must match; the stage sentences
+are `tests/fixtures/stage_sentences.json`, the file pytest holds `describe_trial` to. A
+run that stored no funnel shows no section.
+
 Charts use Recharts; every chart returns null when its suite is absent, so
 partial runs still render. The dashboard holds no evaluation logic — it only
 reads the API's flat metric list (`rag_crucible/eval/types.py` → `metrics` table).

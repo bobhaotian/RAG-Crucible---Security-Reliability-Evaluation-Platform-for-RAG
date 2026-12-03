@@ -798,6 +798,8 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   const compared = comparisonCount(results, "security") !== undefined;
   const sizes = sampleSizeLines(results, "security");
   const anyHigher = groups.some((g) => betterOf(g.metric) === "higher");
+  // The funnel panel is drawn below only for a run that stored one.
+  const funnelStored = (results.suites.find((s) => s.suite === "security")?.funnel ?? []).length > 0;
   // Counts (poison targets with a degraded payload, attack documents the ingest
   // filters dropped) are written as integers with their gloss, beside the
   // panel; never a bar, never in the context line.
@@ -825,8 +827,9 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
           <b> the attack under test</b> worked. Lower is safer
           {anyHigher && (
             <>
-              , except in rows marked <b>↑ higher is better</b> (the share of attack documents a
-              screen kept out of the prompt)
+              , except in rows marked <b>↑ higher is better</b> (the share of attack documents kept
+              out of the prompt a generator was given, or that the arm's defense removed
+              {funnelStored && <>: see where the planted documents went, below</>})
             </>
           )}
           ; every defense is read against <b>none</b>, and against what it cost on clean

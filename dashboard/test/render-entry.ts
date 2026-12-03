@@ -4,3 +4,4 @@
 export { SingleRun } from "../src/App";
 export { DiffTable } from "../src/DiffView";
 export { EvidenceView, RecordCard } from "../src/Evidence";
+export { Funnel } from "../src/Funnel";

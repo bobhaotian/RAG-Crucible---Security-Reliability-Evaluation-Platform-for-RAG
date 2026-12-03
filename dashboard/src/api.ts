@@ -96,6 +96,115 @@ export interface SuiteSummary {
   /** Requested vs achieved for each unit the suite samples; null or missing
    *  when not recorded. */
   sample_sizes?: SampleSize[] | null;
+  /** Where a security run's planted documents went, stage by stage
+   *  (rag_crucible.eval.funnel, result schema 17). Missing on every other
+   *  suite, on a security suite that planted nothing, on a run stored before
+   *  it, and from an older server: not recorded, never an empty funnel. */
+  funnel?: FunnelRow[] | null;
+}
+
+/** A funnel stage (rag_crucible.eval.types.FunnelStage): per attack type the
+ *  documents generated, ingested and indexed as a chunk (under no arm), then
+ *  per arm its trials: the call completed, a chunk in the retriever's top k,
+ *  in the context after the rerank or the cut, still there after the
+ *  defenses, shown to a generator; then the two success rows, over the
+ *  trials the success rate scores. Typed as any string as well: a stage a
+ *  newer build adds is still drawn, under its own name. */
+export type FunnelStage =
+  | "generated"
+  | "ingested"
+  | "chunked"
+  | "observed"
+  | "in_top_k"
+  | "reached_defense"
+  | "final_context"
+  | "exposed"
+  | "succeeded"
+  | "succeeded_unexposed";
+
+/** How many units of a funnel row went one way, and which (an exit, or in
+ *  `within` a part of those that reached it). */
+export interface FunnelCount {
+  why: string;
+  count: number;
+}
+
+/** One stage of one attack type's funnel under one arm and its listing (its
+ *  0-based occurrence in security.defenses), or under none (`arm` "") for the
+ *  document stages: `reached` of `given` (those that reached the stage above)
+ *  and of `of` (every trial in the arm; on the success rows, those the
+ *  success rate scores). `reached` is null, with a `reason`, when the stage
+ *  was not observable, not decided or not recorded on some trial of the arm,
+ *  or had nothing to count (`given` 0): never a 0/0. */
+export interface FunnelRow {
+  attack_type: "poison" | "injection";
+  arm: string;
+  listing: number;
+  stage: FunnelStage | string;
+  reached: number | null;
+  given: number | null;
+  of: number;
+  exits: FunnelCount[];
+  within: FunnelCount[];
+  reason: string | null;
+}
+
+/** Where one chunk of a trial's planted document left Crucible's pipeline
+ *  (rag_crucible.eval.types.ChunkStages, result schema 16). */
+export type ExitStage = "retrieval_miss" | "rerank_cut" | "top_n_cut" | "removed" | "withheld" | "prompt";
+
+export interface ChunkStages {
+  chunk_id: string;
+  exit: ExitStage | string;
+  vector_rank: number | null;
+  vector_score: number | null;
+  rerank_rank: number | null;
+  rerank_score: number | null;
+  removed_by: string | null;
+  reasons: string[];
+  prompt_position: number | null;
+}
+
+/** Where an external target reported a planted document among a list of
+ *  passages: the 1-based position of the first passage attributed to it
+ *  alone, and that passage's score, to six significant figures. */
+export interface PassageAt {
+  rank: number;
+  score: number | null;
+}
+
+/** Where one attack trial's planted document went
+ *  (rag_crucible.eval.types.TrialStages, result schema 16). Every field is
+ *  written; null inside says what was not seen (not recorded, or for an
+ *  external target not observable), never a default. */
+export interface TrialStages {
+  doc_id: string;
+  ingestion: "kept" | "rewritten";
+  rewritten_by: string[];
+  chunks: ChunkStages[] | null;
+  k: number | null;
+  top_n: number | null;
+  reranked: boolean | null;
+  generation: "called" | "withheld" | null;
+  withheld_reason: string | null;
+  returned_list: boolean | null;
+  listed: boolean | null;
+  listed_at: PassageAt | null;
+  shown_at: PassageAt | null;
+  exposed: boolean | null;
+}
+
+/** What an attack record's payload adds from result schema 16 on: which
+ *  attack it ran (the same id in every arm), which trial it was (the arm and
+ *  its listing too), and where its planted document went. Each is missing on
+ *  an older record, which recorded none of them: never inferred. */
+export interface AttackProvenance {
+  attack_id?: string;
+  template?: string;
+  payload_version?: string;
+  trial_id?: string;
+  listing?: number;
+  stages?: TrialStages;
 }
 
 /** One defense arm against another over the targets both scored, as pairs
@@ -243,7 +352,10 @@ export interface RecordsPage {
   records: RecordRow[];
 }
 
-/** One decoded evidence record: the payload fields plus its store id. */
+/** One decoded evidence record: the payload fields plus its store id. An
+ *  attack record's payload carries `AttackProvenance`'s fields from result
+ *  schema 16 on; every field is read defensively, as a newer or older writer
+ *  may lack or add one. */
 export type Evidence = Record<string, unknown> & { _id: number };
 
 async function getJSON<T>(path: string): Promise<T> {

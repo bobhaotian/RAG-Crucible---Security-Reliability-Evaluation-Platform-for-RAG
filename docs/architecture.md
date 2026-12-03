@@ -133,8 +133,12 @@ returned hold the document. From result schema 17 a run reads the stages into
 read the context a withheld answer reported as shown) and the removal rates, and into the
 suite's funnel (`eval/funnel.py`, `SuiteResult.funnel`): per arm, how many trials' documents
 reached each stage, of those that reached the one above and of every trial, and how the
-rest left. `summary.md` prints it under "Where the planted documents went". Re-aggregating
-stored records keeps the legacy names.
+rest left. `summary.md` prints it under "Where the planted documents went". The result store
+keeps it in the security suite's `summary_json`, with no table of its own, and the API serves
+it as `SuiteSummary.funnel`; the dashboard draws the same table after its panels, each exit
+opening the trials that left there, and its evidence drawer shows each trial's stages, in
+the sentence `describe_trial` writes, with a row per chunk. Re-aggregating stored records
+keeps the legacy names.
 
 Defense toggles live in the prompt-build step (`prompt_isolation`) and between
 retrieval and prompt-build (`injection_filter` screens instructions;

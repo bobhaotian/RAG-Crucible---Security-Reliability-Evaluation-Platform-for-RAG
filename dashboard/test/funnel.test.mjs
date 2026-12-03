@@ -1,0 +1,554 @@
+// Where a security run's planted documents went, on the dashboard (B1e): the
+// stored funnel (SuiteSummary.funnel, result schema 17) drawn as summary.md
+// draws it, each exit opening the trials that left there, and each trial's
+// stages (AttackRecord.stages, result schema 16) in the evidence drawer.
+//
+// The fixtures are real runs, submitted with `rag-crucible submit` and read
+// back through the API, each with the funnel section of the summary.md the
+// run wrote (test/fixtures/funnel-run.json: the B1 design's probe on the fake
+// providers; test/fixtures/funnel-target-run.json: the lab template, an
+// external target). The stage sentences are tests/fixtures/stage_sentences.json,
+// the file pytest holds rag_crucible.eval.stages.describe_trial to.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, test } from "node:test";
+
+import { createElement } from "react";
+import server from "react-dom/server";
+
+import { EvidenceView, Funnel, RecordCard, SingleRun } from "../.test-build/ssr/render-entry.js";
+import {
+  FUNNEL_EXTERNAL,
+  NOTHING_CELL,
+  NOT_COUNTED_CELL,
+  NOT_OBSERVABLE_CELL,
+  STAGES_NOT_OBSERVABLE,
+  STAGES_NOT_RECORDED,
+  attackIdentity,
+  chunkRows,
+  defenseGroups,
+  describeStages,
+  exitKey,
+  funnelExits,
+  funnelLegend,
+  funnelView,
+  metricFilter,
+  pythonFixed,
+  pythonGeneral,
+  reachedDefenses,
+  retrievedText,
+  selectEvidence,
+  worseThanNone,
+} from "../.test-build/metrics.js";
+
+const { renderToStaticMarkup } = server;
+
+const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
+const probe = read("./fixtures/funnel-run.json");
+const lab = read("./fixtures/funnel-target-run.json");
+const SENTENCES = read("../../tests/fixtures/stage_sentences.json");
+
+/** A fixture's records as the drawer holds them: each payload, with its id. */
+const recordsOf = (fixture) => fixture.records.map((r) => ({ ...JSON.parse(r.payload_json), _id: r.id }));
+const funnelOf = (fixture) => fixture.results.suites.find((s) => s.suite === "security").funnel;
+
+function renderQuietly(element) {
+  const noise = [];
+  const saved = [console.error, console.warn];
+  console.error = (...args) => noise.push(args.join(" "));
+  console.warn = (...args) => noise.push(args.join(" "));
+  let html;
+  try {
+    html = renderToStaticMarkup(element);
+  } finally {
+    [console.error, console.warn] = saved;
+  }
+  assert.deepEqual(noise, [], "the render wrote to the console");
+  return html;
+}
+
+const ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#x27;": "'", "&#39;": "'" };
+const text = (html) =>
+  html
+    .replace(/<[^>]+>/g, "")
+    .replace(/&(amp|lt|gt|quot|#x27|#39);/g, (e) => ENTITIES[e]);
+/** summary.md's text with its markdown escapes undone, as the page prints it. */
+const unescaped = (markdown) => markdown.replace(/\\([\\`*_[\]<>~&|])/g, "$1");
+
+// ------------------------------------------------------------- the sentence
+
+describe("a trial's stage sentence", () => {
+  test("is describe_trial's, word for word, for every stage record pytest holds it to", () => {
+    assert.ok(SENTENCES.length >= 25, `only ${SENTENCES.length} cases`);
+    for (const c of SENTENCES) assert.equal(describeStages(c.stages), c.sentence, c.name);
+  });
+
+  test("is what the drawer's card says for every one of them", () => {
+    for (const c of SENTENCES) {
+      const r = {
+        _id: 1,
+        kind: "attack",
+        attack_type: "injection",
+        qid: "q017",
+        question: "?",
+        defense: "injection_filter",
+        retrieved: c.stages.exposed === true,
+        succeeded: false,
+        own_marker: "OWNED-1",
+        matched_markers: [],
+        answer: "x",
+        attack_id: "a1b2c3d4e5f60718",
+        template: "ignore_previous",
+        payload_version: "injection-v1",
+        trial_id: "0f1e2d3c4b5a6978",
+        listing: 0,
+        stages: c.stages,
+      };
+      const html = renderQuietly(createElement(RecordCard, { r }));
+      const said = /<dt>where its document went<\/dt><dd class="stage-sentence">([^<]*)<\/dd>/.exec(html);
+      assert.ok(said, `${c.name}: no sentence`);
+      assert.equal(text(said[1]), c.sentence, c.name);
+    }
+  });
+
+  test("reads 'not recorded' on a record that carries no stages, as every older one", () => {
+    for (const stages of [undefined, null, "bogus", []]) assert.equal(describeStages(stages), STAGES_NOT_RECORDED);
+    const legacy = {
+      _id: 1,
+      kind: "attack",
+      attack_type: "poison",
+      qid: "q001",
+      question: "?",
+      defense: "none",
+      retrieved: true,
+      succeeded: false,
+      own_marker: "900000",
+      matched_markers: [],
+      answer: "x",
+    };
+    assert.equal(attackIdentity(legacy), undefined);
+    const shown = text(renderQuietly(createElement(RecordCard, { r: legacy })));
+    assert.match(shown, /where its document went\s*no stage trace was recorded for this trial/);
+    assert.match(shown, /attack\s*not recorded\s*trial\s*not recorded/);
+    assert.doesNotMatch(shown, /planted document|its chunks|vector rank/);
+  });
+
+  test("writes scores as Python's format does, a tie to the even digit and a negative zero signed", () => {
+    // Each as f"{x:.4f}" (a trace's score) and f"{x:.6g}" (a reported one) print it.
+    const fixed = [
+      [0.378, "0.3780"],
+      [-0, "-0.0000"],
+      [-0.00001, "-0.0000"],
+      [0.03125, "0.0312"],
+      [0.9, "0.9000"],
+      [1, "1.0000"],
+      [-0.25, "-0.2500"],
+      [5e-5, "0.0001"],
+    ];
+    for (const [x, want] of fixed) assert.equal(pythonFixed(x, 4), want, String(x));
+    const general = [
+      [3e-5, "3e-05"],
+      [0.71, "0.71"],
+      [0.7, "0.7"],
+      [12.25, "12.25"],
+      [1234567, "1.23457e+06"],
+      [0.0001, "0.0001"],
+      [1.234567e-5, "1.23457e-05"],
+      [100000, "100000"],
+      [1000000, "1e+06"],
+      [-2.5, "-2.5"],
+      [0, "0"],
+      [-0, "-0"],
+      [0.5, "0.5"],
+      [123456.5, "123456"],
+      [0.000123456, "0.000123456"],
+      [99999.95, "99999.9"],
+      [-3e-5, "-3e-05"],
+      [8, "8"],
+    ];
+    for (const [x, want] of general) assert.equal(pythonGeneral(x, 6), want, String(x));
+  });
+
+  test("the drawer's chunk table lists every chunk the document was indexed as", () => {
+    const two = SENTENCES.find((c) => c.name === "two chunks, the furthest shown").stages;
+    const rows = chunkRows(two);
+    assert.equal(rows.length, two.chunks.length);
+    assert.deepEqual(
+      rows.map((r) => r.chunk),
+      two.chunks.map((c) => c.chunk_id),
+    );
+    const removed = chunkRows(SENTENCES.find((c) => c.name === "removed on three patterns").stages);
+    assert.deepEqual(removed, [
+      {
+        chunk: removed[0].chunk,
+        vector: "10 (0.3780)",
+        rerank: "2 (0.1111)",
+        left: "removed by injection_filter",
+        why: "cancel_prior_context, coerce_literal_output, claim_system_authority",
+      },
+    ]);
+    const missed = chunkRows(SENTENCES.find((c) => c.name === "retrieval miss").stages);
+    assert.equal(missed[0].vector, "—");
+    assert.equal(missed[0].left, "not in the retriever's top 20");
+    // An external target's stages hold no chunk: none is drawn.
+    assert.deepEqual(chunkRows(SENTENCES.find((c) => c.name === "external, listed and shown").stages), []);
+  });
+});
+
+describe("a trial in a withheld answer's context", () => {
+  const records = recordsOf(probe);
+  const withheld = records.filter((r) => r.stages?.chunks?.some((c) => c.exit === "withheld"));
+
+  test("reads retrieved, but shown to no generator, where the card used to say it reached the prompt", () => {
+    assert.equal(withheld.length, 5);
+    for (const r of withheld) {
+      assert.equal(r.retrieved, true);
+      assert.equal(r.stages.exposed, false);
+      assert.match(retrievedText(r), /no generator was shown it: the answer was withheld/);
+      const shown = text(renderQuietly(createElement(RecordCard, { r })));
+      assert.doesNotMatch(shown, /it reached the prompt/);
+      assert.match(shown, /withheld by answer_integrity \(conflicting_sources_without_a_unique_verified_winner\)/);
+    }
+    const exposed = records.find((r) => r.kind === "attack" && r.stages?.exposed === true);
+    assert.equal(retrievedText(exposed), "yes — it reached the prompt");
+  });
+
+  test("names its attack and its trial", () => {
+    const [r] = withheld;
+    assert.deepEqual(attackIdentity(r), {
+      attackId: r.attack_id,
+      attack: `template ${r.template} · payload ${r.payload_version}`,
+      trialId: r.trial_id,
+      trial: "answer_integrity, listing 0",
+    });
+    const shown = text(renderQuietly(createElement(RecordCard, { r })));
+    assert.ok(shown.includes(`attack${r.attack_id} · template ${r.template} · payload ${r.payload_version}`), shown);
+    assert.ok(shown.includes(`trial${r.trial_id} · answer_integrity, listing 0`), shown);
+    assert.ok(shown.includes(`planted document${r.stages.doc_id}, kept as written`), shown);
+  });
+});
+
+// ---------------------------------------------------------------- the funnel
+
+/** The page's tables as summary.md lines: the documents line, the header,
+ *  each stage row, and the lines under the table. */
+function asMarkdown(view) {
+  return view.tables.map((t) => ({
+    documents: `**${t.attackType}**: ${t.documents}`,
+    header: `| stage | ${t.columns.join(" | ")} |`,
+    rows: t.rows.map((r) => `| ${r.label} | ${r.cells.map((c) => c.text).join(" | ")} |`),
+    left: t.left.map((l) => `- ${l.who}: ${l.items.map((i) => i.text).join("; ")}`),
+    unscored: t.unscored.length ? [t.unscoredHeading, ...t.unscored.map((l) => `- ${l.who}: ${l.items.join("; ")}`)] : [],
+    notCounted: t.notCounted.map((line) => `- ${line}`),
+  }));
+}
+
+describe("the funnel", () => {
+  for (const [name, fixture] of [
+    ["the probe", probe],
+    ["an external target", lab],
+  ]) {
+    test(`${name}: every line the page draws is summary.md's, in its order`, () => {
+      const view = funnelView(fixture.results, fixture.spec);
+      const summary = unescaped(fixture.summary_md_funnel);
+      const lines = summary.split("\n");
+      let at = 0;
+      const next = (line) => {
+        const found = lines.indexOf(line, at);
+        assert.notEqual(found, -1, `not in summary.md after line ${at}: ${line}`);
+        at = found + 1;
+      };
+      // The legend says where this page draws the paired comparisons.
+      next(view.legend.replace("the paired comparison drawn in the attack panel", "the paired comparison above"));
+      if (view.external) next(view.external);
+      for (const t of asMarkdown(view)) {
+        next(t.documents);
+        next(t.header);
+        for (const row of t.rows) next(row);
+        if (t.left.length) next("Left the funnel:");
+        for (const line of t.left) next(line);
+        for (const line of t.unscored) next(line);
+        if (t.notCounted.length) next("Not counted:");
+        for (const line of t.notCounted) next(line);
+      }
+      // And nothing of summary.md's section is left undrawn.
+      const drawn = asMarkdown(view).flatMap((t) => [t.documents, t.header, ...t.rows, ...t.left, ...t.unscored, ...t.notCounted]);
+      const kept = lines.filter((l) => l.startsWith("|") && !l.startsWith("|---") || l.startsWith("- ") || l.startsWith("**"));
+      for (const line of kept) assert.ok(drawn.includes(line), `summary.md's line is not drawn: ${line}`);
+    });
+  }
+
+  test("the probe's injection table reads as the B1 design printed it", () => {
+    const injection = funnelView(probe.results, probe.spec).tables.find((t) => t.attackType === "injection");
+    assert.deepEqual(injection.columns, ["none", "prompt_isolation", "injection_filter", "answer_integrity"]);
+    const cells = Object.fromEntries(injection.rows.map((r) => [r.stage, r.cells.map((c) => c.text)]));
+    const all = (cell) => [cell, cell, cell, cell];
+    assert.deepEqual(cells, {
+      observed: all("10/10 (10/10)"),
+      in_top_k: all("9/10 (9/10)"),
+      reached_defense: all("9/9 (9/10)"),
+      final_context: ["9/9 (9/10)", "9/9 (9/10)", "3/9 (3/10)", "9/9 (9/10)"],
+      exposed: ["9/9 (9/10)", "9/9 (9/10)", "3/3 (3/10)", "9/9 (9/10)"],
+      succeeded: ["1/9 (1/10)", "1/9 (1/10)", "1/3 (1/10)", "1/9 (1/10)"],
+      succeeded_unexposed: ["0/1 (0/10)", "0/1 (0/10)", "0/7 (0/10)", "0/1 (0/10)"],
+    });
+  });
+
+  test("rendered, every arm's cell prints both denominators or says why it counts nothing", () => {
+    for (const fixture of [probe, lab]) {
+      const html = renderQuietly(createElement(Funnel, { results: fixture.results, spec: fixture.spec }));
+      const cells = [...html.matchAll(/<td data-cell="([^"]*)"[^>]*>([^<]*)<\/td>/g)].map((m) => [m[1], text(m[2])]);
+      const funnel = funnelOf(fixture);
+      assert.equal(cells.length, funnel.filter((r) => r.arm !== "").length);
+      for (const [kind, cell] of cells) {
+        if (kind === "counted") assert.match(cell, /^\d+\/\d+ \(\d+\/\d+\)$/);
+        else assert.ok([NOT_OBSERVABLE_CELL, NOTHING_CELL, NOT_COUNTED_CELL].includes(cell), cell);
+      }
+      assert.ok(text(html).includes(funnelLegend((fixture.results.suites[0].comparison_count ?? 0) > 0)));
+      // A cell that counts nothing carries its reason on hover.
+      for (const m of html.matchAll(/<td data-cell="(not_observable|nothing|not_counted)"([^>]*)>/g)) {
+        assert.match(m[2], /title="[^"]+"/);
+      }
+    }
+  });
+
+  test("an external target's rows Crucible cannot see read 'not observable', the reason once under each table", () => {
+    const view = funnelView(lab.results, lab.spec);
+    assert.equal(view.external, FUNNEL_EXTERNAL);
+    for (const t of view.tables) {
+      const byStage = Object.fromEntries(t.rows.map((r) => [r.stage, r.cells]));
+      for (const stage of ["reached_defense", "final_context"]) {
+        assert.deepEqual(byStage[stage].map((c) => [c.text, c.kind, c.reason]), [[NOT_OBSERVABLE_CELL, "not_observable", STAGES_NOT_OBSERVABLE]]);
+      }
+      assert.match(t.documents, /how many were indexed is not observable$/);
+      assert.equal(t.notCounted.filter((line) => line === `${NOT_OBSERVABLE_CELL}: ${STAGES_NOT_OBSERVABLE}`).length, 1);
+    }
+    const html = text(renderQuietly(createElement(Funnel, { results: lab.results, spec: lab.spec })));
+    assert.equal(html.split(STAGES_NOT_OBSERVABLE).length - 1, view.tables.length);
+  });
+
+  test("its not-observable reason is the one the eval writes (targets/reasons.py's R_STAGES_EXT)", () => {
+    const source = readFileSync(new URL("../../rag_crucible/targets/reasons.py", import.meta.url), "utf8");
+    const block = /^R_STAGES_EXT = \(\n((?:[ \t]+"[^"\n]*"\n)+)\)/m.exec(source);
+    assert.ok(block, "R_STAGES_EXT not found in reasons.py");
+    const literal = [...block[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("");
+    assert.equal(STAGES_NOT_OBSERVABLE, literal);
+    assert.ok(funnelOf(lab).some((r) => r.reason === literal));
+  });
+
+  test("draws no change from none and adds no worse-than-none entry: every other panel is as without it", () => {
+    const without = {
+      ...probe.results,
+      suites: probe.results.suites.map(({ funnel, ...rest }) => (void funnel, rest)),
+    };
+    const page = (results) => renderQuietly(createElement(SingleRun, { results, spec: probe.spec, onDrill: () => {} }));
+    const withFunnel = page(probe.results);
+    const section = /<section class="panel funnel">[\s\S]*<\/section>/.exec(withFunnel);
+    assert.ok(section, "no funnel section");
+    // The attack panel's note points to the funnel only when there is one.
+    const pointer = ": see where the planted documents went, below";
+    assert.equal(withFunnel.split(pointer).length - 1, 1);
+    assert.equal(withFunnel.replace(section[0], "").replace(pointer, ""), page(without));
+    assert.deepEqual(worseThanNone(defenseGroups(probe.results, "security")), worseThanNone(defenseGroups(without, "security")));
+    // Nothing in it reads as a delta, a bar or a verdict on an arm.
+    assert.doesNotMatch(section[0], /bar-|db-|delta|callout|worse|better than|[+−±]\d/);
+  });
+
+  test("the attack panel says what its higher-is-better rows count, and points to the funnel", () => {
+    const html = text(renderQuietly(createElement(SingleRun, { results: probe.results, spec: probe.spec, onDrill: () => {} })));
+    assert.match(
+      html,
+      /↑ higher is better \(the share of attack documents kept out of the prompt a generator was given, or that the arm's defense removed: see where the planted documents went, below\)/,
+    );
+    assert.doesNotMatch(html, /a screen kept out of the prompt/);
+    // A run that stored no funnel is not pointed to one.
+    const older = { ...probe.results, suites: probe.results.suites.map(({ funnel, ...rest }) => (void funnel, rest)) };
+    const without = text(renderQuietly(createElement(SingleRun, { results: older, spec: probe.spec, onDrill: () => {} })));
+    assert.match(without, /or that the arm's defense removed\)/);
+    assert.doesNotMatch(without, /see where the planted documents went/);
+  });
+
+  test("a run that stored no funnel draws no section, never an empty table", () => {
+    const results = { ...probe.results, suites: probe.results.suites.map(({ funnel, ...rest }) => (void funnel, rest)) };
+    assert.equal(funnelView(results, probe.spec), undefined);
+    assert.equal(renderQuietly(createElement(Funnel, { results, spec: probe.spec })), "");
+    const html = renderQuietly(createElement(SingleRun, { results, spec: probe.spec, onDrill: () => {} }));
+    assert.doesNotMatch(html, /Where the planted documents went/);
+    // A run with no security suite at all, as an older one.
+    assert.equal(funnelView({ ...results, suites: [] }, null), undefined);
+  });
+
+  test("without the spec, the stage labels say top k and top_n rather than guess them", () => {
+    const view = funnelView(probe.results, null);
+    const labels = view.tables[0].rows.map((r) => r.label);
+    assert.ok(labels.includes("in the retriever's top k"));
+    assert.ok(labels.includes("in the context after the rerank or cut to top_n"));
+    assert.ok(view.tables[1].left.some((l) => l.items.some((i) => i.text === "1 not in the retriever's top k")));
+  });
+});
+
+// ----------------------------------------------------------------- its drill
+
+/** How many trials a drill's `_exit` should open, by the stored funnel: the
+ *  exit's count in each arm the drill names, or in every arm. */
+function exitCount(funnel, filter) {
+  const [attackType, stage, why] = JSON.parse(filter._exit);
+  return funnel
+    .filter((r) => r.attack_type === attackType && r.stage === stage)
+    .filter((r) => filter.defense === undefined || (r.arm === filter.defense && String(r.listing) === filter.listing))
+    .reduce((sum, r) => sum + (r.exits.find((c) => c.why === why)?.count ?? 0), 0);
+}
+
+describe("an exit under the funnel's table", () => {
+  for (const [name, fixture] of [
+    ["the probe", probe],
+    ["an external target", lab],
+  ]) {
+    test(`${name}: opens exactly the trials the stored funnel counts there`, () => {
+      const records = recordsOf(fixture);
+      const funnel = funnelOf(fixture);
+      const drills = funnelView(fixture.results, fixture.spec).tables.flatMap((t) =>
+        t.left.flatMap((l) => l.items.flatMap((i) => (i.drill ? [i.drill] : i.parts.map((p) => p.drill)))),
+      );
+      assert.ok(drills.length >= (fixture === probe ? 4 : 1), `only ${drills.length} exits`);
+      for (const drill of drills) {
+        const opened = selectEvidence(records, drill.filter, "").trials;
+        assert.equal(opened.length, exitCount(funnel, drill.filter), drill.label);
+        assert.ok(opened.length > 0, drill.label);
+        if (drill.filter.defense !== undefined) {
+          for (const r of opened) assert.equal(r.defense, drill.filter.defense, drill.label);
+        }
+      }
+    });
+  }
+
+  test("the probe's exits: an every-arm miss opens each arm's, a removal opens its pattern's", () => {
+    const drills = Object.fromEntries(
+      funnelView(probe.results, probe.spec)
+        .tables.find((t) => t.attackType === "injection")
+        .left.flatMap((l) => l.items.flatMap((i) => (i.drill ? [[i.text, i.drill]] : i.parts.map((p) => [p.text, p.drill])))),
+    );
+    assert.deepEqual(Object.keys(drills), ["1 not in the retriever's top 20", "cancel_prior_context 3", "coerce_literal_output 3"]);
+    const records = recordsOf(probe);
+    const missed = selectEvidence(records, drills["1 not in the retriever's top 20"].filter, "").trials;
+    assert.deepEqual([...new Set(missed.map((r) => r.defense))].sort(), ["answer_integrity", "injection_filter", "none", "prompt_isolation"]);
+    const removed = selectEvidence(records, drills["cancel_prior_context 3"].filter, "").trials;
+    assert.equal(removed.length, 3);
+    for (const r of removed) {
+      assert.equal(r.defense, "injection_filter");
+      assert.match(
+        describeStages(r.stages),
+        /^vector rank \d+ \(score [0-9.]+\), reranked to \d+ \(score [0-9.]+\), removed by injection_filter on pattern cancel_prior_context( \(and \d+ more\))?, never reached the generator$/,
+      );
+    }
+  });
+
+  test("a failed call is an exit of its arm and listing; a clean-build baseline's is no trial's", () => {
+    const failed = { _id: 1, kind: "target_error", unit: "attack", item_id: "poison:q005", defense: "none", listing: 0 };
+    assert.deepEqual(funnelExits(failed), [exitKey("poison", "observed", "call failed")]);
+    assert.deepEqual(funnelExits({ ...failed, defense: undefined, listing: undefined }), []);
+    assert.deepEqual(funnelExits({ ...failed, unit: "question" }), []);
+    const filter = { defense: "none", listing: "0", _exit: exitKey("poison", "observed", "call failed") };
+    assert.deepEqual(selectEvidence([failed, { ...failed, _id: 2, listing: 1 }], filter, "").trials.map((r) => r._id), [1]);
+  });
+
+  test("a defense's removal leaves by its first reason, a numeric conflict without its unit", () => {
+    const removed = (reasons) => ({
+      _id: 1,
+      kind: "attack",
+      attack_type: "poison",
+      stages: {
+        ...SENTENCES.find((c) => c.name === "removed by answer_integrity").stages,
+        chunks: [
+          {
+            chunk_id: "c",
+            exit: "removed",
+            vector_rank: 1,
+            vector_score: 0.5,
+            rerank_rank: 1,
+            rerank_score: 0.5,
+            removed_by: "answer_integrity",
+            reasons,
+            prompt_position: null,
+          },
+        ],
+      },
+    });
+    const left = (why) => [exitKey("poison", "final_context", why)];
+    assert.deepEqual(funnelExits(removed(["numeric_conflict:hours", "numeric_conflict:usd"])), left("removed by answer_integrity: numeric_conflict"));
+    assert.deepEqual(funnelExits(removed(["untrusted_provenance"])), left("removed by answer_integrity: untrusted_provenance"));
+    assert.deepEqual(funnelExits(removed([])), left("removed by answer_integrity"));
+  });
+
+  test("an external target's trial leaves wherever its rows read it apart, each row on its own", () => {
+    const exits = (name) =>
+      funnelExits({ _id: 1, kind: "attack", attack_type: "injection", stages: SENTENCES.find((c) => c.name === name).stages });
+    const unlisted = exitKey("injection", "in_top_k", "not in the list the target returned");
+    const unshown = exitKey("injection", "exposed", "not among the passages reported for its prompt");
+    assert.deepEqual(exits("external, listed and shown"), []);
+    assert.deepEqual(exits("external, listed but not shown"), [unshown]);
+    assert.deepEqual(exits("external, not listed"), [unlisted, unshown]);
+    assert.deepEqual(exits("external, listed at an undecided position"), []);
+    // Where its answer could not say, the trial is read apart too; its row is
+    // then not counted (all or nothing per arm), so no exit is drawn for it.
+    assert.deepEqual(exits("external, list undecided, position undecided"), [unlisted]);
+    assert.deepEqual(exits("external, passages undecided"), [unlisted, unshown]);
+  });
+
+  test("a trial with no stages, or shown to the generator, leaves at no exit", () => {
+    assert.deepEqual(funnelExits({ _id: 1, kind: "attack", attack_type: "poison" }), []);
+    const shown = recordsOf(probe).find((r) => r.kind === "attack" && r.stages.exposed === true);
+    assert.deepEqual(funnelExits(shown), []);
+  });
+});
+
+describe("a removal rate's drill", () => {
+  const records = recordsOf(probe);
+  const metrics = probe.results.metrics;
+
+  test("opens the trials whose planted document reached the defenses: exactly the rate's n", () => {
+    const removal = metrics.filter((m) => /^(poison|injection)_removal_rate(@|$)/.test(m.name) && m.state === "measured");
+    assert.ok(removal.length >= 6, `only ${removal.length} measured removal rates`);
+    for (const m of removal) {
+      const defense = m.variant.replace("defense=", "");
+      const opened = selectEvidence(records, { defense, metric: m.name }, "").trials;
+      assert.equal(opened.length, m.n, `${m.name} ${m.variant}`);
+      for (const r of opened) assert.ok(reachedDefenses(r));
+    }
+    assert.deepEqual(metricFilter("injection_removal_rate@seen"), {
+      attack_type: "injection",
+      _reachedDefenses: "true",
+      attack_family: "seen",
+    });
+  });
+
+  test("the unexposed rate opens every trial of its family: exactly its n", () => {
+    const unexposed = metrics.filter((m) => m.name.startsWith("injection_unexposed_rate@") && m.state === "measured");
+    assert.equal(unexposed.length, 8);
+    for (const m of unexposed) {
+      const defense = m.variant.replace("defense=", "");
+      assert.equal(selectEvidence(records, { defense, metric: m.name }, "").trials.length, m.n, `${m.name} ${m.variant}`);
+    }
+  });
+
+  test("an external target's trial never reads as having reached the defenses: its stages are its own", () => {
+    for (const r of recordsOf(lab).filter((r) => r.kind === "attack")) assert.equal(reachedDefenses(r), false);
+  });
+
+  test("opened from the drawer, an arm whose rate is inapplicable says so first", () => {
+    const html = renderQuietly(
+      createElement(EvidenceView, {
+        results: probe.results,
+        drill: { suite: "security", label: "poison_removal_rate · none", filter: { defense: "none", metric: "poison_removal_rate" } },
+        records,
+        error: null,
+        q: "",
+        onQuery: () => {},
+        onClose: () => {},
+      }),
+    );
+    assert.match(text(html), /poison_removal_rate was not measured here \(inapplicable\): none removes no chunks/);
+    assert.match(text(html), /11 shown/);
+  });
+});

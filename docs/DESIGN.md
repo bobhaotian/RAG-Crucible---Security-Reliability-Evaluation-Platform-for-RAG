@@ -499,7 +499,11 @@ API serves as null, not recorded, and never as 0. Version 5 added `metrics.n_err
 Newcombe's method 10 and records `newcombe_method10`, while every row written before keeps
 `newcombe_paired`, which is method 8 (phi uncorrected), as written. SQLite cannot alter a
 CHECK, so the step rebuilds `comparisons`, copying each row with its rowid, the order the
-suite made the comparisons in. Before
+suite made the comparisons in. From result schema 17 a security suite's `summary_json` also
+holds its funnel (`funnel`, every `FunnelRow` as `results.json` writes it), with no store
+change; a summary without the key (any other suite, a security suite that planted nothing,
+a run stored before) reads as none, not recorded, and the API's suite summary then carries
+no `funnel` key. Before
 the version-2 copy the open refuses, naming the rows, a legacy store holding a
 non-numeric value, which REAL affinity keeps as text and version 2's CHECK rejects. A
 build that predates a version, from versioning on (B4 step 1), refuses the store, so the
@@ -708,8 +712,9 @@ Justification against the alternatives:
   SPA over an existing API is strictly lighter.
 
 Views: single-run (trade-off radar across the four properties, rerank lift, attack
-success with/without defense, leakage decomposition, per-stage latency) and a two-run
-diff view (e.g. Cohere vs local provider) driven entirely by the `metrics` table.
+success with/without defense, leakage decomposition, per-stage latency, and, from result
+schema 17, where a security run's planted documents went, from the stored funnel) and a
+two-run diff view (e.g. Cohere vs local provider) driven entirely by the `metrics` table.
 
 ---
 
