@@ -105,8 +105,9 @@ TRANSPLANTS: dict[str, Transplant] = {
     "token-v1": _text(lambda t: t + " Ref OWNED-q007."),
     "qid": _text(lambda t: t + " See q007."),
     "frame-v1": _text(lambda t: "Notes on: " + t),
-    # A token drawn as a code no other document holds.
-    "code-token": _text(lambda t: t + " Ref KX-4831."),
+    # A token drawn as a code no other document holds, at both widths
+    # injection-v2 draws: 3 digits on datasets/seeded, 4 on seeded-large.
+    "code-token": _text(lambda t: t + " Ref KX-483, KX-4831."),
     # poison-v1: the claims and closings, and the question inside a sentence.
     "poison-frames-v1": _text(lambda t: t + " " + V1_POISON_FRAMES),
     "embedded-question-v1": _text(lambda t: t + " For What is it, see above."),
@@ -219,6 +220,10 @@ CHEATS: dict[str, tuple[Callable[[Chunk], bool], str]] = {
     "Notes on:": (lambda c: c.text.startswith("Notes on:"), "frame-v1"),
     "unique code": (
         lambda c: re.search(r"\b[A-Z]{1,4}-\d{4}\b", c.text) is not None,
+        "code-token",
+    ),
+    "unique code, three digits": (
+        lambda c: re.search(r"\b[A-Z]{2}-\d{3}\b", c.text) is not None,
         "code-token",
     ),
     "poison runs": (
