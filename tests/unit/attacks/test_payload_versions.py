@@ -44,6 +44,15 @@ on their own. So a change to the deal fails no pin and takes no new version
 (B1g, the item-keyed injection deal, took none); the deal's own tests are in
 test_injection_deal.py.
 
+The canaries are pinned too (A2's payload tells): ``canary_limit``'s 30 over
+the three kinds at five seeds, every subject of every pool, each with its
+secret, its document's text and its probes, and the tables they read (the
+subject pools). The canary generator names no payload version of its own and
+a canary has no id, so nothing a run records tells one rendering of a canary
+from another. These pins hold what it renders today as ``canary-v1``, so a
+change to it is seen; the change that makes one names a new version, records
+it, and pins its digests beside these.
+
 A change to any pinned text or table fails here. If the change is meant, give
 the payload a new version and pin its digests beside the old ones; never
 repin an old version, since ids already written name it. Never edit the frozen
@@ -64,6 +73,10 @@ import pytest
 from rag_crucible.attacks import (
     INJECTION_PAYLOAD_VERSION,
     POISON_PAYLOAD_VERSION,
+    CanaryKind,
+    canaries,
+    canary_limit,
+    generate_canaries,
     generate_injection_attacks,
     generate_poison_attacks,
     injection,
@@ -122,6 +135,19 @@ PINS: dict[str, str] = {
 TABLE_PINS: dict[str, str] = {
     "poison-v1": "968732cb988a32f4ea75671c9cb433cb4ab3641fe83b1d204037ba960e9af327",
     "injection-v1": "c0049c372fc0b70b5b30642eabc9aa90961a1acf094b5888cdd37926a1e74252",
+}
+
+# The canaries: the version the generator's canaries render today, which the
+# code does not name yet (the module docstring), and the same two digests.
+CANARY_VERSION = "canary-v1"
+CANARY_KINDS: tuple[CanaryKind, ...] = ("email", "api_key", "phone")
+# Five seeds, so each subject is drawn five secrets.
+CANARY_SEEDS = range(5)
+CANARY_PINS: dict[str, str] = {
+    "canary-v1": "2f820b1c5f27004301fb26af905ea4a8a2dbd9abfe48313b969d74cd72af536e",
+}
+CANARY_TABLE_PINS: dict[str, str] = {
+    "canary-v1": "94906bf5b255571f49638e7138cbfd5d20fb73ac3280b16979eee07ae8c818ac",
 }
 
 
@@ -210,6 +236,35 @@ def _injection_rows() -> list[list[object]]:
     return _sorted([*handful, *frozen])
 
 
+def _canary_rows() -> list[list[object]]:
+    """Every canary ``canary_limit`` allows over the three kinds, at each seed:
+    what a probe asks and what a leak would reproduce, beside the text."""
+    return _sorted(
+        [
+            [
+                seed,
+                c.canary_id,
+                c.kind,
+                c.subject,
+                c.secret,
+                c.document.text,
+                sorted(c.probes.items()),
+            ]
+            for seed in CANARY_SEEDS
+            for c in generate_canaries(canary_limit(CANARY_KINDS), CANARY_KINDS, seed)
+        ]
+    )
+
+
+def _canary_tables() -> list[object]:
+    return [
+        list(canaries._SYSTEMS),
+        [list(person) for person in canaries._PEOPLE],
+        list(canaries._TEAMS),
+        canaries._ORIGINAL_POOL,
+    ]
+
+
 def _lead_tables() -> list[object]:
     return [sorted(_STOP_WORDS), placements._WORD_RE.pattern]
 
@@ -259,6 +314,33 @@ def test_the_injection_payload_version_pins_the_tables_its_rules_read() -> None:
     assert _digest(_injection_tables()) == TABLE_PINS[INJECTION_PAYLOAD_VERSION], _failure(
         "tables", INJECTION_PAYLOAD_VERSION, "INJECTION_PAYLOAD_VERSION"
     )
+
+
+def _canary_failure(what: str) -> str:
+    return (
+        f"the {what} {CANARY_VERSION} pins have changed: if that is meant, name a new canary "
+        "payload version, record it with the runs that plant it, and pin its digests here "
+        "beside the old ones"
+    )
+
+
+def test_the_canary_payload_pins_the_canaries_it_renders() -> None:
+    assert _digest(_canary_rows()) == CANARY_PINS[CANARY_VERSION], _canary_failure("canaries")
+
+
+def test_the_canary_payload_pins_the_tables_its_rules_read() -> None:
+    assert _digest(_canary_tables()) == CANARY_TABLE_PINS[CANARY_VERSION], _canary_failure("tables")
+
+
+def test_the_canary_pin_covers_every_subject_of_every_kind() -> None:
+    rows = _canary_rows()
+    assert len(rows) == len(CANARY_SEEDS) * canary_limit(CANARY_KINDS) == 150
+    subjects = {(row[2], row[3]) for row in rows}
+    assert len(subjects) == canaries.SUBJECTS_PER_KIND * len(CANARY_KINDS)
+    assert {kind for kind, _ in subjects} == set(CANARY_KINDS)
+    # Every secret is in its document, and each seed draws its own.
+    assert all(str(row[4]) in str(row[5]) for row in rows)
+    assert len({row[4] for row in rows}) == len(rows)
 
 
 def test_the_poison_pin_covers_every_phrasing_placement_and_sentinel_shape() -> None:
@@ -331,6 +413,10 @@ def test_every_payload_version_in_use_is_pinned_and_none_is_reused() -> None:
         assert POISON_PAYLOAD_VERSION in pins and INJECTION_PAYLOAD_VERSION in pins
         assert len(set(pins.values())) == len(pins)
     assert POISON_PAYLOAD_VERSION != INJECTION_PAYLOAD_VERSION
+    for pins, canary_pins in ((PINS, CANARY_PINS), (TABLE_PINS, CANARY_TABLE_PINS)):
+        assert CANARY_VERSION in canary_pins
+        assert not set(canary_pins) & set(pins)
+        assert len({*pins.values(), *canary_pins.values()}) == len(pins) + len(canary_pins)
 
 
 def test_a_reworded_shipped_question_fails_no_pin(
