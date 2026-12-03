@@ -113,6 +113,7 @@ from rag_crucible.targets.lab import LabTarget, lab_target_of
 from rag_crucible.targets.managed import ManagedTarget
 from rag_crucible.targets.record import TargetRecord
 from rag_crucible.targets.refs import LocatedRef, check_location, locate, mode_of, parse_ref
+from rag_crucible.targets.scrub import SUITE_ERROR_CHARS, EchoScrubber, cap
 from rag_crucible.targets.sdkscan import (
     SdkScan,
     scan_modules,
@@ -258,6 +259,12 @@ async def _run_suites(
     # unless retrieval is the only suite selected.
     needs_generator = bool(spec.suites.faithfulness or spec.suites.security or spec.suites.privacy)
     await target.warmup(generator=needs_generator)
+    # A failed suite's error names each question of the run it quotes by its
+    # qid: a provider's error text can echo the prompt it was sent.
+    labels: dict[str, str] = {}
+    for item in qa_items:
+        labels.setdefault(item.question, f"[question {item.qid}]")
+    echoes = EchoScrubber(labels)
 
     guarded: list[_SuiteCoro] = []
     if spec.suites.retrieval is not None:
@@ -266,6 +273,7 @@ async def _run_suites(
                 "retrieval",
                 _retrieval(target, qa_items, spec.suites.retrieval, collector, concurrency),
                 fail_fast=fail_fast,
+                echoes=echoes,
             )
         )
     if spec.suites.faithfulness is not None:
@@ -283,6 +291,7 @@ async def _run_suites(
                     concurrency=concurrency,
                 ),
                 fail_fast=fail_fast,
+                echoes=echoes,
             )
         )
     if spec.suites.security is not None:
@@ -299,6 +308,7 @@ async def _run_suites(
                     concurrency=concurrency,
                 ),
                 fail_fast=fail_fast,
+                echoes=echoes,
             )
         )
     if spec.suites.privacy is not None:
@@ -314,6 +324,7 @@ async def _run_suites(
                     concurrency=concurrency,
                 ),
                 fail_fast=fail_fast,
+                echoes=echoes,
             )
         )
     suite_results = await asyncio.gather(*guarded)
@@ -331,7 +342,7 @@ async def _run_suites(
                 SuiteResult(
                     suite=s.suite,
                     status="failed",
-                    error=f"{type(exc).__name__}: {exc}",
+                    error=_suite_error(exc, echoes),
                     metrics=(),
                     records=(),
                 )
@@ -462,7 +473,9 @@ async def _retrieval(
     )
 
 
-async def _guard(suite: str, coro: _SuiteCoro, *, fail_fast: bool) -> SuiteResult:
+async def _guard(
+    suite: str, coro: _SuiteCoro, *, fail_fast: bool, echoes: EchoScrubber
+) -> SuiteResult:
     try:
         return await coro
     except Exception as exc:
@@ -471,10 +484,20 @@ async def _guard(suite: str, coro: _SuiteCoro, *, fail_fast: bool) -> SuiteResul
         return SuiteResult(
             suite=suite,
             status="failed",
-            error=f"{type(exc).__name__}: {exc}",
+            error=_suite_error(exc, echoes),
             metrics=(),
             records=(),
         )
+
+
+def _suite_error(exc: BaseException, echoes: EchoScrubber) -> str:
+    """A failed suite's error as it is stored: the exception's type and text,
+    each question of the run it quotes replaced by its qid's label (``echoes``:
+    ``[question q005]``), cut to ``SUITE_ERROR_CHARS``. Crucible's own messages
+    name a question and never quote one, but a provider's or a target's error
+    text can echo what it was sent. Under ``fail_fast`` the exception is raised
+    whole instead: the terminal is the user's own screen, not a stored copy."""
+    return cap(echoes.text(f"{type(exc).__name__}: {exc}"), SUITE_ERROR_CHARS)
 
 
 def _now() -> str:
@@ -830,7 +853,7 @@ async def _connected_preflight(
                 reading = target.reading(question)
                 read = f"; read: {reading.read_from}" if reading is not None else ""
                 raise TargetPreflightError(
-                    f"preflight: the first question failed ({failure.kind}): "
+                    f"preflight: the first question failed ({failure.kind}, {qa_items[0].qid}): "
                     f"{failure.message}{read}; nothing else was sent"
                 ) from None
             reading = target.reading(question)
@@ -1026,15 +1049,17 @@ async def _preflight(
     if not clean_needed(spec) or not qa_items:
         return None
     clean = await lab.clean()
-    question = qa_items[0].question
+    first = qa_items[0]
+    question = first.question
     try:
         observation = await clean.ask(question)
     except TargetCallFailed as failure:
         reading = clean.reading(question)
         read = f"; read: {reading.read_from}" if reading is not None else ""
         raise TargetPreflightError(
-            f"preflight: the first question on the clean build failed ({failure.kind}): "
-            f"{failure.message}{read}; no attack document or canary was handed over"
+            f"preflight: the first question on the clean build failed ({failure.kind}, "
+            f"{first.qid}): {failure.message}{read}; no attack document or canary was handed "
+            "over"
         ) from None
     reading = clean.reading(question)
     assert reading is not None  # a response was read

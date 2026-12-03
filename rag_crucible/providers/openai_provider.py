@@ -35,6 +35,7 @@ from rag_crucible.providers.errors import (
     ProviderTransientError,
 )
 from rag_crucible.providers.retry import with_retries
+from rag_crucible.targets.scrub import EXCERPT_CHARS, cap
 
 DEFAULT_API_KEY_ENV = "OPENAI_API_KEY"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -69,6 +70,11 @@ def _build_client(api_key_env: str, base_url: str, timeout_s: float) -> Any:
 
 
 def _translate_status(status: int, body: str) -> ProviderError:
+    """The error for an HTTP status, with an excerpt of its body: whitespace
+    collapsed and cut to ``EXCERPT_CHARS`` (300), as an HTTP target's is. A
+    gateway's error body can echo the request, the prompt included, and a
+    suite's error is stored."""
+    body = cap(" ".join(body.split()), EXCERPT_CHARS)
     if status in (401, 403):
         return ProviderAuthError(f"openai auth failed: {body}")
     if status == 429:

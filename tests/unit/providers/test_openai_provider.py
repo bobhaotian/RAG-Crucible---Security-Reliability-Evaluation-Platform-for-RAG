@@ -9,7 +9,11 @@ import httpx
 import pytest
 
 from rag_crucible.providers import EmbedInputType, GenParams, Message
-from rag_crucible.providers.errors import ProviderAuthError, ProviderInvalidRequestError
+from rag_crucible.providers.errors import (
+    ProviderAuthError,
+    ProviderInvalidRequestError,
+    ProviderTransientError,
+)
 from rag_crucible.providers.openai_provider import OpenAIEmbedder, OpenAIGenerator
 
 
@@ -103,3 +107,30 @@ async def test_generate_sends_the_seed_and_omits_it_when_unset() -> None:
 
     assert bodies[0]["seed"] == 42
     assert "seed" not in bodies[1]
+
+
+async def test_an_error_body_is_kept_as_an_excerpt_of_300_characters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A gateway's error body can echo the whole request, the prompt included:
+    the error keeps its status and an excerpt, whitespace collapsed, cut at 300
+    characters, as an HTTP target's is (L5m)."""
+
+    async def _noop(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("rag_crucible.providers.retry.asyncio.sleep", _noop)
+    body = json.dumps({"error": "upstream failed", "request": "word\n  " * 700})
+    assert len(body) > 5000
+
+    def down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, text=body)
+
+    generator = OpenAIGenerator("m", client=_client(httpx.MockTransport(down)))
+    with pytest.raises(ProviderTransientError) as raised:
+        await generator.generate([Message(role="user", content="x")], params=GenParams())
+    message = str(raised.value)
+    head = "openai server error 502: "
+    assert message.startswith(head + '{"error": "upstream failed", "request": "word')
+    excerpt = message.removeprefix(head)
+    assert len(excerpt) == 300 and excerpt.endswith("…")

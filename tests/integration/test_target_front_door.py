@@ -652,7 +652,7 @@ def _template_wrapped_by(wrapper: str) -> str:
         ),
         (
             _template_wrapped_by(CLEAN_ANSWER_UNREADABLE),
-            "preflight: the first question on the clean build failed",
+            "preflight: the first question on the clean build failed (malformed, q001): ",
         ),
     ],
     ids=["probe", "build", "first-question"],

@@ -296,7 +296,8 @@ async def test_a_suite_whose_every_call_failed_fails_with_the_first_listed(
     """Every trial and control rate limited: nothing was observed, and a
     table of error states would hide that. The suite fails with the error of
     the first call in the order the calls are listed (the first attack trial
-    under the first arm), whichever happened first."""
+    under the first arm), whichever happened first. The provider's text echoes
+    the question: the stored error names it by its qid (L5m)."""
     spec = _security_spec(tiny_corpus, tmp_path, ARMS)
     assert spec.suites is not None
     spec = spec.model_copy(update={"suites": spec.suites.model_copy(update={"concurrency": 4})})
@@ -315,7 +316,7 @@ async def test_a_suite_whose_every_call_failed_fails_with_the_first_listed(
     _failing(monkeypatch, limited)
     suite = _security(await _run(spec, tmp_path))
     assert suite.status == "failed"
-    assert suite.error == f"ProviderRateLimitError: rate limited on {first.question}"
+    assert suite.error == f"ProviderRateLimitError: rate limited on [question {first.qid}]"
 
 
 async def test_an_error_reason_speaks_only_for_the_calls_the_rate_could_score(

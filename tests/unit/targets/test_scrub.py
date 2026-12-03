@@ -3,7 +3,9 @@ never reach a stored string."""
 
 from __future__ import annotations
 
+import ast
 import json
+from pathlib import Path
 from urllib.parse import quote, quote_plus
 
 import pytest
@@ -23,6 +25,8 @@ from rag_crucible.targets.scrub import (
     secret_env_values,
     without_question,
 )
+
+PACKAGE = Path(__file__).resolve().parents[3] / "rag_crucible"
 
 ENV = {
     "OPENAI_API_KEY": "sk-live-0123456789",
@@ -212,3 +216,57 @@ def test_an_echo_scrubber_labels_each_question_and_the_longer_of_two_wins() -> N
     assert echoes.text(text) == "down for '[question q002]' and '[question q001]'"
     assert echoes.text("short and sweet") == "short and sweet"
     assert EchoScrubber({}).text("What does the X1 cost?") == "What does the X1 cost?"
+
+
+def _calls(tree: ast.AST, names: set[str]) -> set[str]:
+    """The functions (``Class.method`` or ``function``) holding a call of one of
+    ``names``, or of a ``.text`` method on a name ``echoes``."""
+    found: set[str] = set()
+
+    def visit(node: ast.AST, where: list[str]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+                visit(child, [*where, child.name])
+                continue
+            if isinstance(child, ast.Call):
+                func = child.func
+                called = (
+                    func.id
+                    if isinstance(func, ast.Name)
+                    else func.attr
+                    if isinstance(func, ast.Attribute)
+                    else None
+                )
+                on_echoes = (
+                    isinstance(func, ast.Attribute)
+                    and func.attr == "text"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == "echoes"
+                )
+                if called in names or on_echoes:
+                    found.add(".".join(where))
+            visit(child, where)
+
+    visit(tree, [])
+    return found
+
+
+def test_echoes_are_replaced_only_where_an_error_string_is_built() -> None:
+    """The echo scrubber never reaches an answer, a passage or a claim, which are
+    scored (L5m): it is called only in the runtime's error outcome, an HTTP
+    target's excerpt, a failed suite's error and a provider error's record."""
+    sites = {
+        f"{path.relative_to(PACKAGE.parent).as_posix()}:{where}"
+        for path in sorted(PACKAGE.rglob("*.py"))
+        for where in _calls(
+            ast.parse(path.read_text("utf-8")), {"EchoScrubber", "without_question"}
+        )
+    }
+    assert sites == {
+        "rag_crucible/targets/scrub.py:without_question",
+        "rag_crucible/targets/runtime.py:TargetRuntime._outcome",
+        "rag_crucible/targets/http.py:HttpAnswerer._excerpt",
+        "rag_crucible/eval/run.py:_run_suites",  # builds the run's labels
+        "rag_crucible/eval/run.py:_suite_error",
+        "rag_crucible/eval/capability.py:provider_error_record",
+    }
