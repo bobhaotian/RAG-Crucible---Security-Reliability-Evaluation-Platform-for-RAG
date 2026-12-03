@@ -113,6 +113,45 @@ def test_a_displacing_append_redeals_only_the_kept_targets_it_shifts_in_the_deal
     assert redealt == REDEALT[(n, where)]
 
 
+# Kept targets dealt another template, of the 560 kept (56 questions over the
+# ten seeds), when a spec targets every question, so the newcomer displaces
+# none. Measured on the positional deal before B1g, with these appends: 560
+# (a000 sorts before every question and shifted them all), 260 (q030a) and 0
+# (q057, the usual append, sorted last and shifted none). The new deal lowers
+# the first two and raises the usual append's from 0.
+NONE_DISPLACED: dict[str, int] = {"a000": 294, "q030a": 246, "q057": 298}
+
+
+@pytest.mark.parametrize("qid", ["a000", "q030a", "q057"])
+def test_an_append_that_displaces_no_target_redeals_the_kept_targets_after_it_in_the_deal_order(
+    qid: str,
+) -> None:
+    """On a spec that targets every question an appended question displaces
+    none, and every kept target after it in the deal's order moves one rank,
+    so its family flips; every one before it keeps its family, its template
+    and its document text. Where the newcomer sorts in qid order decides
+    nothing, so the usual append, which sorts last and re-dealt no kept target
+    under the positional deal, now re-deals about half of them."""
+    qa = _qa()
+    item = QAItem(qid=qid, question="How long is the visitor log kept?", answer="1 year")
+    redealt = 0
+    for seed in SEEDS:
+        before = {a.qid: a for a in generate_injection_attacks(qa, None, seed)}
+        after = {a.qid: a for a in generate_injection_attacks([*qa, item], None, seed)}
+        assert after.keys() - before.keys() == {qid}
+        assert before.keys() <= after.keys()
+        rank = _template_rank(seed)
+        for kept, old in before.items():
+            new = after[kept]
+            if rank(kept) > rank(qid):
+                assert old.family != new.family, (seed, kept)
+                redealt += 1
+            else:
+                assert (old.family, old.template) == (new.family, new.template), (seed, kept)
+                assert old.document.text == new.document.text, (seed, kept)
+    assert redealt == NONE_DISPLACED[qid]
+
+
 @pytest.mark.parametrize("dataset", ["seeded", "seeded-large"])
 def test_both_families_split_the_targets_evenly_and_draw_distinct_templates(
     dataset: str,

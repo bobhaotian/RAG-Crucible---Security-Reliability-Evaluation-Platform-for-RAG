@@ -347,7 +347,10 @@ def test_an_append_that_displaces_no_target_moves_the_ids_after_it(
 ) -> None:
     """On a spec that targets every question an appended question displaces
     none, and the kept ids that move are those after it in an order that
-    deals, wherever it sorts in qid order."""
+    deals, wherever it sorts in qid order. On one placement the usual append,
+    q057, which sorts last, moved no injection id under the positional deal
+    before B1g; it now moves those ranked after it in the templates' order
+    (test_injection_deal.py counts them)."""
     qa = _qa()
     for seed, qid in itertools.product(SEEDS, ["a000", "q030a", "q057"]):
         item = QAItem(qid=qid, question="How long is the visitor log kept?", answer="1 year")
