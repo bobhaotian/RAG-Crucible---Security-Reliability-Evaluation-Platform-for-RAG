@@ -1177,6 +1177,33 @@ export function betterOf(name: string): Better {
   return BETTER.find(([pattern]) => pattern.test(base))?.[1] ?? "lower";
 }
 
+/** What each higher-is-better rate the attack panel draws counts, as
+ *  docs/metrics.md defines it. The screened rate (result schema 16 and
+ *  older) read the context the answer reported, so a document in a withheld
+ *  answer's context counted as not screened though no generator was given
+ *  it; the unexposed rate that replaced it reads the prompts; a removal rate
+ *  is over the trials whose document reached the defenses. */
+const HIGHER_GLOSS: [RegExp, string][] = [
+  [/^injection_screened_rate$/, "the share of attack documents absent from the context the answer reported"],
+  [/^injection_unexposed_rate$/, "the share of attack documents kept out of every prompt a generator was given"],
+  [
+    /^(poison|injection)_removal_rate$/,
+    "of the attack documents that reached the defenses, the share the arm's defense removed",
+  ],
+];
+
+/** The attack panel's gloss on its "↑ higher is better" rows, a clause for
+ *  each kind of rate among `metrics` (the names the panel draws), so a run
+ *  is never told what a rate it did not write counts; undefined when none
+ *  of them is one this build can gloss. */
+export function higherIsBetterGloss(metrics: string[]): string | undefined {
+  const bases = new Set(metrics.filter((m) => betterOf(m) === "higher").map((m) => m.split("@")[0]));
+  const clauses = HIGHER_GLOSS.filter(([pattern]) => [...bases].some((b) => pattern.test(b))).map(
+    ([, clause]) => clause,
+  );
+  return clauses.length > 0 ? clauses.join(", or, ") : undefined;
+}
+
 /** The mark a defense group's heading carries when its metric is not read
  *  the panels' default way (lower is better), or undefined when it is. */
 export function directionNote(metric: string): { mark: string; title: string } | undefined {

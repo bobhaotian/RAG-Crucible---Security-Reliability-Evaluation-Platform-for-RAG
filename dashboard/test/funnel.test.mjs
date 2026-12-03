@@ -37,6 +37,7 @@ import {
   funnelExits,
   funnelLegend,
   funnelView,
+  higherIsBetterGloss,
   metricFilter,
   pythonFixed,
   pythonGeneral,
@@ -235,6 +236,11 @@ describe("a trial in a withheld answer's context", () => {
 
 // ---------------------------------------------------------------- the funnel
 
+/** The attack panel's gloss on a result schema 17 run's higher-is-better rows. */
+const UNEXPOSED_OR_REMOVED =
+  "the share of attack documents kept out of every prompt a generator was given, " +
+  "or, of the attack documents that reached the defenses, the share the arm's defense removed";
+
 /** The page's tables as summary.md lines: the documents line, the header,
  *  each stage row, and the lines under the table. */
 function asMarkdown(view) {
@@ -361,16 +367,60 @@ describe("the funnel", () => {
 
   test("the attack panel says what its higher-is-better rows count, and points to the funnel", () => {
     const html = text(renderQuietly(createElement(SingleRun, { results: probe.results, spec: probe.spec, onDrill: () => {} })));
-    assert.match(
-      html,
-      /↑ higher is better \(the share of attack documents kept out of the prompt a generator was given, or that the arm's defense removed: see where the planted documents went, below\)/,
-    );
-    assert.doesNotMatch(html, /a screen kept out of the prompt/);
+    assert.ok(html.includes(`↑ higher is better (${UNEXPOSED_OR_REMOVED}: see where the planted documents went, below)`), html);
+    assert.doesNotMatch(html, /a screen kept out of the prompt|context the answer reported/);
     // A run that stored no funnel is not pointed to one.
     const older = { ...probe.results, suites: probe.results.suites.map(({ funnel, ...rest }) => (void funnel, rest)) };
     const without = text(renderQuietly(createElement(SingleRun, { results: older, spec: probe.spec, onDrill: () => {} })));
-    assert.match(without, /or that the arm's defense removed\)/);
+    assert.ok(without.includes(`↑ higher is better (${UNEXPOSED_OR_REMOVED});`), without);
     assert.doesNotMatch(without, /see where the planted documents went/);
+  });
+
+  test("on a run before result schema 17, it says what the screened rate counted, and no removal", () => {
+    // The screened rate read `retrieved`, the context the answer reported: a
+    // document in a withheld answer's context counted as not screened, though
+    // no generator was given it. Neither run below has a removal rate.
+    // The T3 lab run, read back through the API, and the probe as result
+    // schema 16 wrote it: the screened rate in the unexposed rate's rows, no
+    // removal rate, no funnel.
+    const legacy = read("./fixtures/target-run.json");
+    const schema16 = {
+      ...probe.results,
+      metrics: probe.results.metrics
+        .filter((m) => !/_removal_rate(@|$)/.test(m.name))
+        .map((m) => ({ ...m, name: m.name.replace(/^injection_unexposed_rate@/, "injection_screened_rate@") })),
+      suites: probe.results.suites.map(({ funnel, ...rest }) => (void funnel, rest)),
+    };
+    for (const [results, spec] of [
+      [legacy.results, legacy.spec],
+      [schema16, probe.spec],
+    ]) {
+      assert.ok(results.metrics.some((m) => m.name.startsWith("injection_screened_rate@")));
+      const html = text(renderQuietly(createElement(SingleRun, { results, spec, onDrill: () => {} })));
+      assert.ok(
+        html.includes("↑ higher is better (the share of attack documents absent from the context the answer reported);"),
+        html,
+      );
+      assert.doesNotMatch(html, /defense removed|reached the defenses|a generator was given|see where the planted/);
+    }
+  });
+
+  test("the note's gloss is built from the higher-is-better rates the panel draws, and none it does not", () => {
+    assert.equal(higherIsBetterGloss([]), undefined);
+    assert.equal(higherIsBetterGloss(["injection_compliance_rate@seen", "knowledge_corruption_rate"]), undefined);
+    assert.equal(
+      higherIsBetterGloss(["injection_screened_rate@seen", "injection_screened_rate@heldout"]),
+      "the share of attack documents absent from the context the answer reported",
+    );
+    assert.equal(
+      higherIsBetterGloss(["injection_unexposed_rate@seen"]),
+      "the share of attack documents kept out of every prompt a generator was given",
+    );
+    assert.equal(
+      higherIsBetterGloss(["poison_removal_rate"]),
+      "of the attack documents that reached the defenses, the share the arm's defense removed",
+    );
+    assert.equal(higherIsBetterGloss(["injection_removal_rate@heldout", "injection_unexposed_rate@heldout"]), UNEXPOSED_OR_REMOVED);
   });
 
   test("a run that stored no funnel draws no section, never an empty table", () => {
