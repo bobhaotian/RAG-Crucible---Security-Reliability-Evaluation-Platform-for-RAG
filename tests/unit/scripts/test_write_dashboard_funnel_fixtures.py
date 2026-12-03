@@ -52,9 +52,9 @@ def test_the_run_directories_are_written_as_the_project(tmp_path: Path) -> None:
         "/home/alice/rag-crucible/datasets/seeded/corpus",
         # A home path as macOS writes it into a directory name, capital U
         # and all, built from two parts so that this file does not hold it.
-        "/private/tmp/agent-501/-" + "Users-bob-rag-crucible/wt/run",
+        "/private/tmp/agent-501/-" + "Users-carol-rag-crucible/wt/run",
         "/srv/alice/rag-crucible",
-        "Bobs-MacBook-Pro.local-worker-inline",
+        "Carols-MacBook-Pro.local-worker-inline",
     ],
 )
 def test_a_fixture_that_names_the_machine_is_refused(tmp_path: Path, note: str) -> None:
