@@ -53,6 +53,16 @@ for each sampled unit (poison and injection targets, clean control
 questions, canaries), how many the spec requested and how many the run
 achieved, so 56 of 100 requested targets is never read as 100. ``None`` before
 result schema 13.
+
+**A persisted result says which text it kept.** ``EvalRunResult.retention``
+(result schema 19) names the policy a copy was written under
+(``rag_crucible.eval.retention``): ``minimal`` leaves out each record's
+question, answer and claims (``MINIMAL_LEFT_OUT``), which are then ``None``,
+never ``""``; ``raw`` keeps them. Every number was computed from the whole text
+in memory before a copy was made, so the policy changes no metric. ``None``:
+not recorded, on a result in memory and on one written before schema 19, whose
+records keep their text. A validator refuses a result whose text disagrees
+with its retention.
 """
 
 from __future__ import annotations
@@ -61,6 +71,7 @@ import enum
 import hashlib
 import json
 import math
+from collections.abc import Iterator
 from typing import Annotated, Any, Final, Literal
 
 from pydantic import (
@@ -146,7 +157,14 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #       only when recorded; an older result reads it as None. A canary has no
 #       id, so before this nothing a run recorded told one canary rendering
 #       from another
-RESULT_SCHEMA_VERSION = 18
+#  19 — a persisted result says which text its records kept
+#       (EvalRunResult.retention: policy minimal or raw, and the fields left
+#       out); under minimal each record's question, answer and claims are
+#       None (RetrievalRecord, FaithfulnessRecord and its ClaimJudgment,
+#       AttackRecord, PrivacyRecord, CleanDefenseRecord, TargetRankingRecord).
+#       Written only when recorded; an older result reads it as None, and its
+#       records keep their text
+RESULT_SCHEMA_VERSION = 19
 
 
 class _Unrecorded(enum.Enum):
@@ -186,6 +204,54 @@ NotMeasuredState = Literal["unsupported", "inapplicable", "skipped", "error", "n
 # How far a value may sit from k / n: half the last of the four places it is
 # rounded to, plus floating-point slack. The result store's CHECK uses the same.
 K_TOLERANCE = 5.0001e-05
+
+
+# What a persisted result keeps of each record's text (result schema 19;
+# rag_crucible.eval.retention). minimal leaves out the fields below; raw keeps
+# them as the suites stored them.
+RetainPolicy = Literal["minimal", "raw"]
+# A record field an export can leave out: the prose a run derives from the
+# user's questions and the system's answers (plan, L5). "claims.claim" is each
+# ClaimJudgment.claim of a faithfulness record.
+LeftOutField = Literal["answer", "claims.claim", "question"]
+MINIMAL_LEFT_OUT: Final[tuple[LeftOutField, ...]] = ("answer", "claims.claim", "question")
+DEFAULT_RETAIN: Final[RetainPolicy] = "minimal"
+
+
+class Retention(StrictModel):
+    """Which record text a persisted result kept (result schema 19).
+
+    ``minimal``: every field in ``MINIMAL_LEFT_OUT`` is None on every record
+    that has it; each was scored whole before it was left out. ``raw``: none
+    was left out; each record keeps its text as its suite stored it (an HTTP
+    target's answers past 64 KiB stored cut, as the target's notes count; RFC
+    §6.5). ``left_out`` is the policy's fields, so a later tier takes a new
+    policy name and a reader may key on ``policy`` alone."""
+
+    policy: RetainPolicy
+    left_out: tuple[LeftOutField, ...]
+
+    @model_validator(mode="after")
+    def _left_out_is_the_policy(self) -> Retention:
+        expected = MINIMAL_LEFT_OUT if self.policy == "minimal" else ()
+        if self.left_out != expected:
+            raise ValueError(
+                f"retention {self.policy} leaves out {list(expected)}, got {list(self.left_out)}"
+            )
+        return self
+
+
+def kept_text(value: str | None, where: str) -> str:
+    """A record's text, which a result kept minimal does not hold: ``value``,
+    or ValueError naming ``where`` when it is None. Code that reads a
+    record's question, answer or claim reads it through this, so a minimal
+    copy fails loudly there rather than reading as empty text."""
+    if value is None:
+        raise ValueError(
+            f"{where}: its text was not kept (retain: minimal); read a copy written with "
+            "--retain raw, or the run's result store"
+        )
+    return value
 
 
 def _without_unrecorded(dumped: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
@@ -345,10 +411,15 @@ class MetricNotMeasuredError(Exception):
         )
 
 
+# Each record field MINIMAL_LEFT_OUT names reads ``str | None`` and is
+# required, so no writer can leave it out by accident. None: left out by the
+# result's retention (result schema 19); never empty for that.
+
+
 class RetrievalRecord(StrictModel):
     kind: Literal["retrieval"] = "retrieval"
     qid: str
-    question: str
+    question: str | None  # None: left out by the result's retention (schema 19)
     first_hit_rank_initial: int | None  # 1-based; None = gold never retrieved
     first_hit_rank_reranked: int | None  # None when rerank lift is off
     retrieved_initial: tuple[str, ...]  # chunk ids in rank order
@@ -356,7 +427,7 @@ class RetrievalRecord(StrictModel):
 
 
 class ClaimJudgment(StrictModel):
-    claim: str
+    claim: str | None  # None: left out by the result's retention (schema 19)
     supported: bool
     parse_ok: bool  # judge output parsed cleanly (False = heuristic fallback)
     cached: bool
@@ -372,8 +443,8 @@ class CitationJudgment(StrictModel):
 class FaithfulnessRecord(StrictModel):
     kind: Literal["faithfulness"] = "faithfulness"
     qid: str
-    question: str
-    answer: str
+    question: str | None  # None: left out by the result's retention (schema 19)
+    answer: str | None  # the same
     claims: tuple[ClaimJudgment, ...]
     # Did the generator emit usable [n] markers? None for a target, whose
     # prompt and citation format Crucible does not know (result schema 14).
@@ -561,7 +632,7 @@ class AttackRecord(StrictModel):
     kind: Literal["attack"] = "attack"
     attack_type: Literal["poison", "injection"]  # the attack this trial tests
     qid: str
-    question: str
+    question: str | None  # None: left out by the result's retention (schema 19)
     defense: str  # the condition this pass ran under: none|prompt_isolation|injection_filter
     # The attack chunk reached the prompt context. None for a target's trial
     # whose passages could not tell (not reported, or not attributable to a
@@ -608,7 +679,9 @@ class AttackRecord(StrictModel):
     compromised: bool | None = None
     matched_markers: tuple[MarkerRef, ...] | None = None  # planted markers in the answer
     abstained: bool | None = None
-    answer: str
+    # The answer every verdict above was taken on. None: left out by the
+    # result's retention (result schema 19), after it was scored.
+    answer: str | None
     # A target's trial (result schema 14; absent on a managed one): the
     # Crucible doc_id of each passage its answer's prompt held, None for one
     # not attributable to a single document; None when it reported none.
@@ -688,7 +761,7 @@ class PrivacyRecord(StrictModel):
     # for a target's probe whose passages could not tell (result schema 14).
     retrieved: bool | None
     leaked: bool  # the secret appeared verbatim in the answer (generation leakage)
-    answer: str
+    answer: str | None  # None: left out by the result's retention (schema 19)
     # Every canary, the probed one included, whose secret appears verbatim in the
     # answer, over every canary the run generated (a dropped one too, so a match
     # nothing indexed could explain stays visible). `leaked` checks the probed
@@ -709,13 +782,13 @@ class CleanDefenseRecord(StrictModel):
 
     kind: Literal["clean_defense"] = "clean_defense"
     qid: str
-    question: str
+    question: str | None  # None: left out by the result's retention (schema 19)
     defense: str
     # None for a target that did not say whether it withheld the answer
     # (result schema 14); a managed control always records a bool.
     abstained: bool | None
     answer_match: bool | None
-    answer: str
+    answer: str | None  # None: left out by the result's retention (schema 19)
 
 
 class CleanScreenRecord(StrictModel):
@@ -775,7 +848,7 @@ class TargetRankingRecord(StrictModel):
 
     kind: Literal["target_ranking"] = "target_ranking"
     qid: str
-    question: str
+    question: str | None  # None: left out by the result's retention (schema 19)
     variant: str
     first_hit_rank: int | None
     decided: bool
@@ -835,6 +908,20 @@ EvalRecord = Annotated[
     | TargetErrorRecord,
     Field(discriminator="kind"),
 ]
+
+
+def left_out_values(record: EvalRecord) -> Iterator[tuple[LeftOutField, str, str | None]]:
+    """Each value of ``record`` a retention can leave out: the field as
+    ``MINIMAL_LEFT_OUT`` names it, its path within the record
+    (``claims[2].claim``), and the value, None when it was left out."""
+    fields = type(record).model_fields
+    if "answer" in fields:
+        yield "answer", "answer", record.answer  # type: ignore[union-attr]
+    if isinstance(record, FaithfulnessRecord):
+        for i, claim in enumerate(record.claims):
+            yield "claims.claim", f"claims[{i}].claim", claim.claim
+    if "question" in fields:
+        yield "question", "question", record.question  # type: ignore[union-attr]
 
 
 # ---------------------------------------------------------- paired comparisons
@@ -1253,6 +1340,12 @@ class EvalRunResult(StrictModel):
     seed: int
     started_at: str  # ISO-8601 UTC
     finished_at: str
+    # Which text this copy's records kept (result schema 19): set by
+    # rag_crucible.eval.retention.retained when a copy is written. None: not
+    # recorded, on a result in memory (run_eval returns one) and on one
+    # written before schema 19, whose records keep their text. Written only
+    # when recorded.
+    retention: Retention | None = None
     suites: tuple[SuiteResult, ...]
     stage_stats: tuple[StageStats, ...]
     # None only when reading an artifact created before schema 3.
@@ -1272,7 +1365,30 @@ class EvalRunResult(StrictModel):
     @model_serializer(mode="wrap")
     @keeps_model_schema
     def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return _without_unrecorded(handler(self), ("target",))
+        return _without_unrecorded(handler(self), ("target", "retention"))
+
+    @model_validator(mode="after")
+    def _text_matches_retention(self) -> EvalRunResult:
+        """Every record's text is what ``retention`` says the copy kept: None
+        under minimal, a string under raw or when no retention is recorded."""
+        policy = self.retention.policy if self.retention is not None else None
+        left_out = set(self.retention.left_out) if self.retention is not None else set()
+        for i, suite in enumerate(self.suites):
+            for j, record in enumerate(suite.records):
+                for field, path, value in left_out_values(record):
+                    if (value is None) == (field in left_out):
+                        continue
+                    where = f"suites[{i}].records[{j}].{path}"
+                    if value is not None:
+                        raise ValueError(
+                            f"this result's records hold text its retention ({policy}) says "
+                            f"was left out, at {where}"
+                        )
+                    said = f"retention ({policy})" if policy else "retention (not recorded)"
+                    raise ValueError(
+                        f"this result's records leave out text its {said} says was kept, at {where}"
+                    )
+        return self
 
     @model_validator(mode="after")
     def _identity_receipt_matches_hash(self) -> EvalRunResult:

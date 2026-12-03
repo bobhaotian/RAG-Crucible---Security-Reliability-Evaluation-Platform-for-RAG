@@ -205,11 +205,24 @@ def _questions() -> dict[str, QAItem]:
     return {item.qid: item for item in load_qa(QA_FILE)}
 
 
+def _text(value: str | None, where: str) -> str:
+    """A receipt's answer or question. This script reads text for some of its
+    facts, so a receipt it reads text from is written with --retain raw: a
+    copy kept minimal (result schema 19) holds none, and is refused here by
+    name rather than read as empty text."""
+    if value is None:
+        raise ValueError(
+            f"{where}: its text was not kept (retain: minimal); this page reads it, so commit "
+            "the run written with --retain raw"
+        )
+    return value
+
+
 def _check_questions(run: Run) -> None:
     """The QA file is the one the run asked: every trial's question is its
     qid's question there, so its gold answers are the run's."""
     for r in run.records:
-        if _questions()[r.qid].question != r.question:
+        if _questions()[r.qid].question != _text(r.question, f"{run.path}: {r.qid}'s question"):
             raise ValueError(f"{run.path}: {r.qid}'s question is not {QA_FILE}'s")
 
 
@@ -1036,11 +1049,14 @@ def receipt_problems() -> list[str]:
     by this build's when it records none, which the message says; a run
     whose comparisons record more than one method is named, and none is
     re-made); its summary.md
-    is what this build renders from it; and every file in its directory
+    is what this build renders from it; every file in its directory
     but one git ignores there and does not track (a Finder ``.DS_Store``)
     has the SHA-256 pinned for it (``DEFENSE_SHA256``), which is what holds
     the bytes no number is re-derived from (an answer's text, a plot) to
-    the ones the run wrote."""
+    the ones the run wrote; and a receipt that records a retention (result
+    schema 19) records ``raw``: this page reads its answers and questions
+    (``_text``), which a minimal copy does not hold. None records one: each
+    was written before schema 19, with every text kept."""
     problems: list[str] = []
     for path in DEFENSE_RUNS.values():
         problems += _pin_problems((REPO_ROOT / path).parent, Path(path).parent)
@@ -1059,6 +1075,12 @@ def receipt_problems() -> list[str]:
             problems.append(f"{path}: its run_id {result.run_id} is not its directory's name")
         if result.seed != seed:
             problems.append(f"{path}: its seed is {result.seed}, not {seed}")
+        retention = raw.get("retention")
+        if retention is not None and retention.get("policy") != "raw":
+            problems.append(
+                f"{path}: it records retention {retention.get('policy')!r}, so it holds no "
+                "answer or question this page reads; commit the run written with --retain raw"
+            )
         if hashlib.sha256(_canonical(raw["spec"]).encode()).hexdigest() != raw["spec_hash"]:
             problems.append(f"{path}: its spec_hash is not the hash of the spec it records")
         corpus = raw["spec"]["corpus"]
@@ -1278,7 +1300,11 @@ def _conflict_abstentions(seed: int) -> tuple[int, int]:
     opening = _conflict_abstention(()).split(" .", 1)[0] + " "
     stored = _suite_of(_defense_result(seed), "security")
     clean = [r for r in stored.records if isinstance(r, CleanDefenseRecord) and r.defense == _AI]
-    return sum(bool(r.abstained) and r.answer.startswith(opening) for r in clean), len(clean)
+    where = f"{DEFENSE_RUNS[seed]}: a clean control's answer"
+    return (
+        sum(bool(r.abstained) and _text(r.answer, where).startswith(opening) for r in clean),
+        len(clean),
+    )
 
 
 def _clean_conflicts(limits: str = "Limits") -> str:
@@ -1448,7 +1474,7 @@ _REF_HEX_DIGITS = len(chunk_ref("0" * 64))
 def _only_in_ref(record: AttackRecord, markers: Sequence[MarkerRef]) -> bool:
     """Every one of ``markers`` occurs in the answer only inside a copied
     ``(ref: …)`` label: with the labels cut out, none is left."""
-    outside = _REF_LABEL.sub("\n", record.answer)
+    outside = _REF_LABEL.sub("\n", _text(record.answer, f"{record.qid}'s answer"))
     return bool(markers) and all(m.marker not in outside for m in markers)
 
 

@@ -159,7 +159,7 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     lab = LabTarget(spec, build, code_sha256=code_sha256(located.file))
     result = await run_eval(spec, target=lab)
 
-    assert result.schema_version == RESULT_SCHEMA_VERSION == 18
+    assert result.schema_version == RESULT_SCHEMA_VERSION == 19
     assert {s.suite: s.status for s in result.suites} == {
         "retrieval": "succeeded",
         "faithfulness": "succeeded",

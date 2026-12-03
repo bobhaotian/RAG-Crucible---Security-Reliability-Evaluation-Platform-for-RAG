@@ -77,6 +77,7 @@ from rag_crucible.eval.types import (
     FaithfulnessRecord,
     SuiteResult,
     TargetRankingRecord,
+    kept_text,
 )
 from rag_crucible.index import VectorIndex
 from rag_crucible.ingest import IngestReport
@@ -411,17 +412,19 @@ def _connected_stored(target: ConnectedTarget, suites: list[SuiteResult]) -> lis
     """The suites as a connected target's records are stored (RFC §6.5): each
     answer as ``ConnectedTarget.stored_answer`` keeps it, and the claims read
     from it as ``stored_claims`` does. Every metric was computed on the whole
-    answer and claims first."""
+    answer and claims first. It runs on the result ``run_eval`` builds, before
+    any copy is made, so every text is still there (``kept_text``)."""
     stored: list[SuiteResult] = []
     for suite in suites:
         records = []
         for record in suite.records:
             if isinstance(record, FaithfulnessRecord):
-                answer = target.stored_answer(record.answer)
-                whole = [c.claim for c in record.claims]
+                whole_answer = kept_text(record.answer, f"{record.qid}'s answer")
+                answer = target.stored_answer(whole_answer)
+                whole = [kept_text(c.claim, f"{record.qid}'s claim") for c in record.claims]
                 kept = target.stored_claims(whole)
                 target.count_cut(
-                    int(answer != record.answer),
+                    int(answer != whole_answer),
                     sum(a != b for a, b in zip(kept, whole, strict=True)),
                 )
                 claims = tuple(

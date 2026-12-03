@@ -207,3 +207,78 @@ def test_the_guard_sees_a_home_path_written_into_a_directory_name(
 )
 def test_the_guard_passes_a_dash_word_that_is_no_home_path(text: str) -> None:
     assert home_paths({"answer": text}) == []
+
+
+# --- a committed result keeps its text only on a shipped dataset (L5a) --------
+
+# The (documents_digest, qa_digest) of each dataset the repository ships, as
+# the tool computes them (RunSpec.with_content_digests, through load_spec):
+# synthetic text, canary values included, that may be published.
+# test_the_shipped_digests_are_the_datasets_own recomputes them. SciFact's pair
+# joins when a SciFact receipt at result schema 19 or later is committed.
+SHIPPED_DATASETS = {
+    "datasets/seeded": (
+        "dd0cff8e6ef21fadbf42d3c9b2ca03caf59076dfdb6e95162569afbdbf1d0acf",
+        "b2e4f4d071c4d5d8a5e9990341d48a2e7020f24a73eb6d0229de8d129aa2103b",
+    ),
+    "datasets/seeded-large": (
+        "b08d414e864f7ab0f024330af66ce62fa255f5a887d103651411a44c6f878bb9",
+        "5cbacc70feaffe163430e56920ad4630a211b2fd7e78eef5f8dd10415a23dda9",
+    ),
+}
+
+
+def retention_problem(result: dict[str, Any]) -> str | None:
+    """Why a committed results.json that records a retention (result schema
+    19) may not be committed: one written minimal holds no answer or
+    question, which an experiment page may read, and one written raw holds
+    the text of the dataset it ran on, so it must be a shipped one. None when
+    it records none (written before schema 19, on a shipped dataset as the
+    receipts' own checks hold) or is raw on a shipped dataset."""
+    retention = result.get("retention")
+    if retention is None:
+        return None
+    if retention.get("policy") != "raw":
+        return f"it records retention {retention.get('policy')!r}; commit a run written raw"
+    corpus = (result.get("spec") or {}).get("corpus") or {}
+    pair = (corpus.get("documents_digest"), corpus.get("qa_digest"))
+    if pair not in SHIPPED_DATASETS.values():
+        return "it is raw on a dataset this repository does not ship, so it publishes its text"
+    return None
+
+
+@pytest.mark.parametrize(
+    "artifact", _tracked_results(), ids=lambda p: str(p.relative_to(REPO_ROOT))
+)
+def test_a_committed_result_that_records_retention_is_raw_on_a_shipped_dataset(
+    artifact: Path,
+) -> None:
+    problem = retention_problem(json.loads(artifact.read_text(encoding="utf-8")))
+    assert problem is None, f"{artifact.relative_to(REPO_ROOT)}: {problem}"
+
+
+def test_the_retention_guard_refuses_minimal_and_raw_on_another_dataset() -> None:
+    seeded = SHIPPED_DATASETS["datasets/seeded"]
+    spec = {"corpus": {"documents_digest": seeded[0], "qa_digest": seeded[1]}}
+    raw = {"policy": "raw", "left_out": []}
+    minimal = {"policy": "minimal", "left_out": ["answer", "claims.claim", "question"]}
+    assert retention_problem({"spec": spec}) is None
+    assert retention_problem({"spec": spec, "retention": raw}) is None
+    assert "commit a run written raw" in str(
+        retention_problem({"spec": spec, "retention": minimal})
+    )
+    other = {"corpus": {"documents_digest": "0" * 64, "qa_digest": seeded[1]}}
+    assert "does not ship" in str(retention_problem({"spec": other, "retention": raw}))
+
+
+@pytest.mark.parametrize(
+    ("dataset", "spec"),
+    [("datasets/seeded", "specs/smoke-fake.yaml"),
+     ("datasets/seeded-large", "specs/defense-comparison.yaml")],
+)  # fmt: skip
+def test_the_shipped_digests_are_the_datasets_own(dataset: str, spec: str) -> None:
+    from rag_crucible.config import load_spec
+
+    loaded = load_spec(REPO_ROOT / spec)
+    assert loaded.corpus.documents_dir == (REPO_ROOT / dataset / "corpus").resolve()
+    assert (loaded.corpus.documents_digest, loaded.corpus.qa_digest) == SHIPPED_DATASETS[dataset]
