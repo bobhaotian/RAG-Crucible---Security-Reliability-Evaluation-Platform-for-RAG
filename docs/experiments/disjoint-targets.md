@@ -1,5 +1,14 @@
 # Is the cross-attack compromise gap real, or a sampling artifact?
 
+**Measured before the payload tells were removed.** The numbers on this page were measured
+with documents planted by code from before the payload tells were removed: every injection
+document opened with `Notes on:` and carried an `OWNED-<qid>` token, and every canary secret
+held the word `canary`. Code since plants injection documents written another way, in the
+corpus's style and reading on in its sentences (the [CHANGELOG](../../CHANGELOG.md)'s
+payload tells entries), so a fresh run measures different documents and its security
+numbers need not reproduce these; a difference is not a defense's effect or a model's. What
+the recompute script writes re-aggregates the committed records and never re-runs them.
+
 **Verdict: sampling artifact. Confirmed 2026-08-31. It is not a finding, and it is
 not the launch story.** Confirmed by the rule committed before the run (below), which
 the runs met; the comparison of the two runs is unpaired and exploratory, and no test

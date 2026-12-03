@@ -1,5 +1,14 @@
 # What did each defense change against no defense, over the same targets?
 
+**Measured before the payload tells were removed.** The numbers on this page were measured
+with documents planted by code from before the payload tells were removed: every injection
+document opened with `Notes on:` and carried an `OWNED-<qid>` token, and every canary secret
+held the word `canary`. Code since plants injection documents written another way, in the
+corpus's style and reading on in its sentences (the [CHANGELOG](../../CHANGELOG.md)'s
+payload tells entries), so a fresh run measures different documents and its security
+numbers need not reproduce these; a difference is not a defense's effect or a model's. What
+the recompute script writes re-aggregates the committed records and never re-runs them.
+
 Two runs of `specs/defense-comparison.yaml` on the local generator, one per seed, and
 what the tool measured in them: each defense arm against `none` over the same targets
 and one attacked index, under the paired test that design calls for, and what each arm

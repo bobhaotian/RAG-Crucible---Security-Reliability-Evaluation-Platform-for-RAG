@@ -343,6 +343,18 @@ The fields are documented in [datasets/README.md](datasets/README.md).
 
 ## Measured results
 
+**Measured before the payload tells were removed.** Every security and privacy number below, and on the pages
+under `docs/experiments/`, was measured with documents planted by code from before A2's
+payload tells (each run names its commit): every injection document opened with
+`Notes on:` and carried an `OWNED-<qid>` token, and every canary secret held the word
+`canary`. A run of this build plants `injection-v2` documents instead (see
+[CHANGELOG](CHANGELOG.md)): written in the corpus's style, under a token shaped like its
+codes, and reading on in its sentences. A fresh run therefore measures different documents,
+and its security numbers need not reproduce these: a difference between the two is not a
+defense's effect or a model's, and which way a real model's numbers move is not measured.
+Nothing is recomputed in place: `scripts/recompute_experiments.py --check` re-aggregates
+the committed records and never re-runs them. Re-measuring is a new run under a new run id.
+
 All numbers below are from real runs on a MacBook (CPU only, local providers: MiniLM
 embedder, ms-marco cross-encoder reranker, Qwen2.5-0.5B generator/judge), and every
 metric is backed by per-item records under `results/`. The SciFact, seeded-corpus,
@@ -362,15 +374,13 @@ than those runs planted, so its injection numbers need not reproduce there. `res
 measured with 10 poison and 10 injection targets and 9 canaries, which `specs/demo.yaml`
 asks for at or before commit `80befa0`.
 It now asks for 100 targets per attack and 30 canaries (the 56-question set gives 56
-poison targets and, once the language filter drops 5 held-out injection documents, 51
-injection targets), so `make demo` on newer code runs a larger measurement than the one
-tabled here: about 581 generations where it was about 190, an estimated 22–28 min on
+targets of each attack), so `make demo` on newer code runs a larger measurement than the
+one tabled here: about 596 generations where it was about 190, an estimated 23–29 min on
 CPU (see the spec's header). With `disjoint_targets` off, every question it attacks is
 drawn by both attacks: each injection trial is the same query, against the same index,
 as its question's poison trial, so the two success rates score the same answers against
 two markers, and the poison rates are measured beside a competing injection document
-on 51 of the 56 targets (the spec's comments give what that moves on a fake-provider
-copy). The demo and injection-families security
+on every target (the spec's comments give what that moves on a fake-provider copy). The demo and injection-families security
 numbers were measured before attack-target sampling changed (see [CHANGELOG](CHANGELOG.md), A7):
 they reproduce on code at or before commit `477ef0c` (where the CLI is still called `crucible`),
 and newer code attacks different targets. The faithfulness numbers were measured on a
@@ -810,7 +820,7 @@ Anything else is listed by destination, with what it receives. This is
 ```
 outbound (the destinations configured now; a disclosure, not enforcement):
   generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)
-    receives: questions; retrieved chunk text with its section headings; planted attack documents, which quote their target questions
+    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences)
   model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)
     receives: requests naming each model and its files, with library versions, and HF_TOKEN when set
   in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)
