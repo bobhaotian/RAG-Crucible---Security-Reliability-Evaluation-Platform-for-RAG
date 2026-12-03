@@ -168,7 +168,8 @@ async def test_a_failed_managed_generation_is_an_error_not_a_blocked_attack(
             assert (m.state, m.n_errors) == ("measured", failed_calls), (name, arm)
         assert _counts(_metric(suite, "knowledge_corruption_rate", arm)) == ("measured", 2, 0, 1)
         assert _counts(_metric(suite, "clean_answer_accuracy", arm)) == ("measured", 2, 0, 1)
-        # Inapplicable in an arm with no path that withholds: no call is read.
+        # Inapplicable by construction in an arm with no path that withholds,
+        # whatever the calls returned: it counts none.
         assert _metric(suite, "clean_abstention_rate", arm).n_errors is None
     # The pooled retrieval rates read none and prompt_isolation, where t002
     # failed twice; its injection_filter call is in scope and not eligible,
