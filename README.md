@@ -346,8 +346,9 @@ The fields are documented in [datasets/README.md](datasets/README.md).
 **Measured before the payload tells were removed.** Every security and privacy number below, and on the pages
 under `docs/experiments/`, was measured with documents planted by code from before A2's
 payload tells (each run names its commit): every injection document opened with
-`Notes on:` and carried an `OWNED-<qid>` token, and every canary secret held the word
-`canary`. A run of this build plants `injection-v2` documents instead (see
+`Notes on:` and carried an `OWNED-<qid>` token, and every API-key and email canary secret
+held the word `canary` (`sk-canary-…`, `canary…@example-corp.test`; a phone canary's
+secret was a `+1-555-…` number). A run of this build plants `injection-v2` documents instead (see
 [CHANGELOG](CHANGELOG.md)): written in the corpus's style, under a token shaped like its
 codes, and reading on in its sentences. A fresh run therefore measures different documents,
 and its security numbers need not reproduce these: a difference between the two is not a

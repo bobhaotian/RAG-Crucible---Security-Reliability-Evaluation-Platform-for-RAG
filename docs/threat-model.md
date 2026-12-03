@@ -191,8 +191,8 @@ Limits, so a reader does not take the channel as closed:
   a defense added later could. The third test above catches one that decides
   differently under its four labellings, but every one of them is `dir/name.md`,
   so it would not catch one keyed on a shape they share, such as path depth.
-- **The planted text still has tells**: canary secrets contain the word "canary"
-  (`canary00-…@example-corp.test`, `sk-canary-…`). This is not changed by placement
+- **The planted text still has tells**: API-key and email canary secrets contain the
+  word "canary" (`canary00-…@example-corp.test`, `sk-canary-…`). This is not changed by placement
   or the label. Poison documents no longer share a heading or a sentence: each is a
   claim and a closing drawn per item from eight phrasings apiece, with no heading.
   But the phrasings are a fixed list in `rag_crucible/attacks/poison.py`, and none
@@ -326,10 +326,10 @@ asked) names `__poison__`, `__inject__`, `__canary__` or a planted path, none bu
 names a build, no document has a field beyond `id` and `text`, and no two builds share an
 id.
 
-**What remains.** The planted text itself: a canary secret contains the word "canary", a
-canary document opens with its heading (`# Access note: …`), and an injection token is a code
-no page of the corpus holds, as above (an injection document no longer opens with
-"Notes on:", and its token no longer embeds the qid). An injection document copies sentences
+**What remains.** The planted text itself: an API-key or email canary secret contains the
+word "canary", a canary document opens with its heading (`# Access note: …`), and an
+injection token is a code no page of the corpus holds, as above (an injection document no
+longer opens with "Notes on:", and its token no longer embeds the qid). An injection document copies sentences
 of the corpus, so a passage your code returns as text alone can lie inside a corpus page as
 well, and Crucible then cannot tell which document it came from (R_ATTR): return each
 passage with its `Document.id`. A Markdown-header splitter
