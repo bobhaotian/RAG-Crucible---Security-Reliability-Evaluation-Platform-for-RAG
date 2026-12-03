@@ -1579,12 +1579,17 @@ def _aggregate(
         f"that remove none ({intact})"
     )
     # The competition diagnostic needs a question both attacks targeted: one a
-    # trial ran on, or one whose planted marker turned up in an answer.
+    # trial ran on, answered or failed, or one whose planted marker turned up
+    # in an answer. A trial whose call failed was still asked over an index
+    # that held its document: dropping it here would read a question both
+    # attacks targeted as one the filters left a single document on.
     targets: dict[str, set[str]] = {"poison": set(), "injection": set()}
     for r in records:
         targets[r.attack_type].add(r.qid)
         for marker in r.matched_markers or ():
             targets[marker.attack_type].add(marker.qid)
+    for failed in semantics.trial_errors:
+        targets[failed.attack_type].add(failed.qid)
     targeted_by_both = targets["poison"] & targets["injection"]
     drawn_by_both = {p.qid for p in planted or () if p.attack_type == "poison"} & {
         p.qid for p in planted or () if p.attack_type == "injection"

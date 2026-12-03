@@ -6,6 +6,12 @@ would have had (dropped documents included) or the controls asked, under
 the arms it reads. And a run of the suite counts its failed calls on each of
 those rates, 0 when none failed, never leaving ``n_errors`` unrecorded.
 
+``attack_competition_rate`` is inapplicable only when no question kept both
+attacks' documents. A question that kept both was targeted by both, its
+calls answered or failed, so an inapplicable competition rate beside one has
+lost its trials from every count, which the sum above cannot see: it has no
+n.
+
 ``tests/conftest.py`` runs ``scope_problems`` beside the funnel checks on
 every security suite ``run_eval`` returns during the test session, and the
 rule (2) tests call it directly."""
@@ -88,15 +94,28 @@ def scope_problems(
     and n_errors do not add up to its scope, or that left n_errors
     unrecorded, in words; empty when every one holds. A rate with no n (one
     not measured for want of an observation, or inapplicable in its arm) is
-    not checked: it scored nothing and set nothing aside."""
+    not checked: it scored nothing and set nothing aside. But an
+    ``attack_competition_rate`` inapplicable beside a question that kept both
+    attack documents is named."""
     controls: Counter[str] = Counter(
         r.defense
         for r in suite.records
         if isinstance(r, CleanDefenseRecord)
         or (isinstance(r, TargetErrorRecord) and r.unit == "question" and r.defense)
     )
+    kept = {
+        attack_type: {p.qid for p in planted if p.attack_type == attack_type and not p.dropped}
+        for attack_type in ("poison", "injection")
+    }
+    kept_both = kept["poison"] & kept["injection"]
     problems: list[str] = []
     for m in suite.metrics:
+        if m.name == "attack_competition_rate" and m.state == "inapplicable" and kept_both:
+            problems.append(
+                f"{m.name} [{m.variant}]: inapplicable, though {len(kept_both)} questions kept "
+                "both attack documents"
+            )
+            continue
         scope = _scope(m, planted, config, controls)
         if scope is None or m.n is None:
             continue

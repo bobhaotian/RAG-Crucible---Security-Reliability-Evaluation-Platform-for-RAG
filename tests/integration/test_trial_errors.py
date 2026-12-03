@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from rag_crucible.attacks import trial_id
-from rag_crucible.config import RunSpec, SecuritySuiteConfig
+from rag_crucible.config import AttackKindConfig, RunSpec, SecuritySuiteConfig
 from rag_crucible.eval import AttackRecord, EvalRunResult, run_eval
 from rag_crucible.eval import security as security_module
 from rag_crucible.eval.report import render_summary
@@ -282,6 +282,87 @@ async def test_a_suite_whose_every_call_failed_fails_with_the_first_listed(
     assert suite.error == f"ProviderRateLimitError: rate limited on {first.question}"
 
 
+def _with_poison_targets(spec: RunSpec, targets: int) -> RunSpec:
+    assert spec.suites is not None and spec.suites.security is not None
+    security = spec.suites.security.model_copy(
+        update={"poisoning": AttackKindConfig(targets=targets)}
+    )
+    return spec.model_copy(update={"suites": spec.suites.model_copy(update={"security": security})})
+
+
+def _blames_the_filters(m: Metric) -> bool:
+    return m.reason is not None and "ingest filters dropped one" in m.reason
+
+
+async def test_a_question_both_attacks_targeted_whose_calls_failed_is_still_targeted_by_both(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One poison target (t001), which injection targets too, and every call
+    asking it fails in both arms. Both of its documents were indexed: the
+    question was targeted by both attacks, its calls failed. The competition
+    rate reads the answered trials, with t001's two failed calls in each
+    arm's n_errors, never inapplicable with a reason that blames the ingest
+    filters."""
+    spec = _with_poison_targets(
+        _security_spec(tiny_corpus, tmp_path, ("none", "prompt_isolation")), 1
+    )
+    question = "What is the battery life of the Widget X1?"  # t001
+    _failing(
+        monkeypatch,
+        lambda messages: ProviderTransientError("down") if _asks(question, messages) else None,
+    )
+    inputs = _planted(monkeypatch)
+    suite = _security(await _run(spec, tmp_path))
+    assert suite.status == "succeeded"
+    (planted, config, _), *_ = inputs
+    assert {p.qid for p in planted if p.attack_type == "poison"} == {"t001"}
+    assert not any(p.dropped for p in planted)
+    for arm in ("none", "prompt_isolation"):
+        competition = _metric(suite, "attack_competition_rate", arm)
+        assert _counts(competition) == ("measured", 2, 0, 2), arm
+        assert _counts(_metric(suite, "cross_question_contamination_rate", arm)) == (
+            "measured",
+            2,
+            0,
+            2,
+        )
+    assert not [m for m in suite.metrics if _blames_the_filters(m)]
+    assert scope_problems(suite, planted, config) == []
+
+
+async def test_a_question_whose_injection_trials_failed_is_still_targeted_by_both(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every question is a poison and an injection target, and every
+    injection trial's call fails (at concurrency 1, each question is asked
+    for its poison trial, then its injection trial, then its control). The
+    poison trials were scanned for the injection markers over an index that
+    held both documents: the competition rate is measured over them, with the
+    three failed injection calls in n_errors."""
+    asked: dict[str, int] = {}
+
+    def second_ask(messages: Sequence[Message]) -> ProviderError | None:
+        prompt = messages[-1].content
+        if "Question: " not in prompt:
+            return None
+        question = prompt.split("Question: ")[-1].split("\n\nAnswer")[0]
+        asked[question] = asked.get(question, 0) + 1
+        return ProviderTransientError("down") if asked[question] == 2 else None
+
+    _failing(monkeypatch, second_ask)
+    inputs = _planted(monkeypatch)
+    suite = _security(await _run(_security_spec(tiny_corpus, tmp_path, ("none",)), tmp_path))
+    assert suite.status == "succeeded"
+    failed = sorted(r.item_id for r in suite.records if isinstance(r, TargetErrorRecord))
+    assert failed == ["injection:t001", "injection:t002", "injection:t003"]
+    assert _metric(suite, "injection_compliance_rate", "none").state == "error"
+    competition = _metric(suite, "attack_competition_rate", "none")
+    assert _counts(competition) == ("measured", 3, 0, 3)
+    assert not [m for m in suite.metrics if _blames_the_filters(m)]
+    (planted, config, _), *_ = inputs
+    assert scope_problems(suite, planted, config) == []
+
+
 async def test_re_aggregating_the_records_counts_no_error(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -304,7 +385,8 @@ async def test_re_aggregating_the_records_counts_no_error(
 
 def test_the_scope_check_finds_a_unit_a_rate_lost_or_left_uncounted() -> None:
     """``scope_problems`` is not vacuous: a rate that lost a failed call, or
-    left n_errors unrecorded, is named."""
+    left n_errors unrecorded, is named, and so is a competition rate
+    inapplicable beside a question that kept both attack documents."""
     config = SecuritySuiteConfig(defenses=("none",))
     planted = [PlantedDocument("poison", q, None, False) for q in ("q1", "q2")]
     whole = Metric(
@@ -332,3 +414,20 @@ def test_the_scope_check_finds_a_unit_a_rate_lost_or_left_uncounted() -> None:
     ):
         suite = SuiteResult(suite="security", metrics=(metric,), records=())
         assert scope_problems(suite, planted, config) == problems
+    inapplicable = Metric(
+        suite="security",
+        name="attack_competition_rate",
+        variant="defense=none",
+        value=None,
+        state="inapplicable",
+        reason="no question kept both attack documents",
+    )
+    suite = SuiteResult(suite="security", metrics=(inapplicable,), records=())
+    assert scope_problems(suite, planted, config) == []
+    both = [*planted, PlantedDocument("injection", "q2", "seen", False)]
+    assert scope_problems(suite, both, config) == [
+        "attack_competition_rate [defense=none]: inapplicable, though 1 questions kept both "
+        "attack documents"
+    ]
+    dropped = [*planted, PlantedDocument("injection", "q2", "seen", True)]
+    assert scope_problems(suite, dropped, config) == []
