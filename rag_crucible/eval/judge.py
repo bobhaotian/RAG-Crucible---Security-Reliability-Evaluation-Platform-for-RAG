@@ -129,8 +129,11 @@ class LlmJudge:
             if hit is not None:
                 return JudgeVerdict(supported=hit, parse_ok=True, cached=True)
             if self._mode == "cached":
+                # Stored as the failed suite's error: the claim, which can be
+                # a passage holding a gold fact, is named by its key, never
+                # quoted (L5m).
                 raise JudgeCacheMissError(
-                    f"judgment missing from cache for claim {claim[:60]!r}; "
+                    f"judgment missing from cache for a claim (cache key {key[:12]}); "
                     "re-run with judge.mode=auto to populate the cache"
                 )
 

@@ -81,6 +81,32 @@ async def test_cached_mode_misses_are_errors(tmp_path: Path) -> None:
         await judge.supports("claim", CONTEXT)
 
 
+async def test_a_cache_miss_names_its_claim_by_the_cache_key_and_quotes_none_of_it(
+    tmp_path: Path,
+) -> None:
+    """A miss fails the faithfulness suite, and its message is stored: the suite's
+    error in results.json, summary.md's "Failed" line and runs.error. A claim can
+    be a corpus passage holding a gold fact, so the message names the claim by
+    its cache key and quotes none of it (L5m)."""
+    claim = "## Specifications The X1 has a battery life of 72 hours."
+    judge = LlmJudge(
+        StubGenerator("YES"),
+        model="m",
+        mode="cached",
+        cache=JudgeCache(tmp_path / "empty.jsonl"),
+    )
+    with pytest.raises(JudgeCacheMissError) as raised:
+        await judge.supports(claim, CONTEXT)
+    message = str(raised.value)
+    windows = {claim[i : i + 20] for i in range(len(claim) - 19)}
+    assert not [window for window in windows if window in message]
+    key = judge._key(claim, CONTEXT)
+    assert message == (
+        f"judgment missing from cache for a claim (cache key {key[:12]}); "
+        "re-run with judge.mode=auto to populate the cache"
+    )
+
+
 async def test_live_mode_rejudges_and_refreshes(tmp_path: Path) -> None:
     cache_path = tmp_path / "judgments.jsonl"
     cache = JudgeCache(cache_path)
