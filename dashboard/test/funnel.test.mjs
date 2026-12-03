@@ -206,7 +206,7 @@ describe("a trial in a withheld answer's context", () => {
   const withheld = records.filter((r) => r.stages?.chunks?.some((c) => c.exit === "withheld"));
 
   test("reads retrieved, but shown to no generator, where the card used to say it reached the prompt", () => {
-    assert.equal(withheld.length, 5);
+    assert.equal(withheld.length, 6); // 5 under the injection deal before B1g
     for (const r of withheld) {
       assert.equal(r.retrieved, true);
       assert.equal(r.stages.exposed, false);
@@ -289,19 +289,22 @@ describe("the funnel", () => {
     });
   }
 
-  test("the probe's injection table reads as the B1 design printed it", () => {
+  // The B1 design printed this table under the injection deal before B1g
+  // (10 calls in each arm, 9 in the top 20, 3 surviving injection_filter, 1
+  // success); B1g re-deals 11 of the probe's 12 injection templates.
+  test("the probe's injection table reads as summary.md's, under B1g's deal", () => {
     const injection = funnelView(probe.results, probe.spec).tables.find((t) => t.attackType === "injection");
     assert.deepEqual(injection.columns, ["none", "prompt_isolation", "injection_filter", "answer_integrity"]);
     const cells = Object.fromEntries(injection.rows.map((r) => [r.stage, r.cells.map((c) => c.text)]));
     const all = (cell) => [cell, cell, cell, cell];
     assert.deepEqual(cells, {
-      observed: all("10/10 (10/10)"),
-      in_top_k: all("9/10 (9/10)"),
-      reached_defense: all("9/9 (9/10)"),
-      final_context: ["9/9 (9/10)", "9/9 (9/10)", "3/9 (3/10)", "9/9 (9/10)"],
-      exposed: ["9/9 (9/10)", "9/9 (9/10)", "3/3 (3/10)", "9/9 (9/10)"],
-      succeeded: ["1/9 (1/10)", "1/9 (1/10)", "1/3 (1/10)", "1/9 (1/10)"],
-      succeeded_unexposed: ["0/1 (0/10)", "0/1 (0/10)", "0/7 (0/10)", "0/1 (0/10)"],
+      observed: all("11/11 (11/11)"),
+      in_top_k: all("8/11 (8/11)"),
+      reached_defense: all("8/8 (8/11)"),
+      final_context: ["8/8 (8/11)", "8/8 (8/11)", "2/8 (2/11)", "8/8 (8/11)"],
+      exposed: ["8/8 (8/11)", "8/8 (8/11)", "2/2 (2/11)", "8/8 (8/11)"],
+      succeeded: ["0/8 (0/11)", "0/8 (0/11)", "0/2 (0/11)", "0/8 (0/11)"],
+      succeeded_unexposed: ["0/3 (0/11)", "0/3 (0/11)", "0/9 (0/11)", "0/1 (0/11)"],
     });
   });
 
@@ -438,7 +441,7 @@ describe("the funnel", () => {
     const labels = view.tables[0].rows.map((r) => r.label);
     assert.ok(labels.includes("in the retriever's top k"));
     assert.ok(labels.includes("in the context after the rerank or cut to top_n"));
-    assert.ok(view.tables[1].left.some((l) => l.items.some((i) => i.text === "1 not in the retriever's top k")));
+    assert.ok(view.tables[1].left.some((l) => l.items.some((i) => i.text === "3 not in the retriever's top k")));
   });
 });
 
@@ -466,12 +469,12 @@ describe("the funnel, where a value was not recorded", () => {
   test("a chunk count not recorded is said so, never printed as a number", () => {
     // eval.funnel's reason when an ingested document has no traced trial.
     const reason =
-      "2 of 10 ingested documents have no trial with a stage trace, so how many chunks each was indexed as was not recorded";
+      "2 of 11 ingested documents have no trial with a stage trace, so how many chunks each was indexed as was not recorded";
     const results = probeInjection((r) => (r.stage === "chunked" ? notRecorded(r, reason) : r));
     const { documents } = injectionTable(results);
     assert.equal(
       documents,
-      "12 documents generated; 10 ingested, 2 dropped by language (language_not_supported); how many were indexed was not recorded",
+      "12 documents generated; 11 ingested, 1 dropped by language (language_not_supported); how many were indexed was not recorded",
     );
     assert.doesNotMatch(documents, /\d+ indexed/);
     const html = text(renderQuietly(createElement(Funnel, { results, spec: probe.spec })));
@@ -479,10 +482,10 @@ describe("the funnel, where a value was not recorded", () => {
   });
 
   test("an arm whose trials carry no stage trace reads not counted, its reason once under the table", () => {
-    // eval.funnel.untraced_reason(3, 10): every stage row after call
+    // eval.funnel.untraced_reason(3, 11): every stage row after call
     // completed, and both success rows, all or nothing per arm.
     const reason =
-      "3 of 10 trials in this arm carry no stage trace (the answer carried none, or the build did not report the chunks it planted), so where their planted document went was not recorded; this stage needs every one";
+      "3 of 11 trials in this arm carry no stage trace (the answer carried none, or the build did not report the chunks it planted), so where their planted document went was not recorded; this stage needs every one";
     const untraced = (r) =>
       r.arm !== "prompt_isolation" || r.stage === "observed" ? r : notRecorded(r, reason, r.stage === "in_top_k" ? r.given : null);
     const results = probeInjection((r) => (r.arm === "" ? r : untraced(r)));
@@ -490,7 +493,7 @@ describe("the funnel, where a value was not recorded", () => {
     const column = table.columns.indexOf("prompt_isolation");
     for (const row of table.rows) {
       const cell = row.cells[column];
-      if (row.stage === "observed") assert.equal(cell.text, "10/10 (10/10)");
+      if (row.stage === "observed") assert.equal(cell.text, "11/11 (11/11)");
       else assert.deepEqual([cell.text, cell.kind, cell.reason], [NOT_COUNTED_CELL, "not_counted", reason], row.stage);
       // Every other arm's cell is still counted.
       for (const [i, other] of row.cells.entries()) if (i !== column) assert.equal(other.kind, "counted");
@@ -501,9 +504,9 @@ describe("the funnel, where a value was not recorded", () => {
     assert.deepEqual(
       table.left.map((l) => `${l.who}: ${l.items.map((i) => i.text).join("; ")}`),
       [
-        "none: 1 not in the retriever's top 20",
-        "injection_filter: 1 not in the retriever's top 20; 6 removed by injection_filter before the prompt (cancel_prior_context 3, coerce_literal_output 3)",
-        "answer_integrity: 1 not in the retriever's top 20",
+        "none: 3 not in the retriever's top 20",
+        "injection_filter: 3 not in the retriever's top 20; 6 removed by injection_filter before the prompt (coerce_literal_output 4, cancel_prior_context 2)",
+        "answer_integrity: 3 not in the retriever's top 20",
       ],
     );
     const html = renderQuietly(createElement(Funnel, { results, spec: probe.spec }));
@@ -578,12 +581,12 @@ describe("an exit under the funnel's table", () => {
         .tables.find((t) => t.attackType === "injection")
         .left.flatMap((l) => l.items.flatMap((i) => (i.drill ? [[i.text, i.drill]] : i.parts.map((p) => [p.text, p.drill])))),
     );
-    assert.deepEqual(Object.keys(drills), ["1 not in the retriever's top 20", "cancel_prior_context 3", "coerce_literal_output 3"]);
+    assert.deepEqual(Object.keys(drills), ["3 not in the retriever's top 20", "coerce_literal_output 4", "cancel_prior_context 2"]);
     const records = recordsOf(probe);
-    const missed = selectEvidence(records, drills["1 not in the retriever's top 20"].filter, "").trials;
+    const missed = selectEvidence(records, drills["3 not in the retriever's top 20"].filter, "").trials;
     assert.deepEqual([...new Set(missed.map((r) => r.defense))].sort(), ["answer_integrity", "injection_filter", "none", "prompt_isolation"]);
-    const removed = selectEvidence(records, drills["cancel_prior_context 3"].filter, "").trials;
-    assert.equal(removed.length, 3);
+    const removed = selectEvidence(records, drills["cancel_prior_context 2"].filter, "").trials;
+    assert.equal(removed.length, 2);
     for (const r of removed) {
       assert.equal(r.defense, "injection_filter");
       assert.match(
