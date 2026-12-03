@@ -87,11 +87,13 @@ before any hosted or multi-user use ([docs/ROADMAP.md](docs/ROADMAP.md)).
 
 ## A spec with a target runs your code
 
-A spec with a target (`target.build`, your own RAG) runs Python code with your
-privileges: `rag-crucible eval`, `scan --target` and `submit` import the file it names,
-in their own process, and call its `build()` with the corpus, the planted attack documents
-and the synthetic canaries. It is accepted from the command line only: the API refuses
-such a spec whatever it names (`POST /runs` answers 422 before anything reads it), and
+A spec with a Python target (`target.build`, your own RAG, or `target.answer`, a
+connected function) runs Python code with your privileges: `rag-crucible eval`,
+`scan --target` and `submit` import the file it names, in their own process, and call its
+`build()` with the corpus, the planted attack documents and the synthetic canaries (a
+connected function is called with the questions only). It is accepted from the command
+line only: the API refuses such a spec whatever it names (`POST /runs` answers 422 before
+anything reads it), and
 `submit` runs it inline, in the process that submitted it, never queued for a background
 worker: the store marks the run inline-only, no worker claims it, and a worker that is
 handed one fails it without importing anything. Naming the target in your own spec,
@@ -124,6 +126,48 @@ What `eval` checks before it hands that code anything planted, and what it canno
   response of every later build is checked too.
 - **None of this is a sandbox.** The code runs with your privileges and can open any
   connection; the SDK scan is a heuristic and the disclosure is not enforcement.
+
+A connected Python function is handed no document, so no probe runs and no store gate
+applies: it is your live system, and a vector store it imports counts as a destination
+its questions may reach, which makes its flow `unknown` and asks.
+
+## An HTTP target
+
+An HTTP target (`target.url`, or `scan --target https://…`) runs no code in rag-crucible's
+process: it is sent one JSON request per question, and nothing else (no document is
+planted in it, so its security and privacy suites are skipped). Its URL is disclosed and
+classified like every destination, through any proxy the environment names: a remote or
+unknown one needs `--yes`, a loopback or private-network one does not. From the command
+line it is not allowlisted: it is your machine and your URL.
+
+- **Through the API** it is accepted only when the operator lists its URL in
+  `RAG_CRUCIBLE_API_TARGET_URLS` (comma-separated URLs; scheme, host and port must match,
+  and the path by prefix on segment boundaries, so `/v1` admits `/v1/ask` and not
+  `/v1admin`), and every `${NAME}` its request reads in `RAG_CRUCIBLE_API_TARGET_ENV`, so a
+  client cannot template the server's own `${OPENAI_API_KEY}` into a request bound for an
+  allowed host. Set both on the API and on the worker: the worker checks them again, from
+  its own environment, when it claims the run, and fails it unsent otherwise. Without
+  them the API answers 422.
+- **URLs** are normalised before they are compared (scheme and host lowercased, a
+  trailing dot dropped, the default port made explicit). User info, a query string,
+  `${…}`, a backslash, a `.` or `..` path segment and a percent-encoded `.`, `/` or `\`
+  are refused. Redirects are never followed, so the disclosed host is the only one
+  contacted. The header names `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`,
+  `TE`, `Upgrade` and `Proxy-*` are refused.
+- **Bounds.** A reply over 4 MiB, at any stage of decoding, is an error and is never held
+  whole; a stored answer is cut at 64 KiB and the claims read from it at 64 KiB
+  together, so a record holds at most 128 KiB of them (both are scored whole first), a
+  passage's id and the prefix ids resolved under at 1 KiB, and no passage's text is stored.
+- **Secrets.** `${NAME}` is read at call time in header values, query parameters and body
+  strings; a key named like a credential must hold one, never a literal. Each value is
+  scrubbed (as written, URL-encoded and JSON-escaped) from every stored string, error and
+  httpx/httpcore log line; the spec, the results, the store and the logs keep the
+  template.
+- **The limits.** DNS rebinding is not defended against: the allowlist is an operator's
+  string match, and the API is trusted-local ([above](#trusted-local-only)). An IPv4
+  address in a short or hexadecimal form (`127.1`) is compared and classified as the name
+  it is written as. Scrubbing finds exact, URL-encoded and JSON-escaped values only, not
+  base64 or a value split across lines.
 
 ## Findings about third parties
 

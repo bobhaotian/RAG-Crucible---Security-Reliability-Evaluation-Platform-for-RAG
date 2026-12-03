@@ -38,12 +38,22 @@ the documents it is attributed to (``gold_docs``,
 must hold on every answer, or it is ``unsupported`` with "k of n". Each
 question's ranking is a ``target_ranking`` record; a failed call is a
 ``target_error`` record, counted in ``n_errors``.
+
+**A connected target** (RFC §4.4, §4.5) is scored the same way, with labels
+resolved against ``corpus.documents``, a copy of the folder the live system
+indexed, and its passages attributed by the connected rules: by id under the
+prefix most of the suite's answers share, decided over every answer the suite
+scores before any is judged (``ConnectedTarget.attribute``), else by text of
+200 normalised characters or more. Without ``corpus.documents`` the suite is
+skipped and every metric is ``unsupported`` (R_LABELS): a label naming a
+document the live system does not hold would otherwise score a miss.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 
 from rag_crucible.config import RetrievalSuiteConfig
 from rag_crucible.eval.capability import Need, error_record, first_gap
@@ -78,14 +88,17 @@ from rag_crucible.targets.attribution import (
 )
 from rag_crucible.targets.base import Observation, Passage, Ranking, SystemUnderTest
 from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
+from rag_crucible.targets.connected import connected_target_of
 from rag_crucible.targets.errors import TargetCallFailed
 from rag_crucible.targets.lab import lab_target_of
 from rag_crucible.targets.managed import TargetLike, as_target, is_external
 from rag_crucible.targets.reasons import (
+    R_LABELS,
     R_RERANK,
     TXT_NO_TEXT,
     TXT_NOT_FOUND,
     r_attr,
+    r_attr_connected,
     r_ctx,
     r_depth,
     r_order,
@@ -93,6 +106,7 @@ from rag_crucible.targets.reasons import (
     r_split,
     r_txt,
 )
+from rag_crucible.targets.scrub import ID_CHARS, cap
 
 SUITE = "retrieval"
 
@@ -318,8 +332,13 @@ def _holders(system: SystemUnderTest, item: QAItem) -> frozenset[str]:
     """The documents handed to the clean build whose text holds ``item``'s
     gold fact, by Crucible's doc_id: what marks a question undecided, a
     split or a miss, rather than a miss."""
+    if item.gold_fact is None:
+        return frozenset()
+    connected = connected_target_of(system)
+    if connected is not None:
+        return connected.fact_holders(item.gold_fact)
     lab = lab_target_of(system)
-    if lab is None or item.gold_fact is None:
+    if lab is None:
         return frozenset()
     fact = normalize_text(item.gold_fact)
     _, _, kept, _ = lab.corpus()
@@ -327,16 +346,18 @@ def _holders(system: SystemUnderTest, item: QAItem) -> frozenset[str]:
 
 
 def _ref(passage: Passage) -> PassageRef:
+    """A passage as a record stores it: its id cut at 1 KiB (a reply of up to
+    4 MiB could carry one of several MiB)."""
     return PassageRef(
         doc_id=passage.doc_id,
-        raw_id=passage.raw_id,
+        raw_id=cap(passage.raw_id, ID_CHARS) if passage.raw_id is not None else None,
         has_text=passage.text is not None,
         score=passage.score,
     )
 
 
 def _external_eligible(
-    qa_items: Sequence[QAItem], indexed: IndexedCorpus | None
+    qa_items: Sequence[QAItem], indexed: IndexedCorpus | None, *, copy: bool = False
 ) -> tuple[list[QAItem], list[ExcludedItemRecord], list[ExcludedItemRecord]]:
     """The questions an external target's suite scores, those it leaves out,
     and of those the ones whose label points at no document handed to
@@ -347,7 +368,7 @@ def _external_eligible(
     for item in qa_items:
         if not item.scores_retrieval:
             left_out.append(_excluded(item, "no retrieval label"))
-        elif indexed is not None and (why := handed_label_reason(item, indexed)) is not None:
+        elif indexed is not None and (why := handed_label_reason(item, indexed, copy=copy)):
             unresolved.append(_excluded(item, why))
             left_out.append(unresolved[-1])
         else:
@@ -355,19 +376,23 @@ def _external_eligible(
     return eligible, left_out, unresolved
 
 
-def unscored_reason(qa_items: Sequence[QAItem], indexed: IndexedCorpus | None) -> str | None:
+def unscored_reason(
+    qa_items: Sequence[QAItem], indexed: IndexedCorpus | None, *, copy: bool = False
+) -> str | None:
     """Why the suite scores no question of an external target, in the words
     every metric it then emits carries, under ``ranking=context`` alone; None
     when it scores one. Settled by the question set and the documents handed
-    to the clean build (``indexed``), so ``rag-crucible eval`` says it before
-    the suites (``rag_crucible.eval.preview``)."""
-    eligible, left_out, unresolved = _external_eligible(qa_items, indexed)
+    to the clean build (``indexed``; ``copy``: a connected target's
+    ``corpus.documents``), so ``rag-crucible eval`` says it before the suites
+    (``rag_crucible.eval.preview``)."""
+    eligible, left_out, unresolved = _external_eligible(qa_items, indexed, copy=copy)
     if eligible:
         return None
     if unresolved:
         unlabelled = len(left_out) - len(unresolved)
+        where = "a document of corpus.documents" if copy else "a document handed to build()"
         return (
-            f"no question's retrieval label resolves to a document handed to build(): "
+            f"no question's retrieval label resolves to {where}: "
             f"{len(unresolved)} unresolved, e.g. {unresolved[0].item_id}: "
             f"{unresolved[0].reason}"
             + (f"; {unlabelled} more carry no retrieval label" if unlabelled else "")
@@ -386,10 +411,14 @@ async def _run_external(
     concurrency: int,
     indexed: IndexedCorpus | None,
 ) -> SuiteResult:
-    eligible, left_out, _ = _external_eligible(qa_items, indexed)
+    connected = connected_target_of(system)
+    copy = connected is not None
+    eligible, left_out, _ = _external_eligible(qa_items, indexed, copy=copy)
     excluded = len(left_out)
     rerank_on = _rerank_unsupported(config) if config.rerank_lift else []
-    reason = unscored_reason(qa_items, indexed)
+    reason = unscored_reason(qa_items, indexed, copy=copy)
+    if reason is None and connected is not None and indexed is None:
+        reason = R_LABELS
     if reason is not None:
         unsupported = [
             not_measured(
@@ -423,6 +452,14 @@ async def _run_external(
     answered = [
         (item, o) for item, o in zip(eligible, outcomes, strict=True) if isinstance(o, Observation)
     ]
+    attr: Callable[[int, int], str] = r_attr
+    if connected is not None:
+        # Every answer is in before any is judged: the run's id prefix is the one
+        # most of them share, so no answer's attribution depends on call order.
+        attributed = connected.attribute([(item.question, o) for item, o in answered])
+        answered = [(item, o) for (item, _), o in zip(answered, attributed, strict=True)]
+        attr = partial(r_attr_connected, hint=connected.attr_hint())
+
     holders = {item.qid: _holders(system, item) for item, _ in answered}
     messages = [e.message for e in errors]
     metrics: list[Metric] = []
@@ -456,7 +493,13 @@ async def _run_external(
             if j.reported
         ]
         metrics += _external_metrics(
-            judged, config, variant=variant, field=field, excluded=excluded, errors=messages
+            judged,
+            config,
+            variant=variant,
+            field=field,
+            excluded=excluded,
+            errors=messages,
+            attr=attr,
         )
     metrics += rerank_on
     return SuiteResult(suite=SUITE, metrics=tuple(metrics), records=(*records, *errors, *left_out))
@@ -470,6 +513,7 @@ def _external_metrics(
     field: str,
     excluded: int,
     errors: list[str],
+    attr: Callable[[int, int], str] = r_attr,
 ) -> list[Metric]:
     """One ranking variant's metrics, each gated over every answer in scope
     (RFC §4.2): the passages reported, their text for gold_fact labels, no
@@ -498,8 +542,8 @@ def _external_metrics(
         )
     else:  # list order is the rank, unless every passage is scored and a score rises
         order = (sum(j.reported and j.rises for _, j in judged), r_order_retrieved)
-    recall_gate = first_gap(n, [*common, (hit_undecided, r_attr)])
-    rank_gate = first_gap(n, [*common, (rank_undecided, r_attr), order])
+    recall_gate = first_gap(n, [*common, (hit_undecided, attr)])
+    rank_gate = first_gap(n, [*common, (rank_undecided, attr), order])
     depth = max((j.depth for j in reported), default=0)
 
     def scored(name: str, values: list[float], gate: str | None) -> Metric:

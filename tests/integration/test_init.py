@@ -23,6 +23,8 @@ from rag_crucible.config import load_spec
 from rag_crucible.extras import install_hint
 from rag_crucible.scaffold import (
     EXAMPLES,
+    HTTP_SERVICE,
+    HTTP_SERVICE_SOURCE,
     TARGET_TEMPLATE,
     TARGET_TEMPLATE_SOURCE,
     ExamplesError,
@@ -57,7 +59,8 @@ def test_pyproject_bundles_exactly_what_init_copies() -> None:
     forced = config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
     # What init copies, and the template init --target writes.
     assert forced == {rel: f"rag_crucible/examples/{rel}" for rel in EXAMPLES} | {
-        TARGET_TEMPLATE_SOURCE: f"rag_crucible/examples/{TARGET_TEMPLATE}"
+        TARGET_TEMPLATE_SOURCE: f"rag_crucible/examples/{TARGET_TEMPLATE}",
+        HTTP_SERVICE_SOURCE: f"rag_crucible/examples/{HTTP_SERVICE}",
     }
 
 
