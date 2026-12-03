@@ -134,6 +134,13 @@ def cap(text: str, limit: int) -> str:
     return text[: limit - 1] + ELLIPSIS
 
 
+def body_excerpt(text: str) -> str:
+    """A response body as an error shows it: whitespace collapsed and cut to
+    ``EXCERPT_CHARS``. Replace an echo and scrub secrets first: the cut can
+    split either."""
+    return cap(" ".join(text.split()), EXCERPT_CHARS)
+
+
 def scrub_and_cap(text: str, scrubber: Scrubber, limit: int = ERROR_CHARS) -> str:
     """Scrub first, then cut, so a cut never leaves part of a secret behind."""
     return cap(scrubber.text(text), limit)

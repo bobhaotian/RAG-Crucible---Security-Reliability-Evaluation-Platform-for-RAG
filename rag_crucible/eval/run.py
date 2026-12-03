@@ -100,6 +100,7 @@ from rag_crucible.targets.errors import (
     TargetLoadError,
     TargetNotAcknowledged,
     TargetPreflightError,
+    stored_error_text,
 )
 from rag_crucible.targets.importer import (
     CodeFiles,
@@ -495,9 +496,11 @@ def _suite_error(exc: BaseException, echoes: EchoScrubber) -> str:
     each question of the run it quotes replaced by its qid's label (``echoes``:
     ``[question q005]``), cut to ``SUITE_ERROR_CHARS``. Crucible's own messages
     name a question and never quote one, but a provider's or a target's error
-    text can echo what it was sent. Under ``fail_fast`` the exception is raised
-    whole instead: the terminal is the user's own screen, not a stored copy."""
-    return cap(echoes.text(f"{type(exc).__name__}: {exc}"), SUITE_ERROR_CHARS)
+    text can echo what it was sent. A provider's body excerpt is cut after the
+    replacement too (``stored_error_text``). Under ``fail_fast`` the exception
+    is raised whole instead: the terminal is the user's own screen, not a
+    stored copy."""
+    return cap(stored_error_text(exc, echoes), SUITE_ERROR_CHARS)
 
 
 def _now() -> str:

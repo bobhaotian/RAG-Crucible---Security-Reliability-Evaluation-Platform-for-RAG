@@ -8,7 +8,17 @@ from __future__ import annotations
 
 
 class ProviderError(Exception):
-    """Base class for everything raised across the provider boundary."""
+    """Base class for everything raised across the provider boundary.
+
+    An error raised for an HTTP status (``openai_provider._translate_status``)
+    keeps the response body whole in ``body``, and its message is ``head``
+    followed by an excerpt of that body. A site that stores the error rebuilds
+    the excerpt from the whole body after replacing an echo of a question and
+    scrubbing secrets (``targets.errors.stored_error_text``), so the excerpt's
+    cut cannot split either."""
+
+    head: str = ""  # the message's text before the body's excerpt
+    body: str | None = None  # the response body, whole; None when there is none
 
 
 class ProviderAuthError(ProviderError):

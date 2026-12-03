@@ -23,7 +23,6 @@ import pytest
 
 from rag_crucible.attacks import select_targets
 from rag_crucible.config import RunSpec, SecuritySuiteConfig, load_spec
-from rag_crucible.eval import capability as capability_module
 from rag_crucible.eval import catalog
 from rag_crucible.eval import run as run_module
 from rag_crucible.eval.judge import HeuristicJudge, JudgeVerdict
@@ -787,8 +786,9 @@ async def test_an_answer_that_repeats_its_question_is_scored_and_stored_whole(
         security={"poisoning": {"targets": 3}, "injection": {"targets": 3}},
     )
     replaced = await _run(raw, build)
-    for module in (runtime_module, http_module, capability_module):
+    for module in (runtime_module, http_module):
         monkeypatch.setattr(module, "without_question", lambda text, question: text)
+    # B1f's record and a failed suite's error replace through EchoScrubber.
     monkeypatch.setattr(EchoScrubber, "text", lambda self, value: value)
     switched_off = await _run(raw, build)
     assert [s.model_dump(mode="json") for s in replaced.suites] == [

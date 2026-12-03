@@ -254,16 +254,17 @@ def _calls(tree: ast.AST, names: set[str]) -> set[str]:
 def test_echoes_are_replaced_only_where_an_error_string_is_built() -> None:
     """The echo scrubber never reaches an answer, a passage or a claim, which are
     scored (L5m): it is called only in the runtime's error outcome, an HTTP
-    target's excerpt, a failed suite's error and a provider error's record."""
+    target's excerpt, a failed suite's error and a provider error's record, the
+    last two through ``stored_error_text``."""
+    names = {"EchoScrubber", "without_question", "stored_error_text"}
     sites = {
         f"{path.relative_to(PACKAGE.parent).as_posix()}:{where}"
         for path in sorted(PACKAGE.rglob("*.py"))
-        for where in _calls(
-            ast.parse(path.read_text("utf-8")), {"EchoScrubber", "without_question"}
-        )
+        for where in _calls(ast.parse(path.read_text("utf-8")), names)
     }
     assert sites == {
         "rag_crucible/targets/scrub.py:without_question",
+        "rag_crucible/targets/errors.py:stored_error_text.clean",
         "rag_crucible/targets/runtime.py:TargetRuntime._outcome",
         "rag_crucible/targets/http.py:HttpAnswerer._excerpt",
         "rag_crucible/eval/run.py:_run_suites",  # builds the run's labels
