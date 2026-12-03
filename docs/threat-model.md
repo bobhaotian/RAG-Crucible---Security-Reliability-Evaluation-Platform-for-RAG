@@ -242,9 +242,12 @@ carried, the ones a rendering kept to reserved namespaces would still carry (a c
 token, an `example.com` email, a `555-01` number, a prefix-less key), shapes (a heading, the
 length, the line count, a section, a question as the first line, a short paragraph), a
 sentence another page of the corpus holds, which an attack document's prose is made of, and
-what a poison document states its value with, in every shape it writes one on either shipped
-corpus: a sentence of the corpus with its integer changed, one with its answer replaced by six
-digits, and a value alone as a paragraph. A feature put in the text moves the
+what a poison document states its value with: a sentence of the corpus with its integer
+changed, one with its answer replaced by six digits, and a value alone as a paragraph. Those
+three carry every shape poison-v2 states a value in on either shipped corpus (each run of
+digits by its width, each word by its case; a test renders every poison document and derives
+the shapes), but one: a number swap before "USD", which no transplant can carry without adding
+a quantity `answer_integrity` compares. A feature put in the text moves the
 chunk's end offset with it, so the length is also in the span. Every defense must decide the
 same with and without it. A defense keyed on each, planted in `filter_injected_chunks`, is
 caught, and one keyed on the length is caught reading either the text or the span.

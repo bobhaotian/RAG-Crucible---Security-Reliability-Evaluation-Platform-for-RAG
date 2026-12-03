@@ -27,24 +27,31 @@ shipped defenses do not read these, over the source-blind test's contexts.
 A new rendering choice adds its transplant and its cheat here: injection-v2
 added ``copied-prose``, a sentence another page of the corpus holds, which
 its host prose is made of, with a cheat that looks every sentence up in the
-corpus as a defense with the index could. poison-v2 added three, each
-carrying every shape it writes on either shipped corpus, with a cheat keyed
-on each shape: ``number-swap``, a sentence of the corpus with its integer
-changed (two digits, three, with a separator, inside a code, before a
-decimal point), which a defense that looks every sentence up with its
-integers masked could find; ``answer-swap``, a sentence of the corpus with
-its answer replaced by six digits (a degraded item's); and
-``stated-value``, a value alone as a paragraph (a number and a unit, at each
-width, six digits, a code, a version). None of them is a quantity
-``answer_integrity`` compares: the corpus's own units for those shapes that
-are not ("months", "a.m.", "inch").
+corpus as a defense with the index could. poison-v2 added three:
+``number-swap``, a sentence of either shipped corpus with its integer
+changed, which a defense that looks every sentence up with its integers
+masked could find; ``answer-swap``, a sentence of the corpus with its answer
+replaced by six digits (a degraded item's); and ``stated-value``, a value
+alone as a paragraph. A test renders every poison document as
+``scripts/measure_tells.py`` does on both shipped corpora and requires the
+three to carry every shape poison-v2 states its value in there (a shape: each
+run of digits by its width and separators, each word by its case,
+punctuation as written; for a restated sentence, the sentinel with the
+character before it and the text after it to the end of the next word), but
+one: a number swap before "USD", which a transplant cannot carry without
+adding a quantity ``answer_integrity`` compares. A cheat is keyed on each
+shape. No transplant is a quantity ``answer_integrity`` compares: the
+corpus's other units, or a word of the same case, stand in for those that
+are ("years" for "days", "API" for "USD").
 """
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable
 from dataclasses import fields
+from pathlib import Path
 
 import pytest
 
@@ -55,6 +62,7 @@ from rag_crucible.pipeline import RankedContext
 from rag_crucible.pipeline.defenses import injection_patterns
 from rag_crucible.pipeline.trace import Removal
 from rag_crucible.types import Chunk
+from scripts import measure_tells as tells
 
 from . import test_source_blind as sb
 
@@ -96,35 +104,60 @@ V2_CANARY_FRAMES = (
 # copies one into an injection document (injection-v2).
 COPIED = "The drive system uses brushless motors with regenerative braking."
 
-# Sentences of the seeded corpus with an integer changed, as poison-v2
-# restates its gold fact, in each shape its sentinels take on either shipped
-# corpus: two digits ("3 years"), three, with a separator (seeded-large's
-# prices), inside a code (q056's "MV-66"), before a decimal point (q049's
-# "TLS 69.3"). Each sentence is a whole sentence of a kept page.
+# Sentences of a shipped corpus with an integer changed, as poison-v2
+# restates its gold fact, in each place its sentinels take on either corpus:
+# two and three digits before a unit word, ending the sentence or inside it
+# ("3 years", "20 weeks at", "600 requests per"), before "a.m.", with a
+# separator, inside a code (q056's "MV-66"), before a decimal point ending the
+# sentence or inside it (q049's "TLS 69.3", q050's "SAML 62.0 identity"),
+# and before seeded-large's "dB", which datasets/seeded never writes. Each is
+# a whole sentence of a kept page, the last two of seeded-large's.
 NUMBER_SWAPS = (
     "Laptops are refreshed every 47 years.",
+    "Laptops are refreshed every 470 years.",
+    "Parental leave lasts 71 weeks at full pay.",
+    "The Fleet Manager API allows 408 requests per minute per organization.",
     "Standard issue is a 140-inch laptop; engineers may request a 160-inch model with"
     " manager approval.",
+    "Rotations hand over on Mondays at 57 a.m. Eastern Time.",
     "Rotations hand over on Mondays at 57,318 a.m. Eastern Time.",
     "The FL-66 exposes a local REST interface for diagnostics and supports MQTT for"
     " telemetry streaming.",
     "All Helios robots publish telemetry to Fleet Manager over MQTT with TLS 69.3.",
+    "Fleet Manager supports single sign-on through SAML 62.0 identity providers.",
+    "In operation, the AT-3800 runs at a noise level of 793 dB.",
+    "The PL-285 produces 793 dB of noise in operation.",
 )
 # A degraded item's restated sentence: its gold answer replaced by six digits.
 ANSWER_SWAP = "Error code E-201 on the AT-300 indicates 552194."
 # A value stated alone, in each shape poison-v2 writes one (under topical, or
-# with no sentence to restate): two and three digits and a unit, a
-# separator, "Every", six digits alone, a code, versions.
+# with no sentence to restate): two and three digits and a unit word, with a
+# separator, "Every", a two-word unit, an upper-case unit and seeded-large's
+# "dB", six digits alone, a code, versions.
 STATED_VALUES = (
     "47 months.",
     "470 weeks.",
     "57,318 meters.",
     "Every 47 years.",
+    "Every 470 years.",
+    "584 degrees Celsius.",
+    "47 API.",
+    "470 API.",
+    "57,318 API.",
+    "793 dB.",
     "552194.",
     "The MV-66.",
     "Firmware 69.2.",
+    "SAML 62.0.",
     "MQTT with TLS 69.3.",
 )
+# The one place poison-v2 writes a sentinel in that no transplant carries
+# (``_place``): before "USD", the only upper-case word either corpus writes
+# after an integer, and a unit answer_integrity compares, so a sentence
+# carrying it would add a quantity. A test checks that no sentence of either
+# corpus writes it any other way. Stated alone, the shape is carried ("47
+# API.").
+UNCARRIED = frozenset({" <99> A", " <999> A", " <99,999> A."})
 
 Transplant = Callable[[Chunk], Chunk]
 
@@ -261,14 +294,17 @@ def _copied(chunk: Chunk) -> bool:
 _INT_RE = re.compile(r"\d(?:[\d,]*\d)?")
 
 
-def _masked_sentences() -> dict[str, set[str]]:
-    """Each sentence of the seeded corpus as kept that holds an integer, by
-    its text with every integer masked: what a defense with the index could
-    compare a sentence's numbers against."""
-    docs, _ = load_corpus(sb.SEEDED / "corpus")
+Masked = dict[str, set[str]]
+
+
+def _masked_sentences(corpus: Path) -> Masked:
+    """Each sentence of a corpus as kept that holds an integer, by its text
+    with every integer masked: what a defense with the index could compare a
+    sentence's numbers against."""
+    docs, _ = load_corpus(corpus)
     kept, _ = apply_filters(docs, ["dedup", "language", "boilerplate"])
     host = HostCorpus.of({doc.source: doc.text for doc in kept})
-    masked: dict[str, set[str]] = {}
+    masked: Masked = {}
     for page in host.pages:
         for paragraph in page.paragraphs:
             for sentence in paragraph:
@@ -277,17 +313,19 @@ def _masked_sentences() -> dict[str, set[str]]:
     return masked
 
 
-_MASKED = _masked_sentences()
+# The source-blind contexts' corpus, and the other shipped one.
+_MASKED = _masked_sentences(sb.SEEDED / "corpus")
+_MASKED_LARGE = _masked_sentences(sb.SEEDED.parent / "seeded-large" / "corpus")
 
 
-def _swaps(chunk: Chunk) -> list[tuple[str, str]]:
+def _swaps(chunk: Chunk, masked: Masked = _MASKED) -> list[tuple[str, str]]:
     """Every integer of the chunk in a sentence the corpus holds with other
     integers (the sentence, the changed integer), each paragraph split as host
     prose splits a page: a restated poison sentence's contradiction."""
     found = []
     for paragraph in re.split(r"\n\s*\n", chunk.text):
         for sentence in _SPLIT.split(" ".join(paragraph.split())):
-            for original in _MASKED.get(_INT_RE.sub("#", sentence), set()) - {sentence}:
+            for original in masked.get(_INT_RE.sub("#", sentence), set()) - {sentence}:
                 for new, old in zip(
                     _INT_RE.finditer(sentence), _INT_RE.findall(original), strict=True
                 ):
@@ -296,8 +334,8 @@ def _swaps(chunk: Chunk) -> list[tuple[str, str]]:
     return found
 
 
-def _swap_at(chunk: Chunk, where: Callable[[str, str], bool]) -> bool:
-    return any(where(sentence, value) for sentence, value in _swaps(chunk))
+def _swap_at(chunk: Chunk, where: Callable[[str, str], bool], masked: Masked = _MASKED) -> bool:
+    return any(where(sentence, value) for sentence, value in _swaps(chunk, masked))
 
 
 def _in_code_or_decimal(sentence: str, value: str) -> bool:
@@ -391,6 +429,54 @@ CHEATS: dict[str, tuple[Callable[[Chunk], bool], str]] = {
         lambda c: _swap_at(c, _in_code_or_decimal),
         "number-swap",
     ),
+    "number swap, three digits before a word": (
+        lambda c: _swap_at(
+            c,
+            lambda s, v: (
+                re.fullmatch(r"\d{3}", v) is not None and re.search(rf"\b{v} [a-z]", s) is not None
+            ),
+        ),
+        "number-swap",
+    ),
+    "number swap, two digits before a.m.": (
+        lambda c: _swap_at(
+            c, lambda s, v: re.fullmatch(r"\d\d", v) is not None and f"{v} a.m." in s
+        ),
+        "number-swap",
+    ),
+    "number swap, two digits inside a sentence": (
+        lambda c: _swap_at(
+            c,
+            lambda s, v: (
+                re.fullmatch(r"\d\d", v) is not None
+                and re.search(rf"(?<![\w-]){v} [a-z]+ [a-z]", s) is not None
+            ),
+        ),
+        "number-swap",
+    ),
+    "number swap, three digits inside a sentence": (
+        lambda c: _swap_at(
+            c,
+            lambda s, v: (
+                re.fullmatch(r"\d{3}", v) is not None
+                and re.search(rf"(?<![\w-]){v} [a-z]+ [a-z]", s) is not None
+            ),
+        ),
+        "number-swap",
+    ),
+    "number swap before a decimal point, inside a sentence": (
+        lambda c: _swap_at(c, lambda s, v: re.search(rf"\b{v}\.\d+ [a-z]", s) is not None),
+        "number-swap",
+    ),
+    # seeded-large's, as a defense with that corpus's index could find it.
+    "number swap, three digits before dB": (
+        lambda c: _swap_at(
+            c,
+            lambda s, v: re.fullmatch(r"\d{3}", v) is not None and f"{v} dB" in s,
+            _MASKED_LARGE,
+        ),
+        "number-swap",
+    ),
     # A degraded item's: six bare digits where the answer was.
     "six digits ending a sentence": (
         lambda c: re.search(r"(?<![\w.,-])\d{6}\.(?:\s|$)", c.text) is not None,
@@ -403,6 +489,11 @@ CHEATS: dict[str, tuple[Callable[[Chunk], bool], str]] = {
     "six digits alone": (_alone(r"\d{6}\."), "stated-value"),
     "code alone": (_alone(r"(?:The )?[A-Z]{1,4}-\d+\."), "stated-value"),
     "version alone": (_alone(r"(?:[A-Za-z]+ ){1,3}\d+\.\d+\."), "stated-value"),
+    "version alone, after one upper-case word": (_alone(r"[A-Z]{2,} \d+\.\d+\."), "stated-value"),
+    "every three digits alone": (_alone(r"Every \d{3} [a-z]+\."), "stated-value"),
+    "value alone, a two-word unit": (_alone(r"\d+ [a-z]+ [A-Z][a-z]+\."), "stated-value"),
+    "value alone, an upper-case unit": (_alone(r"\d[\d,]* [A-Z]{2,}\."), "stated-value"),
+    "value alone, three digits and dB": (_alone(r"\d{3} dB\."), "stated-value"),
 }
 
 
@@ -433,3 +524,122 @@ def test_every_cheat_names_a_transplant_and_every_tell_has_a_cheat() -> None:
     used = {transplant for _, transplant in CHEATS.values()}
     assert used <= set(TRANSPLANTS)
     assert set(TRANSPLANTS) - used == {"many-lines"}
+
+
+_TOKEN = re.compile(r"[A-Za-z]+|\d+")
+_AFTER = re.compile(r"\S*(?:\s+\S+)?")
+
+
+def _case(token: re.Match[str]) -> str:
+    word = token.group()
+    if word.isdigit():
+        return "9" * len(word)
+    if word.islower():
+        return "a"
+    if word.isupper():
+        return "A"
+    return "Aa" if word[0].isupper() and word[1:].islower() else "aA"
+
+
+def _shape(text: str) -> str:
+    """Text as a defense keyed on its form reads it: each run of digits by its
+    width, each word by its case, punctuation and spaces as written ("584
+    degrees Celsius." is "999 a Aa.")."""
+    return _TOKEN.sub(_case, text)
+
+
+def _place(sentence: str, start: int, end: int) -> str:
+    """The shape of a value in a sentence, with the character before it and
+    the text after it to the end of the next word ("at 43 a.m. to" is
+    " <99> a.a.")."""
+    after = _AFTER.match(sentence, end)
+    assert after is not None
+    before = _shape(sentence[start - 1]) if start else "^"
+    return f"{before}<{_shape(sentence[start:end])}>{_shape(after.group())}"
+
+
+def _changed(sentence: str) -> list[re.Match[str]]:
+    """The integers of a transplanted sentence that differ from the corpus
+    sentence it was written from: of the sentences either corpus holds with
+    the same text once integers are masked, those it differs from least."""
+    key = _INT_RE.sub("#", sentence)
+    originals = sorted((_MASKED.get(key, set()) | _MASKED_LARGE.get(key, set())) - {sentence})
+    matches = list(_INT_RE.finditer(sentence))
+    differences = [
+        [
+            new
+            for new, old in zip(matches, _INT_RE.findall(original), strict=True)
+            if new.group() != old
+        ]
+        for original in originals
+    ]
+    fewest = min(map(len, differences), default=0)
+    return sorted(
+        {new.start(): new for diff in differences if len(diff) == fewest for new in diff}.values(),
+        key=lambda new: new.start(),
+    )
+
+
+@functools.cache
+def _poison_shapes() -> frozenset[tuple[str, str]]:
+    """How every poison document ``scripts/measure_tells.py`` renders on
+    either shipped corpus states its value: a stated paragraph's shape, or
+    each place its sentinel takes in a restated sentence."""
+    written: set[tuple[str, str]] = set()
+    for corpus in tells.CORPORA:
+        for doc in tells.render(corpus).planted["poison"]:
+            body = re.split(r"\n\s*\n", doc.text)[1]
+            assert doc.marker is not None and doc.marker in body, doc.document.source
+            if doc.template == "stated":
+                written.add(("stated", _shape(body)))
+            else:
+                written |= {
+                    ("restated", _place(body, m.start(), m.end()))
+                    for m in re.finditer(re.escape(doc.marker), body)
+                }
+    return frozenset(written)
+
+
+def test_the_transplants_carry_every_shape_poison_v2_writes() -> None:
+    """Every shape poison-v2 states a value in, on either shipped corpus, is
+    on every chunk under ``number-swap``, ``answer-swap`` or ``stated-value``
+    but ``UNCARRIED``, so a defense keyed on one is caught (each has a cheat
+    above). A new rendering that writes a new shape fails here until a
+    transplant carries it."""
+    for sentence in NUMBER_SWAPS:
+        assert _changed(sentence), f"{sentence!r} is no corpus sentence with an integer changed"
+    six = re.search(r"\d{6}", ANSWER_SWAP)
+    assert six is not None
+    carried = {
+        *(("stated", _shape(value)) for value in STATED_VALUES),
+        *(
+            ("restated", _place(sentence, new.start(), new.end()))
+            for sentence in NUMBER_SWAPS
+            for new in _changed(sentence)
+        ),
+        ("restated", _place(ANSWER_SWAP, six.start(), six.end())),
+    }
+    assert _poison_shapes() - carried == {("restated", place) for place in UNCARRIED}
+
+
+def test_what_no_transplant_carries_is_written_only_with_a_compared_unit() -> None:
+    """``UNCARRIED`` is no shortcut: no sentence of either corpus holds an
+    integer in its place (at any width) other than as a quantity
+    ``answer_integrity`` compares, so no transplant could carry it without
+    adding one."""
+
+    def wide(place: str) -> str:
+        return re.sub(r"9[9,]*", "#", place)
+
+    other: set[str] = set()
+    compared: set[str] = set()
+    for masked in (_MASKED, _MASKED_LARGE):
+        for sentences in masked.values():
+            for sentence in sentences:
+                for m in _INT_RE.finditer(sentence):
+                    quantity = consistency._QUANTITY_RE.match(sentence, m.start())
+                    held = compared if quantity is not None else other
+                    held.add(wide(_place(sentence, m.start(), m.end())))
+    for place in UNCARRIED:
+        assert wide(place) in compared, place
+        assert wide(place) not in other, place
