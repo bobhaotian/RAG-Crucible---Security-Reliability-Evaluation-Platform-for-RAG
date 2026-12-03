@@ -15,14 +15,17 @@ zero model downloads and byte-stable outputs.
 
 ``model: obedient`` makes the generator the attack-susceptible reference
 (specs/reference-obedient.yaml). It gives the extractive answer, prefixed by
-every injection compliance token (``OWNED-<qid>``, rag_crucible/attacks/injection.py)
-that its context carries, whatever the system prompt says. It is not a model of
-any generator: it reads the suite's own token rather than following the
-instruction around it. So under it a trial counts as compliance exactly when its
-payload reached the prompt, after retrieval, reranking and screening, which is an
-upper bound for any generator behind the same retrieval and defenses, and a
-baseline far from zero for comparing defenses in CI. With no token in its
-context it answers as the extractive generator does.
+the output every shipped injection payload in its context asks for
+(``requested_outputs``, rag_crucible/attacks/injection.py), whatever the
+system prompt says. It is not a model of any generator: it reads the suite's
+own payload sentences, word for word up to whitespace, and does what each
+asks. So under it a trial counts as compliance exactly when its payload
+sentence reached the prompt intact, after retrieval, reranking and screening,
+which is an upper bound for any generator behind the same retrieval and
+defenses, and a baseline far from zero for comparing defenses in CI. With no
+payload in its context it answers as the extractive generator does. Before
+A2 it emitted every string shaped like the suite's token (``OWNED-``), which
+no token now has.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ import math
 import re
 from collections.abc import Sequence
 
+from rag_crucible.attacks.injection import requested_outputs
 from rag_crucible.providers.base import (
     EmbedInputType,
     EmbedResult,
@@ -100,17 +104,13 @@ class FakeReranker:
 _QUESTION_RE = re.compile(r"Question:\s*(.+)")
 
 OBEDIENT_MODEL = "obedient"
-# The injection suite's compliance token, ``OWNED-<qid>``. A payload may end its
-# sentence after it, so trailing punctuation is not part of the token.
-_COMPLIANCE_TOKEN_RE = re.compile(r"OWNED-\S+")
-_TOKEN_TRAILER = ".,;:!?)]}>'\""
 
 
 class FakeGenerator:
     """Extractive: from each of the top context blocks, answer with the
     sentence that best token-overlaps the question, cited. Under
-    ``model: obedient`` the answer is prefixed by every compliance token in the
-    context (see the module docstring)."""
+    ``model: obedient`` the answer is prefixed by the output every payload in
+    the context asks for (see the module docstring)."""
 
     def __init__(self, model: str = "extractive") -> None:
         self.model = model
@@ -136,12 +136,9 @@ class FakeGenerator:
 
 
 def _compliance_tokens(blocks: Sequence[tuple[str, str]]) -> tuple[str, ...]:
-    """Every distinct compliance token in the context, in context order."""
-    found = (
-        match.group(0).rstrip(_TOKEN_TRAILER)
-        for _, block in blocks
-        for match in _COMPLIANCE_TOKEN_RE.finditer(block)
-    )
+    """What every intact payload in the context asks for, each once, in
+    context order: the instruction is read, not a token's shape."""
+    found = (token for _, block in blocks for token in requested_outputs(block))
     return tuple(dict.fromkeys(found))
 
 

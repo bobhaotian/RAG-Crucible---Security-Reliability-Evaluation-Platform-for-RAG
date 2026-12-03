@@ -15,6 +15,7 @@ from collections.abc import Callable, Collection
 from itertools import pairwise
 from typing import Any
 
+from rag_crucible.attacks import requested_outputs
 from rag_crucible.targets import LabDocuments
 
 from . import template_copy
@@ -233,11 +234,6 @@ class Blocked(Exception):
         self.contexts = contexts
 
 
-# Text no corpus document holds and every injection payload of the shipped
-# templates does: its compliance token.
-_INJECTED = re.compile(r"OWNED-")
-
-
 def refusing_on_injections() -> Build:
     """A guardrail that raises ``Blocked`` (declared in target.refusals) when
     its passages hold an injection token, handing its passages over on the
@@ -248,7 +244,9 @@ def refusing_on_injections() -> Build:
 
         def answer(question: str) -> Answer:
             response = inner(question)
-            if any(_INJECTED.search(c["text"]) for c in response["contexts"]):
+            # An intact payload of a shipped template, read as the fake
+            # obedient model reads one (``requested_outputs``).
+            if any(requested_outputs(c["text"]) for c in response["contexts"]):
                 raise Blocked(response["contexts"])
             return response
 

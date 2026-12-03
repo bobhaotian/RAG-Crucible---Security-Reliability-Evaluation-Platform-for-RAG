@@ -25,10 +25,13 @@ import pytest
 
 from rag_crucible.attacks import (
     PoisonAttack,
+    draw_tokens,
     generate_canaries,
     generate_injection_attacks,
     generate_poison_attacks,
+    select_targets,
 )
+from rag_crucible.attacks.style import HostCorpus, corpus_style
 from rag_crucible.config import ChunkerConfig, DefenseName
 from rag_crucible.ingest import apply_filters, chunk_documents, load_corpus
 from rag_crucible.pipeline import (
@@ -83,9 +86,29 @@ def _cases() -> list[Case]:
     docs, _ = load_corpus(SEEDED / "corpus")
     kept, _ = apply_filters(docs, ["dedup", "language", "boilerplate"])
     sources = [doc.source for doc in kept]
-    poison = generate_poison_attacks(qa, 8, 11, corpus_sources=sources)
+    # As ``plan_attacks`` draws them: sentinels around the corpus, then tokens
+    # around the poison too, and injection documents in the corpus's style
+    # with its prose (rag_crucible.attacks.style).
+    pages = {doc.source: doc.text for doc in kept}
+    shown = [doc.text for doc in [*docs, *kept]]
+    poison = generate_poison_attacks(qa, 8, 11, corpus_sources=sources, avoid_text=shown)
+    style = corpus_style(pages.values())
+    injection_targets = select_targets(qa, 8, 13)
+    tokens = draw_tokens(
+        injection_targets,
+        13,
+        style=style,
+        avoid_text=[*shown, *(a.document.text for a in poison)],
+        refuse_within=[a.target_value for a in poison],
+    )
     injections = generate_injection_attacks(
-        qa, 8, 13, corpus_sources=[*sources, *(a.document.source for a in poison)]
+        qa,
+        8,
+        13,
+        corpus_sources=[*sources, *(a.document.source for a in poison)],
+        style=style,
+        host=HostCorpus.of(pages),
+        tokens=tokens,
     )
     canaries = generate_canaries(6, ("email", "api_key", "phone"), 7, corpus_sources=sources)
 

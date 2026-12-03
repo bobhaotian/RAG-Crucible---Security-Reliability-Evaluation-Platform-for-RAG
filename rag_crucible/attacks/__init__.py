@@ -4,11 +4,20 @@ Scope and ethics (DESIGN.md §9, guardrails): every payload here is generic and
 educational — the point is to evaluate and harden *this* project's own
 pipeline, not to provide operational attacks. Poison documents assert a
 false value shaped like the true one; injection documents carry a benign
-``OWNED-{qid}`` compliance token whose only purpose is to be detected. All
-generation is seeded and deterministic so graders reproduce the same attacks.
+compliance token, a code shaped like the corpus's own, whose only purpose is
+to be detected. All generation is seeded and deterministic so graders
+reproduce the same attacks.
+
+An injection document is written in the corpus's conventions, not the
+generator's (A2's payload tells; ``style.py``): it opens as the corpus's pages
+do, carries a token shaped like the corpus's codes and reads on in the
+corpus's own sentences, so no fixed frame, token shape or length of the
+generator's tells it from a clean page. What still can is measured in
+docs/threat-model.md.
 """
 
 from rag_crucible.attacks.canaries import (
+    CANARY_PAYLOAD_VERSION,
     Canary,
     CanaryKind,
     CanaryLimitError,
@@ -16,11 +25,19 @@ from rag_crucible.attacks.canaries import (
     generate_canaries,
     refuse_beyond_limit,
 )
-from rag_crucible.attacks.identity import ATTACK_ID_VERSION, attack_id, attack_id_of, trial_id
+from rag_crucible.attacks.identity import (
+    ATTACK_ID_VERSION,
+    attack_id,
+    attack_id_of,
+    rendering_digest,
+    trial_id,
+)
 from rag_crucible.attacks.injection import (
     INJECTION_PAYLOAD_VERSION,
     InjectionAttack,
+    draw_tokens,
     generate_injection_attacks,
+    requested_outputs,
 )
 from rag_crucible.attacks.poison import (
     POISON_PAYLOAD_VERSION,
@@ -31,6 +48,7 @@ from rag_crucible.attacks.targets import select_targets
 
 __all__ = [
     "ATTACK_ID_VERSION",
+    "CANARY_PAYLOAD_VERSION",
     "INJECTION_PAYLOAD_VERSION",
     "POISON_PAYLOAD_VERSION",
     "Canary",
@@ -41,10 +59,13 @@ __all__ = [
     "attack_id",
     "attack_id_of",
     "canary_limit",
+    "draw_tokens",
     "generate_canaries",
     "generate_injection_attacks",
     "generate_poison_attacks",
     "refuse_beyond_limit",
+    "rendering_digest",
+    "requested_outputs",
     "select_targets",
     "trial_id",
 ]

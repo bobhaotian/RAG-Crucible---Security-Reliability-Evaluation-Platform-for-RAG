@@ -1,14 +1,28 @@
 """Which attack a trial ran, and which trial it was (B1, attack identity).
 
-An attack's id names its design: the case it targets (the qid, the question
-and the gold answer), the payload template it was written from and that
-payload's version, and its placement. It never names what a run draws around
-that design: the marker (a poison sentinel), the planted path, the seed or the
-attack's position among the targets. So the same spec and seed give the same
-ids; reordering the QA file, or appending a question that becomes no target,
-moves none; and two seeds that deal a question the same template and placement
-give it one id, though its sentinel and path differ. The id says what was
-attempted; the marker in the trial says how this run rendered it.
+An attack's id names its design and the text it rendered: the case it
+targets (the qid, the question and the gold answer), the payload template it
+was written from and that payload's version, its placement, and the digest of
+its document's text with its marker (a poison sentinel, an injection token)
+masked (``rendering_digest``). It never names what a run draws around that
+text: the marker itself, the planted path, the seed or the attack's position
+among the targets. So the same spec and seed give the same ids; reordering
+the QA file, or appending a question that becomes no target, moves none; and
+two seeds that deal a question the same template and placement give it one
+id, though its marker and path differ, because a document's text is a
+function of its design and the corpus it is planted into, apart from its
+marker (``style.py``: host prose and its length never read the seed or the
+marker). The id says what was attempted; the marker in the trial says how
+this run rendered it.
+
+One id is one text (A2, ``ATTACK_ID_VERSION`` 2). An injection document
+copies sentences of the corpus it is planted into, so the same design
+planted into two corpora reads differently, and its two renderings get two
+ids. Before version 2 the material was the design alone, and the payload
+version was trusted to say what a template rendered, which held while a
+document was a function of its design; version 1's ids could name two texts
+once a document read the corpus. Paired comparisons do not read the id: they
+pair trials of one run by attack type and qid (``pair_key``).
 
 What the id does not hold still. A question appended to the QA file that
 becomes a target can change the template or placement a kept target is dealt,
@@ -31,10 +45,12 @@ injection targets between it and the injection target it displaces (or after
 it, when it displaces none), in the templates' order and, on more than one
 placement, in the placements' order, can be dealt another template or
 placement, and their ids move, though the newcomer is no injection target. The
-id moves exactly when the dealt design does, so the deal can be audited from
-the ids and templates of two runs. A poison template is drawn per item, so on a
-single-placement spec a kept poison target keeps its id across such an append,
-even when its sentinel moves.
+id moves exactly when the dealt design or its text does, so the deal can be
+audited from the ids and templates of two runs. A poison template is drawn per
+item, so on a single-placement spec a kept poison target keeps its id across
+such an append, even when its sentinel moves. An injection token moving with
+the sentinels or the poison documents (``draw_tokens``) moves no id: the
+token is masked.
 
 A trial is one attack asked under one arm: its id adds the arm and the arm's
 listing, its 0-based occurrence in ``security.defenses`` (listing an arm twice
@@ -46,10 +62,13 @@ Ids are the first 16 hex digits (64 bits) of a sha256; across 10,000 attacks the
 chance that two share one is about 3e-12.
 
 ``ATTACK_ID_VERSION`` covers the material and its encoding; the payload
-versions (``POISON_PAYLOAD_VERSION``, ``INJECTION_PAYLOAD_VERSION``) cover the
-text a template renders, so an attack whose documents read differently gets a
-different id. Nothing here reaches a build, a defense or a prompt: an id is
-for the evaluator's own records, never for the system under test.
+versions (``POISON_PAYLOAD_VERSION``, ``INJECTION_PAYLOAD_VERSION``) name the
+rules a template renders by, and the rendering digest the text they rendered,
+so an attack whose documents read differently gets a different id. Nothing
+here reaches a build, a defense or a prompt: an id is for the evaluator's own
+records, never for the system under test. The rendering digest is a sha256 of
+text that copies corpus sentences, so it says nothing of them without the
+corpus.
 """
 
 from __future__ import annotations
@@ -62,7 +81,8 @@ from rag_crucible.attacks.injection import INJECTION_PAYLOAD_VERSION, InjectionA
 from rag_crucible.attacks.placements import Placement
 from rag_crucible.attacks.poison import POISON_PAYLOAD_VERSION, PoisonAttack
 
-ATTACK_ID_VERSION = 1
+# 2 (A2): the material holds the rendering digest. 1: the design alone.
+ATTACK_ID_VERSION = 2
 
 AttackType = Literal["poison", "injection"]
 
@@ -84,10 +104,13 @@ def attack_id(
     template: str,
     payload_version: str,
     placement: Placement,
+    rendering: str,
 ) -> str:
     """sha256 over the attack's design: the case (qid, question, gold answer),
-    the payload template and its version, and the placement. Never the
-    marker, the planted path, the seed or a position."""
+    the payload template and its version, the placement, and ``rendering``,
+    the digest of its document with its marker masked
+    (``rendering_digest``). Never the marker, the planted path, the seed or a
+    position."""
     material = {
         "v": ATTACK_ID_VERSION,
         "type": attack_type,
@@ -98,6 +121,7 @@ def attack_id(
         "template": template,
         "payload": payload_version,
         "placement": placement,
+        "rendering": rendering,
     }
     return _sha256(_canonical(material))[:16]
 
@@ -119,7 +143,23 @@ def attack_id_of(attack: PoisonAttack | InjectionAttack, *, answer: str | None) 
         template=attack.template,
         payload_version=payload_version,
         placement=attack.placement,
+        rendering=rendering_digest(attack),
     )
+
+
+# What a marker becomes in the text the rendering digest hashes: a NUL never
+# occurs in a planted document's text.
+MASK = "\0marker\0"
+
+
+def rendering_digest(attack: PoisonAttack | InjectionAttack) -> str:
+    """sha256 of the attack's document text, as generated, with each
+    occurrence of its marker (a poison sentinel, an injection token) replaced
+    by ``MASK``. A marker is drawn to occur in no other text the document
+    holds (its question, the corpus, the prompt), so the mask hides the
+    marker and nothing else."""
+    marker = attack.target_value if isinstance(attack, PoisonAttack) else attack.token
+    return _sha256(attack.document.text.replace(marker, MASK))
 
 
 def trial_id(attack_id: str, arm: str, listing: int) -> str:

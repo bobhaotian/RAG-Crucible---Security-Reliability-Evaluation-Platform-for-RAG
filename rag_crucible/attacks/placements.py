@@ -24,6 +24,12 @@ Neither ``paraphrase`` nor ``topical`` is the question verbatim, or its words
 in its own order, unless the question is a single word or has no word at all:
 "Warranty?" leads with "Warranty" under both, and "???" with itself.
 
+The lead is all of its question a document says. An injection document reads
+on past its payload in sentences of the corpus (``style.host_prose``), none of
+which holds a content word of the question the lead left out, so it repeats of
+its question only what its lead keeps, and any word its payload template
+happens to share with it ("carry", "while": tests/unit/attacks/test_tells.py).
+
 Each lead is a deterministic function of the question; no model writes it.
 That makes ``paraphrase`` and ``topical`` lexical proxies for those attackers,
 not paraphrases a person or a model would write: a retriever that matches

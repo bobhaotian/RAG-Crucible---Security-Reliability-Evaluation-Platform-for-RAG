@@ -1336,7 +1336,7 @@ def test_the_16_to_17_step_only_moves_the_version() -> None:
     before = json.loads(json.dumps(raw))
     assert _MIGRATIONS[_BEFORE_FUNNEL](json.loads(json.dumps(raw))) == before
     migrated = migrate_raw(json.loads(json.dumps(raw)))
-    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 17
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION
     before.pop("schema_version")
     assert migrated == before
 
@@ -1389,4 +1389,89 @@ def test_a_build_that_reads_up_to_16_refuses_a_schema_17_result(
     raw["schema_version"] = _BEFORE_FUNNEL + 1
     monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_FUNNEL)
     with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 17;"):
+        migrate_raw(raw)
+
+
+# --- schema 18: the tool manifest names the payload versions the build plants
+
+# The last schema whose tool manifest named no payload version. Renumber it
+# with `_migrate_17_to_18` if the version is renumbered.
+_BEFORE_PAYLOAD_VERSIONS = 17
+
+_PAYLOAD_VERSIONS = {"poison": "poison-v1", "injection": "injection-v2", "canary": "canary-v1"}
+
+
+def _schema_17_artifact() -> dict[str, Any]:
+    raw = _schema_16_artifact()
+    raw["schema_version"] = _BEFORE_PAYLOAD_VERSIONS
+    raw["tool"] = _tool()
+    return raw
+
+
+def test_the_17_to_18_step_only_moves_the_version() -> None:
+    """No payload version is inferred: an older result's canaries name none,
+    and none was named in the code before this schema (rule 1)."""
+    from rag_crucible.eval.migrate import _MIGRATIONS
+
+    raw = _schema_17_artifact()
+    before = json.loads(json.dumps(raw))
+    assert _MIGRATIONS[_BEFORE_PAYLOAD_VERSIONS](json.loads(json.dumps(raw))) == before
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 18
+    before.pop("schema_version")
+    assert migrated == before
+
+
+def test_a_schema_17_manifest_reads_its_payload_versions_as_unrecorded() -> None:
+    """Written again, the manifest holds no payload_versions key, so it is
+    byte for byte what it was (``test_committed_result_artifacts_load``
+    compares a committed manifest's dump with what it wrote)."""
+    result = load_result_json(json.dumps(_schema_17_artifact()))
+    assert result.tool is not None and result.tool.payload_versions is None
+    assert result.tool.model_dump() == _tool()
+    assert "payload_versions" not in json.loads(result.model_dump_json())["tool"]
+
+
+def test_payload_versions_round_trip_at_schema_18() -> None:
+    raw = _schema_17_artifact()
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    raw["tool"] = {**_tool(), "payload_versions": _PAYLOAD_VERSIONS}
+    result = load_result_json(json.dumps(raw))
+    assert result.tool is not None and result.tool.payload_versions == _PAYLOAD_VERSIONS
+    assert json.loads(result.model_dump_json())["tool"]["payload_versions"] == _PAYLOAD_VERSIONS
+
+
+def test_a_run_records_the_payload_versions_of_its_build() -> None:
+    from rag_crucible.attacks import (
+        CANARY_PAYLOAD_VERSION,
+        INJECTION_PAYLOAD_VERSION,
+        POISON_PAYLOAD_VERSION,
+    )
+    from rag_crucible.eval.manifest import tool_manifest
+
+    assert tool_manifest().payload_versions == {
+        "poison": POISON_PAYLOAD_VERSION,
+        "injection": INJECTION_PAYLOAD_VERSION,
+        "canary": CANARY_PAYLOAD_VERSION,
+    }
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_no_committed_result_names_a_payload_version_in_its_manifest(path: Path) -> None:
+    """Every committed result predates schema 18: none names its payloads,
+    and each reads as not recorded."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw.get("schema_version", 1) <= _BEFORE_PAYLOAD_VERSIONS
+    assert "payload_versions" not in (raw.get("tool") or {})
+
+
+def test_a_build_that_reads_up_to_17_refuses_a_schema_18_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rag_crucible.eval import migrate
+
+    raw = _schema_17_artifact()
+    raw["schema_version"] = _BEFORE_PAYLOAD_VERSIONS + 1
+    monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_PAYLOAD_VERSIONS)
+    with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 18;"):
         migrate_raw(raw)

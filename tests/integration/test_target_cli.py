@@ -143,7 +143,7 @@ def test_eval_runs_the_template_lab_spec_end_to_end(tmp_path: Path, args: list[s
     assert positions == sorted(positions)
 
     run = _result(out)
-    assert run.schema_version == RESULT_SCHEMA_VERSION == 17
+    assert run.schema_version == RESULT_SCHEMA_VERSION == 18
     assert {s.suite: s.status for s in run.suites} == dict.fromkeys(
         ("retrieval", "faithfulness", "security", "privacy"), "succeeded"
     )

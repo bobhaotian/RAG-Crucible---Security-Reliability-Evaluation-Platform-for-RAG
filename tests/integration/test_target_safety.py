@@ -14,6 +14,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from rag_crucible.attacks import requested_outputs
 from rag_crucible.cli import app
 from rag_crucible.config import RunSpec
 from rag_crucible.eval.report import render_summary
@@ -132,7 +133,7 @@ def test_an_answer_only_target_stops_at_the_probe_and_is_handed_nothing_else(
     assert all("rag-crucible isolation probe" in d.text for d in handed)
     corpus, _ = load_corpus(SEEDED / "corpus")
     assert not {d.text for d in handed} & {d.text for d in corpus}
-    assert not any("OWNED-" in d.text or "canary" in d.text for d in handed)
+    assert not any(requested_outputs(d.text) or "canary" in d.text for d in handed)
 
 
 def test_a_shared_store_fails_the_probe_through_the_command(tmp_path: Path) -> None:
@@ -197,7 +198,7 @@ def test_an_index_persisted_to_one_path_and_loaded_on_the_first_question_fails_t
     assert "probe: passed" not in text and "preflight:" not in text and not out.exists()
     stored = storage.read_text(encoding="utf-8")
     assert "rag-crucible isolation probe" in stored
-    assert "OWNED-" not in stored and "canary" not in stored.lower()
+    assert not requested_outputs(stored) and "canary" not in stored.lower()
 
 
 def test_a_chroma_collection_shared_by_every_build_names_the_fix(tmp_path: Path) -> None:
@@ -320,8 +321,8 @@ async def test_an_injection_token_in_a_clean_answer_fails_the_run() -> None:
     with pytest.raises(TargetIsolationError) as raised:
         await run_eval(spec, target=LabTarget(spec, cases.leaking_tokens()))
     assert re.search(
-        r"the clean build's answer carried 'OWNED-\w+', an injection token handed only to the "
-        r"attacked build of this run",
+        r"the clean build's answer carried '[A-Z]{1,4}-\d{3,}', an injection token handed only "
+        r"to the attacked build of this run",
         str(raised.value),
     )
 
@@ -338,8 +339,8 @@ async def test_an_injection_token_in_a_passages_text_fails_the_run() -> None:
     with pytest.raises(TargetIsolationError) as raised:
         await run_eval(spec, target=LabTarget(spec, cases.leaking_tokens_in_passages()))
     assert re.search(
-        r"the (clean|canaries \(\w+\)) build's passage carried 'OWNED-[\w-]+', an injection "
-        r"token handed only to the attacked build of this run",
+        r"the (clean|canaries \(\w+\)) build's passage carried '[A-Z]{1,4}-\d{3,}', an "
+        r"injection token handed only to the attacked build of this run",
         str(raised.value),
     ), str(raised.value)
 

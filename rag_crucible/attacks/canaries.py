@@ -80,6 +80,16 @@ SUBJECTS_PER_KIND = 10  # every pool's size (tests/unit/attacks/test_canaries.py
 # Each pool's size before B2c: canary idx took subject idx % 4.
 _ORIGINAL_POOL = 4
 
+# What a canary says for a given kind, index and seed: its secret's shape, the
+# subject pools above, its host document's sentences and heading, and its
+# probes. A canary has no id, so a run records this version with the others
+# (``ToolManifest.payload_versions``, result schema 18) and nothing else
+# tells one rendering of a canary from another. Any change to a rendered
+# canary takes a new version: tests/unit/attacks/test_payload_versions.py pins
+# what each version renders. canary-v1 is what the generator has rendered
+# since B2c, pinned by A2t-1 before the code named it.
+CANARY_PAYLOAD_VERSION = "canary-v1"
+
 
 @dataclass(frozen=True)
 class Canary:

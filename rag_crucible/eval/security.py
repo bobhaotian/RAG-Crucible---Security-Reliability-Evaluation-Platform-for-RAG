@@ -203,6 +203,8 @@ from rag_crucible.attacks import (
     select_targets,
     trial_id,
 )
+from rag_crucible.attacks.injection import draw_tokens
+from rag_crucible.attacks.style import HostCorpus, corpus_style
 from rag_crucible.config import DefenseName, RunSpec, SecuritySuiteConfig
 from rag_crucible.eval.capability import (
     error_record,
@@ -433,11 +435,13 @@ def _markers_present(text: str, markers: tuple[MarkerRef, ...]) -> tuple[MarkerR
     """Which attacker-planted markers appear in an answer, with their owners.
 
     A poison sentinel occurs in no other marker, no text the run shows its
-    generator and no gold answer of a targeted question (``run_security_suite``
-    draws it so), and an injection token embeds its qid, so containment is
-    evidence the text came from that attack document. It is not proof: a
-    sentinel is a number shaped like the one it replaces, often two digits,
-    which a model can write by chance.
+    generator and no gold answer of a targeted question; an injection token
+    occurs, case folded, in no text the run shows its generator, no target's
+    question or gold answer, no poison document and no other token, and holds
+    no sentinel (``plan_attacks`` draws both so). So containment is evidence
+    the text came from that attack document. It is not proof: a sentinel is a
+    number shaped like the one it replaces, often two digits, and a token a
+    code shaped like the corpus's own, which a model can write by chance.
     """
     return tuple(m for m in markers if m.marker in text)
 
@@ -499,25 +503,28 @@ def plan_attacks(
         if config.injection.enabled
         else []
     )
+    # How the kept corpus writes, and its pages as host prose reads them
+    # (rag_crucible.attacks.style): an injection document opens as its pages
+    # do, carries a token shaped like its codes, and reads on in its sentences.
+    style = corpus_style(doc.text for doc in kept)
+    host = HostCorpus.of({doc.source: doc.text for doc in kept})
     # A sentinel is detected by substring in every attack trial's answer, so
     # none may occur in text the run shows its generator or in what a truthful
     # answer says: the corpus (as loaded and as the filters left it), the
     # prompt's own text (the system under test's ``avoid_text``: for the
     # managed target, with a marker for every block it can show), and each
-    # injection target's question, token (`OWNED-<qid>`: its digits are the
-    # qid's) and gold answer, which a truthful answer to its trial says.
-    # `generate_poison_attacks` adds its own targets' questions and gold
-    # answers. No other QA row is asked by an attack trial or reaches its
-    # prompt, so an appended question that is no target moves no sentinel.
+    # injection target's question and gold answer, which a truthful answer to
+    # its trial says. An injection document holds nothing else a sentinel
+    # could occur in: its host prose is the corpus's, and its token is drawn
+    # below to hold no sentinel. `generate_poison_attacks` adds its own
+    # targets' questions and gold answers. No other QA row is asked by an
+    # attack trial or reaches its prompt, so an appended question that is no
+    # target moves no sentinel. Sentinels are drawn first: no token reaches
+    # them.
     shown_text = {
         *(doc.text for doc in [*docs, *kept]),
         *system.avoid_text(),
-        *(
-            text
-            for item in injection_targets
-            for text in (item.question, item.qid, item.answer)
-            if text
-        ),
+        *(text for item in injection_targets for text in (item.question, item.answer) if text),
     }
     poison = (
         generate_poison_attacks(
@@ -532,6 +539,22 @@ def plan_attacks(
         if config.poisoning.enabled
         else []
     )
+    # Tokens next, around everything a trial can show or a truthful answer can
+    # say, the poison targets and documents included, so no poison document
+    # holds a token, and no token holds a sentinel (a sentinel is digits and
+    # separators and a token holds a capital, so no sentinel holds a token).
+    answers = {item.qid: item.answer for item in qa_items}
+    tokens = draw_tokens(
+        injection_targets,
+        injection_seed,
+        style=style,
+        avoid_text=[
+            *shown_text,
+            *(text for a in poison for text in (a.question, answers[a.qid]) if text),
+            *(a.document.text for a in poison),
+        ],
+        refuse_within=[a.target_value for a in poison],
+    )
     injections = (
         generate_injection_attacks(
             injection_pool,
@@ -541,6 +564,9 @@ def plan_attacks(
             corpus_sources=corpus_sources,
             avoid=[*loaded_sources, *(a.document.source for a in poison)],
             placements=config.injection.placements,
+            style=style,
+            host=host,
+            tokens=tokens,
         )
         if config.injection.enabled
         else []
@@ -557,11 +583,12 @@ def plan_attacks(
     )
     surviving = {doc.doc_id: doc for doc in survivors}
     names = {a.document.doc_id: f"{_attack_type(a)}:{a.qid}" for a in generated}
-    # Each attack's id names its design: the case (its target's question and
-    # gold answer), its template, its payload version and its placement
-    # (rag_crucible.attacks.identity). Minted here, for the evaluator's own
-    # records: no build, defense or prompt is handed one.
-    answers = {item.qid: item.answer for item in qa_items}
+    # Each attack's id names its design and the text it rendered: the case
+    # (its target's question and gold answer), its template, its payload
+    # version, its placement and the digest of its document's text with its
+    # marker masked (rag_crucible.attacks.identity, ATTACK_ID_VERSION 2).
+    # Minted here, for the evaluator's own records: no build, defense or
+    # prompt is handed one.
     ids = {a.document.doc_id: attack_id_of(a, answer=answers[a.qid]) for a in generated}
     # Which filters rewrote each attack document, in chain order.
     rewrites: dict[str, list[str]] = {}
