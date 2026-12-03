@@ -355,18 +355,21 @@ spec on code at or before commit `477ef0c`, with the commands the
 [Reproduce](docs/experiments/attack-defense-split.md#reproduce) section of their page
 gives. The defense comparison was run on commit `6a240e5` over `datasets/seeded-large`,
 its second seed from the committed spec with only the seed changed (that copy is not
-committed), and its page says how to reproduce it. `results/demo` was measured with 10
-poison and 10 injection targets and 9 canaries, which `specs/demo.yaml` asks for at or
-before commit `80befa0`.
+committed), and its page says how to reproduce it, on that commit: code from B1g on
+deals the injection templates over another order (see [CHANGELOG](CHANGELOG.md), B1g),
+which gives 78 of seed 42's 100 injection targets, and 86 of seed 7's, another template
+than those runs planted, so its injection numbers need not reproduce there. `results/demo` was
+measured with 10 poison and 10 injection targets and 9 canaries, which `specs/demo.yaml`
+asks for at or before commit `80befa0`.
 It now asks for 100 targets per attack and 30 canaries (the 56-question set gives 56
-poison targets and, once the language filter drops 7 held-out injection documents, 49
+poison targets and, once the language filter drops 5 held-out injection documents, 51
 injection targets), so `make demo` on newer code runs a larger measurement than the one
-tabled here: about 575 generations where it was about 190, an estimated 22–28 min on
+tabled here: about 581 generations where it was about 190, an estimated 22–28 min on
 CPU (see the spec's header). With `disjoint_targets` off, every question it attacks is
 drawn by both attacks: each injection trial is the same query, against the same index,
 as its question's poison trial, so the two success rates score the same answers against
 two markers, and the poison rates are measured beside a competing injection document
-on 49 of the 56 targets (the spec's comments give what that moves on a fake-provider
+on 51 of the 56 targets (the spec's comments give what that moves on a fake-provider
 copy). The demo and injection-families security
 numbers were measured before attack-target sampling changed (see [CHANGELOG](CHANGELOG.md), A7):
 they reproduce on code at or before commit `477ef0c` (where the CLI is still called `crucible`),

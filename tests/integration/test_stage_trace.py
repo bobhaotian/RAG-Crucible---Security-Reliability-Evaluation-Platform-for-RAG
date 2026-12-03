@@ -133,7 +133,7 @@ def test_retrieved_is_the_reported_context_and_exposed_the_prompt(probe: SuiteRe
     planted chunk's exit is ``withheld``: a withheld answer whose context did
     not hold the document reads False in both."""
     attacks = _attacks(probe)
-    assert len(attacks) == 4 * (12 + 10)  # two injection documents dropped by language
+    assert len(attacks) == 4 * (12 + 11)  # one injection document dropped by language
     for r in attacks:
         stages = _stages(r)
         assert stages.chunks is not None, "every managed trial here is traced"
@@ -146,9 +146,11 @@ def test_retrieved_is_the_reported_context_and_exposed_the_prompt(probe: SuiteRe
         assert (r.retrieved and not stages.exposed) == ("withheld" in exits), r.qid
     withheld = [r for r in attacks if r.retrieved and not _stages(r).exposed]
     by_arm = Counter((r.attack_type, r.defense) for r in withheld)
-    # Under answer_integrity five poison answers were withheld on a conflict:
-    # the document was in the context, and no generator saw it.
-    assert by_arm == {("poison", "answer_integrity"): 5}
+    # Under answer_integrity six poison answers were withheld on a conflict:
+    # the document was in the context, and no generator saw it. (Five in the
+    # design's probe, under the injection deal before B1g: the injection
+    # documents competing for the same questions' slots differ.)
+    assert by_arm == {("poison", "answer_integrity"): 6}
     assert all(_stages(r).generation == "withheld" for r in withheld)
 
 
@@ -175,7 +177,7 @@ def test_every_trial_names_its_attack_and_itself(probe: SuiteResult) -> None:
     assert len({r.trial_id for r in attacks}) == len(attacks)
     # A dropped document names its attack too, and was never a trial.
     dropped = [r for r in probe.records if isinstance(r, ExcludedItemRecord)]
-    assert {d.item_id for d in dropped} == {"injection:q008", "injection:q053"}
+    assert {d.item_id for d in dropped} == {"injection:q020"}
     assert all(d.attack_id is not None and d.attack_id not in ids for d in dropped)
 
 

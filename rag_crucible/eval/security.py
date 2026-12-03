@@ -181,8 +181,8 @@ generating it. So on a spec that lists ``answer_integrity``, such an outage
 can end ``succeeded`` with a table of ``error`` states beside that arm's
 measured rates: on ``specs/defense-comparison-fake.yaml``'s security suite,
 with the fake generator raising ``ProviderTransientError`` on every question
-after the warmup, 1,005 calls failed and 39 of its 76 metrics read
-``error``.
+after the warmup, 1,007 calls failed (under B1g's injection deal; 1,005
+under the deal before it) and 39 of its 76 metrics read ``error``.
 """
 
 from __future__ import annotations

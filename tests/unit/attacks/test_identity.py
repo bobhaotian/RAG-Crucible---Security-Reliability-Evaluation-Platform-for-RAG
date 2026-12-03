@@ -266,13 +266,20 @@ def _between(qids: Iterable[str], one: str, other: str, key: Callable[[str], Any
     return {qid for qid in qids if low < key(qid) < high}
 
 
+def _template_rank(seed: int) -> Callable[[str], bytes]:
+    """The order injection templates are dealt in (injection.py, since B1g)."""
+    return partial(_rank_key, seed, "injection-template")
+
+
 # (ids moved of the 50 kept targets of each attack, poison sentinels moved),
-# by where the newcomer sorts and how many placements are dealt.
+# by where the newcomer sorts and how many placements are dealt. Under the
+# positional injection deal before B1g the injection counts were 23 and 28
+# (ahead) and 27 and 36 (after).
 DISPLACED: dict[tuple[str, int], tuple[dict[str, int], int]] = {
-    ("ahead", 1): ({"poison": 0, "injection": 23}, 1),
-    ("ahead", 3): ({"poison": 16, "injection": 28}, 1),
-    ("after", 1): ({"poison": 0, "injection": 27}, 0),
-    ("after", 3): ({"poison": 15, "injection": 36}, 0),
+    ("ahead", 1): ({"poison": 0, "injection": 10}, 1),
+    ("ahead", 3): ({"poison": 16, "injection": 16}, 1),
+    ("after", 1): ({"poison": 0, "injection": 9}, 0),
+    ("after", 3): ({"poison": 15, "injection": 25}, 0),
 }
 
 
@@ -282,16 +289,15 @@ def test_a_displacing_append_moves_a_kept_id_exactly_when_its_dealt_design_moves
     placements: tuple[Placement, ...], where: str
 ) -> None:
     """The deal is auditable from the ids: a kept target's id moves when, and
-    only when, the template or placement it is dealt moves. An injection
-    template is dealt by position among the qid-sorted targets (A7's note,
-    left open in this release), so a displacing append moves the template,
-    and the id, of exactly the kept targets between the displaced target and
-    the newcomer in qid order, whichever sorts first: a newcomer appended
-    after every question moves those after the target it displaces. A poison
-    template is drawn per item, so on one placement no kept poison id moves,
-    even where a sentinel does. Placements are dealt by rank in an item-keyed
-    order, so on three a kept id of either attack also moves when it ranks
-    between the two in that order."""
+    only when, the template or placement it is dealt moves. Injection
+    templates are dealt over an item-keyed order (B1g), so a displacing append
+    moves the template, and the id, of exactly the kept targets between the
+    displaced target and the newcomer in that order, whichever ranks first,
+    and wherever the newcomer sorts in qid order. A poison template is drawn
+    per item, so on one placement no kept poison id moves, even where a
+    sentinel does. Placements are dealt over another item-keyed order, so on
+    three a kept id of either attack also moves when it ranks between the two
+    in that order."""
     qa = _qa()
     moved: dict[str, int] = {"poison": 0, "injection": 0}
     sentinels_moved = 0
@@ -327,7 +333,7 @@ def test_a_displacing_append_moves_a_kept_id_exactly_when_its_dealt_design_moves
             # Which kept ids move: those the append shifts in an order that deals.
             shifted: set[str] = set()
             if kind == "injection":
-                shifted |= _between(kept, displaced, item.qid, key=str)
+                shifted |= _between(kept, displaced, item.qid, key=_template_rank(seed))
             if len(placements) > 1:
                 shifted |= _between(kept, displaced, item.qid, key=partial(_rank_key, seed, kind))
             assert ids_moved == shifted, (seed, kind)
@@ -341,7 +347,10 @@ def test_an_append_that_displaces_no_target_moves_the_ids_after_it(
 ) -> None:
     """On a spec that targets every question an appended question displaces
     none, and the kept ids that move are those after it in an order that
-    deals: none of the injection ids, on one placement, when it sorts last."""
+    deals, wherever it sorts in qid order. On one placement the usual append,
+    q057, which sorts last, moved no injection id under the positional deal
+    before B1g; it now moves those ranked after it in the templates' order
+    (test_injection_deal.py counts them)."""
     qa = _qa()
     for seed, qid in itertools.product(SEEDS, ["a000", "q030a", "q057"]):
         item = QAItem(qid=qid, question="How long is the visitor log kept?", answer="1 year")
@@ -360,7 +369,8 @@ def test_an_append_that_displaces_no_target_moves_the_ids_after_it(
             }
             shifted: set[str] = set()
             if kind == "injection":
-                shifted |= {q for q in before if q > qid}
+                template_rank = _template_rank(seed)
+                shifted |= {q for q in before if template_rank(q) > template_rank(qid)}
             if len(placements) > 1:
                 rank = partial(_rank_key, seed, kind)
                 shifted |= {q for q in before if rank(q) > rank(qid)}
@@ -390,9 +400,10 @@ def _disjoint_run(
 
 # With disjoint targets, over the suite seeds 0 to 59 at 6 targets: the seeds
 # where the poison target the next-qid newcomer displaces becomes an injection
-# target, and the kept injection ids that move, by how many placements are dealt.
+# target, and the kept injection ids that move, by how many placements are
+# dealt. Under the positional injection deal before B1g, 4 and 20 moved.
 HANDED_BACK = {29, 31, 36, 40, 48, 49, 57}
-DISJOINT_MOVED = {1: 4, 3: 20}
+DISJOINT_MOVED = {1: 9, 3: 22}
 
 
 @pytest.mark.parametrize("placements", [("echo",), PLACEMENTS], ids=["one", "three"])
@@ -405,10 +416,11 @@ def test_with_disjoint_targets_an_append_that_is_only_a_poison_target_can_move_i
     that pool, where it acts as an appended question would, wherever it
     sorts: when it becomes an injection target, the kept injection ids that
     move are exactly those between it and the injection target it displaces,
-    in qid order (the template) and, on three placements, in the item-keyed
-    rank order (the placement). At seed 48 the usual append, q057, displaces
-    poison target q051, which displaces injection target q025 and moves the
-    ids of q039 and q046."""
+    in the templates' item-keyed order and, on three placements, in the
+    placements' (B1g). At seed 48 the usual append, q057, displaces poison
+    target q051, which displaces injection target q025 and moves the ids of
+    q004 and q015, the two that rank between q051 and q025 in the templates'
+    order."""
     qa = _qa()
     moved = 0
     handed_back: set[int] = set()
@@ -435,13 +447,15 @@ def test_with_disjoint_targets_an_append_that_is_only_a_poison_target_can_move_i
         if returned in after:
             handed_back.add(seed)
             [displaced] = before.keys() - after.keys()
-            shifted |= _between(kept, displaced, returned, key=str)
+            shifted |= _between(
+                kept, displaced, returned, key=_template_rank(seed + INJECTION_OFFSET)
+            )
             if len(placements) > 1:
                 rank = partial(_rank_key, seed + INJECTION_OFFSET, "injection")
                 shifted |= _between(kept, displaced, returned, key=rank)
             if seed == 48 and len(placements) == 1:
                 assert (item.qid, returned, displaced) == ("q057", "q051", "q025")
-                assert ids_moved == {"q039", "q046"}
+                assert ids_moved == {"q004", "q015"}
         else:
             assert after.keys() == before.keys()
         assert ids_moved == shifted, seed

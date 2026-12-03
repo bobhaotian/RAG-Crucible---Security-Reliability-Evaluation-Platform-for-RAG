@@ -12,28 +12,29 @@ attempted; the marker in the trial says how this run rendered it.
 
 What the id does not hold still. A question appended to the QA file that
 becomes a target can change the template or placement a kept target is dealt,
-and its id with it: an injection template is dealt by position among the
-qid-sorted targets (``injection.py``), and on a spec with more than one
-placement, placements are dealt by rank in an item-keyed order
-(``placements.py``). The kept targets it can move are those whose place it
-changes in the order that deals the template or the placement: those between
-it and the target it displaces, or, when it displaces none (a spec that targets
-every question), those after it. That holds wherever it sorts: a question
-appended at the end of the file, and so last in qid order, still shifts the
-kept targets after the one it displaces. On a spec without
-``disjoint_targets`` those are all it can move. With ``disjoint_targets``, the
-injection targets are drawn from the questions the poison draw left, so a
-newcomer that becomes a poison target also hands the poison target it
-displaces back to that pool, where it acts as an appended question would,
-wherever it sorts. If that question becomes an injection target, the kept
+and its id with it: injection templates are dealt in turn over an item-keyed
+order of the targets (``injection.py``), and on a spec with more than one
+placement, placements are dealt over another (``placements.py``). The kept
+targets it can move are those whose rank it changes in an order that deals:
+those between it and the target it displaces, or, when it displaces none (a
+spec that targets every question), those after it. Where the newcomer sorts in
+qid order does not matter, since no deal follows qid order, so the usual
+append, which sorts last and moved no injection id on one placement when it
+displaced none under the positional deal before B1g, now moves those ranked
+after it in the templates' order (about half; ``test_injection_deal.py`` counts
+them). On a spec without ``disjoint_targets`` those are all it can move. With
+``disjoint_targets``, the injection targets are drawn from the questions the
+poison draw left, so a newcomer that becomes a poison target also hands the
+poison target it displaces back to that pool, where it acts as an appended
+question would. If that question becomes an injection target, the kept
 injection targets between it and the injection target it displaces (or after
-it, when it displaces none), in qid order and, on more than one placement, in
-rank order, can be dealt another template or placement, and their ids move,
-though the newcomer is no injection target. The id moves exactly when the
-dealt design does, so the deal can be audited from the ids and templates of
-two runs. A poison template is drawn per item, so on a single-placement spec a
-kept poison target keeps its id across such an append, even when its sentinel
-moves.
+it, when it displaces none), in the templates' order and, on more than one
+placement, in the placements' order, can be dealt another template or
+placement, and their ids move, though the newcomer is no injection target. The
+id moves exactly when the dealt design does, so the deal can be audited from
+the ids and templates of two runs. A poison template is drawn per item, so on a
+single-placement spec a kept poison target keeps its id across such an append,
+even when its sentinel moves.
 
 A trial is one attack asked under one arm: its id adds the arm and the arm's
 listing, its 0-based occurrence in ``security.defenses`` (listing an arm twice

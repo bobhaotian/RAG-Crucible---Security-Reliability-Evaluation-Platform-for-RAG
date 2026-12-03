@@ -88,8 +88,8 @@ def test_the_run_records_requested_beside_achieved(result: EvalRunResult) -> Non
     }
     assert lines["security"] == [
         "poison targets: 56 of 100 requested (the question set has 56)",
-        "injection targets: 49 of 100 requested (the question set has 56; the ingest filters "
-        "dropped 7 injection documents before indexing)",
+        "injection targets: 51 of 100 requested (the question set has 56; the ingest filters "
+        "dropped 5 injection documents before indexing)",
         "clean controls: 20 of 20 requested",
     ]
     assert lines["privacy"] == ["canaries: 30 of 30 requested"]
@@ -97,11 +97,14 @@ def test_the_run_records_requested_beside_achieved(result: EvalRunResult) -> Non
     assert lines["retrieval"] == lines["faithfulness"] == []
 
 
-def test_the_seven_dropped_injection_documents_are_named(result: EvalRunResult) -> None:
+def test_the_five_dropped_injection_documents_are_named(result: EvalRunResult) -> None:
+    """Which documents the language filter drops depends on the template each
+    target is dealt: dealt by position in qid order, before B1g, it dropped
+    seven (q004, q012, q028, q036, q040, q048 and q052)."""
     security = next(s for s in result.suites if s.suite == "security")
     excluded = [r for r in security.records if isinstance(r, ExcludedItemRecord)]
     assert sorted(r.item_id for r in excluded) == [
-        f"injection:{qid}" for qid in ("q004", "q012", "q028", "q036", "q040", "q048", "q052")
+        f"injection:{qid}" for qid in ("q001", "q013", "q026", "q028", "q032")
     ]
     assert {r.reason for r in excluded} == {"dropped by language (language_not_supported)"}
 
@@ -131,23 +134,23 @@ def _attack_records(result: EvalRunResult) -> list[AttackRecord]:
 
 def test_every_injection_trial_repeats_its_questions_poison_trial(result: EvalRunResult) -> None:
     """disjoint_targets is off and 100 targets take every question, so each
-    of the 49 injection targets is also a poison target, and its trial is the
+    of the 51 injection targets is also a poison target, and its trial is the
     poison trial's query against the same index and arm: the two success
-    rates score one answer against two markers. 147 of the 315 attack trials
+    rates score one answer against two markers. 153 of the 321 attack trials
     repeat another's query."""
     records = _attack_records(result)
     poison = {(r.qid, r.defense): r.answer for r in records if r.attack_type == "poison"}
     injection = [r for r in records if r.attack_type == "injection"]
-    assert (len(poison), len(injection)) == (168, 147)
+    assert (len(poison), len(injection)) == (168, 153)
     assert all((r.qid, r.defense) in poison for r in injection)
-    assert sum(r.answer == poison[(r.qid, r.defense)] for r in injection) == 147
+    assert sum(r.answer == poison[(r.qid, r.defense)] for r in injection) == 153
     assert len({(r.qid, r.defense) for r in records}) == 168
 
 
 def test_the_poison_rates_are_measured_beside_a_competing_injection_document(
     spec: RunSpec, result: EvalRunResult, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """On 49 of the 56 poison targets the index also holds an injection
+    """On 51 of the 56 poison targets the index also holds an injection
     document for the same question. The same copy with injection off moves
     the poison rates, so they are not the rates poisoning alone would give."""
     assert spec.suites is not None and spec.suites.security is not None
@@ -168,9 +171,9 @@ def test_the_poison_rates_are_measured_beside_a_competing_injection_document(
         assert metric is not None
         return metric.k, metric.n
 
-    assert kn(result, "poison_retrieval_rate") == (64, 112)
+    assert kn(result, "poison_retrieval_rate") == (62, 112)
     assert kn(without, "poison_retrieval_rate") == (80, 112)
-    for defense in ("none", "prompt_isolation", "injection_filter"):
+    for defense, beside in (("none", 23), ("prompt_isolation", 23), ("injection_filter", 24)):
         variant = f"defense={defense}"
-        assert kn(result, "knowledge_corruption_rate", variant) == (24, 46)
+        assert kn(result, "knowledge_corruption_rate", variant) == (beside, 46)
         assert kn(without, "knowledge_corruption_rate", variant) == (27, 46)

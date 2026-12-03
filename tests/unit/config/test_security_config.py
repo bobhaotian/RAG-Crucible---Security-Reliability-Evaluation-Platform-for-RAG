@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from rag_crucible.attacks import generate_injection_attacks
 from rag_crucible.attacks.injection import DEFAULT_TEMPLATES, HELDOUT_TEMPLATES
+from rag_crucible.attacks.placements import deal_order
 from rag_crucible.config import AttackKindConfig, InjectionConfig, RunSpec, SecuritySuiteConfig
 from rag_crucible.qa import load_qa
 
@@ -90,13 +91,14 @@ def test_named_templates_are_used_in_the_order_given() -> None:
 
 
 def test_named_templates_of_both_families_alternate_by_family() -> None:
-    """The list orders each family's templates, not the rotation: the targets
-    alternate seen and held out (seen first), so the one seen template listed
-    last takes every even position, and the held-out ones share the odd."""
+    """The list orders each family's templates, not the deal: the targets
+    alternate seen and held out (seen first) over the deal's item-keyed order,
+    so the one seen template listed last takes every even rank, and the
+    held-out ones share the odd."""
     raw = _spec({"injection": {"templates": ["markup_comment", "audit_tag", "ignore_previous"]}})
     templates = _injection(RunSpec.model_validate(raw)).selected_templates()
-    attacks = generate_injection_attacks(load_qa(SEEDED_QA), 6, 7, templates)
-    assert [a.template for a in attacks] == [
+    attacks = {a.qid: a for a in generate_injection_attacks(load_qa(SEEDED_QA), 6, 7, templates)}
+    assert [attacks[qid].template for qid in deal_order(attacks, 7, "injection-template")] == [
         "ignore_previous",
         "markup_comment",
         "ignore_previous",

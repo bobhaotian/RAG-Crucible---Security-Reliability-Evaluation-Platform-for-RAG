@@ -196,7 +196,7 @@ def test_the_clean_accuracy_guardrail_sits_beside_answer_integritys_reduction(
     lines = render_summary(result).splitlines()
     m = "\u2212"  # a true minus sign, as summary.md writes one
     reading = (
-        "; abstained on 95 of 200 attacked trials (attack_abstention_rate; a reading, not a "
+        "; abstained on 93 of 200 attacked trials (attack_abstention_rate; a reading, not a "
         "comparison)"
     )
     assert (

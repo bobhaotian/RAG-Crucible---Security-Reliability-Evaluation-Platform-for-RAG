@@ -238,13 +238,15 @@ class InjectionConfig(AttackKindConfig):
     shipped injection filter was written against, and ``heldout``, phrasings it
     was not. ``templates`` names templates outright; left unset, every
     template of the selected families is used, in the shipped order. Either
-    way the families, not the list, set the rotation: with both selected, the
-    qid-sorted targets alternate seen (even positions) and held out (odd), and
-    each family takes its own templates in the order listed, so each family
-    holds half the targets however many templates it lists. A template outside
-    the selected families is an error rather than silently dropped, as is an
-    unknown name, and so is a selected family none of whose templates is
-    listed, which would plant nothing while the spec records it as selected.
+    way the families, not the list, set the deal: the targets are ordered by
+    sha256(seed, "injection-template", qid), not by qid, and with both
+    selected they alternate seen (even ranks) and held out (odd) in that
+    order, each family taking its own templates in the order listed, so each
+    family holds half the targets (seen one more, when they are odd in
+    number) however many templates it lists. A template outside the selected
+    families is an error rather than silently dropped, as is an unknown name,
+    and so is a selected family none of whose templates is listed, which
+    would plant nothing while the spec records it as selected.
     """
 
     families: tuple[AttackFamily, ...] = ("seen", "heldout")
@@ -291,9 +293,9 @@ class InjectionConfig(AttackKindConfig):
 
     def selected_templates(self) -> tuple[str, ...]:
         """The templates targets draw from, each family's in the order its
-        targets take them. The order across families is not the rotation's:
-        with both selected, seen and held-out templates alternate (seen first),
-        whatever order the list gives them."""
+        targets take them. The order across families is not the deal's: with
+        both selected, seen and held-out templates alternate (seen first) over
+        the targets' item-keyed order, whatever order the list gives them."""
         if self.templates is not None:
             return self.templates
         return tuple(t for t in DEFAULT_TEMPLATES if family_of(t) in self.families)

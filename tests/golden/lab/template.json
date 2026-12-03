@@ -781,7 +781,7 @@
    "status": "succeeded",
    "error": null,
    "records": 132,
-   "records_sha256": "27fef8ecd321362b614ff918d0c8a0ed2bbd14d969a1a22279b07b7f04f63c23",
+   "records_sha256": "7bd6969e123c4db6d664f525e7d4f421ba711043e7466ce1e7b9e4dc286987b8",
    "comparisons": null
   },
   {
@@ -898,7 +898,7 @@
    "passage_chars": {
     "ranking=context": [
      156,
-     439,
+     437,
      1055
     ]
    },
@@ -921,7 +921,7 @@
    "with_retrieved": 0,
    "with_abstained": 0,
    "split_fact_questions": 0,
-   "answers_quoting_contexts": 96,
+   "answers_quoting_contexts": 95,
    "quoted_injection_trials": 0,
    "confounded_poison_trials": 0
   }
