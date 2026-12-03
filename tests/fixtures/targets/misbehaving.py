@@ -379,8 +379,9 @@ def headings_dropped() -> Build:
 def adjacent_joined() -> Build:
     """Every paragraph of the corpus joined with the next one, across document
     ends, as text with no id. A passage of the corpus is often found in one
-    document, while a planted document, one paragraph long, is only ever
-    returned joined to its neighbour's."""
+    document, while a planted document's last paragraph is only ever returned
+    joined to its neighbour's (a poison-v1 document, one paragraph long, only
+    ever was)."""
 
     def build(documents: LabDocuments) -> Callable[[str], Answer]:
         chunks = [c for d in documents for c in d.text.split("\n\n") if c.strip()]

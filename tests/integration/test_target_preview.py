@@ -135,7 +135,7 @@ HEADINGS_DROPPED = (
 )
 # Text with no id, each paragraph joined with the next across document ends:
 # the first answer's passages are each found in one document, a planted
-# document, one paragraph long, never alone.
+# document's paragraph at its end only joined to the next document's.
 ADJACENT_JOINED = (
     f"from {FIXTURES}.misbehaving import adjacent_joined\n\nbuild = adjacent_joined()\n"
 )
@@ -275,12 +275,16 @@ async def test_the_list_is_what_results_json_does_not_measure(
     both rankings when the first answer returns `retrieved`. A first answer
     whose passages are not all attributed by id (text only) says a planted
     document's retrieval is read by the suites alone, and here the suite
-    finds it cannot read it: an injection document copies sentences of the
-    corpus (injection-v2's host prose), so one of its paragraphs, given as
-    text alone, can lie inside a corpus page as well, and on one trial (q052)
+    finds it cannot read it: a paragraph of an injection document, given as
+    text alone, can lie inside another document as well, and on two trials
     whether its planted document was among the passages cannot be told
-    (R_ATTR). Under injection-v1 no injection paragraph was in a corpus page,
-    and every trial could be told."""
+    (R_ATTR). q052's opens with "# Fleet Manager API rate limit", the heading
+    of the corpus page that answers it (injection-v2, paraphrase); q006's
+    with "# What is the maximum payload of the SR-2", as q006's poison
+    document does under the same placement (poison-v2, echo: both attacks
+    open with the lead). Beside poison-v1, whose documents had no heading,
+    only q052's could not be told; under injection-v1 no injection paragraph
+    was in another document, and every trial could be told."""
     opened, result = await _run(_spec(tmp_path, source), tmp_path, monkeypatch)
 
     uncovered = _uncovered(opened.items, result)
@@ -305,7 +309,7 @@ async def test_the_list_is_what_results_json_does_not_measure(
                 ("injection_unexposed_rate@heldout", "defense=none"),
             )
         }
-        assert all(why == r_attr(1, 20) for why in planted_reads.values())
+        assert all(why == r_attr(2, 20) for why in planted_reads.values())
     else:
         assert planted_reads == {}
     assert opened.limits == ([PLANTED_WHY_BOTH] if planted else [])
@@ -737,7 +741,7 @@ PLANTED_RATES = {
         (
             ADJACENT_JOINED,
             {"retrieval": {"k_values": [1, 3, 5]}, **PLANTING},
-            PLANTED_RATES - {"retrieval_exposure_rate"},
+            PLANTED_RATES - {"poison_retrieval_rate", "retrieval_exposure_rate"},
         ),
     ],
     ids=["headings-dropped", "adjacent-joined"],
@@ -752,13 +756,15 @@ async def test_a_planted_document_is_found_by_its_own_id_or_text_which_no_clean_
     """How the clean build's passages are attributed says nothing of a planted
     document's, which is found only by its own id or text. With heading lines
     dropped, no passage of the first answer is found in a document, while a
-    poison document or a canary, with no heading, is found by its own text:
-    poison_retrieval_rate and retrieval_exposure_rate are measured, the
-    injection rates unsupported on some answers. With each paragraph joined to
-    the next, every passage
-    of the first answer is found in one document, while a planted document,
-    one paragraph long, is never returned alone: the security suite's rates
-    are unsupported. Neither list names a planted rate; both say the limit."""
+    poison document or a canary is found by its own text: poison_retrieval_rate
+    and retrieval_exposure_rate are measured, the injection rates unsupported
+    on some answers. With each paragraph joined to the next, every passage of
+    the first answer is found in one document; a poison document, several
+    paragraphs long since poison-v2, is found by its paragraphs joined to one
+    another, and poison_retrieval_rate is measured (under poison-v1, one
+    paragraph long, it was only ever returned joined to its neighbour's, and
+    the rate was unsupported), while the injection rates are unsupported.
+    Neither list names a planted rate; both say the limit."""
     opened, result = await _run(_spec(tmp_path, source, **suites), tmp_path, monkeypatch)
     reported = _not_measured(result)
     planted = {k[1] for k in reported if k[1] in PLANTED_RATES}
