@@ -142,7 +142,7 @@ async def test_faithfulness_sampling_is_seeded(tiny_corpus: Path, tmp_path: Path
 async def test_report_writes_json_summary_and_plots(tiny_corpus: Path, tmp_path: Path) -> None:
     result = await _run(_eval_spec(tiny_corpus, tmp_path), tmp_path)
     out = tmp_path / "report"
-    written = write_report(result, out)
+    written = write_report(result, out, retain="raw")
 
     assert (out / "results.json").is_file()
     assert (out / "summary.md").is_file()
@@ -153,7 +153,9 @@ async def test_report_writes_json_summary_and_plots(tiny_corpus: Path, tmp_path:
     roundtrip = EvalRunResult.model_validate_json(
         (out / "results.json").read_text(encoding="utf-8")
     )
-    assert roundtrip == result  # spec + records survive serialization
+    # spec + records survive serialization; a raw copy differs in its retention alone
+    assert roundtrip.retention is not None and roundtrip.retention.policy == "raw"
+    assert roundtrip.model_copy(update={"retention": None}) == result
 
     summary = (out / "summary.md").read_text(encoding="utf-8")
     assert "| metric | rerank off | rerank on | lift |" in summary

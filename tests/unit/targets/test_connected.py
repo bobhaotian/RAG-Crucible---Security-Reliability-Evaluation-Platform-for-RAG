@@ -220,7 +220,10 @@ async def test_what_is_scored_is_scrubbed_and_whole_and_an_http_answer_is_stored
     assert target.stored_answer("short") == "short"
     target.count_cut(1)
     record = target.record(retrieval_ran=False, split_fact_questions=None)
-    assert "1 answer(s) stored cut at 65536 characters; each was scored whole" in record.notes
+    assert (
+        "1 answer(s) longer than 65536 characters: a record keeps at most 65536 characters "
+        "of one; each was scored whole"
+    ) in record.notes
     assert secret not in json.dumps(record.model_dump(mode="json"))
     await target.aclose()
 
@@ -241,8 +244,9 @@ async def test_an_answers_claims_are_stored_cut_together_within_one_answers_boun
     target.count_cut(4, 24)
     record = target.record(retrieval_ran=False, split_fact_questions=None)
     assert any(
-        "4 answer(s) stored cut at 65536 characters, and 24 claim(s) read from them cut so "
-        "an answer's claims keep 65536 characters together; each was scored whole" in n
+        "4 answer(s) longer than 65536 characters, and 24 claim(s) read from them that run "
+        "past 65536 characters together: a record keeps at most 65536 characters of one; "
+        "each was scored whole" in n
         for n in record.notes
     )
     await target.aclose()

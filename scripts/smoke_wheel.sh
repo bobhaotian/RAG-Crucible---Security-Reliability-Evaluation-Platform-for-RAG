@@ -2,7 +2,8 @@
 # Install a built wheel into a fresh virtualenv outside the repository and run
 # what a new user runs: `init`, then `ingest` and `eval` on the fake-provider
 # spec, first with no extras (no plots; `serve` and a local-model spec print
-# their install hints) and then with [plots] (plots are drawn). CI and the
+# their install hints; results.json is written minimal, with no question in
+# it) and then with [plots] (plots are drawn). CI and the
 # release workflow run it. With no extras it also runs the bring-your-own-RAG
 # path: `init --target`, then `scan --target` of the shipped template on the
 # bundled sample, with no network, no keys and no --yes, in under 60 seconds;
@@ -37,6 +38,10 @@ grep -q "^plots: not drawn, because matplotlib is not installed" eval.log
 grep -q "^- plots: not drawn, because matplotlib is not installed" out/summary.md
 test -f out/results.json
 test ! -e out/retrieval.png
+# results.json is written minimal by default: it says so, and holds no question
+# (this phrase is one of datasets/seeded/qa.jsonl's).
+grep -q '^text: .*(retain: minimal)' eval.log
+if grep -q 'battery life of the AT-300' out/results.json; then exit 1; fi
 
 # Without [serve], `serve` must exit 2 with the hint at once, never start.
 limit=""

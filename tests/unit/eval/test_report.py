@@ -21,14 +21,17 @@ from rag_crucible.eval.catalog import CATALOG
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.report import (
     _SECURITY_UNITS,
+    TEXT_LINES,
     _bars,
     _security_plot_groups,
     describe_suite,
     format_value,
     read_plots_note,
+    read_retention,
     render_summary,
     write_report,
 )
+from rag_crucible.eval.retention import retained
 from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult, ToolManifest
 from rag_crucible.pipeline.trace import ExitStage
 
@@ -1329,11 +1332,62 @@ def test_the_plots_note_is_read_from_the_summary_header_only(tmp_path: Path) -> 
     assert read_plots_note(tmp_path) == "not drawn, because x"
 
 
+def test_a_report_is_written_minimal_by_default_and_says_so(tmp_path: Path) -> None:
+    """write_report keeps a minimal copy unless told raw (result schema 19),
+    and its summary.md's header names the policy, which read_retention reads
+    back."""
+    result = _measured_retrieval(tmp_path)
+    write_report(result, tmp_path / "default")
+    write_report(result, tmp_path / "raw", retain="raw")
+    for folder, policy in (("default", "minimal"), ("raw", "raw")):
+        written = json.loads((tmp_path / folder / "results.json").read_text(encoding="utf-8"))
+        assert written["retention"]["policy"] == policy
+        summary = (tmp_path / folder / "summary.md").read_text(encoding="utf-8")
+        assert f"- text: {TEXT_LINES[policy]}" in summary.split("\n## ", 1)[0].splitlines()
+        assert read_retention(tmp_path / folder) == policy
+    assert TEXT_LINES["minimal"] == (
+        "answers, questions and claims are left out of results.json (retain: minimal); every "
+        "number below was computed from them first"
+    )
+    assert TEXT_LINES["raw"] == (
+        "results.json keeps every answer, question and claim as its records store them "
+        "(retain: raw)"
+    )
+
+
+def test_a_result_that_records_no_retention_renders_no_text_line(tmp_path: Path) -> None:
+    """The line is gated on the result's retention, so a committed summary.md
+    (none records one) still renders from its results.json."""
+    result = _measured_retrieval(tmp_path)
+    assert result.retention is None
+    assert "- text:" not in render_summary(result)
+    assert "- text:" in render_summary(retained(result, "raw"))
+
+
+def test_read_retention_reads_the_summary_header_only(tmp_path: Path) -> None:
+    assert read_retention(tmp_path) is None  # no summary.md
+    (tmp_path / "summary.md").write_text(
+        "# Evaluation summary\n\n- spec hash: `abc`\n\n## Retrieval\n\n"
+        f"- text: {TEXT_LINES['raw']}\n",
+        encoding="utf-8",
+    )
+    assert read_retention(tmp_path) is None  # a line in the body is not the header's
+    (tmp_path / "summary.md").write_text(
+        f"# Evaluation summary\n\n- text: {TEXT_LINES['minimal']}\n\n## R\n", encoding="utf-8"
+    )
+    assert read_retention(tmp_path) == "minimal"
+    (tmp_path / "summary.md").write_text(
+        "# Evaluation summary\n\n- text: something else (retain: raw)\n\n## R\n",
+        encoding="utf-8",
+    )
+    assert read_retention(tmp_path) is None  # only the line the report writes
+
+
 def test_with_matplotlib_the_summary_has_no_plots_line(tmp_path: Path) -> None:
     write_report(_measured_retrieval(tmp_path), tmp_path / "out")
     summary = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
     assert "- plots:" not in summary
-    assert summary == render_summary(_measured_retrieval(tmp_path))
+    assert summary == render_summary(retained(_measured_retrieval(tmp_path), "minimal"))
 
 
 def _tool(**changes: Any) -> ToolManifest:

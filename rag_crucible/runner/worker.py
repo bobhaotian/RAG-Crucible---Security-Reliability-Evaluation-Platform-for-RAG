@@ -35,6 +35,13 @@ worker, which never claims one, would refuse it unimported. It opens the target
 as ``rag-crucible eval`` does (``open_target``: the code notice and the
 disclosure, the import and its SDK scan, the isolation probe, the first
 question), then runs the suites with ``fail_fast=False`` like any other run.
+
+The result store keeps every record whole. The report a run writes into its
+run-id folder is kept under a retention policy (``rag_crucible.eval.retention``):
+``minimal`` by default, which leaves out each record's question, answer and
+claims; ``raw`` only when the ``rag-crucible submit`` that runs it inline asks
+for it (``retain``). A background worker always writes ``minimal``: the queue
+records no policy for a run.
 """
 
 from __future__ import annotations
@@ -58,7 +65,7 @@ from rag_crucible.dataflow import (
 from rag_crucible.eval import run_eval
 from rag_crucible.eval.report import write_report
 from rag_crucible.eval.run import TargetAcknowledgements, namespaces_line, open_target
-from rag_crucible.eval.types import EvalRunResult
+from rag_crucible.eval.types import DEFAULT_RETAIN, EvalRunResult, RetainPolicy
 from rag_crucible.ingest import load_ingest_report, load_or_build_index
 from rag_crucible.paths import index_dir_for, submitted_run_results_dir
 from rag_crucible.runner.models import ClaimedRun, RunRow
@@ -95,10 +102,12 @@ async def execute_run(
     inline: bool = False,
     target_acks: TargetAcknowledgements | None = None,
     spec_dir: Path | None = None,
+    retain: RetainPolicy = DEFAULT_RETAIN,
 ) -> None:
     """Run one claimed job. ``assume_yes`` lets it send run content to remote or
     unknown destinations; ``disclose`` receives each line of its disclosure
-    (default: the log, at info).
+    (default: the log, at info). ``retain``: what the report's results.json
+    keeps of each record's text; the store keeps every record whole.
 
     ``inline``: this process submitted the run (``rag-crucible submit``), the
     only one that may run a Python target's. Without it an inline-only row, or
@@ -135,7 +144,7 @@ async def execute_run(
             spec.require_questions()
             acks = target_acks or _default_acks(assume_yes=assume_yes, disclose=disclose)
             try:
-                await _execute_target(store, claimed, spec, acks, spec_dir=spec_dir)
+                await _execute_target(store, claimed, spec, acks, spec_dir=spec_dir, retain=retain)
             except (KeyboardInterrupt, asyncio.CancelledError):
                 # Ctrl-C (asyncio.run turns the first into a cancellation). No
                 # worker claims an inline row and `cancel` takes only a pending
@@ -164,7 +173,7 @@ async def execute_run(
             spec, index, fail_fast=False, run_id=claimed.id, ingestion=ingestion
         )
         _verify_unchanged(spec)
-        _persist(store, claimed, spec, result)
+        _persist(store, claimed, spec, result, retain=retain)
     except TargetError as exc:
         # A target's designed stop, not a crash: it was not loaded or not
         # acknowledged (TargetLoadError), or the isolation probe, a build or
@@ -193,17 +202,26 @@ def _verify_unchanged(spec: RunSpec) -> None:
         ) from exc
 
 
-def _persist(store: ResultStore, claimed: ClaimedRun, spec: RunSpec, result: EvalRunResult) -> None:
+def _persist(
+    store: ResultStore,
+    claimed: ClaimedRun,
+    spec: RunSpec,
+    result: EvalRunResult,
+    *,
+    retain: RetainPolicy = DEFAULT_RETAIN,
+) -> None:
     """Save the result, write its report, and mark the run's status."""
-    # SQLite is the dashboard/query source of truth. Once it has the full
-    # result, render the same portable artifacts as `rag-crucible eval`. A
-    # run-specific directory prevents forced reruns from overwriting one
-    # another. Report generation is part of successful job completion: if
-    # it fails, the already-persisted database evidence survives and the
-    # run is marked failed with an actionable error.
+    # SQLite is the dashboard/query source of truth, and keeps every record
+    # whole. Once it has the full result, render the portable artifacts
+    # `rag-crucible eval` would write under the same --retain: under minimal,
+    # the default, the report leaves out each record's question, answer and
+    # claims that the store keeps. A run-specific directory prevents forced
+    # reruns from overwriting one another. Report generation is part of
+    # successful job completion: if it fails, the already-persisted database
+    # evidence survives and the run is marked failed with an actionable error.
     store.save_result(claimed.id, result)
     report_dir = submitted_run_results_dir(spec.name, claimed.id)
-    written = write_report(result, report_dir)
+    written = write_report(result, report_dir, retain=retain)
     logger.info(
         "run %s wrote %d report artifact(s) to %s",
         claimed.id,
@@ -245,6 +263,7 @@ async def _execute_target(
     acks: TargetAcknowledgements,
     *,
     spec_dir: Path | None,
+    retain: RetainPolicy = DEFAULT_RETAIN,
 ) -> None:
     """Open the spec's target in this process, as `rag-crucible eval` does, run
     the suites against it (``fail_fast=False``), and persist the run. A run
@@ -265,7 +284,7 @@ async def _execute_target(
         if line is not None:
             acks.say(line)
         raise
-    _persist(store, claimed, spec, result)
+    _persist(store, claimed, spec, result, retain=retain)
 
 
 async def execute_or_wait_for_run(
@@ -278,16 +297,18 @@ async def execute_or_wait_for_run(
     disclose: Disclose | None = None,
     target_acks: TargetAcknowledgements | None = None,
     spec_dir: Path | None = None,
+    retain: RetainPolicy = DEFAULT_RETAIN,
 ) -> RunRow:
     """Execute a particular queued run and wait for its terminal status.
 
     Normally this process claims and executes the run itself, under
-    ``assume_yes`` and ``disclose`` as in ``execute_run``, inline: this is the
-    process that submitted it, so it may run a Python target's
+    ``assume_yes``, ``disclose`` and ``retain`` as in ``execute_run``, inline:
+    this is the process that submitted it, so it may run a Python target's
     (``target_acks``, ``spec_dir``). If a background worker wins the atomic
     claim, wait for that worker instead, so one CLI command still means "submit
     and complete" without double execution; that worker's own outbound policy
-    then applies. No worker claims an inline-only run.
+    then applies, and it writes the report minimal. No worker claims an
+    inline-only run.
     """
     wid = worker_id or f"{default_worker_id()}-inline"
     while True:
@@ -305,6 +326,7 @@ async def execute_or_wait_for_run(
                     inline=True,
                     target_acks=target_acks,
                     spec_dir=spec_dir,
+                    retain=retain,
                 )
                 continue
         await asyncio.sleep(poll_interval_s)

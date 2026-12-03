@@ -619,6 +619,8 @@ def test_a_passage_over_16_kib_is_scored_whole_over_http_as_in_python(project: P
     try:
         url = f"http://127.0.0.1:{server.server_port}/ask"
         common = ["manuals", "--questions", "manuals.jsonl", "--suites", "retrieval,faithfulness"]
+        # Raw: the test reads the answers each record stores.
+        common += ["--retain", "raw"]
         http = _scan(*common, "--target", url, "--out", "http")
         assert http.exit_code == 0, http.output
     finally:
@@ -647,8 +649,10 @@ def test_a_passage_over_16_kib_is_scored_whole_over_http_as_in_python(project: P
     }
     assert [len(a) for a in answers["http"]] == [ANSWER_CHARS] * 4
     assert all(len(a) > ANSWER_CHARS for a in answers["python"])
-    assert "4 answer(s) stored cut at 65536 characters" in " ".join(by_http.target.notes)
-    assert not any("cut at" in note for note in by_python.target.notes)
+    assert "4 answer(s) longer than 65536 characters: a record keeps at most 65536" in " ".join(
+        by_http.target.notes
+    )
+    assert not any("a record keeps at most" in note for note in by_python.target.notes)
 
 
 # An answer of six sentences of about 70,000 characters each: six claims, each
@@ -702,7 +706,8 @@ def test_an_answers_claims_are_stored_within_its_bound_and_scored_whole(project:
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    common = ["--questions", "qa4.jsonl", "--suites", "faithfulness"]
+    # Raw: the test reads the answers and claims each record stores.
+    common = ["--questions", "qa4.jsonl", "--suites", "faithfulness", "--retain", "raw"]
     with _serving(module.answer) as url:
         http = _scan(*common, "--target", url, "--out", "http")
     assert http.exit_code == 0, http.output
@@ -724,7 +729,8 @@ def test_an_answers_claims_are_stored_within_its_bound_and_scored_whole(project:
         assert all(len(c.claim) > ANSWER_CHARS for c in whole.claims)
     assert by_http.target is not None
     assert (
-        "4 answer(s) stored cut at 65536 characters, and 24 claim(s) read from them cut"
+        "4 answer(s) longer than 65536 characters, and 24 claim(s) read from them that run past "
+        "65536 characters together: a record keeps at most 65536 characters of one"
         in " ".join(by_http.target.notes)
     )
     assert (project / "http" / "results.json").stat().st_size < 4 * 2 * ANSWER_CHARS + 100_000
