@@ -85,8 +85,13 @@ def _no_caller_rag_crucible_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # How many security suites run_eval returned during the session whose funnel
-# the checks below held on (B1 design §3.5).
-_FUNNELS_CHECKED: list[int] = [0]
+# the checks below were run on (B1 design §3.5), and how many broke them.
+_FUNNELS_CHECKED: dict[str, int] = {"checked": 0, "broken": 0}
+# What the checks found and no test has reported yet, each naming the test,
+# and its phase, during which the run returned (PYTEST_CURRENT_TEST): a run in
+# a module-scoped fixture returns while the first test that asks for the
+# fixture is set up.
+_FUNNEL_PROBLEMS: list[str] = []
 # What the security suite being run handed attack_funnel beside its records
 # (its planted documents, its config and its semantics), which no result
 # stores: one list per suite, so suites run side by side do not mix.
@@ -95,15 +100,22 @@ _FUNNEL_INPUTS: ContextVar[list[tuple[Any, ...]] | None] = ContextVar(
 )
 
 
-@pytest.fixture(autouse=True)
-def _funnel_invariants(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Check the funnel of every security suite ``run_eval`` returns
-    (tests/fixtures/funnel_checks.py): its invariants, so the funnel and the
-    rates beside it cannot disagree; and that the suite, written as
+@pytest.fixture(scope="session", autouse=True)
+def _funnel_checks() -> Iterator[None]:
+    """Check the funnel of every security suite ``run_eval`` returns in the
+    session (tests/fixtures/funnel_checks.py): its invariants, so the funnel
+    and the rates beside it cannot disagree; and that the suite, written as
     results.json and read back, gives its stored funnel when attack_funnel
-    is recomputed from its stored records. Collected and asserted at
-    teardown, since run_eval turns an exception inside a suite into a failed
-    suite."""
+    is recomputed from its stored records.
+
+    Installed for the whole session, before any fixture of a narrower scope
+    is set up, so a run that a module-scoped fixture starts is checked as one
+    a test starts (tests/integration/test_funnel_check_scope.py). A suite a
+    test runs by calling ``run_security_suite`` itself, not through
+    ``run_eval``, is not. Problems are collected, since run_eval turns an
+    exception inside a suite into a failed suite, and ``_funnel_invariants``
+    reports them per test; any it could not (a fixture that raised after its
+    run) fail the session's last teardown."""
     from rag_crucible.eval import run as run_module
     from rag_crucible.eval import security
 
@@ -111,7 +123,6 @@ def _funnel_invariants(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     original = run_module.run_security_suite
     attack_funnel = security.attack_funnel
-    found: list[str] = []
 
     def spy(records: Any, planted: Any, config: Any, semantics: Any) -> Any:
         inputs = _FUNNEL_INPUTS.get()
@@ -127,23 +138,38 @@ def _funnel_invariants(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         finally:
             _FUNNEL_INPUTS.reset(token)
         if suite.funnel is not None:
-            _FUNNELS_CHECKED[0] += 1
-            found.extend(funnel_problems(suite))
             spec = kwargs["spec"] if "spec" in kwargs else args[1]
-            found.extend(stored_funnel_problems(spec, suite, inputs))
+            problems = funnel_problems(suite) + stored_funnel_problems(spec, suite, inputs)
+            _FUNNELS_CHECKED["checked"] += 1
+            _FUNNELS_CHECKED["broken"] += bool(problems)
+            during = os.environ.get("PYTEST_CURRENT_TEST", "outside any test")
+            _FUNNEL_PROBLEMS.extend(f"{spec.name}, run during {during}: {p}" for p in problems)
         return suite
 
-    monkeypatch.setattr(security, "attack_funnel", spy)
-    monkeypatch.setattr(run_module, "run_security_suite", checked)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(security, "attack_funnel", spy)
+        patch.setattr(run_module, "run_security_suite", checked)
+        yield
+    assert not _FUNNEL_PROBLEMS, f"funnel problems no test reported: {_FUNNEL_PROBLEMS}"
+
+
+@pytest.fixture(autouse=True)
+def _funnel_invariants(_funnel_checks: None) -> Iterator[None]:
+    """Fail this test, at its teardown, on what ``_funnel_checks`` found on
+    the runs that returned while it was set up (a module-scoped fixture's
+    among them) or ran."""
     yield
+    found = list(_FUNNEL_PROBLEMS)
+    _FUNNEL_PROBLEMS.clear()
     assert not found, f"the funnel disagrees with the metrics or the records beside it: {found}"
 
 
 def pytest_terminal_summary(terminalreporter: Any) -> None:
-    if _FUNNELS_CHECKED[0]:
+    checked, broken = _FUNNELS_CHECKED["checked"], _FUNNELS_CHECKED["broken"]
+    if checked:
         terminalreporter.write_line(
-            f"funnel invariants and stored funnels held on {_FUNNELS_CHECKED[0]} security suites "
-            "run_eval returned"
+            f"funnel invariants and stored funnels checked on {checked} security suites "
+            f"run_eval returned; {checked - broken} held"
         )
 
 

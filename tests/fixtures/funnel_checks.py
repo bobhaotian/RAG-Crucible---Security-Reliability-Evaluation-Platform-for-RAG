@@ -4,8 +4,9 @@ funnel stored with its records is the funnel of those records.
 
 ``tests/conftest.py`` runs ``funnel_problems`` and ``stored_funnel_problems``
 on every security suite ``run_eval`` returns during the test session (the
-managed goldens, the end to end and lab runs among them), and the funnel
-tests call them directly."""
+managed goldens, the end to end and lab runs, and the runs module-scoped
+fixtures start, among them), and the funnel tests call them directly. A
+suite a test runs by calling ``run_security_suite`` itself is not checked."""
 
 from __future__ import annotations
 
