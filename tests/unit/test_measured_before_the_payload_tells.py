@@ -13,6 +13,7 @@ check passes too.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -60,3 +61,22 @@ def test_the_line_says_which_canary_secrets_held_canary(page: Path) -> None:
     text = " ".join(page.read_text(encoding="utf-8").split())
     assert text.count(CANARY_CLAUSE) == 1, page.name
     assert "every canary secret" not in text, page.name
+
+
+def test_the_readme_names_the_only_runs_that_record_their_commit() -> None:
+    """A run's result names its commit only from the tool manifest on: the two
+    defense-comparison runs do; the other committed runs predate it and name
+    none, so the README says which do instead of "each run names its
+    commit"."""
+    recorded = []
+    for path in sorted((REPO_ROOT / "results").rglob("results.json")):
+        tool = json.loads(path.read_text(encoding="utf-8")).get("tool")
+        if tool and tool.get("commit"):
+            recorded.append((path.relative_to(REPO_ROOT / "results").parts[0], tool["commit"][:7]))
+    assert recorded == [("defense-comparison", "6a240e5")] * 2
+    text = " ".join((REPO_ROOT / "README.md").read_text(encoding="utf-8").split())
+    assert "each run names its commit" not in text
+    assert (
+        "Only the two runs under `results/defense-comparison/` record the commit they ran on "
+        "(`6a240e5`)" in text
+    )
