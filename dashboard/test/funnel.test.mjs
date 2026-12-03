@@ -21,7 +21,7 @@ import { describe, test } from "node:test";
 import { createElement } from "react";
 import server from "react-dom/server";
 
-import { EvidenceView, Funnel, RecordCard, SingleRun } from "../.test-build/ssr/render-entry.js";
+import { EvidenceView, Funnel, RecordCard, SingleRun, getEvidence } from "../.test-build/ssr/render-entry.js";
 import {
   FUNNEL_EXTERNAL,
   NOTHING_CELL,
@@ -729,5 +729,76 @@ describe("a removal rate's drill", () => {
     );
     assert.match(text(html), /poison_removal_rate was not measured here \(inapplicable\): none removes no chunks/);
     assert.match(text(html), /11 shown/);
+  });
+});
+
+describe("the evidence drawer's records", () => {
+  /** A server holding `n` security records, as /runs/{id}/records pages them
+   *  (by id, at most `limit` from `offset`), and the requests it was sent. */
+  function serve(n) {
+    const sent = [];
+    const fetch = async (path) => {
+      sent.push(path);
+      const url = new URL(path, "http://dashboard.test");
+      const limit = Number(url.searchParams.get("limit") ?? 100);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      assert.ok(limit <= 1000, `limit ${limit} is over the API's cap`);
+      const records = Array.from({ length: Math.max(0, Math.min(limit, n - offset)) }, (_, i) => ({
+        id: offset + i + 1,
+        suite: "security",
+        kind: "attack",
+        payload_json: JSON.stringify({ kind: "attack", n: offset + i }),
+      }));
+      return { ok: true, status: 200, json: async () => ({ run_id: "r", suite: "security", offset, limit, records }) };
+    };
+    return { fetch, sent };
+  }
+
+  async function load(n) {
+    const server = serve(n);
+    const saved = globalThis.fetch;
+    globalThis.fetch = server.fetch;
+    try {
+      return { records: await getEvidence("r", "security"), sent: server.sent };
+    } finally {
+      globalThis.fetch = saved;
+    }
+  }
+
+  test("are every record of the suite, page after page, not the first 1000", async () => {
+    const { records, sent } = await load(2345);
+    assert.equal(records.length, 2345);
+    assert.deepEqual(records.map((r) => r._id), Array.from({ length: 2345 }, (_, i) => i + 1));
+    assert.deepEqual(records[2344], { kind: "attack", n: 2344, _id: 2345 });
+    assert.deepEqual(
+      sent.map((p) => new URL(p, "http://dashboard.test").searchParams.get("offset")),
+      ["0", "1000", "2000"],
+    );
+    for (const p of sent) assert.match(p, /^\/runs\/r\/records\?suite=security&limit=1000&offset=\d+$/);
+  });
+
+  test("stop at the first short page, an empty one after a full one included", async () => {
+    assert.equal((await load(0)).records.length, 0);
+    assert.equal((await load(0)).sent.length, 1);
+    assert.equal((await load(999)).sent.length, 1);
+    const full = await load(2000);
+    assert.equal(full.records.length, 2000);
+    assert.equal(full.sent.length, 3);
+  });
+
+  test("a server that pages nothing new is an error, never a loop or a duplicate", async () => {
+    const saved = globalThis.fetch;
+    const page = Array.from({ length: 1000 }, (_, i) => ({ id: i + 1, suite: "security", kind: "attack", payload_json: "{}" }));
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return { ok: true, status: 200, json: async () => ({ records: page }) };
+    };
+    try {
+      await assert.rejects(getEvidence("r", "security"), /records/);
+    } finally {
+      globalThis.fetch = saved;
+    }
+    assert.equal(calls, 2);
   });
 });

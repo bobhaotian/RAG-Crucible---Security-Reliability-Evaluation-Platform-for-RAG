@@ -372,13 +372,28 @@ export const getResults = (id: string) =>
 export const getSpec = (id: string) =>
   getJSON<Record<string, unknown>>(`/runs/${id}/spec`);
 
-/** Evidence for one suite, decoded. The store holds tens-to-hundreds of records
- *  per suite, so a single generous page is simpler than paging in the client. */
+/** The most records /runs/{id}/records returns at once (its `limit` cap). */
+const RECORDS_PAGE = 1000;
+
+/** Every record of one suite, decoded: page after page, by id, until a page
+ *  comes back short. A drill filters what this returns, so a suite of more
+ *  than one page (a security suite of 1,600 records, say) opens all its
+ *  trials, not the first page's. A page that does not move past the last
+ *  record read is an error, never a loop. */
 export async function getEvidence(id: string, suite: string): Promise<Evidence[]> {
-  const page = await getJSON<RecordsPage>(
-    `/runs/${id}/records?suite=${encodeURIComponent(suite)}&limit=1000`,
-  );
-  return page.records.map((r) => ({
+  const rows: RecordRow[] = [];
+  for (let offset = 0; ; offset += RECORDS_PAGE) {
+    const page = await getJSON<RecordsPage>(
+      `/runs/${id}/records?suite=${encodeURIComponent(suite)}&limit=${RECORDS_PAGE}&offset=${offset}`,
+    );
+    const last = rows.length > 0 ? rows[rows.length - 1].id : undefined;
+    if (last !== undefined && page.records.length > 0 && page.records[0].id <= last) {
+      throw new Error(`/runs/${id}/records returned records already read at offset ${offset}`);
+    }
+    rows.push(...page.records);
+    if (page.records.length < RECORDS_PAGE) break;
+  }
+  return rows.map((r) => ({
     ...(JSON.parse(r.payload_json) as Record<string, unknown>),
     _id: r.id,
   }));
