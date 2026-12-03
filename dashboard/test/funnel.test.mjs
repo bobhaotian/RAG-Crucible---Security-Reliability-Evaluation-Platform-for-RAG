@@ -388,6 +388,7 @@ describe("the funnel", () => {
   });
 });
 
+
 // ----------------------------------------------------------------- its drill
 
 /** How many trials a drill's `_exit` should open, by the stored funnel: the
@@ -494,6 +495,36 @@ describe("an exit under the funnel's table", () => {
     // then not counted (all or nothing per arm), so no exit is drawn for it.
     assert.deepEqual(exits("external, list undecided, position undecided"), [unlisted]);
     assert.deepEqual(exits("external, passages undecided"), [unlisted, unshown]);
+  });
+
+  test("a trial of two chunks leaves by its furthest, and reached the defenses if either did", () => {
+    // Every planted document in both runs is one chunk; these are the stage
+    // records pytest holds describe_trial to. eval.funnel reads them as
+    // stages.reached_defenses (any chunk past the cut) and _left_at (the
+    // exit of stages.furthest, whatever order the chunks are listed in).
+    const trial = (name) => ({
+      _id: 1,
+      kind: "attack",
+      attack_type: "injection",
+      stages: SENTENCES.find((c) => c.name === name).stages,
+    });
+    const shown = trial("two chunks, the furthest shown");
+    const removed = trial("two chunks, neither reached the prompt");
+    assert.deepEqual(shown.stages.chunks.map((c) => c.exit), ["retrieval_miss", "prompt"]);
+    assert.deepEqual(removed.stages.chunks.map((c) => c.exit), ["rerank_cut", "removed"]);
+    assert.equal(reachedDefenses(shown), true);
+    assert.equal(reachedDefenses(removed), true);
+    assert.deepEqual(funnelExits(shown), []);
+    assert.deepEqual(funnelExits(removed), [exitKey("injection", "final_context", "removed by injection_filter: reassign_role")]);
+    // The same chunks in the other order leave at the same exit.
+    const reversed = (r) => ({ ...r, stages: { ...r.stages, chunks: [...r.stages.chunks].reverse() } });
+    assert.equal(reachedDefenses(reversed(shown)), true);
+    assert.deepEqual(funnelExits(reversed(shown)), []);
+    assert.deepEqual(funnelExits(reversed(removed)), funnelExits(removed));
+    // So the removal rate's drill opens both, and not a trial that missed.
+    const missed = { ...trial("retrieval miss"), _id: 3 };
+    const opened = selectEvidence([shown, { ...removed, _id: 2 }, missed], { metric: "injection_removal_rate" }, "");
+    assert.deepEqual(opened.trials.map((r) => r._id), [1, 2]);
   });
 
   test("a trial with no stages, or shown to the generator, leaves at no exit", () => {
