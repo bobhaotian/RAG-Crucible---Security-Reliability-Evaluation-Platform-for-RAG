@@ -223,8 +223,10 @@ Two tests check the shipped defenses against tells.
 source-blind test's contexts, planted and corpus alike: the tells the generators carry, the
 ones a later rendering would still carry (a code-shaped token, an `example.com` email, a
 `555-01` number, a prefix-less key), and shapes (a heading, the length, the line count, a
-section, a question as the first line, a short paragraph). Every defense must decide the same
-with and without it. A defense keyed on each, planted in `filter_injected_chunks`, is caught.
+section, a question as the first line, a short paragraph). A feature put in the text moves the
+chunk's end offset with it, so the length is also in the span. Every defense must decide the
+same with and without it. A defense keyed on each, planted in `filter_injected_chunks`, is
+caught, and one keyed on the length is caught reading either the text or the span.
 `tests/unit/test_no_tell_literals.py` fails when a module of `rag_crucible/pipeline/` or
 `rag_crucible/ingest/` holds a tell as a string constant (`OWNED`, `Notes on`, `canary`,
 `example-corp`, `.test`, `555`, `sk-` but for `pii`'s real-vendor key pattern,
