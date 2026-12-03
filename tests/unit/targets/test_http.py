@@ -838,6 +838,46 @@ async def test_a_422_of_another_shape_gets_no_hint(make: Any) -> None:
     assert 'answered HTTP 422: {"error":"bad input"}' in str(raised.value)
 
 
+async def test_a_422_that_echoes_the_question_stores_none_of_it(make: Any) -> None:
+    """FastAPI's 422 echoes the request it refused, question included (its body
+    shape as FastAPI 0.136 on pydantic 2.13 writes it): the excerpt has it
+    replaced, and the hint still reads the body (L5m)."""
+    question = "How much does the SR-2 cost?"
+    detail = [
+        {
+            "type": "missing",
+            "loc": ["body", "query"],
+            "msg": "Field required",
+            "input": {"question": question},
+        }
+    ]
+    handler, _ = replying(httpx.Response(422, json={"detail": detail}))
+    with pytest.raises(HttpStatusError) as raised:
+        await make(handler).ask(question)
+    message = str(raised.value)
+    assert "your service wants `query`; pass `--input-key query`" in message
+    assert '"input":{"question":"[the question]"}' in message
+    assert "SR-2" not in message
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+async def test_an_echo_the_excerpts_cut_would_split_is_replaced_first(
+    make: Any, malformed: bool
+) -> None:
+    """The echo starts at character 280 of a body the excerpt cuts at 300: replaced
+    after the cut, its first 19 characters would be left."""
+    question = "How much does the SR-2 cost when shipped to Bern?"
+    body = "p" * 280 + question + " " + "z" * 500
+    reply = httpx.Response(200 if malformed else 400, text=body)
+    handler, _ = replying(reply)
+    error = HttpMalformedError if malformed else HttpStatusError
+    with pytest.raises(error) as raised:
+        await make(handler).ask(question)
+    message = str(raised.value)
+    assert "p" * 280 + "[the question]" + " zzz" in message
+    assert "How much" not in message and "Bern" not in message
+
+
 # ------------------------------------------------------------ declared refusals
 
 

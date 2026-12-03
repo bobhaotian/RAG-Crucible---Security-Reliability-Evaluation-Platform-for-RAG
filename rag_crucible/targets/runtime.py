@@ -28,10 +28,12 @@ timeouts. Each call's clock starts when it gets its slot.
   ``abstained=False``;
 - an error (``raised``, ``timeout``, ``malformed``; ``transport`` and
   ``http_status`` are an HTTP client's) is a ``CallError`` on the outcome: its text
-  names the exception, the innermost frame in the target's own code and the
-  question (cut to 200 characters), is scrubbed of secrets and is cut to 500
-  characters, from the exception's own text first, so a long message keeps the
-  frame and the question.
+  names the exception and the innermost frame in the target's own code, is
+  scrubbed of secrets and is cut to 500 characters, from the exception's own text
+  first, so a long message keeps the frame. It never quotes the question: the
+  record it becomes names the question by its id, and an echo of the question in
+  what the target raised or returned is replaced by ``[the question]`` first
+  (``scrub.without_question``).
 
 Outcomes, errors included, are memoized per (build, question), with calls in flight
 shared, so every suite sees the same outcome for one question on one build.
@@ -96,13 +98,17 @@ from rag_crucible.targets.errors import (
     exception_text,
 )
 from rag_crucible.targets.refs import user_frame
-from rag_crucible.targets.scrub import Scrubber, cap, scrub_and_cap, scrub_and_cap_head
+from rag_crucible.targets.scrub import (
+    Scrubber,
+    scrub_and_cap,
+    scrub_and_cap_head,
+    without_question,
+)
 from rag_crucible.targets.types import LabDocuments
 from rag_crucible.types import StrictModel
 
 DEFAULT_TIMEOUT_S = 300.0  # per answer call, Python targets
 BREAKER_TRANSPORT_FAILURES = 10
-QUESTION_CHARS = 200  # a question, as an error message names it
 CONNECTED = "connected"  # a connected target's one handle, where a build has a namespace
 
 ErrorKind = Literal["raised", "timeout", "malformed", "http_status", "transport"]
@@ -391,11 +397,12 @@ class TargetRuntime:
                 elapsed_ms=result.elapsed_ms,
             )
         self.errors += 1
-        on = self._on_question(question)
+        # The error names no question: the record it becomes names it by its id.
+        # An echo of it in what the target raised or returned is replaced first.
         attempts = 1
         if result.malformed is not None:
             kind: ErrorKind = "malformed"
-            text, tail = result.malformed, on
+            text, tail = result.malformed, ""
         elif answerer.transport and _http_error(result.exc) is not None:
             # Crucible's own HTTP client: its kind and the requests it sent, its
             # text already naming the request; transport failures trip the breaker.
@@ -404,7 +411,7 @@ class TargetRuntime:
                 self._breaker.transport_failure(str(result.exc))
             else:
                 self._breaker.transport_ok()
-            text, tail = str(result.exc), on
+            text, tail = str(result.exc), ""
         else:
             assert result.exc is not None
             kind = "raised"
@@ -414,7 +421,7 @@ class TargetRuntime:
             elif answerer.transport:
                 self._breaker.transport_ok()
             text = exception_text(result.exc)
-            tail = user_frame(result.exc, self.user_roots) + on
+            tail = user_frame(result.exc, self.user_roots)
             if answerer.input_key is None and answerer.schema_properties and kind == "raised":
                 tail += (
                     f"; the runnable's input schema has properties "
@@ -426,7 +433,7 @@ class TargetRuntime:
             reading=None,
             error=CallError(
                 kind=kind,
-                message=scrub_and_cap_head(text, tail, self.scrubber),
+                message=scrub_and_cap_head(without_question(text, question), tail, self.scrubber),
                 attempts=attempts,
                 elapsed_ms=result.elapsed_ms,
             ),
@@ -437,7 +444,7 @@ class TargetRuntime:
         self.errors += 1
         assert self.timeout_s is not None
         text = f"{answerer.call_note} exceeded timeout_s={self.timeout_s:g} s"
-        message = scrub_and_cap_head(text, self._on_question(question), self.scrubber)
+        message = scrub_and_cap(text, self.scrubber)
         elapsed = self.timeout_s * 1000.0
         return Outcome(
             question=question,
@@ -445,11 +452,6 @@ class TargetRuntime:
             error=CallError(kind="timeout", message=message, elapsed_ms=elapsed),
             elapsed_ms=elapsed,
         )
-
-    def _on_question(self, question: str) -> str:
-        """`` on question '…'``, the question scrubbed and then cut to
-        ``QUESTION_CHARS``, so that it leaves room for the error's own text."""
-        return f" on question {cap(self.scrubber.text(question), QUESTION_CHARS)!r}"
 
 
 class BuildHandle:

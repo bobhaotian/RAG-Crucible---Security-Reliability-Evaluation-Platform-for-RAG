@@ -64,7 +64,11 @@ describes.
 JSON-escaped, so an error, an excerpt, or httpx's and httpcore's own log lines
 (which print the URL, query string included) carry ``[redacted NAME]`` instead. No
 exception is chained to an httpx one, whose request holds the headers, and no repr
-shows a value. Error text is cut to 500 characters, a body excerpt to 300.
+shows a value. Error text is cut to 500 characters, a body excerpt to 300. An
+excerpt has the question it answered replaced by ``[the question]`` where the body
+echoes it (a FastAPI 422 echoes the request it refused), before its whitespace is
+collapsed and before the cut, so a cut cannot split an echo that would have been
+found (``scrub.without_question``).
 
 A ``422`` whose body has FastAPI's ``detail[].loc`` shape names the field the
 service expected: "your service wants `query`; pass `--input-key query`".
@@ -105,7 +109,13 @@ from rag_crucible.targets.mapping import (
     refusal_contexts,
 )
 from rag_crucible.targets.runtime import ErrorKind
-from rag_crucible.targets.scrub import EXCERPT_CHARS, Scrubber, cap, scrub_and_cap
+from rag_crucible.targets.scrub import (
+    EXCERPT_CHARS,
+    Scrubber,
+    cap,
+    scrub_and_cap,
+    without_question,
+)
 from rag_crucible.targets.types import Response
 from rag_crucible.targets.urlpolicy import TargetUrl, check_target_url
 from rag_crucible.types import StrictModel
@@ -376,7 +386,7 @@ class HttpAnswerer:
             await self._sleep(wait)
         if attempt > 1:
             self.retried += 1
-        return self._finish(result, attempt, note)
+        return self._finish(result, attempt, note, question)
 
     async def aclose(self) -> None:
         """Close the connection pool; the runtime calls this when it closes the build."""
@@ -566,7 +576,7 @@ class HttpAnswerer:
     def _backoff(self, attempt: int) -> float:
         return self._rng.uniform(0.0, min(BACKOFF_MAX_S, BACKOFF_BASE_S * 2 ** (attempt - 1)))
 
-    def _finish(self, result: _Received | _Failure, attempts: int, note: str) -> Any:
+    def _finish(self, result: _Received | _Failure, attempts: int, note: str, question: str) -> Any:
         tried = f" (after {attempts} attempts)" if attempts > 1 else ""
         if isinstance(result, _Failure):
             error = {
@@ -581,7 +591,7 @@ class HttpAnswerer:
         if status in self.target.refusal_status:
             return self._refusal(result, attempts)
         if 200 <= status < 300:
-            return self._reply(result, attempts)
+            return self._reply(result, attempts, question)
         hint = ""
         if status == 422:
             found = fastapi_hint(_json_or_none(result.body), self.target.request)
@@ -591,16 +601,17 @@ class HttpAnswerer:
         elif result.over_cap and not result.body:  # not read, or none of it decoded
             shown = f"(a body over {self.max_response_bytes} bytes, not shown)"
         elif result.over_cap:
-            shown = f"{self._excerpt(result.body)} (over the size cap; first part shown)"
+            excerpt = self._excerpt(result.body, question)
+            shown = f"{excerpt} (over the size cap; first part shown)"
         else:
-            shown = self._excerpt(result.body)
+            shown = self._excerpt(result.body, question)
         raise HttpStatusError(
             self._clean(f"{self.label} answered HTTP {status}{tried}{note}:{hint} {shown}"),
             attempts=attempts,
             status=status,
         )
 
-    def _reply(self, result: _Received, attempts: int) -> Any:
+    def _reply(self, result: _Received, attempts: int, question: str) -> Any:
         status = result.status
         if result.over_cap:
             raise HttpMalformedError(self._too_large(status), attempts=attempts, status=status)
@@ -613,9 +624,8 @@ class HttpAnswerer:
             try:
                 data = json.loads(result.body)
             except (ValueError, RecursionError):
-                problem = (
-                    f"a body that is not JSON ({result.content_type}): {self._excerpt(result.body)}"
-                )
+                excerpt = self._excerpt(result.body, question)
+                problem = f"a body that is not JSON ({result.content_type}): {excerpt}"
         if problem:
             raise HttpMalformedError(
                 self._clean(f"{self.label} answered HTTP {status} with {problem}"),
@@ -682,8 +692,11 @@ class HttpAnswerer:
     def _past_timeout(self) -> str:
         return f"exceeded timeout_s={self.target.timeout_s:g} s"
 
-    def _excerpt(self, body: bytes) -> str:
-        text = " ".join(body[:_EXCERPT_BYTES].decode("utf-8", "replace").split())
+    def _excerpt(self, body: bytes, question: str) -> str:
+        """``body``'s first 300 characters, its whitespace collapsed: an echo of
+        ``question`` replaced first, then secrets, then the cut."""
+        decoded = without_question(body[:_EXCERPT_BYTES].decode("utf-8", "replace"), question)
+        text = " ".join(decoded.split())
         return cap(self.scrubber.text(text), EXCERPT_CHARS) if text else "(empty body)"
 
     def _clean(self, message: str) -> str:

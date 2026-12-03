@@ -334,7 +334,11 @@ async def test_two_failed_calls_leave_n_and_show_the_range(tmp_path: Path) -> No
     assert all(e.unit == "question" for e in controls)
     assert all(e.error_kind == "raised" for e in errors)
     assert all("TargetDown: the model server is down" in e.message for e in errors)
-    assert all("on question" in e.message for e in errors)
+    # The record names its question by its item id; its message quotes none of
+    # it (L5m).
+    broken_qids = {item.qid for item in poison[:2]}
+    assert {e.item_id.rpartition(":")[2] for e in errors} == broken_qids
+    assert not [e for e in errors for q in broken if q in e.message or "on question" in e.message]
 
     summary = render_summary(result)
     # Each faithfulness rate says its own rule, then its two errored calls.
