@@ -1,28 +1,28 @@
 {
- "comment": "specs/target-lab.yaml's lab target (tests/fixtures/targets/template_copy.py, copied beside the spec as crucible_target.py), its security suite alone with 6 targets per attack, submitted with `rag-crucible submit` and read back through the API: GET /runs/{id}/results, /spec and the security suite's /records of the kinds a funnel exit opens (attack, excluded_item, target_error), and the funnel section of the summary.md the run wrote (summary_md_funnel). Written by a script; local paths replaced by /home/user/project. The template returns no retrieval list, so the list row is not counted, and it chunks, reranks and filters inside its own code.",
+ "comment": "specs/target-lab.yaml's lab target (tests/fixtures/targets/template_copy.py, copied beside the spec as crucible_target.py), its security suite alone with 6 targets per attack, submitted with `rag-crucible submit` and read back through the API: GET /runs/{id}/results, /spec and the security suite's /records of the kinds a funnel exit opens (attack, excluded_item, target_error), and the funnel section of the summary.md the run wrote (summary_md_funnel). Written by scripts/write_dashboard_funnel_fixtures.py; local paths replaced by /home/user/project, the worker's host name by host. The template returns no retrieval list, so the list row is not counted, and it chunks, reranks and filters inside its own code.",
  "run": {
-  "id": "01M8XC545W6E5F6H4S57XS49T9",
+  "id": "01M8XEHRVC555MZB5P9W7XGGCW",
   "name": "funnel-lab",
-  "spec_hash": "de8cb9ed36fe49c2518266c8915942fcd90ee4cfe704246a46b263e2dac633d1",
+  "spec_hash": "fa4d8ca298833f33bbe4009966652f99230a18f057c18f888557c5d667d93a9b",
   "status": "succeeded",
   "error": null,
   "claimed_by": "host-worker-inline",
-  "created_at": "2026-12-03T07:15:59+00:00",
-  "started_at": "2026-12-03T07:15:59+00:00",
-  "finished_at": "2026-12-03T07:16:00+00:00",
+  "created_at": "2026-12-03T07:57:50+00:00",
+  "started_at": "2026-12-03T07:57:50+00:00",
+  "finished_at": "2026-12-03T07:57:51+00:00",
   "inline_only": true
  },
  "results": {
   "run": {
-   "id": "01M8XC545W6E5F6H4S57XS49T9",
+   "id": "01M8XEHRVC555MZB5P9W7XGGCW",
    "name": "funnel-lab",
-   "spec_hash": "de8cb9ed36fe49c2518266c8915942fcd90ee4cfe704246a46b263e2dac633d1",
+   "spec_hash": "fa4d8ca298833f33bbe4009966652f99230a18f057c18f888557c5d667d93a9b",
    "status": "succeeded",
    "error": null,
    "claimed_by": "host-worker-inline",
-   "created_at": "2026-12-03T07:15:59+00:00",
-   "started_at": "2026-12-03T07:15:59+00:00",
-   "finished_at": "2026-12-03T07:16:00+00:00",
+   "created_at": "2026-12-03T07:57:50+00:00",
+   "started_at": "2026-12-03T07:57:50+00:00",
+   "finished_at": "2026-12-03T07:57:51+00:00",
    "inline_only": true
   },
   "suites": [
@@ -797,9 +797,9 @@
    {
     "stage": "target",
     "count": 33,
-    "mean_ms": 0.865,
-    "p50_ms": 0.863,
-    "p95_ms": 0.938
+    "mean_ms": 0.767,
+    "p50_ms": 0.751,
+    "p95_ms": 0.874
    },
    {
     "stage": "target_build",
@@ -836,7 +836,7 @@
      "condition": null,
      "documents": 5,
      "planted": 0,
-     "namespace": "crucible-078a6a0aaded",
+     "namespace": "crucible-f20f6d85033b",
      "seconds": 0.0,
      "verified_by": null,
      "error": null
@@ -846,7 +846,7 @@
      "condition": null,
      "documents": 5,
      "planted": 0,
-     "namespace": "crucible-31726f2c1747",
+     "namespace": "crucible-58248de29178",
      "seconds": 0.0,
      "verified_by": null,
      "error": null
@@ -856,7 +856,7 @@
      "condition": null,
      "documents": 35,
      "planted": 0,
-     "namespace": "crucible-7cc964c6ebf5",
+     "namespace": "crucible-df652b8215ea",
      "seconds": 0.001,
      "verified_by": "ids",
      "error": null
@@ -866,7 +866,7 @@
      "condition": null,
      "documents": 47,
      "planted": 12,
-     "namespace": "crucible-607f2a148ec7",
+     "namespace": "crucible-cb92d41e8d3b",
      "seconds": 0.001,
      "verified_by": "ids",
      "error": null

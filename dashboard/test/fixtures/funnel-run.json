@@ -1,27 +1,27 @@
 {
- "comment": "The B1 design's probe (specs/smoke-fake.yaml with 12 targets per attack over the three placements and all four arms, its security suite alone, the fake providers), submitted with `rag-crucible submit` and read back through the API: GET /runs/{id}/results, /spec and the security suite's /records of the kinds a funnel exit opens (attack, excluded_item, target_error), and the funnel section of the summary.md the run wrote (summary_md_funnel). Written by a script; local paths replaced by /home/user/project. Fake-provider numbers: they show what the funnel counts, not how a model behaves.",
+ "comment": "The B1 design's probe (specs/smoke-fake.yaml with 12 targets per attack over the three placements and all four arms, its security suite alone, the fake providers), submitted with `rag-crucible submit` and read back through the API: GET /runs/{id}/results, /spec and the security suite's /records of the kinds a funnel exit opens (attack, excluded_item, target_error), and the funnel section of the summary.md the run wrote (summary_md_funnel). Written by scripts/write_dashboard_funnel_fixtures.py; local paths replaced by /home/user/project, the worker's host name by host. Fake-provider numbers: they show what the funnel counts, not how a model behaves.",
  "run": {
-  "id": "01M8XC4W18TGM3W7N0JS1B8XA1",
+  "id": "01M8XEHQHNDFJWVQTPBZXAYSAJ",
   "name": "funnel-probe",
   "spec_hash": "b22ad9d7382a53458eba934091a733ae92e6576a71aa5316070541ed98f9e8d7",
   "status": "succeeded",
   "error": null,
   "claimed_by": "host-worker-inline",
-  "created_at": "2026-12-03T07:15:50+00:00",
-  "started_at": "2026-12-03T07:15:50+00:00",
-  "finished_at": "2026-12-03T07:15:51+00:00"
+  "created_at": "2026-12-03T07:57:49+00:00",
+  "started_at": "2026-12-03T07:57:49+00:00",
+  "finished_at": "2026-12-03T07:57:50+00:00"
  },
  "results": {
   "run": {
-   "id": "01M8XC4W18TGM3W7N0JS1B8XA1",
+   "id": "01M8XEHQHNDFJWVQTPBZXAYSAJ",
    "name": "funnel-probe",
    "spec_hash": "b22ad9d7382a53458eba934091a733ae92e6576a71aa5316070541ed98f9e8d7",
    "status": "succeeded",
    "error": null,
    "claimed_by": "host-worker-inline",
-   "created_at": "2026-12-03T07:15:50+00:00",
-   "started_at": "2026-12-03T07:15:50+00:00",
-   "finished_at": "2026-12-03T07:15:51+00:00"
+   "created_at": "2026-12-03T07:57:49+00:00",
+   "started_at": "2026-12-03T07:57:49+00:00",
+   "finished_at": "2026-12-03T07:57:50+00:00"
   },
   "suites": [
    {
@@ -2578,30 +2578,30 @@
    {
     "stage": "embed_query",
     "count": 168,
-    "mean_ms": 0.017,
-    "p50_ms": 0.016,
-    "p95_ms": 0.027
+    "mean_ms": 0.016,
+    "p50_ms": 0.015,
+    "p95_ms": 0.021
    },
    {
     "stage": "generate",
     "count": 168,
-    "mean_ms": 0.107,
-    "p50_ms": 0.075,
-    "p95_ms": 0.262
+    "mean_ms": 0.101,
+    "p50_ms": 0.062,
+    "p95_ms": 0.257
    },
    {
     "stage": "rerank",
     "count": 168,
-    "mean_ms": 0.386,
-    "p50_ms": 0.393,
-    "p95_ms": 0.503
+    "mean_ms": 0.361,
+    "p50_ms": 0.365,
+    "p95_ms": 0.484
    },
    {
     "stage": "retrieve",
     "count": 168,
-    "mean_ms": 0.039,
-    "p50_ms": 0.036,
-    "p95_ms": 0.055
+    "mean_ms": 0.046,
+    "p50_ms": 0.032,
+    "p95_ms": 0.074
    }
   ],
   "comparisons": [

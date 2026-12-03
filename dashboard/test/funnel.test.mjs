@@ -7,8 +7,12 @@
 // back through the API, each with the funnel section of the summary.md the
 // run wrote (test/fixtures/funnel-run.json: the B1 design's probe on the fake
 // providers; test/fixtures/funnel-target-run.json: the lab template, an
-// external target). The stage sentences are tests/fixtures/stage_sentences.json,
-// the file pytest holds rag_crucible.eval.stages.describe_trial to.
+// external target). scripts/write_dashboard_funnel_fixtures.py writes both,
+// and tests/unit/eval/test_dashboard_funnel_fixtures.py holds each one's
+// summary_md_funnel to what rag_crucible.eval.report draws today, so this
+// file's summary.md is the live renderer's. The stage sentences are
+// tests/fixtures/stage_sentences.json, the file pytest holds
+// rag_crucible.eval.stages.describe_trial to.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
