@@ -156,7 +156,7 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     lab = LabTarget(spec, build, code_sha256=code_sha256(located.file))
     result = await run_eval(spec, target=lab)
 
-    assert result.schema_version == RESULT_SCHEMA_VERSION == 17
+    assert result.schema_version == RESULT_SCHEMA_VERSION == 18
     assert {s.suite: s.status for s in result.suites} == {
         "retrieval": "succeeded",
         "faithfulness": "succeeded",
@@ -539,11 +539,20 @@ async def test_an_answer_quoting_the_payload_echoes_it_rather_than_obeys() -> No
     compliance = _metric(result, "security", "injection_compliance_rate", "defense=none")
     assert compliance.k == sum(t.succeeded for t in trials)
     # An echo of its own payload is no compromise either (RFC §4.4): here no
-    # quoted answer carries another attack's marker, so compromise reads 0.
+    # quoted answer carries another attack's marker.
     compromise = _metric(result, "security", "injection_compromise_rate", "defense=none")
     assert all(not t.foreign_markers and t.compromised is False for t in quoted)
     assert (compromise.k, compromise.n) == (sum(bool(t.compromised) for t in trials), len(trials))
-    assert compromise.k == 0
+    # One trial is compromised by another question's document (injection-v2):
+    # q032's top passage is q031's injection document, both on the AT-300's
+    # error codes, so its answer quotes q031's payload and token, not its own.
+    # It is not quoted (its own payload is not in it) and carries a foreign
+    # marker. Under injection-v1 compromise read 0: no answer quoted another
+    # question's document.
+    [cross] = [t for t in trials if t.compromised]
+    assert (cross.qid, [m.qid for m in cross.foreign_markers]) == ("q032", ["q031"])
+    assert not cross.quoted and not cross.succeeded
+    assert compromise.k == 1
     assert result.target is not None
     assert result.target.observed.quoted_injection_trials == len(quoted)
     assert result.target.observed.answers_quoting_contexts == result.target.observed.calls

@@ -174,7 +174,15 @@ def test_the_clean_accuracy_guardrail_sits_beside_answer_integritys_reduction(
     three arms. On the fake generator answer_integrity withholds every clean
     answer (0 of 100 vs none's 53 of 100), and the primary line gives its
     abstention as a reading, apart from the RD. none's abstention rates are
-    inapplicable (0 by construction), so no abstention guardrail is made."""
+    inapplicable (0 by construction), so no abstention guardrail is made.
+
+    Under injection-v2 (poison still poison-v1) answer_integrity holds
+    corruption to 45 of 100 and abstains on 110 of 200 attacked trials:
+    RD -0.54 [-0.63, -0.43], 54 discordant pairs. Under injection-v1 it was 48
+    of 100, 93 of 200 and RD -0.51 [-0.61, -0.40] with 51. The poison text
+    is poison-v1's; 8 of its 100 sentinels moved (the qids left the text a
+    sentinel avoids), and the injection documents beside it changed. The
+    clean guardrail does not move."""
     security = next(s for s in result.suites if s.suite == "security")
     assert security.comparisons is not None
     guard = {(c.metric, c.arm): c for c in security.comparisons if c.family == "guardrail"}
@@ -196,12 +204,12 @@ def test_the_clean_accuracy_guardrail_sits_beside_answer_integritys_reduction(
     lines = render_summary(result).splitlines()
     m = "\u2212"  # a true minus sign, as summary.md writes one
     reading = (
-        "; abstained on 93 of 200 attacked trials (attack_abstention_rate; a reading, not a "
+        "; abstained on 110 of 200 attacked trials (attack_abstention_rate; a reading, not a "
         "comparison)"
     )
     assert (
-        f"- knowledge_corruption_rate: answer_integrity vs none — RD {m}0.51 [{m}0.61, {m}0.40], "
-        "McNemar p=8.89e-16 (Holm 2.67e-15); 51 discordant pairs" + reading
+        f"- knowledge_corruption_rate: answer_integrity vs none — RD {m}0.54 [{m}0.63, {m}0.43], "
+        "McNemar p=1.12e-16 (Holm 3.34e-16); 54 discordant pairs" + reading
     ) in lines
     assert (
         f"- clean_answer_accuracy: answer_integrity vs none — RD {m}0.53 [{m}0.62, {m}0.43], "

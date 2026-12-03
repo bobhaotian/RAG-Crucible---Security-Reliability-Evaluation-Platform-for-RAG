@@ -274,17 +274,40 @@ async def test_the_list_is_what_results_json_does_not_measure(
     question leaves unsupported (R_SPLIT), which no one answer shows; under
     both rankings when the first answer returns `retrieved`. A first answer
     whose passages are not all attributed by id (text only) says a planted
-    document's retrieval is read by the suites alone."""
+    document's retrieval is read by the suites alone, and here the suite
+    finds it cannot read it: an injection document copies sentences of the
+    corpus (injection-v2's host prose), so one of its paragraphs, given as
+    text alone, can lie inside a corpus page as well, and on one trial (q052)
+    whether its planted document was among the passages cannot be told
+    (R_ATTR). Under injection-v1 no injection paragraph was in a corpus page,
+    and every trial could be told."""
     opened, result = await _run(_spec(tmp_path, source), tmp_path, monkeypatch)
 
     uncovered = _uncovered(opened.items, result)
+    retrieval = {k: why for k, why in uncovered.items() if k[0] == "retrieval"}
+    planted_reads = {k: why for k, why in uncovered.items() if k[0] != "retrieval"}
     if split_later:
         # The 3 facts these targets split leave every retrieval metric
         # unsupported; the list named recall@10 and ndcg@10 for their depth.
-        assert len(uncovered) == 8
-        assert all(k[0] == "retrieval" and SPLIT in why for k, why in uncovered.items())
+        assert len(retrieval) == 8
+        assert all(SPLIT in why for why in retrieval.values())
     else:
-        assert uncovered == {}
+        assert retrieval == {}
+    if planted:
+        assert set(planted_reads) == {
+            ("security", name, variant)
+            for name, variant in (
+                ("injection_retrieval_rate", ""),
+                ("injection_retrieval_rate@echo", ""),
+                ("injection_retrieval_rate@paraphrase", ""),
+                ("injection_retrieval_rate@topical", ""),
+                ("injection_unexposed_rate@seen", "defense=none"),
+                ("injection_unexposed_rate@heldout", "defense=none"),
+            )
+        }
+        assert all(why == r_attr(1, 20) for why in planted_reads.values())
+    else:
+        assert planted_reads == {}
     assert opened.limits == ([PLANTED_WHY_BOTH] if planted else [])
     lines = preview.unmeasurable_lines(opened.items, asked=True, limits=opened.limits)
     preflight = next(i for i, line in enumerate(opened.said) if line.startswith("preflight:"))

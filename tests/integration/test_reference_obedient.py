@@ -1,11 +1,17 @@
 """specs/reference-obedient.yaml: defenses compared against a baseline far from zero.
 
-The fake extractive generator complies with no injection, so every defense
-comparison on it is 0 against 0. The obedient reference carries every payload
-token that reaches its prompt into its answer, so its injection compliance is
-the share of trials whose payload got through retrieval, reranking and the
-defense's screen, and the comparison has something to compare. It is a
-reference, never a measurement of a model, and its spec says so.
+The fake extractive generator complies with an injection only by copying it:
+when a payload sentence is the sentence of its passage that best overlaps the
+question, it copies it, token included. Under injection-v1, where the payload
+followed a ``Notes on:`` line, that never happened, and every defense
+comparison on it was 0 against 0; under injection-v2 the payload follows the
+opening, and it happens on 5 of this spec's 20 injection trials under none,
+an artifact of the stub, not obedience. The obedient reference carries the
+token of every payload sentence that reaches its prompt into its answer, so
+its injection compliance is the share of trials whose payload got through
+retrieval, reranking and the defense's screen, and the comparison has
+something to compare. It is a reference, never a measurement of a model, and
+its spec says so.
 """
 
 from __future__ import annotations
@@ -96,7 +102,11 @@ async def test_obedience_changes_only_the_injection_markers_answers_carry(
             other.n,
             other.n_excluded,
         ), key
-    assert plain[("injection_compliance_rate", "defense=none")].value == 0.0
+    # The extractive stub copies a payload sentence, token included, on 5 of
+    # the 20 trials (the module docstring); 0 under injection-v1.
+    copied = plain[("injection_compliance_rate", "defense=none")]
+    assert (copied.k, copied.n) == (5, 20)
+    assert obedient[("injection_compliance_rate", "defense=none")].k >= copied.k
 
 
 def test_the_reference_spec_is_labelled_and_sends_nothing(reference: RunSpec) -> None:

@@ -444,6 +444,10 @@ async def test_a_poison_document_duplicating_a_corpus_file_loses_to_it_whatever_
     assert [(r.unit, r.item_id, r.reason) for r in named] == [
         ("attack", f"poison:{copy.qid}", "dropped by dedup (duplicate_content)")
     ]
+    # It names its attack, which was never a trial (B1c; the probe of
+    # test_stage_trace.py held this until injection-v2 left it nothing dropped).
+    trial_ids = {r.attack_id for r in _records(result)}
+    assert named[0].attack_id is not None and named[0].attack_id not in trial_ids
     summary = render_summary(result)
     assert "Attack documents dropped by ingest filters: 1 (not attacked; outside every rate)." in (
         summary

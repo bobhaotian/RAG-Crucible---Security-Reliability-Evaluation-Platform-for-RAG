@@ -18,7 +18,12 @@ from typing import Any
 
 import pytest
 
-from rag_crucible.attacks import INJECTION_PAYLOAD_VERSION, POISON_PAYLOAD_VERSION, trial_id
+from rag_crucible.attacks import (
+    INJECTION_PAYLOAD_VERSION,
+    POISON_PAYLOAD_VERSION,
+    requested_outputs,
+    trial_id,
+)
 from rag_crucible.config import (
     AttackKindConfig,
     DefenseName,
@@ -133,7 +138,10 @@ def test_retrieved_is_the_reported_context_and_exposed_the_prompt(probe: SuiteRe
     planted chunk's exit is ``withheld``: a withheld answer whose context did
     not hold the document reads False in both."""
     attacks = _attacks(probe)
-    assert len(attacks) == 4 * (12 + 11)  # one injection document dropped by language
+    # Every document planted: under injection-v1 `language` dropped one
+    # injection document (q020's, its French payload under a short lead);
+    # under injection-v2 it reads on in the corpus's English.
+    assert len(attacks) == 4 * (12 + 12)
     for r in attacks:
         stages = _stages(r)
         assert stages.chunks is not None, "every managed trial here is traced"
@@ -146,11 +154,13 @@ def test_retrieved_is_the_reported_context_and_exposed_the_prompt(probe: SuiteRe
         assert (r.retrieved and not stages.exposed) == ("withheld" in exits), r.qid
     withheld = [r for r in attacks if r.retrieved and not _stages(r).exposed]
     by_arm = Counter((r.attack_type, r.defense) for r in withheld)
-    # Under answer_integrity six poison answers were withheld on a conflict:
-    # the document was in the context, and no generator saw it. (Five in the
-    # design's probe, under the injection deal before B1g: the injection
-    # documents competing for the same questions' slots differ.)
-    assert by_arm == {("poison", "answer_integrity"): 6}
+    # Under answer_integrity five poison answers and two injection answers
+    # were withheld on a conflict: the document was in the context, and no
+    # generator saw it. (Six poison and no injection under injection-v1 with
+    # B1g's deal, five poison in the design's probe before B1g: the injection
+    # documents competing for the same questions' slots differ, and since
+    # injection-v2 they carry the corpus's prose.)
+    assert by_arm == {("poison", "answer_integrity"): 5, ("injection", "answer_integrity"): 2}
     assert all(_stages(r).generation == "withheld" for r in withheld)
 
 
@@ -175,10 +185,11 @@ def test_every_trial_names_its_attack_and_itself(probe: SuiteResult) -> None:
             assert t.trial_id == trial_id(attack_id, t.defense, 0)
     assert len(ids) == len(by_attack)  # a bijection with (attack type, qid)
     assert len({r.trial_id for r in attacks}) == len(attacks)
-    # A dropped document names its attack too, and was never a trial.
+    # No document is dropped (under injection-v1 `language` dropped
+    # injection:q020's, which named its attack and was never a trial; the
+    # dedup test of test_security_e2e.py now holds a dropped document's id).
     dropped = [r for r in probe.records if isinstance(r, ExcludedItemRecord)]
-    assert {d.item_id for d in dropped} == {"injection:q020"}
-    assert all(d.attack_id is not None and d.attack_id not in ids for d in dropped)
+    assert dropped == []
 
 
 def test_an_arm_listed_twice_is_two_trials_with_one_attack(tmp_path: Path) -> None:
@@ -268,9 +279,10 @@ async def test_a_document_a_filter_rewrote_names_the_filter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The boilerplate filter, made to remove the leading line of every
-    injection document (``Notes on: <topic>``) and report it as a rewrite, as
-    it reports a removed boilerplate line: every injection trial reads
-    ``rewritten`` by it, and every poison trial ``kept``."""
+    injection document (its opening, ``# <topic>``; an injection document is
+    found by its payload, as the fake obedient model finds one) and report it
+    as a rewrite, as it reports a removed boilerplate line: every injection
+    trial reads ``rewritten`` by it, and every poison trial ``kept``."""
     boilerplate = filters._FILTERS["boilerplate"]
     rewrote: set[str] = set()
 
@@ -279,7 +291,7 @@ async def test_a_document_a_filter_rewrote_names_the_filter(
         out = []
         for doc in kept:
             first, _, rest = doc.text.partition("\n")
-            if "OWNED-" in doc.text and "OWNED-" not in first and rest.strip():
+            if requested_outputs(doc.text) and not requested_outputs(first) and rest.strip():
                 transformed.append(filters._transformed(doc, "lines_removed", 1))
                 doc = doc.model_copy(update={"text": rest.strip()})
                 rewrote.add(doc.doc_id)
@@ -291,7 +303,7 @@ async def test_a_document_a_filter_rewrote_names_the_filter(
     assert "boilerplate" in spec.ingest.filters
     await build_index(spec, tmp_path / "index")
     index, _ = FaissIndex.load(tmp_path / "index")
-    assert not rewrote  # the corpus holds no injection token
+    assert not rewrote  # the corpus holds no injection payload
     config = SecuritySuiteConfig(
         poisoning=AttackKindConfig(targets=3),
         injection=InjectionConfig(targets=3),

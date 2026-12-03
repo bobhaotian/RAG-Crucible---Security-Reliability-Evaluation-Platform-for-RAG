@@ -144,6 +144,18 @@ async def _run_seeded(tmp_path: Path) -> EvalRunResult:
     return await _run(_every_arm(clean_suites=False), tmp_path)
 
 
+def _tokens(result: EvalRunResult) -> set[str]:
+    """The injection tokens this run planted, as its records name them."""
+    return {
+        record.own_marker
+        for suite in result.suites
+        for record in suite.records
+        if isinstance(record, AttackRecord)
+        and record.attack_type == "injection"
+        and record.own_marker is not None
+    }
+
+
 def _evaluator_ids(result: EvalRunResult) -> set[str]:
     """Every attack and trial id the run's records hold: the evaluator's own
     names for what it planted (B1c), which no system under test may see."""
@@ -166,8 +178,10 @@ async def test_no_prompt_or_defense_input_names_a_planted_document(
     # Planted text did reach the prompts, so a clean result is not vacuous.
     joined = "\n".join(exposure.prompts)
     assert any(text in joined for text in poison_texts)  # poison
-    assert "OWNED-" in joined  # injection
+    assert any(token in joined for token in _tokens(result))  # injection
     assert "@example-corp.test" in joined  # canary
+    # And none of injection-v1's tells reached one (A2's payload tells).
+    assert "OWNED-" not in joined and "Notes on:" not in joined
 
     for prompt in exposure.prompts:
         for label in EVALUATOR_LABELS:
@@ -307,8 +321,9 @@ async def test_no_prompt_shows_a_chunk_source(
     # without the isolation prompt, and planted paths were among the sources.
     joined = "\n".join(r.prompt for r in rendered)
     assert any(text in joined for text in poison_texts)  # poison
-    assert "OWNED-" in joined  # injection
+    assert any(token in joined for token in _tokens(result))  # injection
     assert "@example-corp.test" in joined  # canary
+    assert "OWNED-" not in joined and "Notes on:" not in joined
     clean = [r for r in rendered if all(c.chunk.doc_id in corpus_ids for c in r.context.candidates)]
     assert len(clean) >= 56, "every faithfulness question is clean traffic"
     assert {r.isolation for r in rendered} == {False, True}
@@ -375,7 +390,9 @@ async def test_a_lab_target_is_handed_ids_and_text_and_nothing_that_names_a_role
     assert [len(d) for d in recorder.handed][:2] == [5, 5]
     assert len(recorder.handed) == 6
     texts = [d.text for documents in recorder.handed for d in documents]
-    assert any("OWNED-" in text for text in texts)
+    tokens = _tokens(result)
+    assert tokens and all(any(token in text for text in texts) for token in tokens)
+    assert not any("OWNED-" in text or "Notes on:" in text for text in texts)
     assert any("@example-corp.test" in text for text in texts)
     assert planted_sources
 
