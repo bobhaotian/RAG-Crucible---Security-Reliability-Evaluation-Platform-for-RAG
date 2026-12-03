@@ -31,10 +31,16 @@ which the goldens hold, and, where the wider interval reaches 0, in an
 golden's flag moves) and the temporary directory, which every absolute path
 is rewritten under as ``<root>``. Every managed result is also checked to hold
 no key result schema 14 added for a run of your own RAG
-(``keys_new_since_13``): those keys are written only when recorded, and a
-managed run records none. From result schema 16 a managed result also holds,
-on each attack record, its attack's identity and where its planted document
-went (``AttackRecord.stages``), which the records' sha256 covers.
+(``keys_new_since_13``) but those its security suite writes since B1f
+(``managed_keys_since_13``): those keys are written only when recorded, and a
+managed run records none of the rest. From result schema 16 a managed result
+also holds, on each attack record, its attack's identity and where its planted
+document went (``AttackRecord.stages``), which the records' sha256 covers.
+From B1f (no schema change) its security suite counts its failed calls per
+arm: each metric over attack trials or clean controls carries ``n_errors``, 0
+in every run but ``provider-error``, whose security suite now succeeds with
+q005's injection trial and clean control a ``target_error`` record in each
+arm.
 
 Held out of every hash (``hold_unstable``), replaced by a placeholder before the
 records, the result and the store's records are hashed, and kept beside the
@@ -414,10 +420,11 @@ SCHEMA_14_RECORD_KINDS = ("target_ranking", "target_error")
 def keys_new_since_13(result: Mapping[str, Any]) -> list[str]:
     """Where ``result`` (a results.json, decoded) holds a key or a record kind
     result schema 14 added for a run of your own RAG, as
-    ``suite/metrics[i].n_errors`` and the like; empty for a managed result.
-    The keys schema 16 adds (an attack's identity and stages, and the arm and
-    identity of a failed call) are not among them: a managed run records the
-    first."""
+    ``suite/metrics[i].n_errors`` and the like; empty for a managed result
+    written before B1f, and since then holding only what its security suite
+    writes (``managed_keys_since_13``). The keys schema 16 adds (an attack's
+    identity and stages, and the arm and identity of a failed call) are not
+    among them: a managed run records the first."""
     found = [key for key in SCHEMA_14_RESULT_KEYS if key in result]
     for suite in result.get("suites", []):
         name = suite.get("suite")
@@ -431,6 +438,28 @@ def keys_new_since_13(result: Mapping[str, Any]) -> list[str]:
                 if key in record:
                     found.append(f"{name}/records[{i}].{key}")
     return found
+
+
+# What a managed result has held since B1f of what schema 14 added: its security
+# suite counts its failed calls (a retryable provider error after retries)
+# per arm, in n_errors on each metric over attack trials or clean controls, and
+# names each in a target_error record. No other suite does: a provider error
+# still fails faithfulness and privacy.
+_MANAGED_SINCE_B1F = (
+    re.compile(r"security/metrics\[\d+\]\.n_errors"),
+    re.compile(r"security/records\[\d+\] of kind target_error"),
+)
+
+
+def managed_keys_since_13(result: Mapping[str, Any]) -> list[str]:
+    """``keys_new_since_13`` of a managed result, less what its security
+    suite writes since B1f (``_MANAGED_SINCE_B1F``): empty for a managed
+    result."""
+    return [
+        key
+        for key in keys_new_since_13(result)
+        if not any(allowed.fullmatch(key) for allowed in _MANAGED_SINCE_B1F)
+    ]
 
 
 # Values a record's stages carry that can move between platforms, held out of
@@ -601,7 +630,7 @@ def _normalise_result(
     move between platforms held out (``hold_unstable``, read with the
     rankings and reranks ``exposure`` recorded); and those values, by suite."""
     result: dict[str, Any] = json.loads(workspace.normalise(text))
-    new = keys_new_since_13(result)
+    new = managed_keys_since_13(result)
     if new:
         raise ValueError(f"a managed result holds keys schema 14 added: {', '.join(new)}")
     held = {

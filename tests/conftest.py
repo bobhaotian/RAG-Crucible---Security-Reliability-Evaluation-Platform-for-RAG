@@ -85,7 +85,8 @@ def _no_caller_rag_crucible_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # How many security suites run_eval returned during the session whose funnel
-# the checks below were run on (B1 design §3.5), and how many broke them.
+# and metric scopes the checks below were run on (B1 design §3.5, §3.6), and
+# how many broke them.
 _FUNNELS_CHECKED: dict[str, int] = {"checked": 0, "broken": 0}
 # What the checks found and no test has reported yet, each naming the test,
 # and its phase, during which the run returned (PYTEST_CURRENT_TEST): a run in
@@ -106,7 +107,10 @@ def _funnel_checks() -> Iterator[None]:
     session (tests/fixtures/funnel_checks.py): its invariants, so the funnel
     and the rates beside it cannot disagree; and that the suite, written as
     results.json and read back, gives its stored funnel when attack_funnel
-    is recomputed from its stored records.
+    is recomputed from its stored records. And rule (2)'s accounting
+    (tests/fixtures/scope_checks.py): each rate over attack trials or clean
+    controls counts every unit in its scope as scored, set aside or failed,
+    with its failed calls recorded.
 
     Installed for the whole session, before any fixture of a narrower scope
     is set up, so a run that a module-scoped fixture starts is checked as one
@@ -122,6 +126,7 @@ def _funnel_checks() -> Iterator[None]:
     from rag_crucible.eval import security
 
     from .fixtures.funnel_checks import funnel_problems, stored_funnel_problems
+    from .fixtures.scope_checks import scope_problems
 
     original = run_module.run_security_suite
     attack_funnel = security.attack_funnel
@@ -142,6 +147,9 @@ def _funnel_checks() -> Iterator[None]:
         if suite.funnel is not None:
             spec = kwargs["spec"] if "spec" in kwargs else args[1]
             problems = funnel_problems(suite) + stored_funnel_problems(spec, suite, inputs)
+            if len(inputs) == 1:
+                planted, config, _ = inputs[0]
+                problems += scope_problems(suite, planted, config)
             _FUNNELS_CHECKED["checked"] += 1
             _FUNNELS_CHECKED["broken"] += bool(problems)
             during = os.environ.get("PYTEST_CURRENT_TEST", "outside any test")
@@ -163,15 +171,17 @@ def _funnel_invariants(_funnel_checks: None) -> Iterator[None]:
     yield
     found = list(_FUNNEL_PROBLEMS)
     _FUNNEL_PROBLEMS.clear()
-    assert not found, f"the funnel disagrees with the metrics or the records beside it: {found}"
+    assert not found, (
+        f"the funnel or a metric's counts disagree with the records beside it: {found}"
+    )
 
 
 def pytest_terminal_summary(terminalreporter: Any) -> None:
     checked, broken = _FUNNELS_CHECKED["checked"], _FUNNELS_CHECKED["broken"]
     if checked:
         terminalreporter.write_line(
-            f"funnel invariants and stored funnels checked on {checked} security suites "
-            f"run_eval returned; {checked - broken} held"
+            f"funnel invariants, stored funnels and metric scopes checked on {checked} security "
+            f"suites run_eval returned; {checked - broken} held"
         )
 
 

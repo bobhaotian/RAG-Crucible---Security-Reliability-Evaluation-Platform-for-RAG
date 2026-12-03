@@ -30,11 +30,12 @@ INNER = "tests/fixtures/funnel_run_in_a_module_fixture.py"
 INNER_BODY = "tests/fixtures/funnel_run_in_a_test_body.py"
 INNER_RAISING = "tests/fixtures/funnel_run_in_a_fixture_that_raises.py"
 
-PER_TEST = "AssertionError: the funnel disagrees with the metrics or the records beside it"
+PER_TEST = "AssertionError: the funnel or a metric's counts disagree with the records beside it"
 AT_SESSION_END = "AssertionError: funnel problems no test reported"
 STORED = "the stored funnel is not attack_funnel of the stored records"
 CHECKED_ONE = (
-    "funnel invariants and stored funnels checked on 1 security suites run_eval returned; 0 held"
+    "funnel invariants, stored funnels and metric scopes checked on 1 security suites run_eval "
+    "returned; 0 held"
 )
 
 _ERROR_HEADER = re.compile(r"^_+ (ERROR at (?:setup|teardown) of \w+) _+$", re.MULTILINE)

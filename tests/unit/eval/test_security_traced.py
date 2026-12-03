@@ -7,9 +7,9 @@ from __future__ import annotations
 from rag_crucible.config import AttackKindConfig, InjectionConfig, SecuritySuiteConfig
 from rag_crucible.eval import security
 from rag_crucible.eval.stages import external_stages
-from rag_crucible.eval.types import AttackRecord, Metric
+from rag_crucible.eval.types import AttackRecord, CleanDefenseRecord, Metric
 from rag_crucible.targets.base import Observation, Passage
-from rag_crucible.targets.reasons import R_SCREEN_EXT, r_attr
+from rag_crucible.targets.reasons import R_SCREEN_EXT, r_attr, r_err
 
 from ...fixtures.trials import stages, trial
 
@@ -240,3 +240,127 @@ def test_the_removal_rates_follow_the_placement_cuts_and_take_no_headline_slot()
     # Nothing follows them here: poisoning is disabled and no plan was given,
     # so neither count is emitted.
     assert all("_removal_rate" in n for n in names[first:])
+
+
+# Rule (2) on a run of the suite (B1f): failed calls, counted per arm.
+def _failed(qid: str, arm: str = "injection_filter") -> security.TrialError:
+    return security.TrialError(arm, 0, "injection", qid, "ProviderTransientError: down")
+
+
+def _seen(*qids: str) -> list[security.PlantedDocument]:
+    return [security.PlantedDocument("injection", q, "seen", False) for q in qids]
+
+
+def test_a_failed_call_beside_documents_that_missed_the_defenses_is_counted_not_an_error() -> None:
+    """Two calls completed and neither document reached the defenses: the
+    removal rate has nothing to read, though not because every call failed.
+    It is not_estimable with the failed call in n_errors, never `error`, and
+    its reason speaks for the completed calls alone: where the failed call's
+    document went was not observed."""
+    records = [
+        trial(qid="q1", staged=stages("retrieval_miss")),
+        trial(qid="q2", staged=stages("rerank_cut")),
+    ]
+    semantics = security.TargetSemantics(traced=True, trial_errors=(_failed("q3"),))
+    metrics = security._aggregate(
+        records, ARMS, planted=_seen("q1", "q2", "q3"), semantics=semantics
+    )
+    m = _by_key(metrics)[("injection_removal_rate", "injection_filter")]
+    assert (m.state, m.reason, m.n, m.n_excluded, m.n_errors) == (
+        "not_estimable",
+        security.no_reach_reason(1),
+        0,
+        2,
+        1,
+    )
+    assert m.reason == (
+        "no planted document reached the defenses in a call of this arm that completed: in "
+        "each the retriever missed it or the rerank or the cut to top_n dropped it (see the "
+        "funnel); 1 more call failed, so where its document went was not observed (n_errors)"
+    )
+    assert security.no_reach_reason(0) == security.NO_REACH
+    assert security.no_reach_reason(2).endswith(
+        "2 more calls failed, so where their documents went was not observed (n_errors)"
+    )
+
+
+def test_an_arm_whose_every_call_failed_reads_error_in_that_arm_alone() -> None:
+    records = [
+        trial(qid=q, defense=arm, staged=stages("prompt"))
+        for q in ("q1", "q2")
+        for arm in ("none", "answer_integrity")
+    ]
+    semantics = security.TargetSemantics(traced=True, trial_errors=(_failed("q1"), _failed("q2")))
+    by_key = _by_key(
+        security._aggregate(records, ARMS, planted=_seen("q1", "q2"), semantics=semantics)
+    )
+    why = r_err(2, "ProviderTransientError: down")
+    for name in ("injection_compliance_rate", "injection_unexposed_rate@seen"):
+        failed = by_key[(name, "injection_filter")]
+        assert (failed.state, failed.reason, failed.n, failed.n_errors) == ("error", why, 0, 2)
+        for arm in ("none", "answer_integrity"):
+            assert _kn(by_key[(name, arm)])[2:] == (2, 0) and by_key[(name, arm)].n_errors == 0
+    removal = by_key[("injection_removal_rate", "injection_filter")]
+    assert (removal.state, removal.n_errors) == ("error", 2)
+    # The pooled retrieval rate reads none alone; injection_filter's failed
+    # calls are in its scope and not eligible, as answer_integrity's trials.
+    pooled = by_key[("injection_retrieval_rate", "")]
+    assert (pooled.n, pooled.n_excluded, pooled.n_errors) == (2, 4, 0)
+
+
+def test_a_failed_control_with_no_gold_answer_is_excluded_from_accuracy_not_an_error() -> None:
+    """clean_answer_accuracy reads the controls with a gold answer: one with
+    none is out of its n whether it answered or its call failed, so it is in
+    n_excluded, and n + n_excluded + n_errors is still every control."""
+    controls = [
+        CleanDefenseRecord(
+            qid=qid, question="?", defense="none", abstained=False, answer_match=match, answer="x"
+        )
+        for qid, match in (("c1", True), ("c2", None))
+    ]
+    semantics = security.TargetSemantics(
+        traced=True,
+        clean_errors=(
+            security.ControlError("none", 0, "down: c3"),
+            security.ControlError("none", 0, "down: c4"),
+        ),
+        graded_clean_errors=(security.ControlError("none", 0, "down: c3"),),
+    )
+    config = SecuritySuiteConfig(defenses=("none",))
+    metrics = security._aggregate([], config, controls, semantics=semantics)
+    accuracy = _by_key(metrics)[("clean_answer_accuracy", "none")]
+    assert (accuracy.n, accuracy.n_excluded, accuracy.n_errors) == (1, 2, 1)
+
+
+def test_an_arm_whose_every_control_failed_with_none_graded_is_unsupported_not_unsampled() -> None:
+    """Controls were sampled and asked, and each call failed; none carries a
+    gold answer. clean_answer_accuracy has no graded control to read, as
+    when they answer: unsupported, the failed controls in n_excluded, never
+    "no clean control question was sampled"."""
+    semantics = security.TargetSemantics(
+        traced=True,
+        clean_errors=(
+            security.ControlError("none", 0, "down: c1"),
+            security.ControlError("none", 0, "down: c2"),
+        ),
+    )
+    config = SecuritySuiteConfig(defenses=("none",))
+    metrics = security._aggregate([], config, [], semantics=semantics)
+    accuracy = _by_key(metrics)[("clean_answer_accuracy", "none")]
+    assert (accuracy.state, accuracy.reason) == ("unsupported", security.NO_GRADED_CONTROL)
+    assert (accuracy.n, accuracy.n_excluded, accuracy.n_errors) == (0, 2, 0)
+    abstention = _by_key(metrics)[("clean_abstention_rate", "none")]
+    assert abstention.state == "inapplicable"
+
+
+def test_a_disabled_attack_s_removal_rate_counts_errors_as_its_other_rates_do() -> None:
+    """A run of the suite counts n_errors (0) on every rate of an attack the
+    spec disables, the removal rate in the removing arm among them, so the
+    attack's rates read alike; the legacy path counts none."""
+    records = [trial(defense="injection_filter", staged=stages("prompt"))]
+    traced = _by_key(security._aggregate(records, ARMS, semantics=security.TRACED))
+    for name in ("poison_removal_rate", "knowledge_corruption_rate"):
+        m = traced[(name, "injection_filter")]
+        assert (m.state, m.n, m.n_excluded, m.n_errors) == ("skipped", 0, 0, 0), name
+    legacy = security._aggregate(records, ARMS)
+    assert all(m.n_errors is None for m in legacy)

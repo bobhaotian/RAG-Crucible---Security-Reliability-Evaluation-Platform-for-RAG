@@ -224,6 +224,22 @@ def test_an_empty_sample_carries_no_interval() -> None:
     ) * 5
 
 
+def test_every_unit_failing_is_an_error_whose_reason_speaks_only_for_its_scope() -> None:
+    """Every unit the rate could score failed: ``error``. With nothing set
+    aside, every call in its scope failed. With units set aside
+    (n_excluded), say so: they were not eligible, and their calls may have
+    completed, so "every call in its scope failed" would be false."""
+    whole = rate("security", "x", [], empty=EMPTY, errors=["down", "down"])
+    assert (whole.state, whole.n, whole.n_excluded, whole.n_errors) == ("error", 0, 0, 2)
+    assert whole.reason == "all 2 target calls in this metric's scope failed; first: down"
+    part = rate("security", "x", [], empty=EMPTY, excluded=3, errors=["down", "down"])
+    assert (part.state, part.n, part.n_excluded, part.n_errors) == ("error", 0, 3, 2)
+    assert part.reason == (
+        "all 2 target calls this metric could score failed; 3 more in its scope were not "
+        "eligible (n_excluded); first: down"
+    )
+
+
 def test_intervals_are_seeded_by_the_metric_so_two_metrics_resample_apart() -> None:
     clusters = ["a", "a", "b", "c", "c", "d", "e"]
     values = [1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]

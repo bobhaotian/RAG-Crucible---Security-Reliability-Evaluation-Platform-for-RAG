@@ -278,7 +278,7 @@ _NO_ABSTENTION = (
 # What each metric needs from an external target's responses (RFC §4.4), and
 # the states it takes when they lack it. The names in parentheses are the
 # reasons of rag_crucible.targets.reasons, printed verbatim.
-_EXT_ERR = "`error` when every target call in its scope failed (R_ERR)"
+_EXT_ERR = "`error` when every target call it could score failed (R_ERR)"
 _EXT_ARM = (
     "`unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM)"
 )
@@ -1051,8 +1051,23 @@ def render_markdown() -> str:
         "",
         "`n` counts the units scored and `n_excluded` the units in scope left out as "
         "ineligible, never errors: an external target's calls that failed are counted apart, "
-        "in `n_errors` (result schema 14), and named in `target_error` records. Units left "
-        "out are named in "
+        "in `n_errors` (result schema 14), and named in `target_error` records. So are the "
+        "security suite's on Crucible's own pipeline: an attack trial or clean control whose "
+        "provider still raised a rate-limit or transient error after its retries is a "
+        "`target_error` record naming its arm, counted in `n_errors` of that arm's metrics "
+        "and no other's. A run of the suite writes `n_errors`, 0 when no call failed, on "
+        "every security metric over attack trials or clean controls, as an external "
+        "target's run does, but an `inapplicable` abstention or removal rate (an arm with no "
+        "such path) and an `inapplicable` `attack_competition_rate` (no question kept both "
+        "attacks); the counts and `defense_clean_screen_rate` read no call and carry none. "
+        "Any other provider error (auth, an "
+        "invalid request, a missing dependency) still fails the suite, and so does a suite "
+        "whose every trial and control failed, or a retryable error while building the "
+        "attacked index, which embeds the attack documents. Only the hosted providers "
+        "(`openai`, `cohere`) raise the two retryable errors: the `local` provider raises "
+        "neither, so a local model's "
+        "failure still fails the suite. A provider error still fails the faithfulness and "
+        "privacy suites. Units left out are named in "
         "`excluded_item` records where the suite can name them: unlabelled questions, "
         "questions whose label points at nothing indexed, dropped canaries, dropped attack "
         "documents.",

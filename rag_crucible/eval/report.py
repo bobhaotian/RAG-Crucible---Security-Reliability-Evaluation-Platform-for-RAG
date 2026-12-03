@@ -72,7 +72,11 @@ different observations; and every count of what a metric was scored over
 includes its calls that failed: ``scored 54 of 56 · 2 errored``. A security
 or privacy rate with errors shows, in place of its interval, the range it
 could take had every errored unit gone either way. A managed result records
-no errors and no target, and renders exactly as before.
+no target, and no errors outside its security suite, whose attack trials and
+clean controls a retryable provider error fails one by one (B1f): those
+render as a target's do, each failed call named with its arm when the suite
+ran more than one, or one arm listed more than once. A managed result with
+no failed call renders exactly as before.
 """
 
 from __future__ import annotations
@@ -94,6 +98,7 @@ from rag_crucible.eval.types import (
     MIN_DISCORDANT,
     UNRECORDED,
     AttackRecord,
+    CleanDefenseRecord,
     DifferenceMethod,
     EvalRunResult,
     ExcludedItemRecord,
@@ -156,10 +161,11 @@ _RANGED_SUITES = ("security", "privacy")
 
 
 def error_range(metric: Metric) -> str | None:
-    """For a measured security or privacy rate of an external target with
-    ``e`` units whose call failed (RFC §2.6): ``2 errored: anywhere in
-    0.36–0.43 had they gone either way``, the rate over ``n + e`` units with
-    every errored unit scored 0, then 1. None for any other metric."""
+    """For a measured security or privacy rate with ``e`` units whose call
+    failed (an external target's, RFC §2.6, or a managed security rate's,
+    B1f): ``2 errored: anywhere in 0.36–0.43 had they gone either way``, the
+    rate over ``n + e`` units with every errored unit scored 0, then 1. None
+    for any other metric."""
     e = metric.n_errors
     if not e or metric.suite not in _RANGED_SUITES or metric.value is None or not metric.n:
         return None
@@ -329,8 +335,9 @@ def _partial(suite: SuiteResult) -> list[str]:
         lines.append(f"- Left out: {shown}{more}")
     failed_calls = [r for r in suite.records if isinstance(r, TargetErrorRecord)]
     if failed_calls:
+        arms = _arms_of(suite)
         shown = "; ".join(
-            f"{r.item_id} ({r.error_kind}: {_plain(r.message)})"
+            f"{r.item_id}{_under(r, arms)} ({r.error_kind}: {_plain(r.message)})"
             for r in failed_calls[:_NAMED_EXCLUSIONS]
         )
         more = (
@@ -341,6 +348,33 @@ def _partial(suite: SuiteResult) -> list[str]:
         lines.append(f"- Errored: {shown}{more}")
     lines.append("")
     return lines
+
+
+def _arms_of(suite: SuiteResult) -> set[tuple[str, int]]:
+    """The arms a suite's trials, controls and failed calls were made under,
+    each with its listing (its occurrence in ``security.defenses``): an arm
+    listed twice is two passes. A control records no listing; every listed
+    arm has a listing 0, which it is counted under."""
+    arms: set[tuple[str, int]] = set()
+    for r in suite.records:
+        if isinstance(r, (AttackRecord, TargetErrorRecord)) and r.defense is not None:
+            arms.add((r.defense, r.listing or 0))
+        elif isinstance(r, CleanDefenseRecord):
+            arms.add((r.defense, 0))
+    return arms
+
+
+def _under(failed: TargetErrorRecord, arms: set[tuple[str, int]]) -> str:
+    """`` under injection_filter``: the arm a failed call was made under, when
+    the suite made more than one pass (Crucible's own pipeline, whose
+    security suite records a failed call per arm since B1f), so more than
+    one arm, or one arm listed more than once; its listing too when above 0.
+    Nothing for a suite of one arm listed once, as an external target's, or
+    a call made under none."""
+    if failed.defense is None or len(arms) < 2:
+        return ""
+    listing = f", listing {failed.listing}" if failed.listing else ""
+    return f" under {_plain(failed.defense)}{listing}"
 
 
 _TITLES = {

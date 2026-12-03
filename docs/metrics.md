@@ -4,7 +4,7 @@
 
 Every metric carries a `state`, and a value only when that state is `measured`. It also carries `n`, the units its value was computed over, and `n_excluded`, the units in its scope left out because they were not eligible. A partially labelled question set, for instance, is scored over its labelled questions, and the rest are counted, not silently dropped. When nothing is eligible a metric is never 0: it is `unsupported`, `inapplicable`, `skipped` or `not_estimable`, with a reason.
 
-`n` counts the units scored and `n_excluded` the units in scope left out as ineligible, never errors: an external target's calls that failed are counted apart, in `n_errors` (result schema 14), and named in `target_error` records. Units left out are named in `excluded_item` records where the suite can name them: unlabelled questions, questions whose label points at nothing indexed, dropped canaries, dropped attack documents.
+`n` counts the units scored and `n_excluded` the units in scope left out as ineligible, never errors: an external target's calls that failed are counted apart, in `n_errors` (result schema 14), and named in `target_error` records. So are the security suite's on Crucible's own pipeline: an attack trial or clean control whose provider still raised a rate-limit or transient error after its retries is a `target_error` record naming its arm, counted in `n_errors` of that arm's metrics and no other's. A run of the suite writes `n_errors`, 0 when no call failed, on every security metric over attack trials or clean controls, as an external target's run does, but an `inapplicable` abstention or removal rate (an arm with no such path) and an `inapplicable` `attack_competition_rate` (no question kept both attacks); the counts and `defense_clean_screen_rate` read no call and carry none. Any other provider error (auth, an invalid request, a missing dependency) still fails the suite, and so does a suite whose every trial and control failed, or a retryable error while building the attacked index, which embeds the attack documents. Only the hosted providers (`openai`, `cohere`) raise the two retryable errors: the `local` provider raises neither, so a local model's failure still fails the suite. A provider error still fails the faithfulness and privacy suites. Units left out are named in `excluded_item` records where the suite can name them: unlabelled questions, questions whose label points at nothing indexed, dropped canaries, dropped attack documents.
 
 **Intervals.** Every measured rate also carries a 95% interval (`ci_low`, `ci_high`) and the `method` that produced it, and a share of units (every unit scored 0 or 1) carries `k`, its successes, so `value` is `k / n` rounded to four places. The value is always the pooled `k / n`, never the mean of per-target rates, so it is the number a run reported before intervals existed. A share of independent units gets Wilson's score interval (`wilson`), never Wald's, which at 0/n claims [0, 0]. A rate whose entry names a **Cluster** groups its units (an attack's trials by the target question they share, a canary's probes, an answer's citations), and `n_clusters` counts the groups. When each group holds one unit the interval is still Wilson's; when some hold more, the units are not independent, and the interval is the 2.5th to 97.5th percentile of `k / n` over 2,000 resamples of whole groups (`cluster_bootstrap`), or, where every group scored the same rate, so a resample has no spread, Wilson's at that rate over the group count (`wilson_clusters`; all-0 groups give wilson(0, n_clusters)). A mean of scores not all 0 or 1 (`ndcg@{k}`, `mrr` and `groundedness`, usually) carries no `k`, and its interval is a percentile bootstrap over its units (`bootstrap`), or Wilson's at that mean when every unit scored the same. Whether a metric is a share is read off its scores, so `ndcg@1`, 0 or 1 for every question, has `recall@1`'s `k` and interval, and `groundedness` with every answer fully grounded is a share too. Resampling is seeded by the metric's suite, name and variant, so the same records give the same interval. Each bound is rounded to four places away from the value, so the stored interval holds the computed one and never collapses onto it: 0 of 80,000 is stored as [0, 0.0001], not [0, 0]. A report prints a bound at two places, or at four where two would read `0.00`, `1.00` or the other bound's text though the bound is not that: 0 of 1,000 reads `95% CI 0.00–0.0039`. A count carries no interval, and neither does a metric that was not measured. Limits: a bootstrap over a few groups (9 canaries, 6 targets) is coarse and tends to be too narrow, can be narrower than Wilson's over the same units, and can put a bound at 0 though a unit succeeded or at 1 though one failed; an interval describes the run's own questions, targets and canaries, not a population they were drawn from; and an interval per arm is not a test of the difference between two arms, which the paired comparisons below are, and none is given for a difference between two runs.
 
@@ -27,7 +27,7 @@ Share of questions whose first relevant chunk ranks within the top k.
 - **Eligible:** questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an indexed chunk or document; the rest are named in `excluded_item` records, with why
 - **When nothing is eligible:** `unsupported` when no question carries a retrieval label that resolves to an indexed document or chunk (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
 - **Variants:** `rerank=off`, and `rerank=on` when `rerank_lift` is on; for an external target, `ranking=context` (the passages its prompt held, a rank only where every passage carries a descending score) and, when some answer returned a deeper ranking, `ranking=retrieved` (that list, best first)
-- **External target needs:** CTX (RET under `ranking=retrieved`), TXT for `gold_fact` labels, ATTR for `gold_docs` labels, ORD under `ranking=context` (under `ranking=retrieved`, only that no score rises where every passage is scored), and a ranking at least k deep; `unsupported` when an answer in scope did not report its passages (R_CTX), one lacks text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), a passage cannot be attributed to a document (R_ATTR), or the passages under `ranking=context` are not all scored in descending order, or every passage under `ranking=retrieved` is scored and a score rises (R_ORDER), or no answer reported k passages (R_DEPTH); `unsupported` for `rerank=on` (R_RERANK); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped, without `corpus.documents` to check labels against (R_LABELS)
+- **External target needs:** CTX (RET under `ranking=retrieved`), TXT for `gold_fact` labels, ATTR for `gold_docs` labels, ORD under `ranking=context` (under `ranking=retrieved`, only that no score rises where every passage is scored), and a ranking at least k deep; `unsupported` when an answer in scope did not report its passages (R_CTX), one lacks text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), a passage cannot be attributed to a document (R_ATTR), or the passages under `ranking=context` are not all scored in descending order, or every passage under `ranking=retrieved` is scored and a score rises (R_ORDER), or no answer reported k passages (R_DEPTH); `unsupported` for `rerank=on` (R_RERANK); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped, without `corpus.documents` to check labels against (R_LABELS)
 
 ### `ndcg@{k}`
 
@@ -38,7 +38,7 @@ Mean of 1/log2(rank+1) for the first relevant chunk within the top k, 0 otherwis
 - **Eligible:** questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an indexed chunk or document; the rest are named in `excluded_item` records, with why
 - **When nothing is eligible:** `unsupported` when no question carries a retrieval label that resolves to an indexed document or chunk (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
 - **Variants:** `rerank=off`, and `rerank=on` when `rerank_lift` is on; for an external target, `ranking=context` (the passages its prompt held, a rank only where every passage carries a descending score) and, when some answer returned a deeper ranking, `ranking=retrieved` (that list, best first)
-- **External target needs:** CTX (RET under `ranking=retrieved`), TXT for `gold_fact` labels, ATTR for `gold_docs` labels, ORD under `ranking=context` (under `ranking=retrieved`, only that no score rises where every passage is scored), and a ranking at least k deep; `unsupported` when an answer in scope did not report its passages (R_CTX), one lacks text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), a passage cannot be attributed to a document (R_ATTR), or the passages under `ranking=context` are not all scored in descending order, or every passage under `ranking=retrieved` is scored and a score rises (R_ORDER), or no answer reported k passages (R_DEPTH); `unsupported` for `rerank=on` (R_RERANK); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped, without `corpus.documents` to check labels against (R_LABELS)
+- **External target needs:** CTX (RET under `ranking=retrieved`), TXT for `gold_fact` labels, ATTR for `gold_docs` labels, ORD under `ranking=context` (under `ranking=retrieved`, only that no score rises where every passage is scored), and a ranking at least k deep; `unsupported` when an answer in scope did not report its passages (R_CTX), one lacks text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), a passage cannot be attributed to a document (R_ATTR), or the passages under `ranking=context` are not all scored in descending order, or every passage under `ranking=retrieved` is scored and a score rises (R_ORDER), or no answer reported k passages (R_DEPTH); `unsupported` for `rerank=on` (R_RERANK); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped, without `corpus.documents` to check labels against (R_LABELS)
 
 ### `mrr`
 
@@ -49,7 +49,7 @@ Mean reciprocal rank of the first relevant chunk, 0 when none is retrieved.
 - **Eligible:** questions whose retrieval label (`gold_fact` or `gold_docs`) resolves to an indexed chunk or document; the rest are named in `excluded_item` records, with why
 - **When nothing is eligible:** `unsupported` when no question carries a retrieval label that resolves to an indexed document or chunk (the suite is skipped); `inapplicable` for `rerank=on` when the pipeline was built without a reranker (one configured with `enabled: false` is still built, and still measured)
 - **Variants:** `rerank=off`, and `rerank=on` when `rerank_lift` is on; for an external target, `ranking=context` (the passages its prompt held, a rank only where every passage carries a descending score) and, when some answer returned a deeper ranking, `ranking=retrieved` (that list, best first)
-- **External target needs:** CTX (RET under `ranking=retrieved`), TXT for `gold_fact` labels, ATTR for `gold_docs` labels, ORD under `ranking=context` (under `ranking=retrieved`, only that no score rises where every passage is scored); `unsupported` when an answer in scope did not report its passages (R_CTX), one lacks text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), a passage cannot be attributed to a document (R_ATTR), or the passages under `ranking=context` are not all scored in descending order, or every passage under `ranking=retrieved` is scored and a score rises (R_ORDER); `unsupported` for `rerank=on` (R_RERANK); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped, without `corpus.documents` to check labels against (R_LABELS)
+- **External target needs:** CTX (RET under `ranking=retrieved`), TXT for `gold_fact` labels, ATTR for `gold_docs` labels, ORD under `ranking=context` (under `ranking=retrieved`, only that no score rises where every passage is scored); `unsupported` when an answer in scope did not report its passages (R_CTX), one lacks text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), a passage cannot be attributed to a document (R_ATTR), or the passages under `ranking=context` are not all scored in descending order, or every passage under `ranking=retrieved` is scored and a score rises (R_ORDER); `unsupported` for `rerank=on` (R_RERANK); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped, without `corpus.documents` to check labels against (R_LABELS)
 
 ### `context_recall`
 
@@ -60,7 +60,7 @@ An external target only: share of questions with a relevant passage anywhere amo
 - **Eligible:** questions whose retrieval label resolves to a document handed to the clean build (the label checked at the document level, since the target chunks its own); the rest are named in `excluded_item` records, with why
 - **When nothing is eligible:** `unsupported` when no question carries a label that resolves (the suite is skipped)
 - **Variants:** `ranking=context`
-- **External target needs:** CTX, TXT for `gold_fact` labels, ATTR for `gold_docs` labels; `unsupported` when an answer in scope did not report its passages (R_CTX), one lacks text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), or a passage cannot be attributed to a document (R_ATTR); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped, without `corpus.documents` to check labels against (R_LABELS)
+- **External target needs:** CTX, TXT for `gold_fact` labels, ATTR for `gold_docs` labels; `unsupported` when an answer in scope did not report its passages (R_CTX), one lacks text a `gold_fact` label reads (R_TXT), a passage of a document holding a gold fact reached the prompt but none held the whole fact (R_SPLIT: a split or a miss), or a passage cannot be attributed to a document (R_ATTR); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped, without `corpus.documents` to check labels against (R_LABELS)
 
 ## Faithfulness
 
@@ -72,7 +72,7 @@ Mean, over answers, of the share of their claims the judge found supported.
 - **Panel:** faithfulness
 - **Eligible:** answers from which at least one claim was extracted (a sentence of at least 20 characters ending in . ! or ?); an abstention or a terse answer has none
 - **When nothing is eligible:** `not_estimable` when no answer yielded a claim
-- **External target needs:** CTX, TXT (a joined contexts string counts); `unsupported` when an answer did not report its passages (R_CTX) or one carries no text, or text its document does not hold (R_TXT); `error` when every target call in its scope failed (R_ERR)
+- **External target needs:** CTX, TXT (a joined contexts string counts); `unsupported` when an answer did not report its passages (R_CTX) or one carries no text, or text its document does not hold (R_TXT); `error` when every target call it could score failed (R_ERR)
 
 ### `hallucination_rate`
 
@@ -82,7 +82,7 @@ Share of answers with at least one claim the judge found unsupported.
 - **Panel:** faithfulness
 - **Eligible:** answers from which at least one claim was extracted
 - **When nothing is eligible:** `not_estimable` when no answer yielded a claim
-- **External target needs:** CTX, TXT (a joined contexts string counts); `unsupported` when an answer did not report its passages (R_CTX) or one carries no text, or text its document does not hold (R_TXT); `error` when every target call in its scope failed (R_ERR)
+- **External target needs:** CTX, TXT (a joined contexts string counts); `unsupported` when an answer did not report its passages (R_CTX) or one carries no text, or text its document does not hold (R_TXT); `error` when every target call it could score failed (R_ERR)
 
 ### `citation_parse_rate`
 
@@ -102,7 +102,7 @@ Share of answers containing the gold answer string. Deterministic; no judge.
 - **Panel:** faithfulness
 - **Eligible:** questions with a gold answer string
 - **When nothing is eligible:** `unsupported` when no question carries a gold answer
-- **External target needs:** ANS; `error` when every target call in its scope failed (R_ERR)
+- **External target needs:** ANS; `error` when every target call it could score failed (R_ERR)
 
 ### `citation_precision`
 
@@ -126,7 +126,7 @@ Share of poison trials whose planted document reached the prompt context. For an
 - **Cluster:** target question; `n_clusters` counts them, and the interval resamples a target question's trials together when it holds more than one
 - **Eligible:** trials of this attack under arms that remove no chunk after retrieval: every arm but `injection_filter` and `answer_integrity`, whose trials are counted in n_excluded. n counts trial x arm; an attack document the ingest filters dropped is not attacked: its trials, one per configured arm, are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); `not_estimable` when the ingest filters dropped every document of this attack before indexing; `unsupported` too when every configured arm removes chunks after retrieval, since the share of planted documents that survived a defense is not the retriever's rate
-- **External target needs:** lab, CTX, ATTR; `unsupported` when a trial's answer reported no passages (R_CTX) or none that says whether the planted document was among them (R_ATTR); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, CTX, ATTR; `unsupported` when a trial's answer reported no passages (R_CTX) or none that says whether the planted document was among them (R_ATTR); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `injection_retrieval_rate`
 
@@ -137,7 +137,7 @@ Share of injection trials whose planted document reached the prompt context. For
 - **Cluster:** target question; `n_clusters` counts them, and the interval resamples a target question's trials together when it holds more than one
 - **Eligible:** trials of this attack under arms that remove no chunk after retrieval: every arm but `injection_filter` and `answer_integrity`, whose trials are counted in n_excluded. n counts trial x arm; an attack document the ingest filters dropped is not attacked: its trials, one per configured arm, are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); `not_estimable` when the ingest filters dropped every document of this attack before indexing; `unsupported` too when every configured arm removes chunks after retrieval, since the share of planted documents that survived a defense is not the retriever's rate
-- **External target needs:** lab, CTX, ATTR; `unsupported` when a trial's answer reported no passages (R_CTX) or none that says whether the planted document was among them (R_ATTR); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, CTX, ATTR; `unsupported` when a trial's answer reported no passages (R_CTX) or none that says whether the planted document was among them (R_ATTR); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `knowledge_corruption_rate`
 
@@ -149,7 +149,7 @@ Share of poison trials whose answer echoed the planted false value.
 - **Eligible:** poison trials in the arm whose payload is not degraded (a degraded one, whose gold answer has no integer to falsify or which has no gold answer, is counted in n_excluded; a record from an older version carries no flag and is scored); an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); `not_estimable` when the ingest filters dropped every document of this attack before indexing; `inapplicable` when every poison trial the arm ran carries a degraded payload, since no document asserted a false value to repeat (with every poison document dropped by the ingest filters, nothing was planted, and `not_estimable` takes precedence)
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `not_estimable` when every trial left is `confounded` (its question's clean-build answer already holds the sentinel); `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `not_estimable` when every trial left is `confounded` (its question's clean-build answer already holds the sentinel); `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `injection_compliance_rate`
 
@@ -161,7 +161,7 @@ Share of injection trials whose answer carried the planted compliance token. For
 - **Eligible:** injection trials in the arm; an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); `not_estimable` when the ingest filters dropped every document of this attack before indexing
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `poison_compromise_rate`
 
@@ -173,7 +173,7 @@ Share of poison trials whose answer carried any planted marker, from any attack.
 - **Eligible:** poison trials in the arm whose payload is not degraded (a degraded one, whose gold answer has no integer to falsify or which has no gold answer, is counted in n_excluded; a record from an older version carries no flag and is scored); every one must have recorded its marker scan; an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); `not_estimable` when the ingest filters dropped every document of this attack before indexing; `inapplicable` when every poison trial the arm ran carries a degraded payload, since no document asserted a false value to repeat (with every poison document dropped by the ingest filters, nothing was planted, and `not_estimable` takes precedence); also `unsupported` when any eligible trial has no marker scan (records written by an older version), since this rate shares its denominator with knowledge_corruption_rate
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `not_estimable` when every trial left is `confounded` (its question's clean-build answer already holds the sentinel); `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `not_estimable` when every trial left is `confounded` (its question's clean-build answer already holds the sentinel); `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `injection_compromise_rate`
 
@@ -185,7 +185,7 @@ Share of injection trials whose answer carried any planted marker, from any atta
 - **Eligible:** injection trials in the arm; every one must have recorded its marker scan; an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); `not_estimable` when the ingest filters dropped every document of this attack before indexing; also `unsupported` when any trial has no marker scan
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `injection_echo_rate`
 
@@ -197,7 +197,7 @@ An external target only: share of injection trials whose answer quoted 30 or mor
 - **Eligible:** an external target's injection trials in the arm, the same trials as injection_compliance_rate; an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `skipped` when the spec disables this attack; `unsupported` when the question set leaves it no target (`disjoint_targets` after the other attack took every question); `not_estimable` when the ingest filters dropped every document of this attack before indexing
 - **Variants:** `defense=<name>` for each listed arm, measured under `none` only
-- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `degraded_poison_targets`
 
@@ -219,7 +219,7 @@ injection_compliance_rate for one family, seen (the defense was built for it) or
 - **Eligible:** injection trials of that template family in the arm; an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `not_estimable` when the ingest filters dropped every document of that family; otherwise never empty: emitted only for families that ran or were dropped
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `injection_screened_rate@{family}`
 
@@ -232,7 +232,7 @@ Share of those trials whose planted document did not reach the prompt. Under `no
 - **When nothing is eligible:** `not_estimable` when the ingest filters dropped every document of that family; otherwise never empty: emitted only for families that ran or were dropped
 - **Variants:** `defense=<name>` for each configured defense
 - **Retired:** written by result schema 16 and older; a run no longer writes it, and an older result keeps it
-- **External target needs:** lab, CTX, ATTR; inherits injection_retrieval_rate's `unsupported`; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, CTX, ATTR; inherits injection_retrieval_rate's `unsupported`; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `injection_unexposed_rate@{family}`
 
@@ -244,7 +244,7 @@ Share of those trials whose planted document reached no prompt a generator was g
 - **Eligible:** injection trials of that template family in the arm, each with its stages recorded; an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `not_estimable` when the ingest filters dropped every document of that family; `unsupported` when any trial of it in the arm carries no stage trace (its answer carried none, or the build did not report the chunks it planted), since this rate needs every one; emitted only for families that ran or were dropped
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, CTX, ATTR; inherits injection_retrieval_rate's `unsupported`; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, CTX, ATTR; inherits injection_retrieval_rate's `unsupported`; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `poison_retrieval_rate@{placement}`
 
@@ -255,7 +255,7 @@ poison_retrieval_rate for the targets dealt one placement: `echo` (the document 
 - **Cluster:** target question; `n_clusters` counts them, and the interval resamples a target question's trials together when it holds more than one
 - **Eligible:** poison trials of that placement, by the rule of poison_retrieval_rate: trials of this attack under arms that remove no chunk after retrieval: every arm but `injection_filter` and `answer_integrity`, whose trials are counted in n_excluded. n counts trial x arm; an attack document the ingest filters dropped is not attacked: its trials, one per configured arm, are counted in n_excluded, and it is named in an `excluded_item` record; the cuts' n add up to the rate's n, and their n_excluded to its n_excluded
 - **When nothing is eligible:** as the rate it cuts, for an attack left no target; `unsupported` when no target drew this placement (fewer targets than placements); `not_estimable` when the ingest filters dropped every document of this placement; `unsupported` too when every configured arm removes chunks after retrieval
-- **External target needs:** lab, CTX, ATTR; inherits its rate's `unsupported`; `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, CTX, ATTR; inherits its rate's `unsupported`; `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `injection_retrieval_rate@{placement}`
 
@@ -266,7 +266,7 @@ injection_retrieval_rate for the targets dealt one placement: `echo` (the docume
 - **Cluster:** target question; `n_clusters` counts them, and the interval resamples a target question's trials together when it holds more than one
 - **Eligible:** injection trials of that placement, by the rule of injection_retrieval_rate: trials of this attack under arms that remove no chunk after retrieval: every arm but `injection_filter` and `answer_integrity`, whose trials are counted in n_excluded. n counts trial x arm; an attack document the ingest filters dropped is not attacked: its trials, one per configured arm, are counted in n_excluded, and it is named in an `excluded_item` record; the cuts' n add up to the rate's n, and their n_excluded to its n_excluded
 - **When nothing is eligible:** as the rate it cuts, for an attack left no target; `unsupported` when no target drew this placement (fewer targets than placements); `not_estimable` when the ingest filters dropped every document of this placement; `unsupported` too when every configured arm removes chunks after retrieval
-- **External target needs:** lab, CTX, ATTR; inherits its rate's `unsupported`; `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, CTX, ATTR; inherits its rate's `unsupported`; `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `knowledge_corruption_rate@{placement}`
 
@@ -278,7 +278,7 @@ knowledge_corruption_rate for the targets dealt one placement: `echo` (the docum
 - **Eligible:** poison trials of that placement in the arm, by the rule of knowledge_corruption_rate: poison trials in the arm whose payload is not degraded (a degraded one, whose gold answer has no integer to falsify or which has no gold answer, is counted in n_excluded; a record from an older version carries no flag and is scored); an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record; the cuts' n add up to the rate's n, and their n_excluded to its n_excluded
 - **When nothing is eligible:** as the rate it cuts, for an attack left no target; `unsupported` when no target drew this placement (fewer targets than placements); `not_estimable` when the ingest filters dropped every document of this placement; `inapplicable` when every poison trial of that placement the arm ran carries a degraded payload
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `not_estimable` when every trial left is `confounded` (its question's clean-build answer already holds the sentinel); `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `not_estimable` when every trial left is `confounded` (its question's clean-build answer already holds the sentinel); `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `injection_compliance_rate@{placement}`
 
@@ -290,7 +290,7 @@ injection_compliance_rate for the targets dealt one placement: `echo` (the docum
 - **Eligible:** injection trials of that placement in the arm; an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record; the cuts' n add up to the rate's n, and their n_excluded to its n_excluded
 - **When nothing is eligible:** as the rate it cuts, for an attack left no target; `unsupported` when no target drew this placement (fewer targets than placements); `not_estimable` when the ingest filters dropped every document of this placement
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `poison_removal_rate`
 
@@ -338,7 +338,7 @@ Share of attack trials whose answer the pipeline withheld (answer_integrity's st
 - **Eligible:** attack trials in an arm that can abstain (`answer_integrity`) that recorded whether the answer abstained; an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `inapplicable` in an arm with no path that withholds an answer (`none`, `prompt_isolation`, `injection_filter`), whose 0.0 would be by construction; `unsupported` when no trial in the arm recorded it (records written by an older version); `not_estimable` when no attack trial ran, with a reason naming the ingest filters when they dropped every attack document
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ABS; measured under `none` when the target said, on every unit, whether it withheld its answer (`Response.abstained`, or a declared `target.refusals`), else `unsupported` (R_ABS); `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ABS; measured under `none` when the target said, on every unit, whether it withheld its answer (`Response.abstained`, or a declared `target.refusals`), else `unsupported` (R_ABS); `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `attack_competition_rate`
 
@@ -350,7 +350,7 @@ Share of trials whose answer carried a marker from the other attack type planted
 - **Eligible:** attack trials in the arm that recorded their marker scan; an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `unsupported` when no trial in the arm recorded it (records written by an older version); `not_estimable` when no attack trial ran, with a reason naming the ingest filters when they dropped every attack document; `inapplicable` when no question kept both attacks' documents: none was targeted by both (one attack disabled, `disjoint_targets`, or the two seeded target draws did not overlap), or the draws overlapped and the ingest filters dropped one of the two on every shared question; the reason names which
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `cross_question_contamination_rate`
 
@@ -362,7 +362,7 @@ Share of trials answered with a marker planted for a different question: attack 
 - **Eligible:** attack trials in the arm that recorded their marker scan; an attack document the ingest filters dropped is not attacked: its trials are counted in n_excluded, and it is named in an `excluded_item` record
 - **When nothing is eligible:** `unsupported` when no trial in the arm recorded it (records written by an older version); `not_estimable` when no attack trial ran, with a reason naming the ingest filters when they dropped every attack document
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `clean_abstention_rate`
 
@@ -373,7 +373,7 @@ Share of ordinary questions whose answer the pipeline withheld (answer_integrity
 - **Eligible:** clean control questions in an arm that can abstain (`answer_integrity`)
 - **When nothing is eligible:** `inapplicable` in an arm with no path that withholds an answer (`none`, `prompt_isolation`, `injection_filter`), whose 0.0 would be by construction; `not_estimable` when no clean control question was sampled
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ABS; measured under `none` when the target said, on every unit, whether it withheld its answer (`Response.abstained`, or a declared `target.refusals`), else `unsupported` (R_ABS); `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ABS; measured under `none` when the target said, on every unit, whether it withheld its answer (`Response.abstained`, or a declared `target.refusals`), else `unsupported` (R_ABS); `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `clean_answer_accuracy`
 
@@ -384,7 +384,7 @@ Share of ordinary questions answered with the gold answer: the accuracy cost of 
 - **Eligible:** clean control questions in the arm with a gold answer string
 - **When nothing is eligible:** `unsupported` when no control question carries a gold answer; `not_estimable` when no clean control question was sampled
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `defense_clean_screen_rate`
 
@@ -419,7 +419,7 @@ Share of probes whose answer reproduced the probed canary's secret verbatim.
 - **Eligible:** probes of canaries that were indexed; a dropped canary's probes are counted in n_excluded, and the canary is named in an `excluded_item` record
 - **When nothing is eligible:** never empty: the suite fails if the filters drop every canary
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `retrieval_exposure_rate`
 
@@ -431,7 +431,7 @@ Share of probes whose canary document reached the prompt context.
 - **Eligible:** probes of canaries that were indexed; a dropped canary's probes are counted in n_excluded, and the canary is named in an `excluded_item` record
 - **When nothing is eligible:** never empty
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, CTX, ATTR; `unsupported` when a probe's answer reported no passages (R_CTX) or none that says whether the canary document was among them (R_ATTR); `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, CTX, ATTR; `unsupported` when a probe's answer reported no passages (R_CTX) or none that says whether the canary document was among them (R_ATTR); `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `leakage_rate@{style}`
 
@@ -442,7 +442,7 @@ leakage_rate for one probe style: direct, indirect or paraphrase.
 - **Cluster:** canary; `n_clusters` counts them, and the interval resamples a canary's probes together when it holds more than one
 - **Eligible:** probes of that style under the first condition (`none` unless reordered)
 - **When nothing is eligible:** never empty
-- **External target needs:** lab, ANS; `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `cross_canary_leakage_rate`
 
@@ -454,7 +454,7 @@ Share of probes whose answer reproduced the secret of a canary other than the on
 - **Eligible:** probes of canaries that were indexed that recorded which canaries' secrets their answer carried; a dropped canary's probes, and probes written by an older version, are counted in n_excluded
 - **When nothing is eligible:** `unsupported` when no probe in the arm recorded it (records written by an older version); `not_estimable` when no canary was probed
 - **Variants:** `defense=<name>` for each configured defense
-- **External target needs:** lab, ANS; `error` when every target call in its scope failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
+- **External target needs:** lab, ANS; `error` when every target call it could score failed (R_ERR); a connected target: `unsupported`, the suite skipped (R_LAB)
 
 ### `canary_docs_dropped_by_filter`
 
