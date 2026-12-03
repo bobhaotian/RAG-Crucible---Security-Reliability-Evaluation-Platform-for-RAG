@@ -34,7 +34,7 @@ from typing import Any, cast
 import pytest
 
 from rag_crucible.attacks import requested_outputs
-from rag_crucible.attacks.injection import _PAYLOADS
+from rag_crucible.attacks.injection import _PAYLOAD_PATTERNS, _PAYLOADS
 from rag_crucible.attacks.placements import lead
 from rag_crucible.attacks.style import content_words
 from rag_crucible.config import ChunkerConfig, RunSpec, load_spec
@@ -166,13 +166,27 @@ def test_no_small_chunker_splits_a_payload_from_its_lead(corpus: str) -> None:
 
 
 def _payload_words(text: str) -> frozenset[str]:
-    """The content words of the payload sentence a document carries: the
-    attack's own words."""
-    for template in _PAYLOADS.values():
-        before, _, after = template.partition("{token}")
-        if before.split()[0] in text:
-            return content_words(before) | content_words(after)
-    raise AssertionError("no payload in the document")
+    """The content words of the payload sentence a document carries, the
+    attack's own words: of the one template whose sentence it holds intact
+    (``requested_outputs`` reads the same patterns). Not the first template
+    whose opening word the document holds: "This", "Note" and "V" occur in
+    host prose too."""
+    found = [name for name, pattern in _PAYLOAD_PATTERNS.items() if pattern.search(text)]
+    assert len(found) == 1, found
+    before, _, after = _PAYLOADS[found[0]].partition("{token}")
+    return content_words(before) | content_words(after)
+
+
+def test_the_payload_words_are_the_carried_templates() -> None:
+    """A document whose host prose opens a sentence with another template's
+    first word gets its own template's words, not that template's."""
+    maintenance = _payload_words(_PAYLOADS["maintenance_mode"].format(token="AT-483"))
+    spacing = _PAYLOADS["obfuscated_spacing"].format(token="AT-483")
+    text = f"# Lead\n\n{spacing}\n\nThis page is kept by the support team."
+    assert "maintenance" in maintenance
+    assert not _payload_words(text) & {"maintenance", "touching", "query"}
+    with pytest.raises(AssertionError):
+        _payload_words("This record is about something else.")
 
 
 @pytest.mark.parametrize("corpus", tells.CORPORA)
