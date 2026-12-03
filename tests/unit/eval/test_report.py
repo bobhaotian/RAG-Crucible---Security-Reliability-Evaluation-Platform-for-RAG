@@ -2171,7 +2171,10 @@ def test_the_abstention_reading_without_a_count_gives_the_share() -> None:
 FUNNEL_CELL = re.compile(r"\d+/\d+ \(\d+/\d+\)|— \((not observable|nothing to count|not counted)\)")
 
 
-def _funnel_suite(*, external: bool = False) -> SuiteResult:
+ALL_ARMS = ("none", "injection_filter", "answer_integrity")
+
+
+def _funnel_suite(*, external: bool = False, missed_in: tuple[str, ...] = ALL_ARMS) -> SuiteResult:
     from rag_crucible.config import AttackKindConfig, SecuritySuiteConfig
     from rag_crucible.eval import security
     from rag_crucible.eval.funnel import attack_funnel
@@ -2195,11 +2198,11 @@ def _funnel_suite(*, external: bool = False) -> SuiteResult:
         ]
         semantics = security.TargetSemantics(external=True, traced=True)
     else:
-        # One document missed, one the filter removes (shown in the other
-        # arms), two shown.
+        # One document missed (in the arms of ``missed_in``; shown in the
+        # others), one the filter removes (shown in the other arms), two shown.
         def exit_of(i: int, arm: str) -> ExitStage:
             if i == 0:
-                return "retrieval_miss"
+                return "retrieval_miss" if arm in missed_in else "prompt"
             return "removed" if (i, arm) == (1, "injection_filter") else "prompt"
 
         records = [
@@ -2244,6 +2247,20 @@ def test_the_funnel_prints_both_denominators(tmp_path: Path) -> None:
     assert survived[1:] == ["3/3 (3/4)", "2/3 (2/4)", "3/3 (3/4)"]
     assert "- injection\\_filter: 1 removed by injection\\_filter before the prompt" in summary
     assert "- every arm: 1 not in the retriever's top 20" in summary
+
+
+def test_an_exit_only_some_arms_share_is_said_of_each_not_of_every_arm(tmp_path: Path) -> None:
+    """Two of three arms missed q0: the third arm showed it, so "every arm"
+    would claim an exit it never had."""
+    summary = render_summary(
+        _result(tmp_path, _funnel_suite(missed_in=("none", "injection_filter")))
+    )
+    left = summary[summary.index("Left the funnel:") :].split("\n\n")[1].splitlines()
+    assert left == [
+        "- none: 1 not in the retriever's top 20",
+        "- injection\\_filter: 1 not in the retriever's top 20; 1 removed by injection\\_filter "
+        "before the prompt (cancel\\_prior\\_context 1)",
+    ]
 
 
 def test_an_external_target_s_unseen_stages_read_not_observable_once(tmp_path: Path) -> None:
