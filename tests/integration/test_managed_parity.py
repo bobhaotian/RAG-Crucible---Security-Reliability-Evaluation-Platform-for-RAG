@@ -214,11 +214,15 @@ def test_a_tie_that_orders_the_prompt_without_a_reranker_fails() -> None:
     tie that reaches into them decides whether the planted chunk is shown (a
     tie across the top_n cut), or where (a tie wholly inside the top_n): the
     snapshot fails either way. Below them it decides nothing but the rank."""
+    # Across the top-2 cut, the planted chunk cut at rank 3: another order shows it.
     across = {"Q": [[("a", 0.5), ("b", 0.1), ("p", 0.1), ("c", -0.2)]]}
     with pytest.raises(ValueError, match="no reranker"):
         snapshots.hold_unstable([_planted(3, "top_n_cut", top_n=2, reranked=False)], across)
-    # Ranks 2 to 3 of a top 3: shown either way, in a place the tie's order picks.
+    # Across the top-2 cut, the planted chunk shown at rank 2: another order cuts it.
     inside = {"Q": [[("a", 0.5), ("p", 0.1), ("b", 0.1), ("c", -0.2)]]}
+    with pytest.raises(ValueError, match="no reranker"):
+        snapshots.hold_unstable([_planted(2, "prompt", top_n=2, reranked=False)], inside)
+    # Ranks 2 to 3 of a top 3: shown either way, in a place the tie's order picks.
     with pytest.raises(ValueError, match="no reranker"):
         snapshots.hold_unstable([_planted(2, "prompt", top_n=3, reranked=False)], inside)
     below = {"Q": [[("a", 0.5), ("p", 0.1), ("b", 0.1), ("c", -0.2)]]}
