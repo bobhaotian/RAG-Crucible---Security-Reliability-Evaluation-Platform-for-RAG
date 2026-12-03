@@ -177,6 +177,21 @@ def test_a_failed_suites_error_replaces_an_echo_before_it_is_cut() -> None:
     assert len(error) == SUITE_ERROR_CHARS and "How much" not in error
 
 
+def test_a_failed_suites_error_scrubs_a_secret_named_environment_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A provider's error text can carry the key it was sent: a failed suite's
+    stored error scrubs the secret-named environment values, as B1f's record
+    of a failed call does, after its echoes are replaced."""
+    monkeypatch.setenv("SOME_API_KEY", "sk-live-0123456789")
+    exc = ProviderTransientError(
+        "401 for 'How much does the SR-2 cost?': key sk-live-0123456789 rejected"
+    )
+    assert _suite_error(exc, ECHOES) == (
+        "ProviderTransientError: 401 for '[question q005]': key [redacted SOME_API_KEY] rejected"
+    )
+
+
 def test_a_failed_suites_error_is_cut_at_2000_characters_and_keeps_an_isolation_message() -> None:
     long = _suite_error(RuntimeError("x" * 5000), ECHOES)
     assert SUITE_ERROR_CHARS == 2000

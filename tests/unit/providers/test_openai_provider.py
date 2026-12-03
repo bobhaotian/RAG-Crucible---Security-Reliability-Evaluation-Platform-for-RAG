@@ -180,8 +180,8 @@ async def test_an_echo_or_a_secret_the_excerpts_cut_would_split_is_replaced_whol
 ) -> None:
     """The message shows a 300-character excerpt of the body, but the error keeps
     the body whole: B1f's record and a failed suite's error replace the question
-    in the whole body, and the record scrubs a secret, before the excerpt is cut,
-    so the cut cannot leave the start of either (L5m)."""
+    in the whole body, and scrub a secret, before the excerpt is cut, so the cut
+    cannot leave the start of either (L5m)."""
     monkeypatch.setenv("GATEWAY_TOKEN", TOKEN)
     head = "ProviderTransientError: openai server error 503: "
 
@@ -201,11 +201,13 @@ async def test_an_echo_or_a_secret_the_excerpts_cut_would_split_is_replaced_whol
     assert suite == head + cap(collapsed.replace(QUESTION, "[question q005]"), 300)
     assert "How much" not in record and "How much" not in suite
 
-    # A secret-named environment value at character 296: the record scrubs it
-    # from the whole body before the cut.
+    # A secret-named environment value at character 296: the record and a failed
+    # suite's error scrub it from the whole body before the cut.
     body = "z" * 295 + f" {TOKEN} and the rest of the body"
     exc = await _raised_for(body, monkeypatch)
     assert str(exc).endswith(" gw-…")
     record = _record(exc)
     assert record == head + cap(body.replace(TOKEN, "[redacted GATEWAY_TOKEN]"), 300)
+    suite = _suite_error(exc, EchoScrubber({QUESTION: "[question q005]"}))
+    assert suite == record
     assert "gw-" not in record
