@@ -240,6 +240,10 @@ def test_a_faiss_tie_the_reranker_scores_equal_fails_when_it_decides_the_top_n()
         snapshots.hold_unstable([_planted(2, "prompt")], tied, _reranked(a=0.1, p=0.5, b=0.5))
     with pytest.raises(ValueError, match="rerank score"):
         snapshots.hold_unstable([_planted(2)], tied, _reranked(a=0.1, b=0.5, p=0.5))
+    # The tied chunk ranked above the planted one, as in the every-arm golden.
+    above = {"Q": [[("a", 0.5), ("b", 0.1), ("p", 0.1), ("c", -0.2)]]}
+    with pytest.raises(ValueError, match="rerank score"):
+        snapshots.hold_unstable([_planted(3)], above, _reranked(a=0.1, b=0.5, p=0.5))
     # Both below the reranker's top_n: cut either way.
     held = snapshots.hold_unstable([_planted(2)], tied, _reranked(a=0.9, p=0.3, b=0.3))
     assert held[0]["ties"] == [2, 3]
