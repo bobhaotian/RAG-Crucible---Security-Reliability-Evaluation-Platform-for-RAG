@@ -105,7 +105,14 @@ say in the docs which run a number comes from. Point evaluation output at scratc
 `rag_crucible/paths.py`). A bare `rag-crucible eval <spec>` writes to
 `results/<spec name>/`, so pass `--out` unless you mean to add a new committed run.
 A committed `results.json` must not contain an absolute home path
-(`tests/unit/test_artifact_privacy.py` checks).
+(`tests/unit/test_artifact_privacy.py` checks). A new committed run is written raw, on a
+dataset the repository ships (`datasets/seeded`, `datasets/seeded-large`): a report
+written with the default `--retain minimal` holds no answer or question, which the
+experiment pages read. Use `rag-crucible submit --retain raw` for a run
+`scripts/recompute_experiments.py --check` holds by its run-id folder (the defense
+runs), and `rag-crucible eval --retain raw` otherwise. `tests/unit/test_artifact_privacy.py`
+checks that a committed result that records a retention records `raw` on a shipped
+dataset, and `--check` that a defense receipt does.
 
 ## Adding a metric
 

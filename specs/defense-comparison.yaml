@@ -34,9 +34,11 @@
 # not the values, so an abstention does not carry a poison's value into the
 # scored text.
 #
-# Run it through `rag-crucible submit`, so the output lands in a new run-id
-# directory and never over a committed one. specs/defense-comparison-fake.yaml
-# is the same run on the fake provider, for CI.
+# Run it through `rag-crucible submit --retain raw`, so the output lands in a
+# new run-id directory and never over a committed one, and its results.json
+# keeps the answers and questions the experiment page reads (the default,
+# minimal, leaves them out). specs/defense-comparison-fake.yaml is the same
+# run on the fake provider, for CI.
 name: defense-comparison
 seed: 42
 
