@@ -483,9 +483,12 @@ class TrialStages(StrictModel):
     includes the document and ``listed_at`` where. Each is None when the
     passages could not tell.
 
-    ``exposed`` differs from ``AttackRecord.retrieved`` exactly on a managed
-    trial whose answer a defense withheld: the document was in the context
-    the answer reported, and no generator was shown it."""
+    On a traced managed trial, ``AttackRecord.retrieved`` reads True and
+    ``exposed`` False exactly when a chunk's exit is ``withheld``: the
+    document was in the context of an answer a defense withheld, and no
+    generator was shown it. A withheld answer whose context lacked the
+    document reads False in both, and an untraced managed trial has
+    ``exposed`` None whatever ``retrieved`` reads."""
 
     doc_id: str
     ingestion: Literal["kept", "rewritten"]

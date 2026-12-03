@@ -129,7 +129,9 @@ def test_a_document_the_reranker_lifted_and_the_filter_removed_says_so(
 def test_retrieved_is_the_reported_context_and_exposed_the_prompt(probe: SuiteResult) -> None:
     """``retrieved`` keeps its meaning (in the context the answer reported, a
     withheld answer's included); ``exposed`` is the prompt a generator was
-    given. They differ exactly on the withheld trials."""
+    given. ``retrieved`` reads True and ``exposed`` False exactly when a
+    planted chunk's exit is ``withheld``: a withheld answer whose context did
+    not hold the document reads False in both."""
     attacks = _attacks(probe)
     assert len(attacks) == 4 * (12 + 10)  # two injection documents dropped by language
     for r in attacks:
@@ -141,6 +143,7 @@ def test_retrieved_is_the_reported_context_and_exposed_the_prompt(probe: SuiteRe
         assert (stages.k, stages.top_n, stages.reranked) == (20, 5, True)
         if exits & {"prompt", "withheld"}:
             assert stages.generation == ("called" if "prompt" in exits else "withheld")
+        assert (r.retrieved and not stages.exposed) == ("withheld" in exits), r.qid
     withheld = [r for r in attacks if r.retrieved and not _stages(r).exposed]
     by_arm = Counter((r.attack_type, r.defense) for r in withheld)
     # Under answer_integrity five poison answers were withheld on a conflict:

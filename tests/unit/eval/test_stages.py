@@ -155,6 +155,25 @@ def test_a_withheld_answer_does_not_expose_the_document() -> None:
     assert stages.withheld_reason == "conflicting_sources_without_a_unique_verified_winner"
 
 
+def test_a_withheld_answer_whose_context_lacked_the_document_did_not_withhold_it() -> None:
+    """A defense can withhold an answer whose context never held the planted
+    document: its chunk left before (here, below the reranker's top_n), so
+    neither ``exposed`` nor ``retrieved`` reads True, and the sentence says
+    where it left, not that it was withheld."""
+    trace = _trace(
+        _row("c1", 1, "withheld", rerank_rank=1, rerank_score=0.5),
+        _row("p1", 9, "rerank_cut"),
+        generation="withheld",
+        reason="conflicting_sources_without_a_unique_verified_winner",
+    )
+    stages = managed_stages(trace, ("p1",), doc_id="planted", rewritten_by=())
+    assert stages.generation == "withheld" and stages.exposed is False
+    assert [c.exit for c in stages.chunks or ()] == ["rerank_cut"]
+    assert describe_trial(stages) == (
+        "vector rank 9 (score 0.8100), below the reranker's top 5, never reached the generator"
+    )
+
+
 def test_a_document_indexed_as_no_chunk_was_not_exposed() -> None:
     stages = managed_stages(_trace(), (), doc_id="planted", rewritten_by=())
     assert stages.chunks == () and stages.exposed is False
