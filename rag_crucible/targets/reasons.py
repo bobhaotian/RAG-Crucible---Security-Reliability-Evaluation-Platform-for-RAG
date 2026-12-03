@@ -143,8 +143,18 @@ R_LABELS = (
 )
 
 
-def r_err(e: int, first: str) -> str:
-    """error: every target call in the metric's scope failed."""
+def r_err(e: int, first: str, excluded: int = 0) -> str:
+    """error: every target call the metric could score failed. With none set
+    aside, that is every call in its scope; with ``excluded`` units in its
+    scope set aside as not eligible (its n_excluded: a trial of an arm it
+    does not read, a degraded payload's, a dropped document's, a control
+    with no gold answer), the reason does not speak for them, since their
+    calls may have completed."""
+    if excluded:
+        return (
+            f"all {e} target calls this metric could score failed; {excluded} more in its scope "
+            f"were not eligible (n_excluded); first: {first}"
+        )
     return f"all {e} target calls in this metric's scope failed; first: {first}"
 
 

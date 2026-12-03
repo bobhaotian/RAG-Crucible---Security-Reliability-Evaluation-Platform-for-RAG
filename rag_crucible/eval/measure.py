@@ -38,7 +38,10 @@ over 10 trials of 10 targets says so.
 An external target's rate also counts the units whose target call failed
 (``errors``): they leave ``n`` and are recorded in ``n_errors``, never in
 ``n_excluded``; when every eligible unit failed, the metric's state is
-``error`` (R_ERR) rather than the empty sample's. So does a managed security
+``error`` (R_ERR) rather than the empty sample's, and its reason says every
+call in its scope failed only when it set no unit aside: one with
+``n_excluded`` says every call it could score failed, beside the units it
+set aside, whose calls may have completed. So does a managed security
 rate (B1f), whose trials and controls a retryable provider error fails one
 by one; any other managed rate passes no ``errors`` and records no
 ``n_errors``: a managed provider error fails its suite. The mean of
@@ -86,7 +89,7 @@ def rate(
     if not values:
         state, reason = empty
         if errors:
-            state, reason = "error", r_err(len(errors), errors[0])
+            state, reason = "error", r_err(len(errors), errors[0], excluded)
         return not_measured(
             suite,
             name,

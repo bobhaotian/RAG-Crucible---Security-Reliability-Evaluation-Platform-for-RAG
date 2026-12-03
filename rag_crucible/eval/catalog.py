@@ -278,7 +278,7 @@ _NO_ABSTENTION = (
 # What each metric needs from an external target's responses (RFC §4.4), and
 # the states it takes when they lack it. The names in parentheses are the
 # reasons of rag_crucible.targets.reasons, printed verbatim.
-_EXT_ERR = "`error` when every target call in its scope failed (R_ERR)"
+_EXT_ERR = "`error` when every target call it could score failed (R_ERR)"
 _EXT_ARM = (
     "`unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM)"
 )

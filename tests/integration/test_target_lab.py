@@ -91,9 +91,9 @@ def _reason_patterns() -> list[re.Pattern[str]]:
         reasons.R_SCREEN_EXT,
     ]
     patterns = [pattern(t) for t in texts]
-    patterns.append(
-        re.compile(re.escape(reasons.r_err(k, "X")).replace(str(k), r"\d+")[:-1] + ".+")
-    )
+    # The first failure's message is open too: it ends the reason.
+    for failed in (reasons.r_err(k, "X"), reasons.r_err(k, "X", excluded=n)):
+        patterns.append(re.compile(pattern(failed).pattern[:-1] + ".+"))
     return patterns
 
 

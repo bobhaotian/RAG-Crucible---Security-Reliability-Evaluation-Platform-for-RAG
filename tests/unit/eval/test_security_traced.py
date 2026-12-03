@@ -254,7 +254,9 @@ def _seen(*qids: str) -> list[security.PlantedDocument]:
 def test_a_failed_call_beside_documents_that_missed_the_defenses_is_counted_not_an_error() -> None:
     """Two calls completed and neither document reached the defenses: the
     removal rate has nothing to read, though not because every call failed.
-    It is not_estimable with the failed call in n_errors, never `error`."""
+    It is not_estimable with the failed call in n_errors, never `error`, and
+    its reason speaks for the completed calls alone: where the failed call's
+    document went was not observed."""
     records = [
         trial(qid="q1", staged=stages("retrieval_miss")),
         trial(qid="q2", staged=stages("rerank_cut")),
@@ -266,10 +268,19 @@ def test_a_failed_call_beside_documents_that_missed_the_defenses_is_counted_not_
     m = _by_key(metrics)[("injection_removal_rate", "injection_filter")]
     assert (m.state, m.reason, m.n, m.n_excluded, m.n_errors) == (
         "not_estimable",
-        security.NO_REACH,
+        security.no_reach_reason(1),
         0,
         2,
         1,
+    )
+    assert m.reason == (
+        "no planted document reached the defenses in a call of this arm that completed: in "
+        "each the retriever missed it or the rerank or the cut to top_n dropped it (see the "
+        "funnel); 1 more call failed, so where its document went was not observed (n_errors)"
+    )
+    assert security.no_reach_reason(0) == security.NO_REACH
+    assert security.no_reach_reason(2).endswith(
+        "2 more calls failed, so where their documents went was not observed (n_errors)"
     )
 
 

@@ -40,6 +40,7 @@ from rag_crucible.providers.errors import (
     ProviderTransientError,
 )
 from rag_crucible.providers.fake import FakeGenerator
+from rag_crucible.targets.reasons import r_err
 
 from ..fixtures.funnel_checks import FunnelInputs
 from ..fixtures.scope_checks import scope_problems
@@ -280,6 +281,40 @@ async def test_a_suite_whose_every_call_failed_fails_with_the_first_listed(
     suite = _security(await _run(spec, tmp_path))
     assert suite.status == "failed"
     assert suite.error == f"ProviderRateLimitError: rate limited on {first.question}"
+
+
+async def test_an_error_reason_speaks_only_for_the_calls_the_rate_could_score(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every call under prompt_isolation fails; injection_filter's answer.
+    The pooled retrieval rates read prompt_isolation alone, so every call
+    they could score failed: `error`. injection_filter's three trials are in
+    their scope and n_excluded, and their calls completed, so the reason
+    does not say that every call in the scope failed. prompt_isolation's
+    clean_answer_accuracy set nothing aside: every call in its scope did
+    fail, and its reason says so."""
+
+    def isolated(messages: Sequence[Message]) -> ProviderError | None:
+        """Every question asked under prompt_isolation; not the warmup."""
+        if messages[0].content == ISOLATION_SYSTEM_PROMPT and "Question: " in messages[-1].content:
+            return ProviderTransientError("down under isolation")
+        return None
+
+    _failing(monkeypatch, isolated)
+    inputs = _planted(monkeypatch)
+    spec = _security_spec(tiny_corpus, tmp_path, ("prompt_isolation", "injection_filter"))
+    suite = _security(await _run(spec, tmp_path))
+    assert suite.status == "succeeded"
+    first = "ProviderTransientError: down under isolation"
+    for name in ("poison_retrieval_rate", "injection_retrieval_rate"):
+        pooled = _metric(suite, name)
+        assert _counts(pooled) == ("error", 0, 3, 3), name
+        assert pooled.reason == r_err(3, first, excluded=3)
+    accuracy = _metric(suite, "clean_answer_accuracy", "prompt_isolation")
+    assert _counts(accuracy) == ("error", 0, 0, 3)
+    assert accuracy.reason == r_err(3, first)
+    (planted, config, _), *_ = inputs
+    assert scope_problems(suite, planted, config) == []
 
 
 def _with_poison_targets(spec: RunSpec, targets: int) -> RunSpec:

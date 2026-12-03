@@ -1235,6 +1235,25 @@ NO_REACH = (
 )
 
 
+def no_reach_reason(failed: int) -> str:
+    """Why an arm's removal rate has no trial when calls completed and none
+    of their documents reached the defenses, beside ``failed`` calls that
+    failed, whose stages were not observed: NO_REACH speaks for every trial,
+    so it is said only when none failed."""
+    if not failed:
+        return NO_REACH
+    more = (
+        "1 more call failed, so where its document went"
+        if failed == 1
+        else f"{failed} more calls failed, so where their documents went"
+    )
+    return (
+        "no planted document reached the defenses in a call of this arm that completed: in each "
+        "the retriever missed it or the rerank or the cut to top_n dropped it (see the funnel); "
+        f"{more} was not observed (n_errors)"
+    )
+
+
 def _exposure(record: AttackRecord) -> bool | None:
     """Whether the trial's planted document reached a prompt a generator was
     given (``TrialStages.exposed``), or None: not recorded, or undecided."""
@@ -1349,12 +1368,13 @@ def _removal_rate(
     ]
     if trials and not reached:
         # Calls completed and no document reached the defenses: nothing to
-        # read, though not because every call failed.
+        # read, though not because every call failed. The reason speaks for
+        # the completed calls alone: a failed call's stages were not observed.
         return not_measured(
             SUITE,
             name,
             state="not_estimable",
-            reason=NO_REACH,
+            reason=no_reach_reason(len(errors or ())),
             variant=variant,
             n=0,
             excluded=len(trials) + gone,
