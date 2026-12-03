@@ -147,10 +147,18 @@ def dispatch(target: Any, *, concurrency: int = 1, input_key: str | None = None)
         f"build() returned {_type_name(target)}, which is not something rag-crucible can "
         "ask a question: return a function, a LangChain runnable or a LlamaIndex query engine"
     )
-    named = [m for m in ANSWERING_METHOD_NAMES if _callable_attr(target, m)]
-    if named:
-        message += f"; return `obj.{named[0]}` (a bound method)"
+    named = answering_method(target)
+    if named is not None:
+        message += BOUND_METHOD_HINT.format(method=named)
     raise TargetBuildError(message)
+
+
+BOUND_METHOD_HINT = "; return `obj.{method}` (a bound method)"
+
+
+def answering_method(target: Any) -> str | None:
+    """The first of ``ANSWERING_METHOD_NAMES`` ``target`` has as a method."""
+    return next((m for m in ANSWERING_METHOD_NAMES if _callable_attr(target, m)), None)
 
 
 def _no_input_key(input_key: str | None, returned: str) -> None:

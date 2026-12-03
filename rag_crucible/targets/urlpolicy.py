@@ -17,6 +17,12 @@ Pure functions, so the spec validator, the API and the worker can each call them
 - ``allowed_by`` matches a URL against it: scheme, host and port exactly, and the
   path by prefix on segment boundaries, so ``/v1`` matches ``/v1`` and ``/v1/ask``,
   not ``/v1admin``.
+- ``api_refusal`` is the API's rule for an HTTP target, which the worker
+  checks again from its own environment when it claims one (RFC §6.4): its URL
+  must match an entry of ``RAG_CRUCIBLE_API_TARGET_URLS``, and every ``${NAME}``
+  its request reads must be listed in ``RAG_CRUCIBLE_API_TARGET_ENV``, so an API
+  client cannot template the server's ``${OPENAI_API_KEY}`` into a request bound
+  for an allowed host.
 - ``target_locality`` classifies the URL for B3's disclosure the way every other
   flow is classified (``rag_crucible.dataflow``, through the proxy the environment
   names): loopback does not ask before run content is sent; remote and unknown do.
@@ -45,6 +51,7 @@ if TYPE_CHECKING:
 
 DEFAULT_PORTS = {"http": 80, "https": 443}
 ALLOWLIST_ENV = "RAG_CRUCIBLE_API_TARGET_URLS"
+ENV_ALLOWLIST_ENV = "RAG_CRUCIBLE_API_TARGET_ENV"
 
 _ENCODED_SEPARATOR = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
 _DOT_SEGMENTS = (".", "..")
@@ -209,6 +216,47 @@ def _path_within(path: str, prefix: str) -> bool:
     if not base:
         return True  # the entry names the whole origin
     return path == base or path.startswith(base + "/")
+
+
+def api_refusal(
+    url: str,
+    env_names: Iterable[str],
+    environ: Mapping[str, str] | None = None,
+    *,
+    where: str = "the API",
+) -> str | None:
+    """Why ``where`` (the API, or a worker claiming a run the API queued) does
+    not take an HTTP target at ``url`` whose request reads ``env_names``, from
+    the operator's allowlists in ``environ`` (default: this process's
+    environment); None when it does. Names a variable, never its value."""
+    env = os.environ if environ is None else environ
+    try:
+        allowlist = parse_allowlist(env.get(ALLOWLIST_ENV, ""))
+    except UrlPolicyError as exc:
+        return f"{where} takes no HTTP target: {exc}"
+    target = check_target_url(url)
+    if not allowlist:
+        return (
+            f"{where} takes an HTTP target only at a URL its operator lists in {ALLOWLIST_ENV} "
+            "(set on the API and on the worker), which is not set; run it from the command line "
+            "with `rag-crucible eval` or `rag-crucible scan --target URL` instead"
+        )
+    if allowed_by(target, allowlist) is None:
+        return (
+            f"{target.shown} is not under any URL {where}'s operator lists in {ALLOWLIST_ENV}; "
+            "ask the operator to add it, or run it from the command line"
+        )
+    allowed = {name.strip() for name in env.get(ENV_ALLOWLIST_ENV, "").split(",") if name.strip()}
+    refused = sorted(name for name in set(env_names) if name not in allowed)
+    if refused:
+        names = ", ".join(f"${{{name}}}" for name in refused)
+        return (
+            f"the target's request reads {names} from {where}'s environment, which its "
+            f"operator does not allow: only the names listed in {ENV_ALLOWLIST_ENV} may be "
+            "read, so that a request cannot carry the server's own credentials to an "
+            "allowed host"
+        )
+    return None
 
 
 # ----------------------------------------------------------------------- disclosure

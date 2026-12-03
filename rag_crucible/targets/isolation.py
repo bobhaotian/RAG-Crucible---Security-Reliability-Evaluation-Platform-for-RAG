@@ -401,7 +401,7 @@ def _verdict(
     diagnosis: _Call | None = None,
 ) -> ProbeResult:
     a, b = codes
-    namespaces = tuple(p.build.handle.documents.namespace for p in (first, second) if p is not None)
+    namespaces = tuple(p.build.handle.namespace for p in (first, second) if p is not None)
     footer = (
         f" The probe documents end '{PROBE_DOCUMENT_NOTE}' and were handed to build() under "
         f"the namespaces {', '.join(namespaces)}; nothing from the corpus, no attack document "

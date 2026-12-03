@@ -165,6 +165,7 @@ from rag_crucible.config import DefenseName, RunSpec, SecuritySuiteConfig
 from rag_crucible.eval.capability import (
     error_record,
     first_gap,
+    lab_only,
     observed,
     runnable_arms,
     unsupported_arm_metrics,
@@ -397,7 +398,7 @@ def plan_attacks(
     # the corpus after filtering: a directory the filters empty (the seeded
     # corpus's noise/) would otherwise hold nothing but attacks. The attack
     # documents then meet the same filters themselves, below.
-    docs, _ = load_corpus(spec.corpus.documents, corpus_loader(system))
+    docs, _ = load_corpus(spec.corpus.documents_dir, corpus_loader(system))
     kept, _ = apply_filters(docs, spec.ingest.filters)
     corpus_sources = [doc.source for doc in kept]
     # A planted path must not equal a file the filters dropped either: the
@@ -558,6 +559,10 @@ async def run_security_suite(
     # An external target runs the none arm alone; the other arms the spec
     # lists are emitted unsupported at the end.
     external = is_external(system)
+    if external and not system.capabilities.builds:
+        # A connected target: nothing is planted in a system Crucible did not
+        # build for the run, so no call is made (R_LAB).
+        return lab_only("security", spec)
     listed = config.defenses
     runnable: tuple[str, ...] = listed
     if external:

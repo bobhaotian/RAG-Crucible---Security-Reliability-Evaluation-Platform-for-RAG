@@ -281,7 +281,8 @@ def test_any_other_object_is_a_connected_answerer() -> None:
 
 UNCLEAR = (
     "cannot tell whether my_app.rag:fn builds a lab (takes documents) or answers questions; "
-    "name its first parameter `documents` or `question`, or annotate it"
+    "name its first parameter `documents` or `question`, or annotate it, or write a spec "
+    "with target.answer: (connected) or target.build: (lab), which names the mode"
 )
 
 
