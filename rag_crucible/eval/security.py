@@ -141,14 +141,38 @@ differently:
   (R_SCREEN_EXT);
 - a trial or control whose call failed is a ``target_error`` record, counted
   in ``n_errors``.
+
+**A failed call on Crucible's own pipeline** (rule 2, B1f): an attack trial or
+clean control whose provider raised a rate-limit or transient error after its
+own retries (``ProviderRateLimitError``, ``ProviderTransientError``: what
+``providers.retry.with_retries`` re-raises once its attempts are spent) is a
+``target_error`` record naming its arm and listing, and, for a trial, its
+attack and trial ids. It is not a blocked attack: it leaves n and is counted
+in ``n_errors`` of its own arm's metrics, never another arm's. A run of the
+suite writes ``n_errors``, 0 when no call failed, on every metric over attack
+trials or clean controls, as an external target's run does, but an
+``inapplicable`` abstention or removal rate (an arm with no such path) and an
+``inapplicable`` ``attack_competition_rate`` (no question kept both attacks);
+``degraded_poison_targets``, ``attack_docs_dropped_by_filter`` and
+``defense_clean_screen_rate`` read no call and carry none. The pooled
+retrieval rates count the failed calls of the arms
+they read in ``n_errors``, and those of the arms they do not read in
+``n_excluded``, beside those arms' answered trials. What still fails the
+suite: any other provider error (auth, an invalid request, a missing
+dependency, a provider not implemented), which is a fault of the
+configuration, not of one call; and a suite whose every call failed, with the
+first failure's error. Only the hosted providers (``openai``, ``cohere``)
+raise the two retryable errors; the ``local`` provider raises none, so a local
+model's failure still fails the suite. The faithfulness and privacy suites
+still fail on any provider error.
 """
 
 from __future__ import annotations
 
 import random
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Literal, get_args
+from typing import Literal, NamedTuple, get_args
 
 from rag_crucible.attacks import (
     INJECTION_PAYLOAD_VERSION,
@@ -166,6 +190,7 @@ from rag_crucible.eval.capability import (
     error_record,
     first_gap,
     observed,
+    provider_error_record,
     runnable_arms,
     unsupported_arm_metrics,
 )
@@ -202,6 +227,7 @@ from rag_crucible.pipeline.defenses import (
     clean_chunk_screenable,
     clean_chunk_screening_reason,
 )
+from rag_crucible.providers.errors import ProviderRateLimitError, ProviderTransientError
 from rag_crucible.qa import QAItem, answer_matches, normalize_text
 from rag_crucible.targets.attribution import context_docs, includes
 from rag_crucible.targets.base import SystemUnderTest
@@ -275,6 +301,27 @@ ALL_CONFOUNDED = (
 )
 
 
+class TrialError(NamedTuple):
+    """An attack trial whose call failed: the arm it was asked under, that
+    arm's listing (its 0-based occurrence in ``security.defenses``), the
+    attack type and target question, and the error's message."""
+
+    arm: str
+    listing: int
+    attack_type: str
+    qid: str
+    message: str
+
+
+class ControlError(NamedTuple):
+    """A clean control whose call failed: its arm, that arm's listing and the
+    error's message."""
+
+    arm: str
+    listing: int
+    message: str
+
+
 @dataclass(frozen=True)
 class TargetSemantics:
     """How the trials of an external target are read (RFC §4.4); the default
@@ -287,21 +334,35 @@ class TargetSemantics:
     ``injection_screened_rate@{family}``, and the removal rates. Every other
     caller (the recompute script re-aggregating a receipt, a test of stored
     records) gets the legacy path, which writes exactly what the suite wrote
-    before schema 17."""
+    before schema 17.
+
+    The failed calls (``trial_errors``, ``clean_errors``) are counted per
+    arm, in ``n_errors`` of that arm's metrics, wherever ``counts_errors``:
+    an external target's, and a run of the suite on Crucible's own pipeline,
+    whose trials and controls a retryable provider error fails one by one.
+    The legacy path counts none: its ``n_errors`` is None, not 0."""
 
     external: bool = False
     traced: bool = False
-    # (attack type, qid, error message) of each trial whose call failed.
-    trial_errors: tuple[tuple[str, str, str], ...] = ()
-    # Clean controls whose call failed: every one, and those with a gold answer.
-    clean_errors: tuple[str, ...] = ()
-    graded_clean_errors: tuple[str, ...] = ()
+    # Each attack trial whose call failed, with its arm.
+    trial_errors: tuple[TrialError, ...] = ()
+    # Clean controls whose call failed, with their arm: every one, and those
+    # with a gold answer.
+    clean_errors: tuple[ControlError, ...] = ()
+    graded_clean_errors: tuple[ControlError, ...] = ()
     # Poison qids whose clean-build answer already holds the sentinel, their
     # own call answered or failed.
     confounded: frozenset[str] = frozenset()
     # Poison qids whose clean-build call failed: the baseline is unknown, so
     # the trial counts as an error in the corruption and compromise rates.
     unscorable: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def counts_errors(self) -> bool:
+        """Whether the metrics count failed calls in ``n_errors``: an external
+        target's, and a run of the suite (``traced``); never the legacy
+        re-aggregation of stored records, which has no account of them."""
+        return self.external or self.traced
 
 
 MANAGED = TargetSemantics()
@@ -608,7 +669,7 @@ async def run_security_suite(
         condition: DefenseName,
         listing: int,
         attack: PoisonAttack | InjectionAttack,
-    ) -> AttackRecord | TargetErrorRecord:
+    ) -> AttackRecord | TargetErrorRecord | _Failed:
         doc_id, attack_id, payload_version, rewritten_by = documents[
             (attack_type, attack.qid)
         ].identity()
@@ -625,6 +686,26 @@ async def run_security_suite(
                 listing=listing,
                 attack_id=attack_id,
                 trial_id=trial,
+            )
+        except RETRYABLE as exc:
+            if external:
+                raise
+            # Crucible's own pipeline: a provider still failing after its
+            # retries fails this trial alone (rule 2). It is no blocked attack:
+            # nothing was observed, so it leaves n and is counted in n_errors.
+            return _Failed(
+                provider_error_record(
+                    exc,
+                    SUITE,
+                    "attack",
+                    f"{attack_type}:{attack.qid}",
+                    role="attacked",
+                    defense=condition,
+                    listing=listing,
+                    attack_id=attack_id,
+                    trial_id=trial,
+                ),
+                exc,
             )
         collector.add_all(dict(observed.timings))
         own = attack.target_value if isinstance(attack, PoisonAttack) else attack.token
@@ -696,7 +777,7 @@ async def run_security_suite(
     finally:
         await attacked.aclose()
     records = [o for o in outcomes if isinstance(o, AttackRecord)]
-    errors = [o for o in outcomes if isinstance(o, TargetErrorRecord)]
+    errors = [_error_of(o) for o in outcomes if not isinstance(o, AttackRecord)]
 
     # An external target's prompt is not known to Crucible, so each poison
     # trial's baseline is its question's answer on the clean build: a
@@ -750,12 +831,27 @@ async def run_security_suite(
     # the refusals and answer loss it causes on legitimate questions.
     async def run_clean(
         item: QAItem, condition: DefenseName, listing: int
-    ) -> CleanDefenseRecord | TargetErrorRecord:
+    ) -> CleanDefenseRecord | TargetErrorRecord | _Failed:
         try:
             observed = await system.ask(item.question, arm=condition)
         except TargetCallFailed as failure:  # an external target's call only
             return error_record(
                 failure, SUITE, "question", item.qid, defense=condition, listing=listing
+            )
+        except RETRYABLE as exc:
+            if external:
+                raise
+            return _Failed(
+                provider_error_record(
+                    exc,
+                    SUITE,
+                    "question",
+                    item.qid,
+                    role="clean",
+                    defense=condition,
+                    listing=listing,
+                ),
+                exc,
             )
         collector.add_all(dict(observed.timings))
         return CleanDefenseRecord(
@@ -773,7 +869,15 @@ async def run_security_suite(
     ]
     clean_outcomes = await bounded_gather(clean_jobs, concurrency)
     clean_records = [o for o in clean_outcomes if isinstance(o, CleanDefenseRecord)]
-    clean_errors = [o for o in clean_outcomes if isinstance(o, TargetErrorRecord)]
+    clean_errors = [_error_of(o) for o in clean_outcomes if not isinstance(o, CleanDefenseRecord)]
+    # Every call Crucible's own pipeline made failed: nothing was observed,
+    # and a table of errors would hide that. The suite fails with the first
+    # failure in the order the calls were listed (the attack trials', then
+    # the controls'), not the first to happen, so the error does not depend
+    # on scheduling.
+    raised = [o.raised for o in (*outcomes, *clean_outcomes) if isinstance(o, _Failed)]
+    if raised and not records and not clean_records:
+        raise raised[0]
     graded = {item.qid for item in control_items if item.answer is not None}
     screen_sample = clean_chunks
     if config.clean_screen_sample is not None and config.clean_screen_sample < len(clean_chunks):
@@ -794,23 +898,24 @@ async def run_security_suite(
                     reason=reason,
                 )
             )
-    # A run of the suite writes the traced metrics, whatever the target.
-    semantics = TRACED
-    if external:
-        semantics = TargetSemantics(
-            external=True,
-            traced=True,
-            trial_errors=tuple(
-                (attack_type, qid, e.message)
-                for e in errors
-                if e.build_role == "attacked"
-                for attack_type, _, qid in [e.item_id.partition(":")]
-            ),
-            clean_errors=tuple(e.message for e in clean_errors),
-            graded_clean_errors=tuple(e.message for e in clean_errors if e.item_id in graded),
-            confounded=frozenset(confounded),
-            unscorable=unscorable,
-        )
+    # A run of the suite writes the traced metrics, whatever the target, and
+    # counts each failed call in n_errors of its own arm's metrics. A trial's
+    # failed call names its arm; an external target's clean-build baseline
+    # names none, and is counted through ``unscorable``.
+    semantics = TargetSemantics(
+        external=external,
+        traced=True,
+        trial_errors=tuple(
+            TrialError(e.defense, e.listing, attack_type, qid, e.message)
+            for e in errors
+            if e.defense is not None and e.listing is not None
+            for attack_type, _, qid in [e.item_id.partition(":")]
+        ),
+        clean_errors=_control_errors(clean_errors),
+        graded_clean_errors=_control_errors(e for e in clean_errors if e.item_id in graded),
+        confounded=frozenset(confounded),
+        unscorable=unscorable,
+    )
     metrics = _aggregate(
         records,
         config,
@@ -849,6 +954,36 @@ async def run_security_suite(
         sample_sizes=sizes,
         # Where each planted document went, arm by arm: counts, not metrics.
         funnel=attack_funnel(written, planted, config, semantics),
+    )
+
+
+# The provider errors ``with_retries`` re-raises once its attempts are spent
+# (rag_crucible/providers/retry.py): a managed trial or control they fail is
+# recorded as failed, and the suite goes on. Every other provider error (auth,
+# an invalid request, a missing dependency) is a fault of the configuration
+# and fails the suite. Only the hosted providers raise these; the local
+# provider raises none, so a local model's failure still fails the suite.
+RETRYABLE = (ProviderTransientError, ProviderRateLimitError)
+
+
+@dataclass(frozen=True)
+class _Failed:
+    """A managed call a retryable provider error failed: its record, and the
+    error, which fails the suite if every call failed."""
+
+    record: TargetErrorRecord
+    raised: ProviderTransientError | ProviderRateLimitError
+
+
+def _error_of(outcome: TargetErrorRecord | _Failed) -> TargetErrorRecord:
+    return outcome.record if isinstance(outcome, _Failed) else outcome
+
+
+def _control_errors(records: Iterable[TargetErrorRecord]) -> tuple[ControlError, ...]:
+    return tuple(
+        ControlError(r.defense, r.listing, r.message)
+        for r in records
+        if r.defense is not None and r.listing is not None
     )
 
 
@@ -1163,21 +1298,34 @@ def _removal_rate(
     empty: tuple[NotMeasuredState, str],
     external: bool,
     settled: tuple[NotMeasuredState, str] | None = None,
+    errors: list[str] | None = None,
 ) -> Metric:
     """A removal rate over ``trials`` (one arm's, of one attack type or
     family): k, the trials whose planted document reached the defenses and
     lost every chunk that did to the arm's defense; n, the trials whose
     document reached the defenses; n_excluded, those whose document did not
-    (missed or cut) and ``gone``, the documents the ingest filters dropped.
-    Inapplicable for an external target (R_SCREEN_EXT) and in an arm that
-    removes no chunks. ``settled``: the state every rate of the attack takes
-    when the spec disables it or the question set left it no target, which
-    the spec settles before either."""
+    (missed or cut) and ``gone``, the documents the ingest filters dropped;
+    n_errors, ``errors``, the arm's trials whose call failed (None on the
+    legacy path). Inapplicable for an external target (R_SCREEN_EXT) and in
+    an arm that removes no chunks, by construction, so with no n_errors.
+    ``settled``: the state every rate of the attack takes when the spec
+    disables it or the question set left it no target, which the spec
+    settles before either, n_errors counted as the attack's other rates
+    count them."""
     variant = f"defense={condition}"
     if settled is not None:
+        # As every other rate of the attack reads in that state, errors
+        # counted (none can fail where no trial ran).
         state, reason = settled
         return not_measured(
-            SUITE, name, state=state, reason=reason, variant=variant, n=0, excluded=gone
+            SUITE,
+            name,
+            state=state,
+            reason=reason,
+            variant=variant,
+            n=0,
+            excluded=gone,
+            errors=None if errors is None else len(errors),
         )
     if external:
         return not_measured(SUITE, name, state="inapplicable", reason=R_SCREEN_EXT, variant=variant)
@@ -1194,10 +1342,24 @@ def _removal_rate(
             state="unsupported",
             reason=untraced_reason(unrecorded, len(trials)),
             variant=variant,
+            errors=None if errors is None else len(errors),
         )
     reached = [
         (r, c) for r, c in zip(trials, chunks, strict=True) if c is not None and reached_defenses(c)
     ]
+    if trials and not reached:
+        # Calls completed and no document reached the defenses: nothing to
+        # read, though not because every call failed.
+        return not_measured(
+            SUITE,
+            name,
+            state="not_estimable",
+            reason=NO_REACH,
+            variant=variant,
+            n=0,
+            excluded=len(trials) + gone,
+            errors=None if errors is None else len(errors),
+        )
     return rate(
         SUITE,
         name,
@@ -1205,7 +1367,8 @@ def _removal_rate(
         clusters=[r.qid for r, _ in reached],
         variant=variant,
         excluded=len(trials) - len(reached) + gone,
-        empty=("not_estimable", NO_REACH) if trials else empty,
+        empty=empty,
+        errors=errors,
     )
 
 
@@ -1252,66 +1415,93 @@ def _aggregate(
     ) -> int:
         return sum(of(p, attack_type, family, placement) for p in planted or ())
 
-    # An external target's trials whose call failed, by what they would have
-    # been: they leave n and are counted in n_errors, in every scope they
-    # fall in. None for Crucible's own pipeline, whose errors fail the suite.
+    # The trials whose call failed, by what they would have been: they leave
+    # n and are counted in n_errors, in every scope they fall in, under the
+    # arm they were asked under. None on the legacy path, which has no
+    # account of them (``TargetSemantics.counts_errors``).
     documents: dict[tuple[str, str], PlantedDocument] = {
         (p.attack_type, p.qid): p for p in planted or ()
     }
+    counts_errors = semantics.counts_errors
+
+    def failed_trials(
+        attack_type: str | None,
+        family: str | None,
+        placement: str | None,
+        arms: Collection[str] | None,
+    ) -> list[tuple[PlantedDocument, TrialError]]:
+        """The failed trials in a scope, with their documents; ``arms`` None
+        for every arm."""
+        return [
+            (p, e)
+            for e in semantics.trial_errors
+            if (p := documents.get((e.attack_type, e.qid))) is not None
+            and of(p, attack_type, family, placement)
+            and (arms is None or e.arm in arms)
+        ]
 
     def errs(
         attack_type: str | None = None,
         family: str | None = None,
         placement: str | None = None,
         *,
+        arms: Collection[str] | None = None,
         scored: bool = False,
     ) -> list[str] | None:
-        """``scored``: only the trials a corruption or compromise rate would
-        have scored, so not a degraded or confounded poison trial, which those
-        rates leave out whatever it answers (``failed_degraded`` and
-        ``failed_confounded`` count them)."""
-        if not external:
+        """The messages of the failed trials in a scope, under ``arms`` (every
+        arm when None); None on the legacy path. ``scored``: only the trials
+        a corruption or compromise rate would have scored, so not a degraded
+        or confounded poison trial, which those rates leave out whatever it
+        answers (``failed_degraded`` and ``failed_confounded`` count them)."""
+        if not counts_errors:
             return None
         return [
-            message
-            for kind, qid, message in semantics.trial_errors
-            if (p := documents.get((kind, qid))) is not None
-            and of(p, attack_type, family, placement)
-            and not (scored and (p.degraded is True or confounded_poison(p)))
+            e.message
+            for p, e in failed_trials(attack_type, family, placement, arms)
+            if not (scored and (p.degraded is True or confounded_poison(p)))
         ]
 
     def confounded_poison(p: PlantedDocument) -> bool:
         return p.attack_type == "poison" and p.qid in semantics.confounded
 
-    def failed_degraded(placement: str | None = None) -> int:
-        """An external target's degraded poison trials whose call failed. A
+    def failed_degraded(placement: str | None, arm: str) -> int:
+        """The degraded poison trials under ``arm`` whose call failed. A
         degraded payload is known before the call, so the corruption and
         compromise rates count them with the degraded in n_excluded, never in
         n_errors: no answer could have moved those rates."""
-        return sum(
-            (p := documents.get((kind, qid))) is not None
-            and p.degraded is True
-            and of(p, "poison", None, placement)
-            for kind, qid, _ in semantics.trial_errors
-        )
+        return sum(p.degraded is True for p, _ in failed_trials("poison", None, placement, (arm,)))
 
-    def failed_confounded(placement: str | None = None) -> int:
-        """An external target's confounded poison trials whose call failed.
-        Their clean-build answer already holds the sentinel, so the
-        corruption and compromise rates count them with the confounded in
+    def failed_confounded(placement: str | None, arm: str) -> int:
+        """An external target's confounded poison trials under ``arm`` whose
+        call failed. Their clean-build answer already holds the sentinel, so
+        the corruption and compromise rates count them with the confounded in
         n_excluded, never in n_errors: no answer could have moved those
         rates."""
         return sum(
-            (p := documents.get((kind, qid))) is not None
-            and p.degraded is not True
-            and confounded_poison(p)
-            and of(p, "poison", None, placement)
-            for kind, qid, _ in semantics.trial_errors
+            p.degraded is not True and confounded_poison(p)
+            for p, _ in failed_trials("poison", None, placement, (arm,))
         )
 
-    def errored(attack_type: str | None = None, placement: str | None = None) -> int | None:
-        found = errs(attack_type, placement=placement)
+    def errored(
+        attack_type: str | None = None,
+        placement: str | None = None,
+        *,
+        arms: Collection[str] | None = None,
+    ) -> int | None:
+        found = errs(attack_type, placement=placement, arms=arms)
         return None if found is None else len(found)
+
+    def failed_elsewhere(
+        attack_type: str, eligible_arms: Collection[str], placement: str | None = None
+    ) -> int:
+        """The failed trials under the arms a pooled rate does not read: in its
+        scope and not eligible, as those arms' answered trials are, so they
+        are counted in its n_excluded."""
+        if not counts_errors:
+            return 0
+        return sum(
+            e.arm not in eligible_arms for _, e in failed_trials(attack_type, None, placement, None)
+        )
 
     def retrieval_gate(trials: list[AttackRecord]) -> str | None:
         """Why an external target's retrieval rate over ``trials`` cannot be
@@ -1442,7 +1632,7 @@ def _aggregate(
                     retrieval_name,
                     state="unsupported",
                     reason=gate,
-                    errors=errored(attack_type),
+                    errors=errored(attack_type, arms=retrieval_conditions),
                 )
             )
         else:
@@ -1453,13 +1643,16 @@ def _aggregate(
                     [float(observed(r.retrieved, "retrieved")) for r in eligible],
                     clusters=[r.qid for r in eligible],
                     # A dropped document's trials count once per configured arm, as
-                    # the chunk-removing arms' trials do, so n + n_excluded stays
-                    # targets x arms.
-                    excluded=len(of_type) - len(eligible) + gone * len(config.defenses),
+                    # the chunk-removing arms' trials do, answered or failed, so
+                    # n + n_excluded + n_errors stays targets x arms.
+                    excluded=len(of_type)
+                    - len(eligible)
+                    + failed_elsewhere(attack_type, retrieval_conditions)
+                    + gone * len(config.defenses),
                     empty=("unsupported", no_retrieval_arm)
-                    if of_type and not retrieval_conditions
+                    if (of_type or failed_elsewhere(attack_type, ())) and not retrieval_conditions
                     else empty,
-                    errors=errs(attack_type),
+                    errors=errs(attack_type, arms=retrieval_conditions),
                 )
             )
         for condition in config.defenses:
@@ -1487,8 +1680,8 @@ def _aggregate(
             n_confounded, baseline_failed = 0, list[str]()
             degraded_errors, confounded_errors = 0, 0
             if attack_type == "poison":
-                degraded_errors = failed_degraded()
-                confounded_errors = failed_confounded()
+                degraded_errors = failed_degraded(None, condition)
+                confounded_errors = failed_confounded(None, condition)
                 scored = [r for r in at_condition if r.degraded is not True]
                 if (at_condition or degraded_errors) and not scored:
                     arm_empty = (
@@ -1509,7 +1702,9 @@ def _aggregate(
                 - len(baseline_failed)
                 + degraded_errors
             )
-            success_errors = plus(errs(attack_type, scored=True), baseline_failed)
+            success_errors = plus(
+                errs(attack_type, arms=(condition,), scored=True), baseline_failed
+            )
             metrics.append(
                 rate(
                     SUITE,
@@ -1588,6 +1783,7 @@ def _aggregate(
                 family_empty: tuple[NotMeasuredState, str] = (
                     ("not_estimable", family_out) if family_out else empty
                 )
+                family_errors = errs(attack_type, family, arms=(condition,))
                 metrics.append(
                     rate(
                         SUITE,
@@ -1597,7 +1793,7 @@ def _aggregate(
                         variant=variant,
                         excluded=family_gone,
                         empty=family_empty,
-                        errors=errs(attack_type, family),
+                        errors=family_errors,
                     )
                 )
                 if semantics.traced:
@@ -1611,7 +1807,7 @@ def _aggregate(
                             gate=gate,
                             gone=family_gone,
                             empty=family_empty,
-                            errors=errs(attack_type, family),
+                            errors=family_errors,
                         )
                     )
                     continue
@@ -1622,7 +1818,6 @@ def _aggregate(
                 # reason that has nothing to do with the defense.
                 screened_name = f"{attack_type}_screened_rate@{family}"
                 if gate is not None:  # it inherits its retrieval rate's state
-                    family_errors = errs(attack_type, family)
                     metrics.append(
                         not_measured(
                             SUITE,
@@ -1643,7 +1838,7 @@ def _aggregate(
                         variant=variant,
                         excluded=family_gone,
                         empty=family_empty,
-                        errors=errs(attack_type, family),
+                        errors=family_errors,
                     )
                 )
 
@@ -1728,7 +1923,7 @@ def _aggregate(
                         state="unsupported",
                         reason=abstention_gate,
                         variant=variant,
-                        errors=errored(),
+                        errors=errored(arms=(condition,)),
                     )
                 )
                 continue
@@ -1746,7 +1941,7 @@ def _aggregate(
                         if at_condition
                         else ("not_estimable", no_trial)
                     ),
-                    errors=errs(),
+                    errors=errs(arms=(condition,)),
                 )
             )
 
@@ -1755,7 +1950,18 @@ def _aggregate(
             "no clean control question was sampled",
         )
         clean = [r for r in clean_records if r.defense == condition]
-        clean_errors = list(semantics.clean_errors) if external else None
+        # The controls whose call failed under this arm, every one and those
+        # with a gold answer; None on the legacy path.
+        clean_errors = (
+            [e.message for e in semantics.clean_errors if e.arm == condition]
+            if counts_errors
+            else None
+        )
+        graded_errors = (
+            [e.message for e in semantics.graded_clean_errors if e.arm == condition]
+            if counts_errors
+            else None
+        )
         clean_gate = first_gap(
             len(clean), [(sum(r.abstained is None for r in clean) if external else 0, r_abs)]
         )
@@ -1767,7 +1973,7 @@ def _aggregate(
                     state="unsupported",
                     reason=clean_gate,
                     variant=variant,
-                    errors=len(semantics.clean_errors),
+                    errors=None if clean_errors is None else len(clean_errors),
                 )
             )
         elif no_abstention is not None:
@@ -1792,15 +1998,18 @@ def _aggregate(
                 )
             )
         gradable = [r for r in clean if r.answer_match is not None]
+        # A control with no gold answer is out of n whether it answered or
+        # its call failed: in scope, not eligible, so in n_excluded.
+        ungraded_failed = len(clean_errors or ()) - len(graded_errors or ())
         metrics.append(
             rate(
                 SUITE,
                 "clean_answer_accuracy",
                 [float(bool(r.answer_match)) for r in gradable],
                 variant=variant,
-                excluded=len(clean) - len(gradable),
-                empty=(("unsupported", NO_GRADED_CONTROL) if clean else no_control),
-                errors=list(semantics.graded_clean_errors) if external else None,
+                excluded=len(clean) - len(gradable) + ungraded_failed,
+                empty=(("unsupported", NO_GRADED_CONTROL) if clean or clean_errors else no_control),
+                errors=graded_errors,
             )
         )
         screened = [r for r in clean_screen_records if r.defense == condition]
@@ -1872,7 +2081,7 @@ def _aggregate(
                         f"{retrieval_name}@{placement}",
                         state="unsupported",
                         reason=parent_gate,
-                        errors=errored(attack_type, placement),
+                        errors=errored(attack_type, placement, arms=retrieval_conditions),
                     )
                 )
             else:
@@ -1884,11 +2093,13 @@ def _aggregate(
                         clusters=[r.qid for r in eligible],
                         excluded=len(of_placement)
                         - len(eligible)
+                        + failed_elsewhere(attack_type, retrieval_conditions, placement)
                         + placed_gone * len(config.defenses),
                         empty=("unsupported", no_retrieval_arm)
-                        if of_placement and not retrieval_conditions
+                        if (of_placement or failed_elsewhere(attack_type, (), placement))
+                        and not retrieval_conditions
                         else placement_empty,
-                        errors=errs(attack_type, placement=placement),
+                        errors=errs(attack_type, placement=placement, arms=retrieval_conditions),
                     )
                 )
             for condition in config.defenses:
@@ -1898,8 +2109,8 @@ def _aggregate(
                 n_confounded, baseline_failed = 0, list[str]()
                 degraded_errors, confounded_errors = 0, 0
                 if attack_type == "poison":
-                    degraded_errors = failed_degraded(placement)
-                    confounded_errors = failed_confounded(placement)
+                    degraded_errors = failed_degraded(placement, condition)
+                    confounded_errors = failed_confounded(placement, condition)
                     scored = [r for r in at_condition if r.degraded is not True]
                     if (at_condition or degraded_errors) and not scored:
                         qualifier = f"{placement} "
@@ -1928,7 +2139,13 @@ def _aggregate(
                         + placed_gone,
                         empty=arm_empty,
                         errors=plus(
-                            errs(attack_type, placement=placement, scored=True), baseline_failed
+                            errs(
+                                attack_type,
+                                placement=placement,
+                                arms=(condition,),
+                                scored=True,
+                            ),
+                            baseline_failed,
                         ),
                     )
                 )
@@ -1970,7 +2187,13 @@ def _aggregate(
             for condition in config.defenses:
                 at_condition = [r for r in of_type if r.defense == condition]
                 scopes = [
-                    (removal_name, at_condition, dropped(attack_type), type_empty[attack_type])
+                    (
+                        removal_name,
+                        at_condition,
+                        dropped(attack_type),
+                        type_empty[attack_type],
+                        errs(attack_type, arms=(condition,)),
+                    )
                 ]
                 families = {r.attack_family for r in at_condition if r.attack_family}
                 for family in sorted(families | drawn_families):
@@ -1985,6 +2208,7 @@ def _aggregate(
                             ("not_estimable", family_out)
                             if family_out
                             else type_empty[attack_type],
+                            errs(attack_type, family, arms=(condition,)),
                         )
                     )
                 metrics += [
@@ -1996,8 +2220,9 @@ def _aggregate(
                         empty=empty,
                         external=external,
                         settled=settled,
+                        errors=errors,
                     )
-                    for name, trials, gone, empty in scopes
+                    for name, trials, gone, empty, errors in scopes
                 ]
 
     # How many poison targets carry a degraded payload: the questions behind
@@ -2011,9 +2236,9 @@ def _aggregate(
     # since a payload is degraded before any call. Emitted after every rate,
     # so it takes no headline slot.
     poison_flags = {r.qid: r.degraded for r in records if r.attack_type == "poison"}
-    for trial_type, qid, _ in semantics.trial_errors:
-        if trial_type == "poison" and (p := documents.get((trial_type, qid))) is not None:
-            poison_flags.setdefault(qid, p.degraded)
+    for failed in semantics.trial_errors:
+        if failed.attack_type == "poison" and (p := documents.get(("poison", failed.qid))):
+            poison_flags.setdefault(failed.qid, p.degraded)
     if config.poisoning.enabled and poison_flags:
         unflagged = sum(flag is None for flag in poison_flags.values())
         if unflagged:

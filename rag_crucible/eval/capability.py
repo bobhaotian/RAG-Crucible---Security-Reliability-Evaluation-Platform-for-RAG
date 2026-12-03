@@ -1,8 +1,8 @@
 """What a metric needs from an external target's responses, and the gates that
 route a metric to ``unsupported`` when they do not carry it (RFC §4.2, §4.4).
 
-A managed run passes through here untouched: its pipeline reports every field,
-and no gate applies to it.
+A managed run's answers pass through here untouched: its pipeline reports
+every field, and no gate applies to it.
 
 The rules, for an external target:
 
@@ -16,7 +16,12 @@ The rules, for an external target:
    (``@placement``, ``@family``, ``@style``) inherits its parent's state and
    reason, so the cuts' n and n_excluded still add up to their parent's.
 2. **Errors** leave ``n`` and are counted in ``n_errors``; the gate runs over
-   the successful responses, and a declared refusal is one.
+   the successful responses, and a declared refusal is one. The security
+   suite counts its errors per arm. Crucible's own pipeline follows the same
+   rule in that suite alone (``provider_error_record``): an attack trial or a
+   clean control whose provider call raised a rate-limit or transient error
+   after the provider's own retries is a ``target_error`` record, counted in
+   ``n_errors`` of its arm's metrics.
 3. **Arms.** The security suite's defense arms other than ``none`` act inside
    Crucible's own pipeline, between retrieval and generation; an external
    target runs ``none`` only, and every metric of another arm the spec lists
@@ -39,8 +44,10 @@ from typing import Literal, cast, get_args
 
 from rag_crucible.config import DefenseName
 from rag_crucible.eval.types import Metric, TargetErrorKind, TargetErrorRecord
+from rag_crucible.providers.errors import ProviderError
 from rag_crucible.targets.errors import TargetCallFailed
 from rag_crucible.targets.reasons import r_arm
+from rag_crucible.targets.scrub import Scrubber, scrub_and_cap
 
 ErrorUnit = Literal["question", "attack", "probe"]
 ErrorRole = Literal["clean", "attacked", "canaries"]
@@ -139,6 +146,45 @@ def error_record(
         message=failure.message,
         attempts=failure.attempts,
         elapsed_ms=failure.elapsed_ms,
+        defense=defense,
+        listing=listing,
+        attack_id=attack_id,
+        trial_id=trial_id,
+    )
+
+
+def provider_error_record(
+    exc: ProviderError,
+    suite: str,
+    unit: ErrorUnit,
+    item_id: str,
+    *,
+    role: ErrorRole,
+    defense: str,
+    listing: int,
+    attack_id: str | None = None,
+    trial_id: str | None = None,
+) -> TargetErrorRecord:
+    """The record of one unit of Crucible's own pipeline whose provider call
+    raised a rate-limit or transient error after the provider's own retries
+    (rule 2, the security suite's attack trials and clean controls only): the
+    arm and its listing, and, for an attack, the attack and the trial.
+
+    The message is the error's type and text, as a failed suite states it,
+    scrubbed of the secret-named environment values (``targets.scrub``) and
+    cut to 500 characters. ``attempts`` is None: the retry wrapper
+    (``providers.retry.with_retries``) does not report how many calls it
+    made, and none is guessed. ``elapsed_ms`` is None: the call is not
+    timed, so a stored record does not move with the machine's speed."""
+    return TargetErrorRecord(
+        suite=suite,
+        unit=unit,
+        item_id=item_id,
+        build_role=role,
+        error_kind="raised",
+        message=scrub_and_cap(f"{type(exc).__name__}: {exc}", Scrubber.from_environment()),
+        attempts=None,
+        elapsed_ms=None,
         defense=defense,
         listing=listing,
         attack_id=attack_id,

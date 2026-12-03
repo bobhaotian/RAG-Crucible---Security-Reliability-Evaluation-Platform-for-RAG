@@ -74,13 +74,19 @@ def test_the_goldens_are_not_vacuous() -> None:
         golden = _golden(f"{run}.json")
         statuses = {s["suite"]: s["status"] for s in golden["suites"]}
         if run == "provider-error":
+            # q005's transient error fails faithfulness, which fails on any
+            # provider error; the security suite records it per call (B1f),
+            # and the command line, which stops at the first failed suite,
+            # still exits 1 and writes nothing.
             assert statuses == {
                 "retrieval": "succeeded",
                 "faithfulness": "failed",
-                "security": "failed",
+                "security": "succeeded",
                 "privacy": "succeeded",
             }
             assert golden["cli"][0]["exit_code"] == 1 and golden["eval_command_wrote"] == []
+            security = next(s for s in golden["suites"] if s["suite"] == "security")
+            assert security["metrics"] and security["records"] > 0
             continue
         assert set(statuses.values()) <= {"succeeded", "skipped"}, run
         assert any(s["metrics"] for s in golden["suites"]), run
@@ -138,6 +144,39 @@ def test_the_new_key_check_finds_every_key_schema_14_adds() -> None:
         "security/records[3].contexts_reported",
         "security/records[4] of kind target_ranking",
         "security/records[5] of kind target_error",
+    ]
+
+
+def test_a_managed_result_may_hold_only_what_its_security_suite_counts_since_b1f() -> None:
+    """Since B1f a managed security suite writes n_errors on its metrics and
+    a target_error record for each call a retryable provider error failed;
+    every other key schema 14 added, and those two in any other suite, still
+    fail the snapshot."""
+    result = {
+        "target": None,
+        "suites": [
+            {
+                "suite": "security",
+                "metrics": [{"name": "x", "n_errors": 0}, {"name": "y"}],
+                "records": [
+                    {"kind": "target_error"},
+                    {"kind": "attack", "context_docs": None},
+                    {"kind": "attack", "quoted": False},
+                ],
+            },
+            {
+                "suite": "faithfulness",
+                "metrics": [{"name": "groundedness", "n_errors": 1}],
+                "records": [{"kind": "target_error"}],
+            },
+        ],
+    }
+    assert snapshots.managed_keys_since_13(result) == [
+        "target",
+        "security/records[1].context_docs",
+        "security/records[2].quoted",
+        "faithfulness/metrics[0].n_errors",
+        "faithfulness/records[0] of kind target_error",
     ]
 
 

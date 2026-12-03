@@ -13,6 +13,7 @@ from rag_crucible.eval.security import (
     QUOTED_CHARS,
     PlantedDocument,
     TargetSemantics,
+    TrialError,
     _aggregate,
     _defenses_for,
     _markers_present,
@@ -1157,7 +1158,11 @@ def test_an_external_arm_of_degraded_trials_is_inapplicable_however_many_calls_f
         for qid in answered
     ]
     planted = [PlantedDocument("poison", qid, None, False, "echo", True) for qid in ("q1", "q2")]
-    failed = tuple(("poison", q, "TargetDown: down") for q in ("q1", "q2") if q not in answered)
+    failed = tuple(
+        TrialError("none", 0, "poison", q, "TargetDown: down")
+        for q in ("q1", "q2")
+        if q not in answered
+    )
     semantics = TargetSemantics(external=True, trial_errors=failed)
     by_key = {
         (m.name, m.variant): m
@@ -1220,7 +1225,7 @@ def test_an_external_confounded_trial_whose_call_failed_is_excluded_not_an_error
     ]
     semantics = TargetSemantics(
         external=True,
-        trial_errors=(("poison", "q2", "TargetDown: down"),),
+        trial_errors=(TrialError("none", 0, "poison", "q2", "TargetDown: down"),),
         confounded=frozenset({"q2"}),
     )
     by_key = {

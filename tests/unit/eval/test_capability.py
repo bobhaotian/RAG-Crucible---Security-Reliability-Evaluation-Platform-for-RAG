@@ -190,7 +190,7 @@ def test_one_undecided_trial_makes_the_parent_and_every_cut_unsupported() -> Non
 
 def test_cuts_add_up_to_their_parent_with_errors_counted_apart() -> None:
     trials = _trials(True)
-    failed = (("poison", "q1", "TargetDown: down"),)
+    failed = (security.TrialError("none", 0, "poison", "q1", "TargetDown: down"),)
     semantics = security.TargetSemantics(external=True, trial_errors=failed)
     kept = [t for t in trials if not (t.attack_type == "poison" and t.qid == "q1")]
     metrics = security._aggregate(kept, PLACED, planted=_planted(), semantics=semantics)

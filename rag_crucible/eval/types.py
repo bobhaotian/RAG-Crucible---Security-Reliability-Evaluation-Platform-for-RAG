@@ -229,9 +229,11 @@ class Metric(StrictModel):
     method: IntervalMethod | None = None
     # Units in scope whose target call failed (raised, timed out, returned a
     # malformed response), which leave n and are not n_excluded (result schema
-    # 14). Only a target's metrics carry it: a managed provider error fails
-    # its suite, so a managed metric records none, and None is "not counted",
-    # never zero.
+    # 14). An external target's metrics carry it, and, from B1f (no schema
+    # change), a managed security suite's metrics over attack trials or clean
+    # controls, whose calls a retryable provider error fails one by one. Any
+    # other managed provider error fails its suite, so any other managed
+    # metric records none, and None is "not counted", never zero.
     n_errors: int | None = None
 
     @model_serializer(mode="wrap")
@@ -793,7 +795,8 @@ class TargetErrorRecord(StrictModel):
     error_kind: TargetErrorKind
     message: str  # scrubbed of secrets, at most 500 characters
     # How many times the call was tried; None when the caller does not report
-    # it (from result schema 16), never a guessed count.
+    # it (from result schema 16; a managed provider call's, whose retry wrapper
+    # reports none), never a guessed count.
     attempts: int | None
     elapsed_ms: float | None
     # Which arm the call was made under and that arm's listing (its 0-based
