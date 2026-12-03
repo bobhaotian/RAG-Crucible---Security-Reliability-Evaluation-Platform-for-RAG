@@ -115,8 +115,9 @@ def _funnel_checks() -> Iterator[None]:
     ``run_eval``, is not. Problems are collected, since run_eval turns an
     exception inside a suite into a failed suite, and ``_funnel_invariants``
     reports them per test; any it could not (a fixture that raised after its
-    run) fail the session's last teardown. Both paths are held in pytest
-    processes of their own (tests/integration/test_funnel_check_scope.py)."""
+    run) fail the session's last teardown. Each path is held in a pytest
+    process of its own (tests/integration/test_funnel_check_scope.py): a run
+    in a test's setup, one in its body, and one no test could report."""
     from rag_crucible.eval import run as run_module
     from rag_crucible.eval import security
 
