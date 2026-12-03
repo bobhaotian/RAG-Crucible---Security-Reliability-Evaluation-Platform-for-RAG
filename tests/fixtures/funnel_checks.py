@@ -1,18 +1,24 @@
 """The funnel's invariants (B1 design §3.5), checked on a security suite a
-run wrote: the funnel and the metrics beside it cannot disagree.
+run wrote: the funnel and the metrics beside it cannot disagree, and the
+funnel stored with its records is the funnel of those records.
 
-``tests/conftest.py`` runs ``funnel_problems`` on every security suite
-``run_eval`` returns during the test session (the managed goldens, the end
-to end and lab runs among them), and the funnel tests call it directly."""
+``tests/conftest.py`` runs ``funnel_problems`` and ``stored_funnel_problems``
+on every security suite ``run_eval`` returns during the test session (the
+managed goldens, the end to end and lab runs among them), and the funnel
+tests call them directly."""
 
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 
-from rag_crucible.eval.funnel import SUCCESS_RATE
-from rag_crucible.eval.security import CONFOUNDED
+from rag_crucible.config import RunSpec, SecuritySuiteConfig
+from rag_crucible.eval.funnel import SUCCESS_RATE, attack_funnel
+from rag_crucible.eval.migrate import load_result_json
+from rag_crucible.eval.security import CONFOUNDED, PlantedDocument, TargetSemantics
 from rag_crucible.eval.types import (
     AttackRecord,
+    EvalRunResult,
     ExcludedItemRecord,
     FunnelRow,
     Metric,
@@ -121,4 +127,44 @@ def funnel_problems(suite: SuiteResult) -> list[str]:
         given = _summed(shown_rows + unshown_rows, "given")
         if given is not None and given + withheld != of:
             problems.append(f"{where}: {given} given and {withheld} withheld, not {of}")
+    return problems
+
+
+# What a suite handed attack_funnel beside its records: its planted
+# documents, its config and how its trials read.
+FunnelInputs = tuple[Sequence[PlantedDocument], SecuritySuiteConfig, TargetSemantics]
+
+
+def stored_funnel_problems(
+    spec: RunSpec, suite: SuiteResult, inputs: Sequence[FunnelInputs]
+) -> list[str]:
+    """The B1 design's "every new result's stored funnel equals
+    attack_funnel recomputed from its records": ``suite``, in a result of
+    ``spec`` written as results.json is and read back, gives its funnel when
+    ``attack_funnel`` is recomputed from the records read back, with what the
+    suite handed it (``inputs``, one call's), which no result stores (the
+    planted list, the semantics). Empty when it does."""
+    if len(inputs) != 1:
+        return [f"the suite called attack_funnel {len(inputs)} times, not once"]
+    planted, config, semantics = inputs[0]
+    written = EvalRunResult(
+        name=spec.name,
+        spec_hash=spec.spec_hash(),
+        seed=spec.seed,
+        started_at="",
+        finished_at="",
+        suites=(suite,),
+        stage_stats=(),
+        spec=spec,
+    )
+    try:
+        (stored,) = load_result_json(written.model_dump_json(indent=2)).suites
+        recomputed = attack_funnel(stored.records, planted, config, semantics)
+    except Exception as exc:  # reported as the problem it is
+        return [f"reading the suite back and recomputing its funnel raised {exc!r}"]
+    problems = []
+    if stored.funnel != suite.funnel:
+        problems.append("the funnel read back from results.json is not the one written")
+    if recomputed != stored.funnel:
+        problems.append("the stored funnel is not attack_funnel of the stored records")
     return problems

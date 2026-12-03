@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -84,39 +85,65 @@ def _no_caller_rag_crucible_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # How many security suites run_eval returned during the session whose funnel
-# the invariants below were checked on (B1 design §3.5).
+# the checks below held on (B1 design §3.5).
 _FUNNELS_CHECKED: list[int] = [0]
+# What the security suite being run handed attack_funnel beside its records
+# (its planted documents, its config and its semantics), which no result
+# stores: one list per suite, so suites run side by side do not mix.
+_FUNNEL_INPUTS: ContextVar[list[tuple[Any, ...]] | None] = ContextVar(
+    "_FUNNEL_INPUTS", default=None
+)
 
 
 @pytest.fixture(autouse=True)
 def _funnel_invariants(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Check the funnel's invariants on every security suite ``run_eval``
-    returns (tests/fixtures/funnel_checks.py): the funnel and the rates
-    beside it cannot disagree. Collected and asserted at teardown, since
-    run_eval turns an exception inside a suite into a failed suite."""
+    """Check the funnel of every security suite ``run_eval`` returns
+    (tests/fixtures/funnel_checks.py): its invariants, so the funnel and the
+    rates beside it cannot disagree; and that the suite, written as
+    results.json and read back, gives its stored funnel when attack_funnel
+    is recomputed from its stored records. Collected and asserted at
+    teardown, since run_eval turns an exception inside a suite into a failed
+    suite."""
     from rag_crucible.eval import run as run_module
+    from rag_crucible.eval import security
 
-    from .fixtures.funnel_checks import funnel_problems
+    from .fixtures.funnel_checks import funnel_problems, stored_funnel_problems
 
     original = run_module.run_security_suite
+    attack_funnel = security.attack_funnel
     found: list[str] = []
 
+    def spy(records: Any, planted: Any, config: Any, semantics: Any) -> Any:
+        inputs = _FUNNEL_INPUTS.get()
+        if inputs is not None:
+            inputs.append((planted, config, semantics))
+        return attack_funnel(records, planted, config, semantics)
+
     async def checked(*args: Any, **kwargs: Any) -> Any:
-        suite = await original(*args, **kwargs)
+        inputs: list[tuple[Any, ...]] = []
+        token = _FUNNEL_INPUTS.set(inputs)
+        try:
+            suite = await original(*args, **kwargs)
+        finally:
+            _FUNNEL_INPUTS.reset(token)
         if suite.funnel is not None:
             _FUNNELS_CHECKED[0] += 1
             found.extend(funnel_problems(suite))
+            spec = kwargs["spec"] if "spec" in kwargs else args[1]
+            found.extend(stored_funnel_problems(spec, suite, inputs))
         return suite
 
+    monkeypatch.setattr(security, "attack_funnel", spy)
     monkeypatch.setattr(run_module, "run_security_suite", checked)
     yield
-    assert not found, f"the funnel disagrees with the metrics beside it: {found}"
+    assert not found, f"the funnel disagrees with the metrics or the records beside it: {found}"
 
 
 def pytest_terminal_summary(terminalreporter: Any) -> None:
     if _FUNNELS_CHECKED[0]:
         terminalreporter.write_line(
-            f"funnel invariants held on {_FUNNELS_CHECKED[0]} security suites run_eval returned"
+            f"funnel invariants and stored funnels held on {_FUNNELS_CHECKED[0]} security suites "
+            "run_eval returned"
         )
 
 

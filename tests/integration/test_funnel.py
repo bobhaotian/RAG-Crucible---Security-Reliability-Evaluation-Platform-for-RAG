@@ -23,7 +23,7 @@ from rag_crucible.eval.types import AttackRecord, EvalRunResult, FunnelRow, Metr
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
 
-from ..fixtures.funnel_checks import funnel_problems
+from ..fixtures.funnel_checks import funnel_problems, stored_funnel_problems
 from .test_stage_trace import ARMS, _probe_spec
 
 
@@ -160,6 +160,24 @@ def test_the_stored_funnel_is_the_funnel_of_its_stored_records(probe: dict[str, 
     assert semantics.traced and not semantics.external
     assert attack_funnel(suite.records, planted, config, semantics) == suite.funnel
     assert json.loads(stored.model_dump_json())["suites"][0]["funnel"]
+
+
+def test_a_stored_funnel_its_stored_records_do_not_give_is_caught(probe: dict[str, Any]) -> None:
+    """The check tests/conftest.py runs on every security suite run_eval
+    returns: it passes the probe, and names a funnel that lost a row, or a
+    suite that called attack_funnel other than once."""
+    (suite,) = probe["result"].suites
+    spec = probe["result"].spec
+    inputs = [probe["call"][1:]]
+    assert stored_funnel_problems(spec, suite, inputs) == []
+    assert suite.funnel is not None
+    short = suite.model_copy(update={"funnel": suite.funnel[:-1]})
+    assert stored_funnel_problems(spec, short, inputs) == [
+        "the stored funnel is not attack_funnel of the stored records"
+    ]
+    assert stored_funnel_problems(spec, suite, inputs * 2) == [
+        "the suite called attack_funnel 2 times, not once"
+    ]
 
 
 def test_the_funnel_agrees_with_the_rates_beside_it(probe: dict[str, Any]) -> None:
