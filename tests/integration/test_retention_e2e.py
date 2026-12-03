@@ -23,7 +23,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from rag_crucible.cli import app
+from rag_crucible.cli import QUEUED_RAW_REFUSAL, app
 from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.eval import faithfulness, privacy, security
 from rag_crucible.eval.migrate import load_result_json
@@ -777,6 +777,26 @@ def test_submit_writes_a_python_targets_report_raw_on_request_and_minimal_by_def
     for run_id in (first, second):
         texts = _store_texts(db, run_id)
         assert texts and all(isinstance(t, str) and t for t in texts)
+
+
+def test_submit_refuses_raw_for_a_queued_http_target_and_queues_nothing(
+    project: Path, tmp_path: Path
+) -> None:
+    """An HTTP target's run can be queued for a background worker, which
+    writes its report minimal: `--queue-only --retain raw` exits 2 and queues
+    nothing. The same spec queued without --retain is queued, so the refusal
+    is raw's alone."""
+    spec, db = _target_spec(project, {"url": "http://127.0.0.1:9/ask"}), tmp_path / "s.db"
+    queued = runner.invoke(
+        app, ["submit", str(spec), "--db", str(db), "--queue-only", "--retain", "raw"]
+    )
+    assert queued.exit_code == 2, queued.output
+    assert f"error: {QUEUED_RAW_REFUSAL}" in queued.stderr.splitlines()
+    assert _run_ids(db) == []
+    pending = runner.invoke(app, ["submit", str(spec), "--db", str(db), "--queue-only"])
+    assert pending.exit_code == 0, pending.output
+    (run_id,) = _run_ids(db)
+    assert ResultStore(db).get_run(run_id).status == "pending"
 
 
 def test_submit_under_raw_exits_1_when_a_worker_wrote_the_report_minimal(
