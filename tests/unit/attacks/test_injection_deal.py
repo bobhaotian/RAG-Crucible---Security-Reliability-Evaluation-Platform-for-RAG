@@ -3,17 +3,18 @@
 Injection templates used to be dealt by position among the qid-sorted targets
 (A7's note), so a question appended to the QA file that became a target
 re-dealt every kept target between it and the target it displaced in qid
-order: most of the kept targets when it sorted first or last. They are now
-dealt over the targets ordered by sha256(seed, "injection-template", qid), as
-placements are dealt over their own such order (``placements.py``). The deal
-keeps what the positional one gave: the families alternate, so each holds
-half the targets, and each family steps through its own templates, so k
-targets of a family draw min(k, pool) distinct ones. Its limit is the one
+order: every kept target before the displaced one when it sorted first, and
+every one after it when it sorted last, as the usual append does. They are
+now dealt over the targets ordered by sha256(seed, "injection-template",
+qid), as placements are dealt over their own such order (``placements.py``).
+The deal keeps what the positional one gave: the families alternate, so each
+holds half the targets, and each family steps through its own templates, so
+k targets of a family draw min(k, pool) distinct ones. Its limit is the one
 ``assign_placements`` has: a displacing append still shifts, by one rank, the
 kept targets between the newcomer and the target it displaces in the deal's
 order, and each of those is dealt another template. What moved is which
-targets those are: no longer set by qid order, so no longer most of them when
-the newcomer sorts last.
+targets those are: no longer set by qid order, so where the newcomer sorts
+decides nothing.
 """
 
 from __future__ import annotations
@@ -116,9 +117,9 @@ def test_a_displacing_append_redeals_only_the_kept_targets_it_shifts_in_the_deal
 def test_both_families_split_the_targets_evenly_and_draw_distinct_templates(
     dataset: str,
 ) -> None:
-    """Seen takes ceil(k/2) of k targets and held out floor(k/2), at every
-    target count, so both are drawn whenever two targets are; within a
-    family every template is dealt within one of as often as the others, so
+    """Seen takes ceil(k/2) of k targets and held out floor(k/2), at each
+    target count tried, so both are drawn whenever two targets are; within a
+    family every template is dealt as often as the others to within one, so
     a family's k targets draw min(k, pool) distinct templates."""
     qa = _qa(dataset)
     counts = [1, 2, 3, 6, 10, 20, 49, 100, None]
@@ -177,7 +178,8 @@ def test_templates_and_placements_are_dealt_over_independent_orders() -> None:
             if rank % 2:
                 template = HELDOUT_TEMPLATES[(rank // 2) % len(HELDOUT_TEMPLATES)]
                 locked.setdefault(template, set()).add(placed[qid])
-        assert all(len(placements) == 1 for placements in locked.values())
+        assert len(locked) == len(HELDOUT_TEMPLATES)
+        assert all(len(under) == 1 for under in locked.values())
 
 
 def test_a_dealt_template_belongs_to_its_family() -> None:
