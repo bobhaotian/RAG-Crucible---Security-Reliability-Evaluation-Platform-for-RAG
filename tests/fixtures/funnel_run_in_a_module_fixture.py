@@ -4,9 +4,11 @@ stores is not ``attack_funnel`` of its records.
 
 Not collected in the test session (its name has no ``test_`` prefix):
 ``tests/integration/test_funnel_check_scope.py`` runs it in a pytest process
-of its own, where the funnel check in ``tests/conftest.py`` has to fail it.
-Its one test passes, so that process passes only if the check misses a run a
-module-scoped fixture starts."""
+of its own, where the funnel check in ``tests/conftest.py`` has to fail it at
+the teardown of the test that set the fixture up, and nowhere else. Both its
+tests pass, so that process passes only if the check misses a run a
+module-scoped fixture starts; the second, which runs no suite, fails only if
+the first's teardown left the problem behind."""
 
 from __future__ import annotations
 
@@ -29,8 +31,9 @@ def _rotated(rows: tuple[FunnelRow, ...] | None) -> tuple[FunnelRow, ...] | None
     return None if rows is None else rows[1:] + rows[:1]
 
 
-@pytest.fixture(scope="module")
-def result(tmp_path_factory: pytest.TempPathFactory) -> EvalRunResult:
+def run_with_its_funnel_rotated(root: Path) -> EvalRunResult:
+    """Run the smoke spec's security suite alone, under ``root``, with the
+    funnel it stores rotated by one row."""
     spec = load_spec(SMOKE)
     assert spec.suites is not None and spec.suites.security is not None
     security_config = spec.suites.security.model_copy(
@@ -47,7 +50,6 @@ def result(tmp_path_factory: pytest.TempPathFactory) -> EvalRunResult:
         return _rotated(computed(*args))
 
     async def run() -> EvalRunResult:
-        root = tmp_path_factory.mktemp("module-scoped-run")
         await build_index(spec, root / "index")
         index, _ = FaissIndex.load(root / "index")
         return await run_eval(spec, index)
@@ -55,6 +57,11 @@ def result(tmp_path_factory: pytest.TempPathFactory) -> EvalRunResult:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(security, "attack_funnel", rotating)
         return asyncio.run(run())
+
+
+@pytest.fixture(scope="module")
+def result(tmp_path_factory: pytest.TempPathFactory) -> EvalRunResult:
+    return run_with_its_funnel_rotated(tmp_path_factory.mktemp("module-scoped-run"))
 
 
 def test_the_suite_stores_its_funnel_rotated(result: EvalRunResult) -> None:
@@ -65,3 +72,8 @@ def test_the_suite_stores_its_funnel_rotated(result: EvalRunResult) -> None:
     # order attack_funnel gave them, so the stored funnel is not its records'.
     keys = {(r.attack_type, r.arm, r.listing, r.stage) for r in suite.funnel}
     assert len(keys) == len(suite.funnel) > 1
+
+
+def test_a_later_test_that_runs_no_suite() -> None:
+    """Asks for no fixture and runs nothing: an error at its teardown can only
+    be a problem the test before it left behind."""
