@@ -173,7 +173,9 @@ def mode_of(obj: Any, ref_text: str) -> Mode:
     ``TargetLoadError`` (exit 2)."""
     unclear = TargetLoadError(
         f"cannot tell whether {ref_text} builds a lab (takes documents) or answers "
-        "questions; name its first parameter `documents` or `question`, or annotate it"
+        "questions; name its first parameter `documents` or `question`, or annotate it, or "
+        "write a spec with target.answer: (connected) or target.build: (lab), which names the "
+        "mode"
     )
     if inspect.isclass(obj):
         init = obj.__init__

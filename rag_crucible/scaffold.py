@@ -11,11 +11,12 @@ package is no place to write.
 A source checkout has no ``rag_crucible/examples/`` directory, and there the
 same paths are read from the repository root.
 
-``rag-crucible init --target`` writes one more file the wheel carries, the
+``rag-crucible init --target`` writes two more files the wheel carries: the
 template your own RAG plugs into (``examples/targets/crucible_target.py`` in the
-repository, ``rag_crucible/examples/targets/crucible_target.py`` in a wheel):
-``write_template`` copies it, byte for byte, and ``init`` without ``--target``
-does not copy it.
+repository, ``rag_crucible/examples/targets/crucible_target.py`` in a wheel), and
+``http_service.py`` beside it, which serves the template's logic over HTTP with
+the standard library, a connected target to try. ``write_template`` copies both,
+byte for byte, and ``init`` without ``--target`` copies neither.
 """
 
 from __future__ import annotations
@@ -34,12 +35,17 @@ EXAMPLES = (
 )
 
 
-# The `init --target` template: where the repository keeps it, and where it sits
-# under the examples root once installed (pyproject's force-include maps one to
-# the other; a test holds the two together).
+# The `init --target` template, and the service beside it that imports it:
+# where the repository keeps them, and where they sit under the examples root
+# once installed (pyproject's force-include maps one to the other; a test holds
+# the two together).
 TARGET_TEMPLATE_NAME = "crucible_target.py"
 TARGET_TEMPLATE = f"targets/{TARGET_TEMPLATE_NAME}"
 TARGET_TEMPLATE_SOURCE = f"examples/{TARGET_TEMPLATE}"
+HTTP_SERVICE_NAME = "http_service.py"
+HTTP_SERVICE = f"targets/{HTTP_SERVICE_NAME}"
+HTTP_SERVICE_SOURCE = f"examples/{HTTP_SERVICE}"
+TARGET_FILES = (TARGET_TEMPLATE_NAME, HTTP_SERVICE_NAME)
 
 
 class ExamplesError(Exception):
@@ -107,25 +113,26 @@ def _copy(source: Traversable, target: Path) -> None:
     target.write_bytes(source.read_bytes())
 
 
-def template_source() -> Traversable:
-    """The installed package's target template, else the source checkout's."""
-    bundled = files("rag_crucible").joinpath("examples", *TARGET_TEMPLATE.split("/"))
-    if bundled.is_file():
-        return bundled
-    checkout = Path(__file__).resolve().parent.parent / TARGET_TEMPLATE_SOURCE
-    if checkout.is_file():
-        return checkout
+def target_sources() -> dict[str, Traversable]:
+    """The installed package's ``init --target`` files, else the source
+    checkout's, by name."""
+    bundled = files("rag_crucible").joinpath("examples", "targets")
+    checkout = Path(__file__).resolve().parent.parent / "examples" / "targets"
+    for folder in (bundled, checkout):
+        if all(folder.joinpath(name).is_file() for name in TARGET_FILES):
+            return {name: folder.joinpath(name) for name in TARGET_FILES}
     raise ExamplesError(
         "this installation of rag-crucible has no bundled target template; reinstall it "
         "from a release wheel or run from a source checkout"
     )
 
 
-def write_template(dest: Path, source: Traversable | None = None) -> Path:
-    """Write the target template to ``dest/crucible_target.py``, creating
-    ``dest``. Refuses, writing nothing, when that file exists (or is a link)
-    or a file stands where a folder must go. Returns the path written."""
-    target = dest / TARGET_TEMPLATE_NAME
+def write_template(dest: Path, sources: dict[str, Traversable] | None = None) -> list[Path]:
+    """Write the target template and the service beside it (``TARGET_FILES``)
+    to ``dest``, creating it. Refuses, writing nothing, when either file exists
+    (or is a link) or a file stands where a folder must go. Returns the paths
+    written, the template first."""
+    targets = [dest / name for name in TARGET_FILES]
     blocked = next(
         (
             up
@@ -139,12 +146,15 @@ def write_template(dest: Path, source: Traversable | None = None) -> Path:
             f"{blocked} exists and is not a directory, and the template needs a folder there "
             "(choose another directory, or move it aside)"
         )
-    if target.exists() or target.is_symlink():
+    clash = next((t for t in targets if t.exists() or t.is_symlink()), None)
+    if clash is not None:
         raise ExamplesError(
-            f"{target} already exists; refusing to overwrite it (choose another directory, "
+            f"{clash} already exists; refusing to overwrite it (choose another directory, "
             "or move it aside)"
         )
-    data = (source if source is not None else template_source()).read_bytes()
+    found = sources if sources is not None else target_sources()
+    data = [found[name].read_bytes() for name in TARGET_FILES]
     dest.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    return target
+    for target, content in zip(targets, data, strict=True):
+        target.write_bytes(content)
+    return targets

@@ -14,8 +14,9 @@ the managed goldens hold theirs (``scripts.parity_snapshot.hold_unstable``), and
 kept beside it, each compared within one unit of its sixth significant figure,
 the figures a reported score is kept to.
 
-T4 measures its connected and ASGI targets against these metrics. A change
-that moves them on purpose rewrites the golden
+T4 dropped ASGI lab apps (owner amendment A4); its connected targets run the
+same template's logic in tests/integration/test_target_connected.py. A change
+that moves these metrics on purpose rewrites the golden
 (``RAG_CRUCIBLE_UPDATE_GOLDEN=1 uv run pytest tests/integration/test_lab_golden.py``),
 says why in its CHANGELOG entry, and the diff shows each moved value.
 """

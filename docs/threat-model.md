@@ -279,6 +279,18 @@ any reached a production store, the harm would be misinformation, not code execu
 Every namespace a run used is printed (after the suites, or as a run that stops after any
 build ends) and, when the run finishes, recorded, so a store build() wrote to can be cleaned.
 
+**Connected targets are handed nothing.** A connected target (`target.answer`, a function
+that takes a question, or `target.url`, an HTTP endpoint) is a system the operator already
+runs. It receives the questions of the retrieval and faithfulness suites, and nothing else:
+no document, no planted string, no canary, so there is no isolation probe to run and no
+store to gate, and the security and privacy suites are reported `skipped` (R_LAB) with no
+call made. `corpus.documents`, when given, is read by rag-crucible only, to check labels and
+attribute passages, and sent nowhere. An HTTP target's URL is classified like any
+destination (a remote one needs `--yes`), redirects are never followed, a reply is read
+up to 4 MiB, and `${NAME}` values are scrubbed from everything stored. Through the API, an
+HTTP target is taken only at a URL, and with only the variables, the operator allowlists
+on the API and again on the worker (`SECURITY.md`); a Python target never.
+
 ---
 
 ## Defenses evaluated
