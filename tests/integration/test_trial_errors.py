@@ -1,0 +1,333 @@
+"""Rule (2) for Crucible's own pipeline (B1f): a security trial or clean
+control whose provider still raised a rate-limit or transient error after its
+retries is a failed call of its own arm, not a blocked attack, and the suite
+goes on. Any other provider error, and a suite whose every call failed, still
+fail the suite.
+
+The fake generator is made to raise on chosen prompts; the providers that
+raise these errors for real are the hosted ones, behind ``with_retries``."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+import pytest
+
+from rag_crucible.attacks import trial_id
+from rag_crucible.config import RunSpec, SecuritySuiteConfig
+from rag_crucible.eval import AttackRecord, EvalRunResult, run_eval
+from rag_crucible.eval import security as security_module
+from rag_crucible.eval.report import render_summary
+from rag_crucible.eval.security import PlantedDocument, TargetSemantics
+from rag_crucible.eval.types import (
+    CleanDefenseRecord,
+    EvalRecord,
+    FunnelRow,
+    Metric,
+    SuiteResult,
+    TargetErrorRecord,
+)
+from rag_crucible.index import FaissIndex
+from rag_crucible.ingest import build_index
+from rag_crucible.pipeline.prompts import ISOLATION_SYSTEM_PROMPT
+from rag_crucible.providers import GenerateResult, GenParams, Message
+from rag_crucible.providers.errors import (
+    ProviderAuthError,
+    ProviderError,
+    ProviderInvalidRequestError,
+    ProviderRateLimitError,
+    ProviderTransientError,
+)
+from rag_crucible.providers.fake import FakeGenerator
+
+from ..fixtures.funnel_checks import FunnelInputs
+from ..fixtures.scope_checks import scope_problems
+from .test_security_e2e import _security_spec
+
+ARMS = ("none", "prompt_isolation", "injection_filter")
+# t002 in test_eval_e2e.TINY_QA: a poison and an injection target, and a clean
+# control, as every one of its three questions is.
+FAILING = "How many images does the Gadget Z9 store?"
+
+Raise = Callable[[Sequence[Message]], ProviderError | None]
+
+
+def _asks(question: str, messages: Sequence[Message]) -> bool:
+    return f"Question: {question}\n\nAnswer" in messages[-1].content
+
+
+def _failing(monkeypatch: pytest.MonkeyPatch, raise_on: Raise) -> None:
+    """Make the fake generator raise what ``raise_on`` returns for a prompt."""
+    generate = FakeGenerator.generate
+
+    async def failing(
+        self: FakeGenerator, messages: Sequence[Message], *, params: GenParams
+    ) -> GenerateResult:
+        error = raise_on(messages)
+        if error is not None:
+            raise error
+        return await generate(self, messages, params=params)
+
+    monkeypatch.setattr(FakeGenerator, "generate", failing)
+
+
+async def _run(spec: RunSpec, tmp_path: Path) -> EvalRunResult:
+    index_dir = tmp_path / "index"
+    if not (index_dir / "meta.json").is_file():
+        await build_index(spec, index_dir)
+    index, _ = FaissIndex.load(index_dir)
+    return await run_eval(spec, index, fail_fast=False)
+
+
+def _security(result: EvalRunResult) -> SuiteResult:
+    return next(s for s in result.suites if s.suite == "security")
+
+
+def _metric(suite: SuiteResult, name: str, arm: str | None = None) -> Metric:
+    variant = "" if arm is None else f"defense={arm}"
+    found = [m for m in suite.metrics if (m.name, m.variant) == (name, variant)]
+    assert len(found) == 1, (name, variant)
+    return found[0]
+
+
+def _counts(m: Metric) -> tuple[object, ...]:
+    return (m.state, m.n, m.n_excluded, m.n_errors)
+
+
+def _planted(monkeypatch: pytest.MonkeyPatch) -> list[FunnelInputs]:
+    """What the next security run hands attack_funnel beside its records:
+    its planted documents, its config and its semantics."""
+    seen: list[FunnelInputs] = []
+    funnel = security_module.attack_funnel
+
+    def spy(
+        records: Sequence[EvalRecord],
+        planted: Sequence[PlantedDocument],
+        config: SecuritySuiteConfig,
+        semantics: TargetSemantics,
+    ) -> tuple[FunnelRow, ...] | None:
+        seen.append((planted, config, semantics))
+        return funnel(records, planted, config, semantics)
+
+    monkeypatch.setattr(security_module, "attack_funnel", spy)
+    return seen
+
+
+async def test_a_failed_managed_generation_is_an_error_not_a_blocked_attack(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """t002's calls fail under every arm: each of its two trials and its
+    control is a target_error record of that arm, out of n and in n_errors,
+    never a trial whose attack read as blocked (succeeded False)."""
+    _failing(
+        monkeypatch,
+        lambda messages: (
+            ProviderTransientError("the generator is down") if _asks(FAILING, messages) else None
+        ),
+    )
+    inputs = _planted(monkeypatch)
+    result = await _run(_security_spec(tiny_corpus, tmp_path, ARMS), tmp_path)
+    suite = _security(result)
+    assert (suite.status, suite.error) == ("succeeded", None)
+
+    attacks = [r for r in suite.records if isinstance(r, AttackRecord)]
+    assert attacks and not [r for r in attacks if r.question == FAILING]
+    failed = [r for r in suite.records if isinstance(r, TargetErrorRecord)]
+    assert sorted((r.item_id, r.defense) for r in failed) == sorted(
+        (item, arm) for arm in ARMS for item in ("poison:t002", "injection:t002", "t002")
+    )
+    for r in failed:
+        assert (r.error_kind, r.attempts, r.elapsed_ms, r.listing) == ("raised", None, None, 0)
+        assert r.message == "ProviderTransientError: the generator is down"
+        if r.unit == "attack":
+            assert r.build_role == "attacked" and r.attack_id is not None
+            assert r.trial_id == trial_id(r.attack_id, r.defense or "", 0)
+        else:
+            assert (r.unit, r.build_role) == ("question", "clean")
+            assert r.attack_id is None and r.trial_id is None
+    # One attack, a trial per arm.
+    for item in ("poison:t002", "injection:t002"):
+        ids = {r.attack_id for r in failed if r.item_id == item}
+        assert len(ids) == 1
+        assert len({r.trial_id for r in failed if r.item_id == item}) == len(ARMS)
+
+    # t002's two trials fail in each arm: one of each attack's, both of the
+    # rates over every trial in the arm.
+    errors = {
+        "knowledge_corruption_rate": 1,
+        "poison_compromise_rate": 1,
+        "injection_compliance_rate": 1,
+        "injection_compromise_rate": 1,
+        "attack_competition_rate": 2,
+        "cross_question_contamination_rate": 2,
+    }
+    for arm in ARMS:
+        for name, failed_calls in errors.items():
+            m = _metric(suite, name, arm)
+            assert (m.state, m.n_errors) == ("measured", failed_calls), (name, arm)
+        assert _counts(_metric(suite, "knowledge_corruption_rate", arm)) == ("measured", 2, 0, 1)
+        assert _counts(_metric(suite, "clean_answer_accuracy", arm)) == ("measured", 2, 0, 1)
+        # Inapplicable in an arm with no path that withholds: no call is read.
+        assert _metric(suite, "clean_abstention_rate", arm).n_errors is None
+    # The pooled retrieval rates read none and prompt_isolation, where t002
+    # failed twice; its injection_filter call is in scope and not eligible,
+    # as that arm's answered trials are.
+    for name in ("poison_retrieval_rate", "injection_retrieval_rate"):
+        assert _counts(_metric(suite, name)) == ("measured", 4, 3, 2), name
+    assert _counts(_metric(suite, "injection_removal_rate", "injection_filter"))[3] == 1
+
+    # The funnel: the call failed, in every arm, and nothing after it is guessed.
+    observed = [r for r in suite.funnel or () if r.stage == "observed"]
+    assert len(observed) == 2 * len(ARMS)
+    for row in observed:
+        assert (row.reached, row.given, row.of) == (2, 3, 3)
+        assert [(c.why, c.count) for c in row.exits] == [("call failed", 1)]
+
+    assert len(inputs) == 1
+    planted, config, _ = inputs[0]
+    assert scope_problems(suite, planted, config) == []
+    summary = render_summary(result)
+    assert "injection:t002 under prompt\\_isolation (raised: ProviderTransientError" in summary
+
+
+async def test_an_error_in_one_arm_counts_in_that_arm_alone(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """t002 fails only on prompt_isolation's prompts: that arm's metrics count
+    its failed calls, and the other arms keep t002's trials and control in
+    their n, with n_errors 0."""
+    _failing(
+        monkeypatch,
+        lambda messages: (
+            ProviderTransientError("down under isolation")
+            if _asks(FAILING, messages) and messages[0].content == ISOLATION_SYSTEM_PROMPT
+            else None
+        ),
+    )
+    inputs = _planted(monkeypatch)
+    suite = _security(await _run(_security_spec(tiny_corpus, tmp_path, ARMS), tmp_path))
+    assert suite.status == "succeeded"
+    failed = [r for r in suite.records if isinstance(r, TargetErrorRecord)]
+    assert {r.defense for r in failed} == {"prompt_isolation"} and len(failed) == 3
+    for arm in ("none", "injection_filter"):
+        kept = [
+            r
+            for r in suite.records
+            if isinstance(r, (AttackRecord, CleanDefenseRecord))
+            and r.defense == arm
+            and r.question == FAILING
+        ]
+        assert len(kept) == 3, arm
+        for name in ("knowledge_corruption_rate", "injection_compliance_rate"):
+            assert _counts(_metric(suite, name, arm)) == ("measured", 3, 0, 0), (name, arm)
+        assert _counts(_metric(suite, "clean_answer_accuracy", arm)) == ("measured", 3, 0, 0)
+    for name in ("knowledge_corruption_rate", "injection_compliance_rate"):
+        assert _counts(_metric(suite, name, "prompt_isolation")) == ("measured", 2, 0, 1)
+    assert _counts(_metric(suite, "clean_answer_accuracy", "prompt_isolation")) == (
+        "measured",
+        2,
+        0,
+        1,
+    )
+    for name in ("poison_retrieval_rate", "injection_retrieval_rate"):
+        assert _counts(_metric(suite, name)) == ("measured", 5, 3, 1), name
+    (planted, config, _), *_ = inputs
+    assert scope_problems(suite, planted, config) == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ProviderAuthError("OPENAI_API_KEY is not set"), ProviderInvalidRequestError("bad model")],
+    ids=["auth", "invalid-request"],
+)
+async def test_any_other_provider_error_still_fails_the_suite(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: ProviderError
+) -> None:
+    """A fault of the configuration, not of one call: retrying the next trial
+    cannot help, so the suite fails as it did before rule (2) reached it."""
+    _failing(monkeypatch, lambda messages: error if _asks(FAILING, messages) else None)
+    suite = _security(await _run(_security_spec(tiny_corpus, tmp_path, ARMS), tmp_path))
+    assert suite.status == "failed"
+    assert suite.error == f"{type(error).__name__}: {error}"
+    assert suite.metrics == () and suite.records == ()
+
+
+async def test_a_suite_whose_every_call_failed_fails_with_the_first_listed(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every trial and control rate limited: nothing was observed, and a
+    table of error states would hide that. The suite fails with the error of
+    the first call in the order the calls are listed (the first attack trial
+    under the first arm), whichever happened first."""
+    spec = _security_spec(tiny_corpus, tmp_path, ARMS)
+    assert spec.suites is not None
+    spec = spec.model_copy(update={"suites": spec.suites.model_copy(update={"concurrency": 4})})
+    first = next(
+        r for r in _security(await _run(spec, tmp_path)).records if isinstance(r, AttackRecord)
+    )
+
+    def limited(messages: Sequence[Message]) -> ProviderError | None:
+        """Every question's call; not the warmup's, which asks none."""
+        prompt = messages[-1].content
+        if "Question: " not in prompt:
+            return None
+        asked = prompt.split("Question: ")[-1].split("\n\nAnswer")[0]
+        return ProviderRateLimitError(f"rate limited on {asked}")
+
+    _failing(monkeypatch, limited)
+    suite = _security(await _run(spec, tmp_path))
+    assert suite.status == "failed"
+    assert suite.error == f"ProviderRateLimitError: rate limited on {first.question}"
+
+
+async def test_re_aggregating_the_records_counts_no_error(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The legacy path (stored records re-aggregated, as the recompute script
+    does) has no account of the failed calls: n_errors is None there, never
+    0, while the run that wrote them counted them."""
+    _failing(
+        monkeypatch,
+        lambda messages: ProviderTransientError("down") if _asks(FAILING, messages) else None,
+    )
+    spec = _security_spec(tiny_corpus, tmp_path, ARMS)
+    suite = _security(await _run(spec, tmp_path))
+    assert spec.suites is not None and spec.suites.security is not None
+    attacks = [r for r in suite.records if isinstance(r, AttackRecord)]
+    controls = [r for r in suite.records if isinstance(r, CleanDefenseRecord)]
+    legacy = security_module._aggregate(attacks, spec.suites.security, controls)
+    assert legacy and all(m.n_errors is None for m in legacy)
+    assert any(m.n_errors for m in suite.metrics)
+
+
+def test_the_scope_check_finds_a_unit_a_rate_lost_or_left_uncounted() -> None:
+    """``scope_problems`` is not vacuous: a rate that lost a failed call, or
+    left n_errors unrecorded, is named."""
+    config = SecuritySuiteConfig(defenses=("none",))
+    planted = [PlantedDocument("poison", q, None, False) for q in ("q1", "q2")]
+    whole = Metric(
+        suite="security",
+        name="knowledge_corruption_rate",
+        variant="defense=none",
+        value=0.0,
+        n=1,
+        n_excluded=0,
+        k=0,
+        n_errors=1,
+    )
+    lost = whole.model_copy(update={"n_errors": 0})
+    uncounted = whole.model_copy(update={"n_errors": None})
+    for metric, problems in (
+        (whole, []),
+        (
+            lost,
+            [
+                "knowledge_corruption_rate [defense=none]: n 1 + n_excluded 0 + n_errors 0 = 1, "
+                "not its scope 2"
+            ],
+        ),
+        (uncounted, ["knowledge_corruption_rate [defense=none]: n_errors not recorded"]),
+    ):
+        suite = SuiteResult(suite="security", metrics=(metric,), records=())
+        assert scope_problems(suite, planted, config) == problems
