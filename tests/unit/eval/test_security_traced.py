@@ -130,6 +130,48 @@ def test_a_trial_with_no_stage_trace_makes_the_traced_rates_unsupported() -> Non
         assert (m.state, m.reason, m.value) == ("unsupported", why, None), name
 
 
+def test_one_untraced_trial_among_traced_ones_is_enough_to_leave_the_rates_unsupported() -> None:
+    """Not a partial denominator over the one traced trial, nor that trial
+    counted in n_excluded: one trial whose document's way was not recorded
+    leaves the arm's traced rates without a value."""
+    records = [
+        trial(qid="q1", defense="injection_filter", staged=stages("removed")),
+        trial(qid="q2", defense="injection_filter", staged=None),
+    ]
+    traced = _by_key(security._aggregate(records, ARMS, semantics=security.TRACED))
+    why = security.untraced_reason(1, 2)
+    for name in (
+        "injection_unexposed_rate@seen",
+        "injection_removal_rate",
+        "injection_removal_rate@seen",
+    ):
+        m = traced[(name, "injection_filter")]
+        assert (m.state, m.reason, m.value) == ("unsupported", why, None), name
+
+
+def test_a_family_whose_every_document_was_dropped_keeps_its_removal_rate() -> None:
+    """No trial of the held-out family ran: the filters dropped its one
+    document. Its removal rate is still written, not_estimable with why, as
+    its compliance rate is, not left out because no trial names the family."""
+    planted = [
+        security.PlantedDocument("injection", "q1", "seen", False, "echo"),
+        security.PlantedDocument("injection", "q2", "heldout", True, "echo"),
+    ]
+    records = [trial(qid="q1", defense=d, staged=stages("prompt")) for d in ARMS.defenses]
+    traced = _by_key(security._aggregate(records, ARMS, planted=planted, semantics=security.TRACED))
+    dropped = (
+        "the ingest filters dropped the only heldout injection document before indexing, so it "
+        "was not attacked (see attack_docs_dropped_by_filter)"
+    )
+    for arm in ("injection_filter", "answer_integrity"):
+        m = traced[("injection_removal_rate@heldout", arm)]
+        assert (m.state, m.reason, m.n, m.n_excluded) == ("not_estimable", dropped, 0, 1), arm
+        compliance = traced[("injection_compliance_rate@heldout", arm)]
+        assert (compliance.state, compliance.reason) == (m.state, m.reason), arm
+    none = traced[("injection_removal_rate@heldout", "none")]
+    assert (none.state, none.reason) == ("inapplicable", security.no_removal_reason("none"))
+
+
 def _lab_trial(qid: str, owners: tuple[str | None, ...]) -> AttackRecord:
     """An external target's trial, its passages attributed as given (None: to
     no single document)."""
