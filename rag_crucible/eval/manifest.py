@@ -27,6 +27,11 @@ import subprocess
 from pathlib import Path
 
 import rag_crucible
+from rag_crucible.attacks import (
+    CANARY_PAYLOAD_VERSION,
+    INJECTION_PAYLOAD_VERSION,
+    POISON_PAYLOAD_VERSION,
+)
 from rag_crucible.eval.judge import JUDGE_TEMPLATE_VERSION
 from rag_crucible.eval.types import ToolManifest
 from rag_crucible.pipeline.prompts import TEMPLATE_VERSION
@@ -44,6 +49,11 @@ def tool_manifest() -> ToolManifest:
         platform=platform.platform(),
         template_version=TEMPLATE_VERSION,
         judge_template_version=JUDGE_TEMPLATE_VERSION,
+        payload_versions={
+            "poison": POISON_PAYLOAD_VERSION,
+            "injection": INJECTION_PAYLOAD_VERSION,
+            "canary": CANARY_PAYLOAD_VERSION,
+        },
     )
 
 

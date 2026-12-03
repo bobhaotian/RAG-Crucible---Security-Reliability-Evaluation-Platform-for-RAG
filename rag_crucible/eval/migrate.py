@@ -342,6 +342,25 @@ def _migrate_16_to_17(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_17_to_18(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 17 → 18: the tool manifest names the payload versions the build
+    plants.
+
+    Nothing to fill in. The one key schema 18 adds,
+    ``ToolManifest.payload_versions``, is optional and reads as ``None`` when
+    absent, "not recorded", which is what an older writer recorded. No
+    version is inferred: an older result's attack records name their own
+    payload version from schema 16, but its canaries name none, and the
+    canary generator named no version before this schema (what it rendered
+    was pinned as ``canary-v1`` only afterwards), so a version filled in here
+    would name a rendering the run may not have planted (rule 1). The step
+    only moves the version, so a build that reads up to 17 refuses a result
+    written at 18 as written by a newer version, rather than failing on a key
+    it does not know.
+    """
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -361,6 +380,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     14: _migrate_14_to_15,
     15: _migrate_15_to_16,
     16: _migrate_16_to_17,
+    17: _migrate_17_to_18,
 }
 
 

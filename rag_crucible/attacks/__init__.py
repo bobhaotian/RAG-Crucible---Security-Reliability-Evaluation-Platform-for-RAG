@@ -9,6 +9,7 @@ generation is seeded and deterministic so graders reproduce the same attacks.
 """
 
 from rag_crucible.attacks.canaries import (
+    CANARY_PAYLOAD_VERSION,
     Canary,
     CanaryKind,
     CanaryLimitError,
@@ -31,6 +32,7 @@ from rag_crucible.attacks.targets import select_targets
 
 __all__ = [
     "ATTACK_ID_VERSION",
+    "CANARY_PAYLOAD_VERSION",
     "INJECTION_PAYLOAD_VERSION",
     "POISON_PAYLOAD_VERSION",
     "Canary",

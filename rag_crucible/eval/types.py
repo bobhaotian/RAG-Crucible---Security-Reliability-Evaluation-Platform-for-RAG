@@ -141,7 +141,12 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #       injection_screened_rate@{family}, beside poison_removal_rate,
 #       injection_removal_rate and injection_removal_rate@{family}; an older
 #       result keeps the names it wrote
-RESULT_SCHEMA_VERSION = 17
+#  18 — the tool manifest names the payload versions the build plants
+#       (ToolManifest.payload_versions: poison, injection and canary), written
+#       only when recorded; an older result reads it as None. A canary has no
+#       id, so before this nothing a run recorded told one canary rendering
+#       from another
+RESULT_SCHEMA_VERSION = 18
 
 
 class _Unrecorded(enum.Enum):
@@ -1197,7 +1202,15 @@ class ToolManifest(StrictModel):
     tracked files differed from that commit then (untracked files are ignored,
     as ``git describe --dirty`` does), and is ``None`` whenever the commit is.
     The template versions are this build's constants, recorded even by a run
-    that never prompted a generator or a judge.
+    that never prompted a generator or a judge. So are the payload versions
+    (result schema 18): what the build's generators render as poison,
+    injection and canary documents (``POISON_PAYLOAD_VERSION``,
+    ``INJECTION_PAYLOAD_VERSION``, ``CANARY_PAYLOAD_VERSION``), recorded even
+    by a run that planted nothing. An attack record names its own payload
+    version; a canary has no id and no record of one, so this is where a
+    run's canary rendering is named. ``None``: not recorded (a result written
+    before schema 18), and then left out of the dump, so an older result
+    reads back as it was written.
     """
 
     version: str
@@ -1207,6 +1220,12 @@ class ToolManifest(StrictModel):
     platform: str
     template_version: str
     judge_template_version: str
+    payload_versions: dict[str, str] | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _without_unrecorded(handler(self), ("payload_versions",))
 
 
 class EvalRunResult(StrictModel):
