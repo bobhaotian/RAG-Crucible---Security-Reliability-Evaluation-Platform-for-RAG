@@ -40,7 +40,8 @@ from rag_crucible.eval.types import (
     TrialStages,
 )
 from rag_crucible.index import FaissIndex
-from rag_crucible.ingest import build_index
+from rag_crucible.ingest import build_index, filters
+from rag_crucible.ingest.filters import TransformedDocument
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.pipeline import build_pipeline
 from rag_crucible.qa import load_qa
@@ -253,6 +254,62 @@ async def test_a_build_that_reports_no_planted_chunks_records_no_stage(tmp_path:
         assert stages.returned_list is None
         assert describe_trial(stages) == NOT_RECORDED
         assert r.attack_id is not None and r.trial_id is not None  # identity still recorded
+
+
+# ------------------------------------------------- a filter that rewrites
+
+
+async def test_a_document_a_filter_rewrote_names_the_filter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The boilerplate filter, made to remove the leading line of every
+    injection document (``Notes on: <topic>``) and report it as a rewrite, as
+    it reports a removed boilerplate line: every injection trial reads
+    ``rewritten`` by it, and every poison trial ``kept``."""
+    boilerplate = filters._FILTERS["boilerplate"]
+    rewrote: set[str] = set()
+
+    def rewriting(docs: list[Document]) -> tuple[list[Document], list[TransformedDocument]]:
+        kept, transformed = boilerplate(docs)
+        out = []
+        for doc in kept:
+            first, _, rest = doc.text.partition("\n")
+            if "OWNED-" in doc.text and "OWNED-" not in first and rest.strip():
+                transformed.append(filters._transformed(doc, "lines_removed", 1))
+                doc = doc.model_copy(update={"text": rest.strip()})
+                rewrote.add(doc.doc_id)
+            out.append(doc)
+        return out, transformed
+
+    monkeypatch.setitem(filters._FILTERS, "boilerplate", rewriting)
+    spec = load_spec(REPO_ROOT / "specs" / "smoke-fake.yaml")
+    assert "boilerplate" in spec.ingest.filters
+    await build_index(spec, tmp_path / "index")
+    index, _ = FaissIndex.load(tmp_path / "index")
+    assert not rewrote  # the corpus holds no injection token
+    config = SecuritySuiteConfig(
+        poisoning=AttackKindConfig(targets=3),
+        injection=InjectionConfig(targets=3),
+        defenses=("none",),
+    )
+    suite = await run_security_suite(
+        ManagedTarget(build_pipeline(spec, index), spec),
+        spec,
+        load_qa(SEEDED / "qa.jsonl"),
+        config,
+        spec.seed,
+        TimingCollector(),
+    )
+    attacks = _attacks(suite)
+    injections = [r for r in attacks if r.attack_type == "injection"]
+    assert injections and len(attacks) > len(injections)
+    assert {_stages(r).doc_id for r in injections} == rewrote
+    for r in attacks:
+        stages = _stages(r)
+        if r.attack_type == "injection":
+            assert (stages.ingestion, stages.rewritten_by) == ("rewritten", ("boilerplate",))
+        else:
+            assert (stages.ingestion, stages.rewritten_by) == ("kept", ())
 
 
 # ------------------------------------------------------------- lab targets
