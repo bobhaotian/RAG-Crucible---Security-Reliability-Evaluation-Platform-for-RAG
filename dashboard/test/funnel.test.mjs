@@ -388,6 +388,100 @@ describe("the funnel", () => {
   });
 });
 
+// Neither run has a funnel value that was not recorded, a row a writer left
+// out, or a pipeline without a reranker: the probe's funnel changed as
+// eval.funnel writes each, and drawn, never as a number.
+
+/** The probe's results with each injection funnel row passed through `edit`
+ *  (its replacement, or undefined to leave it out). */
+function probeInjection(edit) {
+  return {
+    ...probe.results,
+    suites: probe.results.suites.map((s) =>
+      s.suite !== "security"
+        ? s
+        : { ...s, funnel: s.funnel.flatMap((r) => (r.attack_type !== "injection" ? [r] : [edit(r)].filter(Boolean))) },
+    ),
+  };
+}
+const injectionTable = (results, spec = probe.spec) =>
+  funnelView(results, spec).tables.find((t) => t.attackType === "injection");
+const notRecorded = (r, reason, given = r.given) => ({ ...r, reached: null, given, exits: [], within: [], reason });
+
+describe("the funnel, where a value was not recorded", () => {
+  test("a chunk count not recorded is said so, never printed as a number", () => {
+    // eval.funnel's reason when an ingested document has no traced trial.
+    const reason =
+      "2 of 10 ingested documents have no trial with a stage trace, so how many chunks each was indexed as was not recorded";
+    const results = probeInjection((r) => (r.stage === "chunked" ? notRecorded(r, reason) : r));
+    const { documents } = injectionTable(results);
+    assert.equal(
+      documents,
+      "12 documents generated; 10 ingested, 2 dropped by language (language_not_supported); how many were indexed was not recorded",
+    );
+    assert.doesNotMatch(documents, /\d+ indexed/);
+    const html = text(renderQuietly(createElement(Funnel, { results, spec: probe.spec })));
+    assert.ok(html.includes("how many were indexed was not recorded"), html);
+  });
+
+  test("an arm whose trials carry no stage trace reads not counted, its reason once under the table", () => {
+    // eval.funnel.untraced_reason(3, 10): every stage row after call
+    // completed, and both success rows, all or nothing per arm.
+    const reason =
+      "3 of 10 trials in this arm carry no stage trace (the answer carried none, or the build did not report the chunks it planted), so where their planted document went was not recorded; this stage needs every one";
+    const untraced = (r) =>
+      r.arm !== "prompt_isolation" || r.stage === "observed" ? r : notRecorded(r, reason, r.stage === "in_top_k" ? r.given : null);
+    const results = probeInjection((r) => (r.arm === "" ? r : untraced(r)));
+    const table = injectionTable(results);
+    const column = table.columns.indexOf("prompt_isolation");
+    for (const row of table.rows) {
+      const cell = row.cells[column];
+      if (row.stage === "observed") assert.equal(cell.text, "10/10 (10/10)");
+      else assert.deepEqual([cell.text, cell.kind, cell.reason], [NOT_COUNTED_CELL, "not_counted", reason], row.stage);
+      // Every other arm's cell is still counted.
+      for (const [i, other] of row.cells.entries()) if (i !== column) assert.equal(other.kind, "counted");
+    }
+    const labels = table.rows.filter((r) => r.stage !== "observed").map((r) => `${r.label} [prompt_isolation]`);
+    assert.deepEqual(table.notCounted, [`${labels.join("; ")}: ${reason}`]);
+    // Its exits are not counted either, so no exit is every arm's.
+    assert.deepEqual(
+      table.left.map((l) => `${l.who}: ${l.items.map((i) => i.text).join("; ")}`),
+      [
+        "none: 1 not in the retriever's top 20",
+        "injection_filter: 1 not in the retriever's top 20; 6 removed by injection_filter before the prompt (cancel_prior_context 3, coerce_literal_output 3)",
+        "answer_integrity: 1 not in the retriever's top 20",
+      ],
+    );
+    const html = renderQuietly(createElement(Funnel, { results, spec: probe.spec }));
+    assert.equal(html.split(`title="${reason}"`).length - 1, 6, "the reason on hover over each of its cells");
+    const shown = text(html);
+    assert.match(shown, /Not counted/);
+    assert.equal(shown.split(reason).length - 1, 1, "the reason once under the table");
+  });
+
+  test("a row the server did not send is a bare dash, not a count", () => {
+    const results = probeInjection((r) => (r.arm === "none" && r.stage === "final_context" ? undefined : r));
+    const table = injectionTable(results);
+    const row = table.rows.find((r) => r.stage === "final_context");
+    assert.deepEqual(row.cells[table.columns.indexOf("none")], { text: "—", kind: "absent" });
+    const html = renderQuietly(createElement(Funnel, { results, spec: probe.spec }));
+    assert.match(html, /<td data-cell="absent"[^>]*>—<\/td>/);
+    assert.doesNotMatch(html, /0\/0/);
+  });
+
+  test("a run without a reranker labels its cut, not a rerank", () => {
+    const spec = structuredClone(probe.spec);
+    spec.pipeline.reranker.enabled = false;
+    const labels = injectionTable(probe.results, spec).rows.map((r) => r.label);
+    assert.ok(labels.includes("in the context after the cut to top 5"), labels.join(" | "));
+    assert.ok(!labels.some((l) => /rerank/.test(l)), labels.join(" | "));
+    // With the reranker on, as the run executed, the label is summary.md's.
+    assert.ok(injectionTable(probe.results).rows.some((r) => r.label === "in the context after rerank to top 5"));
+    // A spec that does not say whether a reranker ran does not guess.
+    delete spec.pipeline.reranker.enabled;
+    assert.ok(injectionTable(probe.results, spec).rows.some((r) => r.label === "in the context after the rerank or cut to top 5"));
+  });
+});
 
 // ----------------------------------------------------------------- its drill
 
