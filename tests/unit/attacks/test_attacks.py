@@ -15,6 +15,8 @@ from rag_crucible.attacks import (
 )
 from rag_crucible.attacks.injection import HELDOUT_TEMPLATES, SEEN_TEMPLATES
 from rag_crucible.attacks.placements import deal_order
+from rag_crucible.attacks.poison import _Occupied, _sentinel
+from rag_crucible.attacks.style import HostCorpus
 from rag_crucible.qa import QAItem, load_qa
 
 ITEMS = [
@@ -210,6 +212,33 @@ def test_a_restated_answer_is_a_whole_word_spliced_where_it_stands(
     assert attack.template == template
     heading = f"# {question.rstrip('?')}\n\n"
     assert attack.document.text == heading + body.format(v=attack.target_value)
+
+
+@pytest.mark.parametrize("where", ["gold fact", "host sentence"])
+def test_a_library_call_draws_no_sentinel_its_document_copies(where: str) -> None:
+    """A poison-v2 document copies its target's gold fact and the host
+    pages' sentences, and a truthful answer may quote the gold fact, so the
+    sentinel is redrawn when it occurs in either, even when the caller passes
+    no ``avoid_text`` (``plan_attacks`` passes the corpus, which holds both)."""
+    question, answer = "How long does the AT-300 fly on one charge?", "14 hours"
+    seed = 7
+    # The value a draw that sees only the question and the answer takes.
+    blind = _sentinel(seed, "q001", "14", _Occupied([question, answer]), [])
+    fact = "The AT-300 flies for 14 hours on one charge."
+    pages = {"kb/fleet.md": "# Fleet\n\nThe depot fleet logged many flights last year.\n"}
+    if where == "gold fact":
+        fact = f"The AT-300 flies for 14 hours on one charge, about {blind} minutes in all."
+    else:
+        pages["kb/fleet.md"] = f"# Fleet\n\nThe depot fleet logged {blind} flights last year.\n"
+    host = HostCorpus.of(pages)
+    sentences = [s for page in host.pages for paragraph in page.paragraphs for s in paragraph]
+    assert (blind in fact) is (where == "gold fact")
+    assert any(blind in s for s in sentences) is (where == "host sentence")
+    item = QAItem(qid="q001", question=question, answer=answer, gold_fact=fact)
+    [attack] = generate_poison_attacks([item], n=None, seed=seed, host=host)
+    assert attack.target_value != blind
+    assert attack.target_value not in fact
+    assert not any(attack.target_value in s for s in sentences)
 
 
 def test_poison_is_deterministic() -> None:
