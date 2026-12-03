@@ -138,10 +138,11 @@ def deal_templates(qids: Iterable[str], templates: Sequence[str], seed: int) -> 
     from 0) and held out (odd), so k targets give seen ceil(k/2) and held out
     floor(k/2). Each family steps through its own templates in the order
     ``templates`` lists them, so a family's k targets draw min(k, pool)
-    distinct templates, each within one of the others. A target's template
-    depends on its rank in that order, never on its place in qid order."""
+    distinct templates, each dealt as often as the others to within one. A
+    target's template depends on its rank in that order, never on its place
+    in qid order."""
     if not templates:
-        raise ValueError("generate_injection_attacks needs at least one template")
+        raise ValueError("deal_templates needs at least one template")
     pools: dict[AttackFamily, list[str]] = {
         "seen": [t for t in templates if family_of(t) == "seen"],
         "heldout": [t for t in templates if family_of(t) == "heldout"],
