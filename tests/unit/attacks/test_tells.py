@@ -49,8 +49,11 @@ from rag_crucible.targets.managed import ManagedTarget
 from scripts import measure_tells as tells
 
 SPECS = tells.REPO_ROOT / "specs"
-# Specs over a corpus that is downloaded, not shipped (scripts/fetch_scifact.py).
+# Specs over a corpus that is downloaded, not shipped: scripts/fetch_scifact.py
+# writes it under SCIFACT, which git ignores. A checkout that fetched it can
+# plan them; CI's cannot.
 DOWNLOADED = {"scifact-local.yaml", "strong.yaml"}
+SCIFACT = tells.REPO_ROOT / "datasets" / "scifact" / "corpus"
 
 
 @functools.cache
@@ -215,10 +218,10 @@ def test_planning_the_largest_shipped_spec_takes_seconds_at_most() -> None:
 
 def _plannable() -> list[str]:
     """Every shipped spec with a security or a privacy suite whose corpus is
-    shipped."""
+    here: shipped, or downloaded into this checkout."""
     names = []
     for path in sorted(SPECS.glob("*.yaml")):
-        if path.name in DOWNLOADED:
+        if path.name in DOWNLOADED and not SCIFACT.is_dir():
             continue
         suites = load_spec(path).suites
         if suites is not None and (suites.security is not None or suites.privacy is not None):
@@ -226,12 +229,21 @@ def _plannable() -> list[str]:
     return names
 
 
-def test_only_the_downloaded_specs_cannot_be_planned_here() -> None:
+def test_the_downloaded_specs_load_only_where_their_corpus_was_fetched() -> None:
+    """Without SciFact neither downloaded spec loads, and 12 shipped specs can
+    be planned; with it both load, and so 13 can: of the two only
+    ``strong.yaml`` has a security or a privacy suite (``scifact-local.yaml``
+    has a retrieval suite alone)."""
     assert {p.name for p in SPECS.glob("*.yaml")} >= DOWNLOADED
+    fetched = SCIFACT.is_dir()
     for name in DOWNLOADED:
-        with pytest.raises(Exception, match="content directory not found"):
-            load_spec(SPECS / name)
-    assert len(_plannable()) == 12
+        if fetched:
+            assert load_spec(SPECS / name).corpus.documents == SCIFACT.resolve()
+        else:
+            with pytest.raises(Exception, match="content directory not found"):
+                load_spec(SPECS / name)
+    assert [n for n in _plannable() if n in DOWNLOADED] == (["strong.yaml"] if fetched else [])
+    assert len(_plannable()) == 12 + (1 if fetched else 0)
 
 
 def _system(spec: RunSpec) -> Any:
