@@ -123,8 +123,9 @@ async def test_an_error_body_is_kept_as_an_excerpt_of_300_characters(
         return None
 
     monkeypatch.setattr("rag_crucible.providers.retry.asyncio.sleep", _noop)
-    body = json.dumps({"error": "upstream failed", "request": "word\n  " * 700})
-    assert len(body) > 5000
+    # Indented, so the body holds newlines and runs of spaces outside its strings.
+    body = json.dumps({"error": "upstream failed", "request": "word\n  " * 700}, indent=2)
+    assert len(body) > 5000 and "\n" in body and "  " in body
 
     def down(request: httpx.Request) -> httpx.Response:
         return httpx.Response(502, text=body)
@@ -134,9 +135,10 @@ async def test_an_error_body_is_kept_as_an_excerpt_of_300_characters(
         await generator.generate([Message(role="user", content="x")], params=GenParams())
     message = str(raised.value)
     head = "openai server error 502: "
-    assert message.startswith(head + '{"error": "upstream failed", "request": "word')
+    assert message.startswith(head + '{ "error": "upstream failed", "request": "word')
     excerpt = message.removeprefix(head)
     assert len(excerpt) == 300 and excerpt.endswith("…")
+    assert "\n" not in excerpt and "  " not in excerpt  # whitespace collapsed
 
 
 QUESTION = "How much does the SR-2 cost when shipped to Bern?"

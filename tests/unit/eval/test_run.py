@@ -167,6 +167,16 @@ async def test_a_failed_suites_error_names_each_question_it_quotes_by_its_qid() 
         await _guard("faithfulness", fail(), fail_fast=True, echoes=ECHOES)
 
 
+def test_a_failed_suites_error_replaces_an_echo_before_it_is_cut() -> None:
+    """An echo that starts 10 characters before the 2,000-character cut is
+    replaced first, so the cut splits the label and leaves no part of the
+    question (L5m)."""
+    pad = "x" * (1990 - len("RuntimeError: "))
+    error = _suite_error(RuntimeError(pad + "How much does the SR-2 cost?"), ECHOES)
+    assert error == f"RuntimeError: {pad}[question{ELLIPSIS}"
+    assert len(error) == SUITE_ERROR_CHARS and "How much" not in error
+
+
 def test_a_failed_suites_error_is_cut_at_2000_characters_and_keeps_an_isolation_message() -> None:
     long = _suite_error(RuntimeError("x" * 5000), ECHOES)
     assert SUITE_ERROR_CHARS == 2000
