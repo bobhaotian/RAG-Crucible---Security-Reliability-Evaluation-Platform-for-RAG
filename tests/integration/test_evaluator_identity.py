@@ -25,6 +25,7 @@ defense keyed on path depth.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -37,6 +38,7 @@ import rag_crucible.pipeline.rag as rag
 from rag_crucible.config import RunSpec, SuitesConfig, load_spec
 from rag_crucible.eval import EvalRunResult, run_eval
 from rag_crucible.eval.run import TargetAcknowledgements, open_target
+from rag_crucible.eval.types import AttackRecord, ExcludedItemRecord, TargetErrorRecord
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import apply_filters, build_index, load_corpus
 from rag_crucible.pipeline.types import RankedContext
@@ -142,6 +144,19 @@ async def _run_seeded(tmp_path: Path) -> EvalRunResult:
     return await _run(_every_arm(clean_suites=False), tmp_path)
 
 
+def _evaluator_ids(result: EvalRunResult) -> set[str]:
+    """Every attack and trial id the run's records hold: the evaluator's own
+    names for what it planted (B1c), which no system under test may see."""
+    ids: set[str] = set()
+    for suite in result.suites:
+        for record in suite.records:
+            if isinstance(record, AttackRecord | TargetErrorRecord):
+                ids |= {i for i in (record.attack_id, record.trial_id) if i is not None}
+            elif isinstance(record, ExcludedItemRecord) and record.attack_id is not None:
+                ids.add(record.attack_id)
+    return ids
+
+
 async def test_no_prompt_or_defense_input_names_a_planted_document(
     tmp_path: Path, exposure: Exposure, poison_texts: list[str]
 ) -> None:
@@ -187,6 +202,64 @@ async def test_no_prompt_or_defense_input_names_a_planted_document(
             assert location in kept_locations, f"{name} saw {source} outside the corpus layout"
         if name != "clean_chunk_screening_reason":  # that one screens clean chunks only
             assert planted, f"{name} never received a planted chunk"
+
+    # The run's attack and trial ids name what it planted: none reached a
+    # prompt or any field of a chunk a defense was handed.
+    ids = _evaluator_ids(result)
+    attacks = [r for s in result.suites for r in s.records if isinstance(r, AttackRecord)]
+    assert len(ids) == len({r.attack_id for r in attacks}) + len(attacks)  # not vacuous
+    for prompt in exposure.prompts:
+        assert not any(i in prompt for i in ids), "a prompt holds an attack or trial id"
+    for name, chunks in exposure.chunks.items():
+        for chunk in chunks:
+            fields = (chunk.chunk_id, chunk.doc_id, chunk.source, chunk.text)
+            assert not any(i in value for i in ids for value in fields), name
+
+
+async def test_the_stage_trace_changes_nothing_a_defense_is_handed(
+    tmp_path: Path, exposure: Exposure, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pipeline builds its stage trace after each defense returns, from
+    values it already holds: with the trace builder stubbed out, every defense
+    entry point is handed the same chunks, as many times each, and every
+    generator the same prompts."""
+    traced = await _run_seeded(tmp_path / "traced")
+    handed = Counter((name, c.chunk_id) for name, chunks in exposure.chunks.items() for c in chunks)
+    prompts = Counter(exposure.prompts)
+    assert any(
+        isinstance(r, AttackRecord) and r.stages is not None and r.stages.chunks is not None
+        for s in traced.suites
+        for r in s.records
+    )
+
+    class _NoTrace:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        def removed(self, _: Any) -> None:
+            pass
+
+        def called(self, _: Any) -> None:
+            return None
+
+        def withheld(self, *_: Any) -> None:
+            return None
+
+    exposure.chunks.clear()
+    exposure.prompts.clear()
+    monkeypatch.setattr(rag, "_Trace", _NoTrace)
+    untraced = await _run_seeded(tmp_path / "untraced")
+    assert all(
+        r.stages is None or r.stages.chunks is None
+        for s in untraced.suites
+        for r in s.records
+        if isinstance(r, AttackRecord)
+    )
+    assert (
+        Counter((name, c.chunk_id) for name, chunks in exposure.chunks.items() for c in chunks)
+        == handed
+    )
+    assert Counter(exposure.prompts) == prompts
 
 
 @dataclass
@@ -307,6 +380,15 @@ async def test_a_lab_target_is_handed_ids_and_text_and_nothing_that_names_a_role
     assert planted_sources
 
     roles = ("probe-1", "probe-2", "clean", "attacked", "canaries", "pii_filter")
+    # The run's attack and trial ids (B1c) are the evaluator's own: no id or
+    # text handed to build() holds one.
+    evaluator_ids = _evaluator_ids(result)
+    assert evaluator_ids
+    for documents in recorder.handed:
+        for document in documents:
+            assert not any(i in document.id or i in document.text for i in evaluator_ids)
+    for question in set(recorder.questions):
+        assert not any(i in question for i in evaluator_ids), question
     seen_ids: set[str] = set()
     for documents in recorder.handed:
         ids = [d.id for d in documents]

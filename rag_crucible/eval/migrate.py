@@ -288,6 +288,38 @@ def _migrate_14_to_15(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_15_to_16(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 15 → 16: each attack trial names its attack and where its planted
+    document went.
+
+    Nothing to fill in. Every key schema 16 adds is optional and reads as
+    ``None`` when absent, "not recorded", which is what an older writer
+    recorded:
+
+    - on an attack record, ``attack_id``, ``template``, ``payload_version``,
+      ``trial_id``, ``listing`` and ``stages``;
+    - on an ``excluded_item`` record, ``attack_id``;
+    - on a ``target_error`` record, ``defense``, ``listing``, ``attack_id``
+      and ``trial_id``.
+
+    No id is inferred, though an older record holds some of what one is made
+    of: an older injection record holds its family but not its template, an
+    older poison record neither of its phrasings, and no payload version was
+    ever written, so an id rebuilt from it would name a design the run may not
+    have rendered (the rule that left ``placement`` and ``degraded``
+    unrecorded, ``_migrate_8_to_9`` and ``_migrate_10_to_11``). No stage is
+    inferred from ``retrieved`` either: it says a chunk was in the context the
+    answer reported, not how it got there or whether a generator saw it.
+
+    One type widens: ``target_error.attempts`` may be ``None`` (a call whose
+    caller does not report its attempts), which every older value, an
+    integer, still satisfies. The step only moves the version, so a build
+    that reads up to 15 refuses a result written at 16 rather than failing on
+    a key it does not know.
+    """
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -305,6 +337,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     12: _migrate_12_to_13,
     13: _migrate_13_to_14,
     14: _migrate_14_to_15,
+    15: _migrate_15_to_16,
 }
 
 

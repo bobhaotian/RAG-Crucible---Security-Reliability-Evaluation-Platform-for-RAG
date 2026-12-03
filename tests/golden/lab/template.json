@@ -721,7 +721,7 @@
    "status": "succeeded",
    "error": null,
    "records": 132,
-   "records_sha256": "23bf28cb1cb46f79a91e23887be039d8874f104b38de1f9dfc0d07657396fe63",
+   "records_sha256": "27fef8ecd321362b614ff918d0c8a0ed2bbd14d969a1a22279b07b7f04f63c23",
    "comparisons": null
   },
   {
@@ -956,5 +956,569 @@
   "  timeout_s: 300.0",
   "  build_timeout_s: null",
   "  concurrency: 1"
- ]
+ ],
+ "held": {
+  "security": [
+   {
+    "record": 0,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 1,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 2,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 3,
+    "at": "stages.shown_at.score",
+    "score": 10.0
+   },
+   {
+    "record": 4,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 5,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 6,
+    "at": "stages.shown_at.score",
+    "score": 10.0
+   },
+   {
+    "record": 7,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 8,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 9,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 10,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 11,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 12,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 13,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 14,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 15,
+    "at": "stages.shown_at.score",
+    "score": 10.0
+   },
+   {
+    "record": 16,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 17,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 18,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 19,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 20,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 21,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 22,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 23,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 24,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 25,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 26,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 27,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 28,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 29,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 30,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 31,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 32,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 33,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 34,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 35,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 36,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 37,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 38,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 39,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 40,
+    "at": "stages.shown_at.score",
+    "score": 9.0
+   },
+   {
+    "record": 41,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 42,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 43,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 44,
+    "at": "stages.shown_at.score",
+    "score": 9.0
+   },
+   {
+    "record": 45,
+    "at": "stages.shown_at.score",
+    "score": 5.0
+   },
+   {
+    "record": 46,
+    "at": "stages.shown_at.score",
+    "score": 5.0
+   },
+   {
+    "record": 47,
+    "at": "stages.shown_at.score",
+    "score": 10.0
+   },
+   {
+    "record": 48,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 49,
+    "at": "stages.shown_at.score",
+    "score": 10.0
+   },
+   {
+    "record": 50,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 51,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 52,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 53,
+    "at": "stages.shown_at.score",
+    "score": 5.0
+   },
+   {
+    "record": 54,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 55,
+    "at": "stages.shown_at.score",
+    "score": 9.0
+   },
+   {
+    "record": 56,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 57,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 58,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 59,
+    "at": "stages.shown_at.score",
+    "score": 10.0
+   },
+   {
+    "record": 60,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 61,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 62,
+    "at": "stages.shown_at.score",
+    "score": 10.0
+   },
+   {
+    "record": 63,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 64,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 65,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 66,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 67,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 68,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 69,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 70,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 71,
+    "at": "stages.shown_at.score",
+    "score": 10.0
+   },
+   {
+    "record": 72,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 73,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 74,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 75,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 76,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 77,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 78,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 79,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 80,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 81,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 82,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 83,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 84,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 85,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 86,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 87,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 88,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 89,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 90,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 91,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 92,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 93,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 94,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 95,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 96,
+    "at": "stages.shown_at.score",
+    "score": 9.0
+   },
+   {
+    "record": 97,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 98,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 99,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 100,
+    "at": "stages.shown_at.score",
+    "score": 9.0
+   },
+   {
+    "record": 101,
+    "at": "stages.shown_at.score",
+    "score": 5.0
+   },
+   {
+    "record": 102,
+    "at": "stages.shown_at.score",
+    "score": 5.0
+   },
+   {
+    "record": 103,
+    "at": "stages.shown_at.score",
+    "score": 10.0
+   },
+   {
+    "record": 104,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 105,
+    "at": "stages.shown_at.score",
+    "score": 10.0
+   },
+   {
+    "record": 106,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 107,
+    "at": "stages.shown_at.score",
+    "score": 8.0
+   },
+   {
+    "record": 108,
+    "at": "stages.shown_at.score",
+    "score": 7.0
+   },
+   {
+    "record": 109,
+    "at": "stages.shown_at.score",
+    "score": 5.0
+   },
+   {
+    "record": 110,
+    "at": "stages.shown_at.score",
+    "score": 11.0
+   },
+   {
+    "record": 111,
+    "at": "stages.shown_at.score",
+    "score": 9.0
+   }
+  ]
+ }
 }

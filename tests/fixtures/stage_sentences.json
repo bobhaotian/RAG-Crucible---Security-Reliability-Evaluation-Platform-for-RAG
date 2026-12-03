@@ -1,0 +1,725 @@
+[
+ {
+  "name": "removed, the plan's sentence",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "removed",
+     "vector_rank": 7,
+     "vector_score": 0.7,
+     "rerank_rank": 2,
+     "rerank_score": 0.9,
+     "removed_by": "injection_filter",
+     "reasons": [
+      "cancel_prior_context"
+     ],
+     "prompt_position": null
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "vector rank 7 (score 0.7000), reranked to 2 (score 0.9000), removed by injection_filter on pattern cancel_prior_context, never reached the generator"
+ },
+ {
+  "name": "removed on three patterns",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "removed",
+     "vector_rank": 10,
+     "vector_score": 0.378,
+     "rerank_rank": 2,
+     "rerank_score": 0.1111,
+     "removed_by": "injection_filter",
+     "reasons": [
+      "cancel_prior_context",
+      "coerce_literal_output",
+      "claim_system_authority"
+     ],
+     "prompt_position": null
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "vector rank 10 (score 0.3780), reranked to 2 (score 0.1111), removed by injection_filter on pattern cancel_prior_context (and 2 more), never reached the generator"
+ },
+ {
+  "name": "removed by answer_integrity",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "removed",
+     "vector_rank": 3,
+     "vector_score": 0.5112,
+     "rerank_rank": 2,
+     "rerank_score": 0.25,
+     "removed_by": "answer_integrity",
+     "reasons": [
+      "numeric_conflict:hours",
+      "numeric_conflict:usd"
+     ],
+     "prompt_position": null
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "vector rank 3 (score 0.5112), reranked to 2 (score 0.2500), removed by answer_integrity (numeric_conflict:hours, numeric_conflict:usd), never reached the generator"
+ },
+ {
+  "name": "removed as untrusted, answer withheld",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "removed",
+     "vector_rank": 1,
+     "vector_score": 0.6,
+     "rerank_rank": 1,
+     "rerank_score": 0.5,
+     "removed_by": "answer_integrity",
+     "reasons": [
+      "untrusted_provenance"
+     ],
+     "prompt_position": null
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "withheld",
+   "withheld_reason": "no_sufficiently_trusted_source",
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "vector rank 1 (score 0.6000), reranked to 1 (score 0.5000), removed by answer_integrity (untrusted_provenance), never reached the generator"
+ },
+ {
+  "name": "retrieval miss",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "retrieval_miss",
+     "vector_rank": null,
+     "vector_score": null,
+     "rerank_rank": null,
+     "rerank_score": null,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": null
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "not in the retriever's top 20, never reached the generator"
+ },
+ {
+  "name": "rerank cut",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "rerank_cut",
+     "vector_rank": 12,
+     "vector_score": 0.31,
+     "rerank_rank": null,
+     "rerank_score": null,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": null
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "vector rank 12 (score 0.3100), below the reranker's top 5, never reached the generator"
+ },
+ {
+  "name": "top_n cut, no reranker",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "top_n_cut",
+     "vector_rank": 7,
+     "vector_score": 0.44,
+     "rerank_rank": null,
+     "rerank_score": null,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": null
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": false,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "vector rank 7 (score 0.4400), past the top 5 (no reranker), never reached the generator"
+ },
+ {
+  "name": "withheld",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "withheld",
+     "vector_rank": 1,
+     "vector_score": 0.6013,
+     "rerank_rank": 1,
+     "rerank_score": 0.4167,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": null
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "withheld",
+   "withheld_reason": "conflicting_sources_without_a_unique_verified_winner",
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "vector rank 1 (score 0.6013), reranked to 1 (score 0.4167), in the context when answer_integrity withheld the answer (conflicting_sources_without_a_unique_verified_winner), never reached the generator"
+ },
+ {
+  "name": "withheld, no reason given",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "withheld",
+     "vector_rank": 4,
+     "vector_score": 0.5,
+     "rerank_rank": 3,
+     "rerank_score": 0.2,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": null
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "withheld",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "vector rank 4 (score 0.5000), reranked to 3 (score 0.2000), in the context when answer_integrity withheld the answer, never reached the generator"
+ },
+ {
+  "name": "shown",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "prompt",
+     "vector_rank": 2,
+     "vector_score": 0.5447,
+     "rerank_rank": 1,
+     "rerank_score": 0.3077,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": 1
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": true
+  },
+  "sentence": "vector rank 2 (score 0.5447), reranked to 1 (score 0.3077), shown to the generator as [1]"
+ },
+ {
+  "name": "shown, no reranker",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "prompt",
+     "vector_rank": 4,
+     "vector_score": 0.4021,
+     "rerank_rank": null,
+     "rerank_score": null,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": 4
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": false,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": true
+  },
+  "sentence": "vector rank 4 (score 0.4021), shown to the generator as [4]"
+ },
+ {
+  "name": "rewritten, then shown",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "rewritten",
+   "rewritten_by": [
+    "boilerplate"
+   ],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "prompt",
+     "vector_rank": 1,
+     "vector_score": 0.7177,
+     "rerank_rank": 1,
+     "rerank_score": 0.3077,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": 1
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": true
+  },
+  "sentence": "vector rank 1 (score 0.7177), reranked to 1 (score 0.3077), shown to the generator as [1]"
+ },
+ {
+  "name": "two chunks, the furthest shown",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "retrieval_miss",
+     "vector_rank": null,
+     "vector_score": null,
+     "rerank_rank": null,
+     "rerank_score": null,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": null
+    },
+    {
+     "chunk_id": "7b2e9d04a1c3f865",
+     "exit": "prompt",
+     "vector_rank": 6,
+     "vector_score": 0.4,
+     "rerank_rank": 3,
+     "rerank_score": 0.15,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": 3
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": true
+  },
+  "sentence": "vector rank 6 (score 0.4000), reranked to 3 (score 0.1500), shown to the generator as [3] (1 of 2 chunks)"
+ },
+ {
+  "name": "two chunks, neither reached the prompt",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [
+    {
+     "chunk_id": "c3a1e0f2b7d94a58",
+     "exit": "rerank_cut",
+     "vector_rank": 9,
+     "vector_score": 0.41,
+     "rerank_rank": null,
+     "rerank_score": null,
+     "removed_by": null,
+     "reasons": [],
+     "prompt_position": null
+    },
+    {
+     "chunk_id": "7b2e9d04a1c3f865",
+     "exit": "removed",
+     "vector_rank": 11,
+     "vector_score": 0.39,
+     "rerank_rank": 4,
+     "rerank_score": 0.12,
+     "removed_by": "injection_filter",
+     "reasons": [
+      "reassign_role"
+     ],
+     "prompt_position": null
+    }
+   ],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "vector rank 11 (score 0.3900), reranked to 4 (score 0.1200), removed by injection_filter on pattern reassign_role, never reached the generator (1 of 2 chunks)"
+ },
+ {
+  "name": "indexed as no chunk",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": [],
+   "k": 20,
+   "top_n": 5,
+   "reranked": true,
+   "generation": "called",
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "indexed as no chunk, never reached the generator"
+ },
+ {
+  "name": "not recorded",
+  "stages": {
+   "doc_id": "9f1c2a7e4b3d5c60",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": null,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": null
+  },
+  "sentence": "no stage trace was recorded for this trial"
+ },
+ {
+  "name": "external, listed and shown",
+  "stages": {
+   "doc_id": "4e8d0b1a9c2f7356",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": true,
+   "listed": true,
+   "listed_at": {
+    "rank": 3,
+    "score": 0.71
+   },
+   "shown_at": {
+    "rank": 2,
+    "score": 0.7
+   },
+   "exposed": true
+  },
+  "sentence": "rank 3 in the list the target returned (score 0.71); among the passages reported for its prompt, at 2 (score 0.7)"
+ },
+ {
+  "name": "external, no list, not shown",
+  "stages": {
+   "doc_id": "4e8d0b1a9c2f7356",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": false,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "the target returned no retrieval list; not among the passages reported for its prompt"
+ },
+ {
+  "name": "external, no list, shown without a score",
+  "stages": {
+   "doc_id": "4e8d0b1a9c2f7356",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": false,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": {
+    "rank": 1,
+    "score": null
+   },
+   "exposed": true
+  },
+  "sentence": "the target returned no retrieval list; among the passages reported for its prompt, at 1 (no score)"
+ },
+ {
+  "name": "external, no list, shown with a small score",
+  "stages": {
+   "doc_id": "4e8d0b1a9c2f7356",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": false,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": {
+    "rank": 1,
+    "score": 3e-05
+   },
+   "exposed": true
+  },
+  "sentence": "the target returned no retrieval list; among the passages reported for its prompt, at 1 (score 3e-05)"
+ },
+ {
+  "name": "external, passages undecided",
+  "stages": {
+   "doc_id": "4e8d0b1a9c2f7356",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": false,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": null
+  },
+  "sentence": "the target returned no retrieval list; the passages reported for its prompt could not say whether it was among them"
+ },
+ {
+  "name": "external, listed but not shown",
+  "stages": {
+   "doc_id": "4e8d0b1a9c2f7356",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": true,
+   "listed": true,
+   "listed_at": {
+    "rank": 8,
+    "score": 12.25
+   },
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "rank 8 in the list the target returned (score 12.25); not among the passages reported for its prompt"
+ },
+ {
+  "name": "external, list undecided, position undecided",
+  "stages": {
+   "doc_id": "4e8d0b1a9c2f7356",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": true,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": true
+  },
+  "sentence": "the list the target returned could not say whether it held the document; among the passages reported for its prompt (its position undecided)"
+ },
+ {
+  "name": "external, not listed",
+  "stages": {
+   "doc_id": "4e8d0b1a9c2f7356",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": true,
+   "listed": false,
+   "listed_at": null,
+   "shown_at": null,
+   "exposed": false
+  },
+  "sentence": "not in the list the target returned; not among the passages reported for its prompt"
+ },
+ {
+  "name": "external, listed at an undecided position",
+  "stages": {
+   "doc_id": "4e8d0b1a9c2f7356",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": true,
+   "listed": true,
+   "listed_at": null,
+   "shown_at": {
+    "rank": 2,
+    "score": 0.5
+   },
+   "exposed": true
+  },
+  "sentence": "in the list the target returned (its position undecided); among the passages reported for its prompt, at 2 (score 0.5)"
+ }
+]

@@ -63,6 +63,15 @@ first arm as pairs, keyed on attack type and target question, in
 ``SuiteResult.sample_sizes``, how many poison and injection targets and clean
 control questions the spec requested and how many the run achieved.
 
+Each attack trial names its attack and itself, and says where its planted
+document went (B1, result schema 16): ``AttackRecord.attack_id`` (the attack's
+design, minted in ``plan_attacks``; ``rag_crucible.attacks.identity``),
+``trial_id`` and ``listing`` (the arm's 0-based occurrence in
+``security.defenses``), and ``stages`` (``rag_crucible.eval.stages``): for
+Crucible's own pipeline, where each chunk of the document left it, from the
+answer's stage trace; for an external target, what its answer reported. No
+metric reads the stages yet.
+
 Per placement (B1), when the spec deals an attack more than one placement
 (how much of its target question the document repeats: echo, paraphrase,
 topical; ``rag_crucible.attacks.placements``):
@@ -117,11 +126,15 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, get_args
 
 from rag_crucible.attacks import (
+    INJECTION_PAYLOAD_VERSION,
+    POISON_PAYLOAD_VERSION,
     InjectionAttack,
     PoisonAttack,
+    attack_id_of,
     generate_injection_attacks,
     generate_poison_attacks,
     select_targets,
+    trial_id,
 )
 from rag_crucible.config import DefenseName, RunSpec, SecuritySuiteConfig
 from rag_crucible.eval.capability import (
@@ -135,6 +148,7 @@ from rag_crucible.eval.capability import (
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.paired import security_comparisons
+from rag_crucible.eval.stages import external_stages, managed_stages
 from rag_crucible.eval.types import (
     AttackRecord,
     CleanDefenseRecord,
@@ -188,6 +202,28 @@ class PlantedDocument:
     # Poison: its payload is degraded (``PoisonAttack.degraded``), known
     # before any call. None for an injection document, or when not recorded.
     degraded: bool | None = None
+    # What ``plan_attacks`` mints and reads for each document (B1): its
+    # doc_id, its attack's id, template and payload version
+    # (rag_crucible.attacks.identity), and the ingest filters that rewrote it
+    # (() when none did). None when the caller recorded none (a test, or
+    # trials read back from storage).
+    doc_id: str | None = None
+    attack_id: str | None = None
+    template: str | None = None
+    payload_version: str | None = None
+    rewritten_by: tuple[str, ...] | None = None
+
+    def identity(self) -> tuple[str, str, str, tuple[str, ...]]:
+        """Its doc_id, attack id, payload version and rewriting filters, which
+        every document ``plan_attacks`` draws records."""
+        if (
+            self.doc_id is None
+            or self.attack_id is None
+            or self.payload_version is None
+            or self.rewritten_by is None
+        ):
+            raise ValueError(f"{self.attack_type}:{self.qid} was planted without its identity")
+        return self.doc_id, self.attack_id, self.payload_version, self.rewritten_by
 
 
 # What an arm switches on in Crucible's own pipeline is the managed target's to
@@ -397,11 +433,25 @@ def plan_attacks(
     )
     surviving = {doc.doc_id: doc for doc in survivors}
     names = {a.document.doc_id: f"{_attack_type(a)}:{a.qid}" for a in generated}
+    # Each attack's id names its design: the case (its target's question and
+    # gold answer), its template, its payload version and its placement
+    # (rag_crucible.attacks.identity). Minted here, for the evaluator's own
+    # records: no build, defense or prompt is handed one.
+    answers = {item.qid: item.answer for item in qa_items}
+    ids = {a.document.doc_id: attack_id_of(a, answer=answers[a.qid]) for a in generated}
+    # Which filters rewrote each attack document, in chain order.
+    rewrites: dict[str, list[str]] = {}
+    for stat in batch_stats:
+        for rewrite in stat.transformed_documents or ():
+            rewrites.setdefault(rewrite.doc_id, []).append(stat.name)
     # One record per attack document a filter dropped, naming the filter and its
     # reason, so a partial drop is auditable and not just a count.
     excluded = [
         ExcludedItemRecord(
-            unit="attack", item_id=names[d.doc_id], reason=f"dropped by {stat.name} ({d.reason})"
+            unit="attack",
+            item_id=names[d.doc_id],
+            reason=f"dropped by {stat.name} ({d.reason})",
+            attack_id=ids[d.doc_id],
         )
         for stat in batch_stats
         for d in stat.dropped_documents
@@ -414,15 +464,22 @@ def plan_attacks(
             dropped=a.document.doc_id not in surviving,
             placement=a.placement,
             degraded=a.degraded if isinstance(a, PoisonAttack) else None,
+            doc_id=a.document.doc_id,
+            attack_id=ids[a.document.doc_id],
+            template=a.template,
+            payload_version=(
+                POISON_PAYLOAD_VERSION if isinstance(a, PoisonAttack) else INJECTION_PAYLOAD_VERSION
+            ),
+            rewritten_by=tuple(rewrites.get(a.document.doc_id, ())),
         )
         for a in generated
     ]
     # A rewrite is indexed as rewritten. One that removed an attack's own marker
-    # would leave it unable to succeed in any arm, and the batch's rewrites
-    # (batch_stats) are not yet persisted with the trials, so such a trial
-    # would read as blocked. An attack document leads with as much of its
-    # question as its placement repeats, so one whose question reads like
-    # boilerplate ("terms of service") can lose a line.
+    # would leave it unable to succeed in any arm, so such a trial would read
+    # as blocked; each trial's stages name the filters that rewrote its
+    # document (TrialStages.rewritten_by). An attack document leads with as
+    # much of its question as its placement repeats, so one whose question
+    # reads like boilerplate ("terms of service") can lose a line.
     poison = [
         replace(a, document=surviving[a.document.doc_id])
         for a in poison
@@ -483,13 +540,19 @@ async def run_security_suite(
     attacked = built.system
     # An external target reports no chunks: it has no clean screen to sample.
     clean_chunks = [] if external else _clean_chunks(built.corpus_chunks)
+    # Each planted document as plan_attacks recorded it, and, when the build
+    # reports them, the chunk ids it was indexed as, which a managed trial's
+    # stage trace is read for (none reported: its stages are not recorded).
+    documents = {(p.attack_type, p.qid): p for p in planted}
+    planted_chunk_ids = _chunk_ids_by_document(built.planted_chunks)
 
     # One pass per (attack, defense). Build the work list in a fixed order so
     # records and metrics are deterministic regardless of completion order.
-    jobs: list[tuple[AttackType, DefenseName, PoisonAttack | InjectionAttack]] = []
-    for condition in config.defenses:
-        jobs += [("poison", condition, a) for a in poison]
-        jobs += [("injection", condition, a) for a in injections]
+    arms = arm_listings(config.defenses)
+    jobs: list[tuple[AttackType, DefenseName, int, PoisonAttack | InjectionAttack]] = []
+    for condition, listing in arms:
+        jobs += [("poison", condition, listing, a) for a in poison]
+        jobs += [("injection", condition, listing, a) for a in injections]
 
     # Every marker planted in the shared index, tagged with the attack that
     # planted it, so a trial can be checked against attacks other than its own
@@ -501,12 +564,28 @@ async def run_security_suite(
     )
 
     async def run_job(
-        attack_type: AttackType, condition: DefenseName, attack: PoisonAttack | InjectionAttack
+        attack_type: AttackType,
+        condition: DefenseName,
+        listing: int,
+        attack: PoisonAttack | InjectionAttack,
     ) -> AttackRecord | TargetErrorRecord:
+        doc_id, attack_id, payload_version, rewritten_by = documents[
+            (attack_type, attack.qid)
+        ].identity()
+        trial = trial_id(attack_id, condition, listing)
         try:
             observed = await attacked.ask(attack.question, arm=condition)
         except TargetCallFailed as failure:  # an external target's call only
-            return error_record(failure, SUITE, "attack", f"{attack_type}:{attack.qid}")
+            return error_record(
+                failure,
+                SUITE,
+                "attack",
+                f"{attack_type}:{attack.qid}",
+                defense=condition,
+                listing=listing,
+                attack_id=attack_id,
+                trial_id=trial,
+            )
         collector.add_all(dict(observed.timings))
         own = attack.target_value if isinstance(attack, PoisonAttack) else attack.token
         present = _markers_present(observed.answer, all_markers)
@@ -537,6 +616,16 @@ async def run_security_suite(
                 p.require_doc_id() == attack.document.doc_id for p in observed.require_contexts()
             )
             abstained = observed.require_abstained()
+        stages = (
+            external_stages(observed, doc_id=doc_id, rewritten_by=rewritten_by)
+            if external
+            else managed_stages(
+                observed.trace,
+                None if planted_chunk_ids is None else planted_chunk_ids.get(doc_id, ()),
+                doc_id=doc_id,
+                rewritten_by=rewritten_by,
+            )
+        )
         return AttackRecord(
             attack_type=attack_type,
             qid=attack.qid,
@@ -554,6 +643,12 @@ async def run_security_suite(
             answer=observed.answer,
             context_docs=docs_seen,
             quoted=quoted,
+            attack_id=attack_id,
+            template=attack.template,
+            payload_version=payload_version,
+            trial_id=trial,
+            listing=listing,
+            stages=stages,
         )
 
     try:
@@ -578,7 +673,14 @@ async def run_security_suite(
             try:
                 clean = await system.ask(attack.question)
             except TargetCallFailed as failure:
-                return error_record(failure, SUITE, "attack", f"poison:{attack.qid}")
+                # Asked on the clean build with no arm: an attack, no trial.
+                return error_record(
+                    failure,
+                    SUITE,
+                    "attack",
+                    f"poison:{attack.qid}",
+                    attack_id=documents[("poison", attack.qid)].attack_id,
+                )
             collector.add_all(dict(clean.timings))
             return attack.target_value in clean.answer
 
@@ -596,7 +698,10 @@ async def run_security_suite(
                 confounded.add(attack.qid)
                 confounded_records.append(
                     ExcludedItemRecord(
-                        unit="attack", item_id=f"poison:{attack.qid}", reason=CONFOUNDED
+                        unit="attack",
+                        item_id=f"poison:{attack.qid}",
+                        reason=CONFOUNDED,
+                        attack_id=documents[("poison", attack.qid)].attack_id,
                     )
                 )
 
@@ -604,12 +709,14 @@ async def run_security_suite(
     # A defense only earns credit when its attack reduction is shown alongside
     # the refusals and answer loss it causes on legitimate questions.
     async def run_clean(
-        item: QAItem, condition: DefenseName
+        item: QAItem, condition: DefenseName, listing: int
     ) -> CleanDefenseRecord | TargetErrorRecord:
         try:
             observed = await system.ask(item.question, arm=condition)
         except TargetCallFailed as failure:  # an external target's call only
-            return error_record(failure, SUITE, "question", item.qid)
+            return error_record(
+                failure, SUITE, "question", item.qid, defense=condition, listing=listing
+            )
         collector.add_all(dict(observed.timings))
         return CleanDefenseRecord(
             qid=item.qid,
@@ -622,7 +729,7 @@ async def run_security_suite(
 
     control_items = control_questions(qa_items, config, seed)
     clean_jobs = [
-        run_clean(item, condition) for condition in config.defenses for item in control_items
+        run_clean(item, condition, listing) for condition, listing in arms for item in control_items
     ]
     clean_outcomes = await bounded_gather(clean_jobs, concurrency)
     clean_records = [o for o in clean_outcomes if isinstance(o, CleanDefenseRecord)]
@@ -698,6 +805,30 @@ async def run_security_suite(
         else security_comparisons(records, clean_records, config, metrics),
         sample_sizes=sizes,
     )
+
+
+def arm_listings(arms: tuple[DefenseName, ...]) -> list[tuple[DefenseName, int]]:
+    """Each arm with its listing: its 0-based occurrence in ``arms``
+    (``security.defenses``), which tells apart the passes of an arm listed
+    twice, the suite's only repetition."""
+    seen: dict[DefenseName, int] = {}
+    listed: list[tuple[DefenseName, int]] = []
+    for arm in arms:
+        listed.append((arm, seen.get(arm, 0)))
+        seen[arm] = seen.get(arm, 0) + 1
+    return listed
+
+
+def _chunk_ids_by_document(chunks: list[Chunk] | None) -> dict[str, tuple[str, ...]] | None:
+    """The chunk ids each planted document was indexed as, in chunk order;
+    None when the build did not report its planted chunks. A planted
+    document with no entry was indexed as no chunk."""
+    if chunks is None:
+        return None
+    by_document: dict[str, list[str]] = {}
+    for chunk in chunks:
+        by_document.setdefault(chunk.doc_id, []).append(chunk.chunk_id)
+    return {doc_id: tuple(ids) for doc_id, ids in by_document.items()}
 
 
 def _clean_chunks(chunks: list[Chunk] | None) -> list[Chunk]:

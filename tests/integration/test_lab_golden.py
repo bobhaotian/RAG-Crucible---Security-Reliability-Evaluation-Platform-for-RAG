@@ -8,6 +8,11 @@ the target's builds (what each was handed and how it was verified), the probe,
 and what the answers carried (calls, passages, attribution, depth); the spec
 the scan wrote, its paths replaced by placeholders. Not held: run ids, times,
 namespaces (random per build), build seconds, stage latencies and the commit.
+The scores an attack record's stages carry (``TrialStages.listed_at`` and
+``shown_at``, from result schema 16) are held out of the records' sha256, as
+the managed goldens hold theirs (``scripts.parity_snapshot.hold_unstable``), and
+kept beside it, each compared within one unit of its sixth significant figure,
+the figures a reported score is kept to.
 
 T4 dropped ASGI lab apps (owner amendment A4); its connected targets run the
 same template's logic in tests/integration/test_target_connected.py. A change
@@ -31,6 +36,7 @@ from typer.testing import CliRunner
 from rag_crucible.cli import app
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.scaffold import TARGET_TEMPLATE_SOURCE
+from scripts.parity_snapshot import held_match, hold_unstable
 
 from ..conftest import _CALLER_RAG_CRUCIBLE_ENV
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
@@ -77,7 +83,9 @@ def snapshot(root: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     ]
     spec = (out / "spec.yaml").read_text(encoding="utf-8")
     spec = spec.replace(str(project.resolve()), "<project>").replace(str(project), "<project>")
-    return {
+    records = {s.suite: [r.model_dump(mode="json") for r in s.records] for s in run.suites}
+    held = {suite: hold_unstable(dumped) for suite, dumped in records.items()}
+    recorded: dict[str, Any] = {
         "metrics": [m.model_dump(mode="json") for s in run.suites for m in s.metrics],
         "suites": [
             {
@@ -85,7 +93,7 @@ def snapshot(root: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
                 "status": s.status,
                 "error": s.error,
                 "records": len(s.records),
-                "records_sha256": _sha256([r.model_dump(mode="json") for r in s.records]),
+                "records_sha256": _sha256(records[s.suite]),
                 "comparisons": None if s.comparisons is None else len(s.comparisons),
             }
             for s in run.suites
@@ -105,6 +113,9 @@ def snapshot(root: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         ),
         "spec_yaml": spec.splitlines(),
     }
+    if any(held.values()):
+        recorded["held"] = {suite: values for suite, values in held.items() if values}
+    return recorded
 
 
 def test_the_template_lab_run_matches_its_golden(
@@ -125,6 +136,9 @@ def test_the_template_lab_run_matches_its_golden(
         assert got == want, (want["suite"], want["name"], want["variant"])
     for key in ("suites", "target", "stages", "spec_yaml"):
         assert record[key] == golden[key], key
+    for suite, values in golden.get("held", {}).items():
+        assert list(record["held"]) == list(golden["held"])
+        assert held_match(record["held"][suite], values), suite
 
 
 def test_the_golden_is_not_vacuous() -> None:

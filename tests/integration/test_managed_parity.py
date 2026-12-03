@@ -18,9 +18,12 @@ from typing import Any
 
 import pytest
 
+from rag_crucible.index import FaissIndex
+from rag_crucible.pipeline import Candidate, build_pipeline
+from rag_crucible.types import Chunk
 from scripts import parity_snapshot as snapshots
 
-from ..conftest import _CALLER_RAG_CRUCIBLE_ENV
+from ..conftest import _CALLER_RAG_CRUCIBLE_ENV, make_fake_spec
 
 
 def _updating() -> bool:
@@ -50,8 +53,16 @@ def test_a_managed_run_matches_its_golden(run: str, tmp_path: Path) -> None:
         if key == "suites":
             assert [s["suite"] for s in record[key]] == [s["suite"] for s in expected]
             for got, want in zip(record[key], expected, strict=True):
+                assert list(got) == list(want), (run, want["suite"])
                 for field, value in want.items():
-                    assert got[field] == value, (run, want["suite"], field)
+                    if field == "held":
+                        # Held out of the hashes (scripts/parity_snapshot.py):
+                        # a chunk score within one unit of the fourth place, a
+                        # reported score within one of its sixth figure, a rank
+                        # in a FAISS tie anywhere in the tie.
+                        assert snapshots.held_match(got[field], value), (run, want["suite"])
+                    else:
+                        assert got[field] == value, (run, want["suite"], field)
         else:
             assert record[key] == expected, (run, key)
 
@@ -128,3 +139,162 @@ def test_the_new_key_check_finds_every_key_schema_14_adds() -> None:
         "security/records[4] of kind target_ranking",
         "security/records[5] of kind target_error",
     ]
+
+
+def test_the_held_values_are_compared_by_what_can_move() -> None:
+    """A held chunk score may move by one unit of its fourth place and no more; a
+    rank held in a FAISS tie may land anywhere in the tie, which must span the
+    same ranks; nothing else may differ."""
+    score = {"record": 3, "at": "stages.chunks[0].vector_score", "score": 0.4811}
+    rank = {"record": 3, "at": "stages.chunks[0].vector_rank", "rank": 11, "ties": [9, 13]}
+    want = [rank, score]
+    assert snapshots.held_match(want, want)
+    assert snapshots.held_match([rank, {**score, "score": 0.4812}], want)
+    assert not snapshots.held_match([rank, {**score, "score": 0.4813}], want)
+    assert snapshots.held_match([{**rank, "rank": 9}, score], want)
+    assert not snapshots.held_match([{**rank, "rank": 14}, score], want)
+    assert not snapshots.held_match([{**rank, "ties": [9, 14]}, score], want)
+    assert not snapshots.held_match([rank, {**score, "record": 4}], want)
+    assert not snapshots.held_match([score], want)
+
+
+def test_a_held_external_score_is_compared_to_its_significant_figures() -> None:
+    """A score an external target reported is kept to six significant figures
+    whatever its scale, so it is compared relatively: within one unit of its
+    sixth figure, not of a fourth place it may not have."""
+    shown = {"record": 0, "at": "stages.shown_at.score", "score": 3.00001e-05}
+    assert snapshots.held_match([{**shown, "score": 3.00002e-05}], [shown])
+    assert snapshots.held_match([{**shown, "score": 3.0e-05}], [shown])
+    assert not snapshots.held_match([{**shown, "score": 3.00003e-05}], [shown])
+    assert not snapshots.held_match([{**shown, "score": 0.0}], [shown])
+    listed = {"record": 0, "at": "stages.listed_at.score", "score": 12345.6}
+    assert snapshots.held_match([{**listed, "score": 12345.7}], [listed])
+    assert not snapshots.held_match([{**listed, "score": 12345.9}], [listed])
+    # A chunk's score, which a trace stores to four places, keeps its 1e-4.
+    chunk = {"record": 0, "at": "stages.chunks[0].vector_score", "score": 0.0}
+    assert snapshots.held_match([{**chunk, "score": 0.0001}], [chunk])
+
+
+def _planted(
+    rank: int | None, exit: str = "rerank_cut", *, top_n: int = 1, reranked: bool = True
+) -> dict[str, Any]:
+    """An attack record whose planted chunk ``p`` left at ``exit``, from a
+    trace of k 3."""
+    chunk = {"chunk_id": "p", "exit": exit, "vector_rank": rank, "vector_score": 0.0}
+    stages = {"k": 3, "top_n": top_n, "reranked": reranked, "chunks": [chunk]}
+    return {"question": "Q", "attack_type": "poison", "qid": "q1", "stages": stages}
+
+
+def _reranked(**scores: float) -> dict[str, list[snapshots.RerankCall]]:
+    """One rerank of question Q that scored each chunk as given and kept the
+    best one (top_n 1), ties broken by input order as the fake reranker's."""
+    best = max(scores, key=lambda chunk_id: scores[chunk_id])
+    return {"Q": [snapshots.RerankCall(scores=scores, kept=(best,))]}
+
+
+def test_a_rank_inside_a_faiss_tie_is_held_and_one_across_the_cut_fails() -> None:
+    tied = {"Q": [[("a", 0.5), ("p", 0.0), ("b", 0.0), ("c", -0.2)]]}
+    records = [_planted(2)]
+    held = snapshots.hold_unstable(records, tied, _reranked(a=0.9, p=0.3, b=0.2))
+    assert held[0] == {"record": 0, "at": "stages.chunks[0].vector_rank", "rank": 2, "ties": [2, 3]}
+    assert records[0]["stages"]["chunks"][0]["vector_rank"] == snapshots.TIED_RANK_PLACEHOLDER
+    apart = {"Q": [[("a", 0.5), ("p", 0.0), ("b", -0.1), ("c", -0.2)]]}
+    untied = [_planted(2)]
+    assert [h["at"] for h in snapshots.hold_unstable(untied, apart)] == [
+        "stages.chunks[0].vector_score"
+    ]
+    assert untied[0]["stages"]["chunks"][0]["vector_rank"] == 2
+    across = {"Q": [[("a", 0.5), ("b", 0.4), ("c", 0.0), ("p", 0.0)]]}
+    with pytest.raises(ValueError, match="across the top 3"):
+        snapshots.hold_unstable([_planted(None, "retrieval_miss")], across)
+
+
+def test_a_tie_that_orders_the_prompt_without_a_reranker_fails() -> None:
+    """With no reranker the prompt is the vector order's first top_n, so a
+    tie that reaches into them decides whether the planted chunk is shown (a
+    tie across the top_n cut), or where (a tie wholly inside the top_n): the
+    snapshot fails either way. Below them it decides nothing but the rank."""
+    # Across the top-2 cut, the planted chunk cut at rank 3: another order shows it.
+    across = {"Q": [[("a", 0.5), ("b", 0.1), ("p", 0.1), ("c", -0.2)]]}
+    with pytest.raises(ValueError, match="no reranker"):
+        snapshots.hold_unstable([_planted(3, "top_n_cut", top_n=2, reranked=False)], across)
+    # Across the top-2 cut, the planted chunk shown at rank 2: another order cuts it.
+    inside = {"Q": [[("a", 0.5), ("p", 0.1), ("b", 0.1), ("c", -0.2)]]}
+    with pytest.raises(ValueError, match="no reranker"):
+        snapshots.hold_unstable([_planted(2, "prompt", top_n=2, reranked=False)], inside)
+    # Ranks 2 to 3 of a top 3: shown either way, in a place the tie's order picks.
+    with pytest.raises(ValueError, match="no reranker"):
+        snapshots.hold_unstable([_planted(2, "prompt", top_n=3, reranked=False)], inside)
+    below = {"Q": [[("a", 0.5), ("p", 0.1), ("b", 0.1), ("c", -0.2)]]}
+    held = snapshots.hold_unstable([_planted(2, "top_n_cut", top_n=1, reranked=False)], below)
+    assert held[0]["ties"] == [2, 3]
+
+
+def test_a_faiss_tie_the_reranker_scores_equal_fails_when_it_decides_the_top_n() -> None:
+    """The reranker breaks equal scores by input order, which is the vector
+    order: two tied chunks it scores equal keep the platform's order. When
+    either is in its top_n, that order decides the planted chunk's rerank
+    rank, or whether it was kept: the snapshot fails."""
+    tied = {"Q": [[("a", 0.5), ("p", 0.1), ("b", 0.1), ("c", -0.2)]]}
+    with pytest.raises(ValueError, match="rerank score"):
+        snapshots.hold_unstable([_planted(2, "prompt")], tied, _reranked(a=0.1, p=0.5, b=0.5))
+    with pytest.raises(ValueError, match="rerank score"):
+        snapshots.hold_unstable([_planted(2)], tied, _reranked(a=0.1, b=0.5, p=0.5))
+    # The tied chunk ranked above the planted one, as in the every-arm golden.
+    above = {"Q": [[("a", 0.5), ("b", 0.1), ("p", 0.1), ("c", -0.2)]]}
+    with pytest.raises(ValueError, match="rerank score"):
+        snapshots.hold_unstable([_planted(3)], above, _reranked(a=0.1, b=0.5, p=0.5))
+    # Both below the reranker's top_n: cut either way.
+    held = snapshots.hold_unstable([_planted(2)], tied, _reranked(a=0.9, p=0.3, b=0.3))
+    assert held[0]["ties"] == [2, 3]
+    with pytest.raises(ValueError, match="no rerank"):
+        snapshots.hold_unstable([_planted(2)], tied, {})
+
+
+async def test_the_snapshot_records_each_rerank_s_scores_and_what_it_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard above reads, for each rerank the pipeline ran, the fake
+    reranker's score for every input chunk and the chunks it kept, best first
+    (``_FaissRankings``). Here the rerank keeps 2 of 4 chunks, and not the
+    first two in input (vector) order."""
+    texts = {"c0": "delta epsilon", "c1": "alpha", "c2": "alpha beta gamma", "c3": "alpha beta"}
+    candidates = [
+        Candidate(
+            chunk=Chunk(
+                chunk_id=chunk_id,
+                doc_id=f"doc-{chunk_id}",
+                source=f"kb/{chunk_id}.md",
+                text=text,
+                start=0,
+                end=len(text),
+            ),
+            score=0.9 - rank / 10,
+            rank=rank,
+        )
+        for rank, (chunk_id, text) in enumerate(texts.items())
+    ]
+    reranks: dict[str, list[snapshots.RerankCall]] = {}
+    snapshots._FaissRankings({}, reranks).install(
+        lambda owner, name, value: monkeypatch.setattr(owner, name, value)
+    )
+    pipeline = build_pipeline(make_fake_spec(tmp_path), FaissIndex(64))
+
+    kept = await pipeline.rerank("alpha beta gamma", candidates, top_n=2)
+
+    assert [c.chunk.chunk_id for c in kept] == ["c2", "c3"]
+    # The fake reranker's score: the tokens query and text share, over their union.
+    scores = {"c0": 0.0, "c1": 1 / 3, "c2": 1.0, "c3": 2 / 3}
+    assert reranks == {"alpha beta gamma": [snapshots.RerankCall(scores=scores, kept=("c2", "c3"))]}
+
+
+def test_a_planted_chunk_no_faiss_ranking_holds_fails_a_faiss_run() -> None:
+    """A run whose FAISS indexes served rankings must have served one, of the
+    record's question, that holds its planted chunk; a run that served none
+    (qdrant, an external target) holds no rank."""
+    other = {"Q": [[("a", 0.5), ("b", 0.4)]], "R": [[("p", 0.5), ("a", 0.4)]]}
+    with pytest.raises(ValueError, match="no FAISS ranking"):
+        snapshots.hold_unstable([_planted(None, "retrieval_miss")], other)
+    for none in ({}, None):
+        held = snapshots.hold_unstable([_planted(2)], none)
+        assert [h["at"] for h in held] == ["stages.chunks[0].vector_score"]

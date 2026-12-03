@@ -123,7 +123,12 @@ top-k, its vector and rerank rank and score, where it left (the rerank or `top_n
 defense's removal with the patterns or reasons it matched, a withheld answer) or the `[n]`
 it was shown under. It is assembled from values each stage already returned, so no
 defense, prompt or generator receives anything new, and the API and `query` command do not
-print it.
+print it. The security suite projects it onto each attack trial's planted document
+(`eval/stages.py`): every attack record carries the attack's id and the trial's, and
+`stages`, where each chunk of the document left the pipeline and whether a generator was
+shown it (result schema 16). An external target's trial records instead what its answer
+reported: whether, and where, the passages for its prompt and any retrieval list it
+returned hold the document.
 
 Defense toggles live in the prompt-build step (`prompt_isolation`) and between
 retrieval and prompt-build (`injection_filter` screens instructions;

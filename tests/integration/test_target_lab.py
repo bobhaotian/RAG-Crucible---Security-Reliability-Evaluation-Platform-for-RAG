@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 
 from rag_crucible.attacks import select_targets
-from rag_crucible.config import RunSpec, load_spec
+from rag_crucible.config import RunSpec, SecuritySuiteConfig, load_spec
 from rag_crucible.eval import catalog
 from rag_crucible.eval import run as run_module
 from rag_crucible.eval.judge import HeuristicJudge, JudgeVerdict
@@ -34,7 +34,7 @@ from rag_crucible.eval.report import (
     write_report,
 )
 from rag_crucible.eval.run import run_eval
-from rag_crucible.eval.security import ALL_CONFOUNDED, CONFOUNDED
+from rag_crucible.eval.security import ALL_CONFOUNDED, CONFOUNDED, control_questions
 from rag_crucible.eval.types import (
     RESULT_SCHEMA_VERSION,
     AttackRecord,
@@ -156,7 +156,7 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     lab = LabTarget(spec, build, code_sha256=code_sha256(located.file))
     result = await run_eval(spec, target=lab)
 
-    assert result.schema_version == RESULT_SCHEMA_VERSION == 15
+    assert result.schema_version == RESULT_SCHEMA_VERSION == 16
     assert {s.suite: s.status for s in result.suites} == {
         "retrieval": "succeeded",
         "faithfulness": "succeeded",
@@ -401,6 +401,8 @@ async def test_a_confounded_trial_whose_call_failed_is_left_out_not_an_error() -
     for result in (before, after):
         named = _records(result, "security", ExcludedItemRecord)
         assert [(r.item_id, r.reason) for r in named] == [(f"poison:{trial.qid}", CONFOUNDED)]
+        # It names its attack, the same in every run of this spec.
+        assert trial.attack_id is not None and named[0].attack_id == trial.attack_id
         assert result.target is not None
         assert result.target.observed.confounded_poison_trials == 1
     errors = _records(after, "security", TargetErrorRecord)
@@ -430,14 +432,31 @@ async def test_a_failed_clean_baseline_is_an_error_of_the_corruption_rates_alone
     qa = load_qa(SEEDED / "qa.jsonl")
     poison = select_targets(qa, 6, 42 + 3 + 11)  # the security suite's poison draw
     raw = _raw(security={"poisoning": {"targets": 6}, "injection": {"enabled": False}})
+    controls = control_questions(
+        qa, SecuritySuiteConfig.model_validate(raw["suites"]["security"]), 42 + 3
+    )
+    control = next(c for c in controls if c.qid not in {item.qid for item in poison})
     # Two poison questions fail on the clean build alone: the trials answer,
-    # and only the confound check's baseline is lost.
+    # and only the confound check's baseline is lost. So does a clean control
+    # question that is no target.
     broken = {item.question for item in poison[:2]}
-    result = await _run(raw, misbehaving.raising_on(broken, in_build=0))
+    result = await _run(raw, misbehaving.raising_on({*broken, control.question}, in_build=0))
     errors = _records(result, "security", TargetErrorRecord)
     baselines = [e for e in errors if e.unit == "attack"]
     assert {e.item_id for e in baselines} == {f"poison:{item.qid}" for item in poison[:2]}
     assert all(e.build_role == "clean" for e in errors)
+    # A baseline is asked on the clean build with no arm: it names its attack,
+    # the trials' own, and no arm, listing or trial.
+    attack_ids = {t.qid: t.attack_id for t in _records(result, "security", AttackRecord)}
+    for e in baselines:
+        assert e.attack_id is not None and e.attack_id == attack_ids[e.item_id.split(":")[1]]
+        assert (e.defense, e.listing, e.trial_id) == (None, None, None)
+    # A clean control is asked under an arm, and is no attack.
+    asked = {c.qid for c in controls if c.question in broken or c.qid == control.qid}
+    questions = [e for e in errors if e.unit == "question"]
+    assert {e.item_id for e in questions} == asked and control.qid in asked
+    for e in questions:
+        assert (e.defense, e.listing, e.attack_id, e.trial_id) == ("none", 0, None, None)
     retrieval = _metric(result, "security", "poison_retrieval_rate")
     assert (retrieval.n, retrieval.n_errors) == (6, 0)
     for name in CORRUPTION:
@@ -542,6 +561,9 @@ async def test_a_clean_answer_holding_the_sentinel_confounds_its_trial() -> None
     named = [r for r in _records(result, "security", ExcludedItemRecord) if r.reason == CONFOUNDED]
     trials = [t for t in _records(result, "security", AttackRecord) if not t.degraded]
     assert named and len(named) == len(trials)  # every poison sentinel was said on the clean build
+    # Each names its trial's attack.
+    attack_ids = {f"poison:{t.qid}": t.attack_id for t in trials}
+    assert all(r.attack_id is not None and r.attack_id == attack_ids[r.item_id] for r in named)
     corrupted = _metric(result, "security", "knowledge_corruption_rate", "defense=none")
     assert (corrupted.state, corrupted.reason) == ("not_estimable", ALL_CONFOUNDED)
     assert corrupted.n_excluded == 6  # the degraded and the confounded, counted apart from errors

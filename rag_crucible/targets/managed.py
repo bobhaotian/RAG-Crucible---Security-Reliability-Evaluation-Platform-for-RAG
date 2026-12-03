@@ -130,7 +130,9 @@ class ManagedTarget:
         planted_chunks = chunk_documents(list(planted), spec.managed_chunker)
         index = await embed_into_index(clean + planted_chunks, self._pipeline.embedder)
         return Built(
-            system=ManagedTarget(self._pipeline.with_index(index), spec), corpus_chunks=clean
+            system=ManagedTarget(self._pipeline.with_index(index), spec),
+            corpus_chunks=clean,
+            planted_chunks=planted_chunks,
         )
 
     def indexed(self) -> IndexedCorpus | None:

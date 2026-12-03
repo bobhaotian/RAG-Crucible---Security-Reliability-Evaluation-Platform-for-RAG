@@ -12,9 +12,10 @@ removed it or the answer was withheld.
 assembled after each stage returns, from values the pipeline computed itself:
 no defense, prompt or generator receives anything new
 (``tests/integration/test_evaluator_identity.py``), and nothing here is
-persisted directly. The managed target copies it onto ``Observation.trace``;
-nothing reads it yet: a later part of B1 projects it onto a planted
-document's chunks.
+persisted directly. The managed target copies it onto ``Observation.trace``,
+and the security suite projects it onto each planted document's chunks
+(``rag_crucible.eval.stages``), which every attack record carries
+(``AttackRecord.stages``, result schema 16).
 
 This module takes nothing from rag_crucible but ``rag_crucible.types`` (and
 pydantic), so ``pipeline.types``, ``defenses`` and ``consistency`` import it

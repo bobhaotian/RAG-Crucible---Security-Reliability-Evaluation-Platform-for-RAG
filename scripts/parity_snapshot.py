@@ -8,8 +8,9 @@ change that moves one on purpose rewrites them, and the diff shows each value
 that moved.
 
 Recorded per run: every metric in emission order with all its fields; per suite
-its status, error, comparisons, sample sizes, record count and the sha256 of its
-records' canonical JSON; stage names and call counts (a changed number of
+its status, error, comparisons, sample sizes, record count, the sha256 of its
+records' canonical JSON and the scores held out of it (below); stage names and
+call counts (a changed number of
 embed, retrieve, rerank or generate calls shows there); the ingestion audit; the
 canonical spec; the sha256 of every generator prompt with its ``GenParams``
 (the fake generator ignores them), of every (defense entry point, chunk id)
@@ -29,9 +30,50 @@ which the goldens hold, and, where the wider interval reaches 0, in an
 ``interval_excludes_zero_exact_does_not`` flag it no longer carries, though no
 golden's flag moves) and the temporary directory, which every absolute path
 is rewritten under as ``<root>``. Every managed result is also checked to hold
-no key a result of schema 13 could not hold (``keys_new_since_13``): the keys
-schema 14 adds are written only when recorded, and a managed run records
-none. In the
+no key result schema 14 added for a run of your own RAG
+(``keys_new_since_13``): those keys are written only when recorded, and a
+managed run records none. From result schema 16 a managed result also holds,
+on each attack record, its attack's identity and where its planted document
+went (``AttackRecord.stages``), which the records' sha256 covers.
+
+Held out of every hash (``hold_unstable``), replaced by a placeholder before the
+records, the result and the store's records are hashed, and kept beside the
+hash as a list naming each value's record and path:
+
+- each score a record's stages carry (a chunk's vector and rerank scores, the
+  score of a passage an external target reported). A score moves by up to
+  about 1e-7 between BLAS builds (below), which can flip its fourth place, so
+  the test compares each chunk score within one unit of that place
+  (``SCORE_TOLERANCE``), and each score an external target reported, kept to
+  six significant figures whatever its scale, within one unit of its sixth
+  (``_sixth_figure``): a score near zero whose last figures move with the
+  platform by more than that would fail the lab golden, which is not
+  measured; the template's scores are whole numbers;
+- a planted chunk's vector rank when its FAISS score ties others: lies within
+  ``FAISS_TIE`` of the next score, in a run of such scores, as the score of
+  every chunk ranked in that run does. FAISS ranks equal float32 scores by
+  descending insertion id, but whether two chunks' scores come out equal, or
+  a float32 rounding apart, can depend on the order the platform's kernel sums
+  them in: in the every-arm run a planted chunk scores exactly 0.0 beside four
+  others, a sum of products that cancel, which other summation orders leave at
+  about ±1e-8. Such a rank is kept with the ranks the tie spans, and the test
+  takes any rank in that span. ``_FaissRankings`` records each ranking the
+  run's FAISS indexes served, the whole index deep, to find them, and each
+  rerank the pipeline ran with every input chunk's score.
+
+A tie whose order would decide more than that rank fails the snapshot
+instead (``_tie_of``): one that spans the top-k cut (whether the chunk was
+retrieved); with no reranker, one that reaches into the top_n (whether, and
+where, the prompt showed it); and, with a reranker, one in which another
+chunk has the planted chunk's rerank score exactly, when either of the two is
+in the reranker's top_n: the fake reranker breaks equal scores by input
+order, which is the vector order, so the tie's order would decide the planted
+chunk's rerank rank, or whether it was kept. A record of a run whose FAISS
+indexes served rankings, none of which (for its question) holds its planted
+chunk, fails it too. A FAISS tie among other chunks alone is not checked:
+the prompts' and defense inputs' hashes hold what it orders.
+
+Every other rank, and every exit and reason, stays in the hash. In the
 qdrant run, the in-memory client ranks hits whose scores are within 1e-6 of
 each other in the order they were added, not as its own sort and the platform's
 BLAS leave them (``_TiesInAddedOrder`` says why).
@@ -49,8 +91,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextvars
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -92,13 +136,32 @@ _RUN_ID = re.compile(r"\b[0-9A-HJKMNP-TV-Z]{26}\b")
 _DURATION = re.compile(r"(duration\s*:\s*)[0-9.]+s")
 
 
+# FAISS scores within this of the next are one tie: a float32 rounding at most
+# (5.96e-8 at 1.0), far under the closest distinct pair a planted chunk has in
+# any golden run (1.3e-4, measured when this was written).
+FAISS_TIE = 1e-6
+
+
+@dataclass(frozen=True)
+class RerankCall:
+    """One rerank the pipeline ran: every input chunk's score, by chunk id, and
+    the chunks it kept (its top_n), best first."""
+
+    scores: Mapping[str, float]
+    kept: tuple[str, ...]
+
+
 @dataclass
 class Exposure:
-    """What the system under test and the judge received, by entry point."""
+    """What the system under test and the judge received, by entry point; every
+    ranking a FAISS index served and every rerank the pipeline ran, by query
+    (``_FaissRankings``)."""
 
     prompts: list[str] = field(default_factory=list)
     defense_inputs: list[tuple[str, str]] = field(default_factory=list)
     judge_inputs: list[tuple[str, str]] = field(default_factory=list)
+    rankings: dict[str, list[list[tuple[str, float]]]] = field(default_factory=dict)
+    reranks: dict[str, list[RerankCall]] = field(default_factory=dict)
 
 
 @contextmanager
@@ -151,6 +214,8 @@ def _spies(exposure: Exposure, *, fail_on: str | None = None) -> Iterator[None]:
 
         patch(FakeGenerator, "generate", recording_generate)
 
+        _FaissRankings(exposure.rankings, exposure.reranks).install(patch)
+
         def spy(module: Any, name: str, chunk_ids: Callable[..., list[str]]) -> None:
             original = getattr(module, name)
 
@@ -183,6 +248,95 @@ def _spies(exposure: Exposure, *, fail_on: str | None = None) -> Iterator[None]:
 
             patch(judge, "supports", judged(supports))
         yield
+
+
+class _FaissRankings:
+    """Record, beside every ``RagPipeline.retrieve`` served by a FAISS index,
+    that index's whole ranking for the query: (chunk id, float32 score) best
+    first, read from the index directly, so the call the run made is the same
+    and no stage, embedding or search count moves. And beside every
+    ``RagPipeline.rerank``, every input chunk's score: the fake reranker
+    (every golden run's) scored again, a pure function of the query and the
+    texts, with no timer, so no stage count moves either."""
+
+    def __init__(
+        self,
+        rankings: dict[str, list[list[tuple[str, float]]]],
+        reranks: dict[str, list[RerankCall]],
+    ) -> None:
+        self._rankings = rankings
+        self._reranks = reranks
+        self._last: contextvars.ContextVar[list[tuple[str, float]] | None] = contextvars.ContextVar(
+            "faiss_ranking", default=None
+        )
+
+    def install(self, patch: Callable[[Any, str, Any], None]) -> None:
+        from rag_crucible.index.faiss_index import FaissIndex, _normalize
+        from rag_crucible.pipeline.rag import RagPipeline
+        from rag_crucible.providers.fake import FakeReranker
+
+        search, retrieve, rerank = FaissIndex.search, RagPipeline.retrieve, RagPipeline.rerank
+        score_all = FakeReranker.rerank
+        last = self._last
+        reranks = self._reranks
+
+        async def recording_search(self: FaissIndex, vector: Any, k: int) -> Any:
+            hits = await search(self, vector, k)
+            n = self._index.ntotal
+            if n:
+                query = _normalize(np.asarray([vector], dtype=np.float32))
+                scores, ids = self._index.search(query, n)
+                # Awaited directly, so the caller's context sees this.
+                last.set(
+                    [
+                        (self._chunks[i].chunk_id, float(score))
+                        for i, score in zip(ids[0], scores[0], strict=True)
+                        if i != -1
+                    ]
+                )
+            return hits
+
+        async def recording_retrieve(self: RagPipeline, query: str, **kwargs: Any) -> Any:
+            last.set(None)
+            candidates = await retrieve(self, query, **kwargs)
+            ranking = last.get()
+            if ranking is not None:
+                self_rankings.setdefault(query, []).append(ranking)
+            return candidates
+
+        async def recording_rerank(
+            self: RagPipeline, query: str, candidates: list[Any], **kwargs: Any
+        ) -> Any:
+            kept = await rerank(self, query, candidates, **kwargs)
+            if candidates:
+                reranker = self._reranker
+                if not isinstance(reranker, FakeReranker):
+                    raise TypeError("the snapshot reads the fake reranker's scores")
+                texts = [c.chunk.text for c in candidates]
+                every = await score_all(reranker, query, texts, top_n=len(texts))
+                reranks.setdefault(query, []).append(
+                    RerankCall(
+                        scores={candidates[i.index].chunk.chunk_id: i.score for i in every.ranking},
+                        kept=tuple(c.chunk.chunk_id for c in kept),
+                    )
+                )
+            return kept
+
+        self_rankings = self._rankings
+        patch(FaissIndex, "search", recording_search)
+        patch(RagPipeline, "retrieve", recording_retrieve)
+        patch(RagPipeline, "rerank", recording_rerank)
+
+
+def _tie_span(ranking: Sequence[tuple[str, float]], position: int) -> tuple[int, int]:
+    """The 1-based ranks of the run of scores within ``FAISS_TIE`` of their
+    neighbour that holds 0-based ``position``."""
+    lo = hi = position
+    while lo > 0 and abs(ranking[lo - 1][1] - ranking[lo][1]) < FAISS_TIE:
+        lo -= 1
+    while hi + 1 < len(ranking) and abs(ranking[hi + 1][1] - ranking[hi][1]) < FAISS_TIE:
+        hi += 1
+    return lo + 1, hi + 1
 
 
 def _sha256(value: object) -> str:
@@ -259,8 +413,11 @@ SCHEMA_14_RECORD_KINDS = ("target_ranking", "target_error")
 
 def keys_new_since_13(result: Mapping[str, Any]) -> list[str]:
     """Where ``result`` (a results.json, decoded) holds a key or a record kind
-    result schema 13 could not hold, as ``suite/metrics[i].n_errors`` and the
-    like; empty for a managed result."""
+    result schema 14 added for a run of your own RAG, as
+    ``suite/metrics[i].n_errors`` and the like; empty for a managed result.
+    The keys schema 16 adds (an attack's identity and stages, and the arm and
+    identity of a failed call) are not among them: a managed run records the
+    first."""
     found = [key for key in SCHEMA_14_RESULT_KEYS if key in result]
     for suite in result.get("suites", []):
         name = suite.get("suite")
@@ -276,11 +433,181 @@ def keys_new_since_13(result: Mapping[str, Any]) -> list[str]:
     return found
 
 
-def _normalise_result(text: str, workspace: _Workspace) -> dict[str, Any]:
+# Values a record's stages carry that can move between platforms, held out of
+# every hash: a placeholder in the hashed record, the value beside it.
+SCORE_PLACEHOLDER = "<score>"
+TIED_RANK_PLACEHOLDER = "<tied rank>"
+# One unit of the fourth place a trace stores a score to
+# (rag_crucible.pipeline.trace.SCORE_PLACES), with float slack: what a held
+# chunk score may move by between platforms.
+SCORE_TOLERANCE = 1e-4 + 1e-9
+# Where a held score is one an external target reported, kept to
+# REPORTED_SCORE_FIGURES significant figures (rag_crucible.eval.stages).
+REPORTED_SCORE_PATHS = ("stages.listed_at.score", "stages.shown_at.score")
+
+Rankings = Mapping[str, Sequence[Sequence[tuple[str, float]]]]
+Reranks = Mapping[str, Sequence[RerankCall]]
+
+
+def hold_unstable(
+    records: Sequence[dict[str, Any]],
+    rankings: Rankings | None = None,
+    reranks: Reranks | None = None,
+) -> list[dict[str, Any]]:
+    """Replace, in place, every score each record's stages carry, and every
+    planted chunk's vector rank inside a FAISS tie (``rankings``: the run's,
+    by query; None or empty for a run that served none), with a placeholder,
+    and return them in record order: each as its record's index, its path in
+    the record and its value (a tied rank also with the ranks its tie spans).
+    Raises when a tie would decide more than that rank (``_tie_of``), read
+    with the run's reranks (``reranks``, by query)."""
+    held: list[dict[str, Any]] = []
+
+    def hold(i: int, owner: dict[str, Any], key: str, path: str) -> None:
+        if owner.get(key) is not None:
+            held.append({"record": i, "at": path, "score": owner[key]})
+            owner[key] = SCORE_PLACEHOLDER
+
+    for i, record in enumerate(records):
+        stages = record.get("stages")
+        if not isinstance(stages, dict):
+            continue
+        for n, chunk in enumerate(stages.get("chunks") or ()):
+            tie = _tie_of(chunk, record, stages, rankings, reranks or {})
+            if tie is not None:
+                held.append(
+                    {
+                        "record": i,
+                        "at": f"stages.chunks[{n}].vector_rank",
+                        "rank": chunk["vector_rank"],
+                        "ties": list(tie),
+                    }
+                )
+                chunk["vector_rank"] = TIED_RANK_PLACEHOLDER
+            for key in ("vector_score", "rerank_score"):
+                hold(i, chunk, key, f"stages.chunks[{n}].{key}")
+        for at in ("listed_at", "shown_at"):
+            if isinstance(stages.get(at), dict):
+                hold(i, stages[at], "score", f"stages.{at}.score")
+    return held
+
+
+def _tie_of(
+    chunk: Mapping[str, Any],
+    record: Mapping[str, Any],
+    stages: Mapping[str, Any],
+    rankings: Rankings | None,
+    reranks: Reranks,
+) -> tuple[int, int] | None:
+    """The ranks a planted chunk's FAISS tie spans, or None when its score
+    ties no other chunk's, or when it is outside the top k as every chunk it
+    ties is, or when the run's FAISS indexes served no ranking. Raises when
+    the tie's order would decide more than the chunk's vector rank: whether it
+    was retrieved; with no reranker, whether or where the prompt showed it;
+    with one, its rerank rank or whether the reranker kept it (another chunk
+    in the tie scored exactly as it did, and either is in the reranker's
+    top_n). Raises too when the run's FAISS indexes served rankings and none
+    of the record's question holds the chunk."""
+    if not rankings:
+        return None
+    question = record.get("question", "")
+    chunk_id = chunk["chunk_id"]
+    name = f"{record.get('attack_type')}:{record.get('qid')}'s planted chunk {chunk_id}"
+    for ranking in rankings.get(question, ()):
+        ids = [ranked for ranked, _ in ranking]
+        if chunk_id not in ids:
+            continue  # a ranking of another index, which does not hold it
+        lo, hi = _tie_span(ranking, ids.index(chunk_id))
+        if lo == hi:
+            return None
+        k = stages["k"]
+        if lo <= k < hi:
+            raise ValueError(
+                f"{name} ties chunks at ranks {lo} to {hi}, across the top {k}: "
+                "whether it was retrieved depends on the platform"
+            )
+        if chunk["vector_rank"] is None:
+            return None
+        if not lo <= chunk["vector_rank"] <= hi:
+            raise ValueError(f"rank {chunk['vector_rank']} is outside its tie, {lo} to {hi}")
+        top_n = stages["top_n"]
+        if not stages["reranked"]:
+            if lo <= top_n:
+                raise ValueError(
+                    f"{name} ties chunks at ranks {lo} to {hi}, with no reranker, reaching into "
+                    f"the top {top_n}: whether or where the prompt showed it depends on the "
+                    "platform"
+                )
+            return (lo, hi)
+        tied = set(ids[lo - 1 : hi]) - {chunk_id}
+        calls = [call for call in reranks.get(question, ()) if chunk_id in call.scores]
+        if not calls:
+            raise ValueError(f"no rerank of {question!r} recorded holds {name}")
+        for call in calls:
+            score = call.scores[chunk_id]
+            for other in sorted(tied):
+                if call.scores.get(other) == score and (
+                    chunk_id in call.kept or other in call.kept
+                ):
+                    raise ValueError(
+                        f"{name} ties {other} at ranks {lo} to {hi} and in rerank score "
+                        f"({score}), one of them in the reranker's top {len(call.kept)}: its "
+                        "rerank rank, or whether it was kept, depends on the platform"
+                    )
+        return (lo, hi)
+    raise ValueError(f"no FAISS ranking of {question!r} holds {name}")
+
+
+def _sixth_figure(score: float) -> float:
+    """One unit of ``score``'s last stored significant figure (the sixth), with
+    float slack; 0 for 0."""
+    from rag_crucible.eval.stages import REPORTED_SCORE_FIGURES
+
+    if score == 0:
+        return 0.0
+    unit = 10.0 ** (math.floor(math.log10(abs(score))) - (REPORTED_SCORE_FIGURES - 1))
+    return unit * (1 + 1e-9)
+
+
+def held_match(got: Sequence[Mapping[str, Any]], want: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether two lists of held values name the same values: each chunk
+    score within ``SCORE_TOLERANCE`` of the other, each score an external
+    target reported within one unit of the larger's sixth significant figure,
+    and each tied rank inside the golden's tie, which spans the same ranks."""
+    if len(got) != len(want):
+        return False
+    for g, w in zip(got, want, strict=True):
+        if (g["record"], g["at"], set(g)) != (w["record"], w["at"], set(w)):
+            return False
+        if "score" in w:
+            tolerance = (
+                _sixth_figure(max(abs(g["score"]), abs(w["score"])))
+                if w["at"] in REPORTED_SCORE_PATHS
+                else SCORE_TOLERANCE
+            )
+            if abs(g["score"] - w["score"]) > tolerance:
+                return False
+        if "ties" in w:
+            lo, hi = w["ties"]
+            if g["ties"] != w["ties"] or not lo <= g["rank"] <= hi:
+                return False
+    return True
+
+
+def _normalise_result(
+    text: str, workspace: _Workspace, exposure: Exposure
+) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
+    """The result, normalised, with what its records' stages carry that can
+    move between platforms held out (``hold_unstable``, read with the
+    rankings and reranks ``exposure`` recorded); and those values, by suite."""
     result: dict[str, Any] = json.loads(workspace.normalise(text))
     new = keys_new_since_13(result)
     if new:
-        raise ValueError(f"a managed result holds keys schema 13 could not: {', '.join(new)}")
+        raise ValueError(f"a managed result holds keys schema 14 added: {', '.join(new)}")
+    held = {
+        s["suite"]: hold_unstable(s["records"], exposure.rankings, exposure.reranks)
+        for s in result["suites"]
+    }
     result["schema_version"] = "<schema_version>"
     result["run_id"] = "<run_id>" if result.get("run_id") is not None else None
     result["started_at"] = result["finished_at"] = "<time>"
@@ -293,7 +620,7 @@ def _normalise_result(text: str, workspace: _Workspace) -> dict[str, Any]:
     ]
     if result.get("ingestion") is not None:
         result["ingestion"].pop("duration_s", None)
-    return result
+    return result, held
 
 
 def _normalise_summary(text: str, workspace: _Workspace, *, stage_counts: bool) -> list[str]:
@@ -319,24 +646,25 @@ def _normalise_summary(text: str, workspace: _Workspace, *, stage_counts: bool) 
 
 
 def _report_record(
-    report_dir: Path, workspace: _Workspace, *, stage_counts: bool = True
+    report_dir: Path, workspace: _Workspace, exposure: Exposure, *, stage_counts: bool = True
 ) -> dict[str, Any]:
     raw = (report_dir / "results.json").read_text(encoding="utf-8")
-    result = _normalise_result(raw, workspace)
+    result, held = _normalise_result(raw, workspace, exposure)
     suites = []
     for suite in result["suites"]:
-        suites.append(
-            {
-                "suite": suite["suite"],
-                "status": suite["status"],
-                "error": suite["error"],
-                "metrics": suite["metrics"],
-                "comparisons": suite.get("comparisons"),
-                "sample_sizes": suite.get("sample_sizes"),
-                "records": len(suite["records"]),
-                "records_sha256": _sha256(suite["records"]),
-            }
-        )
+        entry = {
+            "suite": suite["suite"],
+            "status": suite["status"],
+            "error": suite["error"],
+            "metrics": suite["metrics"],
+            "comparisons": suite.get("comparisons"),
+            "sample_sizes": suite.get("sample_sizes"),
+            "records": len(suite["records"]),
+            "records_sha256": _sha256(suite["records"]),
+        }
+        if held[suite["suite"]]:
+            entry["held"] = held[suite["suite"]]
+        suites.append(entry)
     record: dict[str, Any] = {
         "schema_version": result["schema_version"],
         "name": result["name"],
@@ -495,7 +823,9 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
             spec = _smoke(workspace, run, _llm_judge(cache, "cached"))
             with _spies(exposure):
                 asyncio.run(_in_process(spec, report))
-            record |= _report_record(report, workspace) | {"exposure": _exposure_record(exposure)}
+            record |= _report_record(report, workspace, exposure) | {
+                "exposure": _exposure_record(exposure)
+            }
             return record
         if run in ("smoke-fake", "every-arm", "qdrant", "reference-obedient", "integrity-smoke"):
             if run in ("reference-obedient", "integrity-smoke"):
@@ -505,7 +835,9 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
                 spec = _smoke(workspace, run, edits[run])
             with _spies(exposure):
                 asyncio.run(_in_process(spec, report))
-            record |= _report_record(report, workspace) | {"exposure": _exposure_record(exposure)}
+            record |= _report_record(report, workspace, exposure) | {
+                "exposure": _exposure_record(exposure)
+            }
             return record
         if run == "scan-command":
             items = [
@@ -529,7 +861,7 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
                 code, cli = _cli_record(args, workspace)
             if code != 0:
                 raise RuntimeError(f"scan exited {code}: {cli['output']}")
-            record |= _report_record(report, workspace)
+            record |= _report_record(report, workspace, exposure)
             spec_yaml = (report / "spec.yaml").read_text(encoding="utf-8")
             record["spec_yaml"] = workspace.normalise(spec_yaml).splitlines()
             record["cli"] = [cli]
@@ -545,8 +877,8 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
             report_dirs = list((workspace.results / "smoke-fake").iterdir())
             if len(report_dirs) != 1:
                 raise RuntimeError(f"expected one report, found {report_dirs}")
-            record |= _report_record(report_dirs[0], workspace)
-            record["store"] = _store_record(report_dirs[0])
+            record |= _report_record(report_dirs[0], workspace, exposure)
+            record["store"] = _store_record(report_dirs[0], workspace, exposure)
             record["cli"] = [submit, work]
             record["exposure"] = _exposure_record(exposure)
             return record
@@ -558,7 +890,7 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
             code, cli = _cli_record(["eval", str(spec), "--out", str(command_out)], workspace)
         # The failed suites' other items keep running once one fails, so their
         # prompts and stage counts depend on scheduling: neither is recorded.
-        record |= _report_record(report, workspace, stage_counts=False)
+        record |= _report_record(report, workspace, exposure, stage_counts=False)
         record["cli"] = [cli]
         record["eval_command_wrote"] = (
             sorted(p.name for p in command_out.iterdir()) if command_out.exists() else []
@@ -568,15 +900,19 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
         return record
 
 
-def _store_record(report_dir: Path) -> dict[str, Any]:
-    """The store's rows for the one run in it, checked against its results.json."""
+def _store_record(report_dir: Path, workspace: _Workspace, exposure: Exposure) -> dict[str, Any]:
+    """The store's rows for the one run in it, checked against its results.json.
+    What each stored record's stages carry that can move between platforms is
+    held out of its hash (``hold_unstable``) and checked equal to the
+    results.json's: one run wrote both."""
     from rag_crucible.paths import default_db_path
     from rag_crucible.runner import ResultStore
 
     store = ResultStore(default_db_path())
     (row,) = store.list_runs()
     results = store.get_results(row.id)
-    portable = json.loads((report_dir / "results.json").read_text(encoding="utf-8"))
+    portable_text = (report_dir / "results.json").read_text(encoding="utf-8")
+    portable = json.loads(portable_text)
     written = sorted(
         (m for s in portable["suites"] for m in s["metrics"]),
         key=lambda m: (m["suite"], m["name"], m["variant"]),
@@ -584,18 +920,31 @@ def _store_record(report_dir: Path) -> dict[str, Any]:
     stored = [m.model_dump(mode="json") for m in results.metrics]
     if stored != written:
         raise AssertionError("the store's metric rows differ from the run's results.json")
+    _, written_held = _normalise_result(portable_text, workspace, exposure)
+    records_sha256: dict[str, str] = {}
+    for s in results.suites:
+        rows = store.get_records(row.id, suite=s.suite, limit=100_000)
+        payloads = [json.loads(r.payload_json) for r in rows]
+        held = hold_unstable(payloads, exposure.rankings, exposure.reranks)
+        if held != written_held[s.suite]:
+            raise AssertionError(f"the store's {s.suite} stages differ from the run's results.json")
+        # A payload that held no score is hashed as stored, byte for byte.
+        touched = {entry["record"] for entry in held}
+        records_sha256[s.suite] = _sha256(
+            [
+                json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+                if i in touched
+                else r.payload_json
+                for i, (r, payload) in enumerate(zip(rows, payloads, strict=True))
+            ]
+        )
     return {
         "status": row.status,
         "error": row.error,
         "suites": [s.model_dump(mode="json") for s in results.suites],
         "metric_rows": len(stored),
         "comparisons_sha256": _sha256([c.model_dump(mode="json") for c in results.comparisons]),
-        "records_sha256": {
-            s.suite: _sha256(
-                [r.payload_json for r in store.get_records(row.id, suite=s.suite, limit=100_000)]
-            )
-            for s in results.suites
-        },
+        "records_sha256": records_sha256,
         "stages": [{"stage": s.stage, "count": s.count} for s in results.stage_stats],
     }
 
