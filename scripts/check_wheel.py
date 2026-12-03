@@ -1,6 +1,6 @@
 """Assert a built wheel ships only the rag_crucible package and one console
 script, and carries the examples `rag-crucible init` copies out and the
-template `rag-crucible init --target` writes.
+template and service `rag-crucible init --target` writes.
 
 The package was renamed because a published distribution (crucible-security)
 ships a top-level ``crucible/`` and a ``crucible`` entry point, and installing
@@ -33,6 +33,7 @@ REQUIRED_EXAMPLES = (
     f"{EXAMPLES}datasets/seeded/qa.jsonl",
     f"{EXAMPLES}datasets/seeded/judgments.jsonl",
     f"{EXAMPLES}targets/crucible_target.py",
+    f"{EXAMPLES}targets/http_service.py",
 )
 CORPUS = f"{EXAMPLES}datasets/seeded/corpus/"
 

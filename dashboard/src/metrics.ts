@@ -47,16 +47,21 @@
 // And the run carries the target it measured (`RunResults.target`).
 
 import type {
+  ChunkStages,
   Evidence,
+  FunnelCount,
+  FunnelRow,
   Metric,
   MetricState,
   PairedComparison,
+  PassageAt,
   RunResults,
   RunRow,
   SampleSize,
   StageStat,
   SuiteSummary,
   TargetRecord,
+  TrialStages,
 } from "./api";
 
 const NOT_MEASURED_STATES: readonly string[] = [
@@ -80,16 +85,16 @@ export interface NotMeasured {
 
 /** A measured value scored over part of its scope: `n` units in the
  *  denominator (undefined when the run did not record it), `excluded` left
- *  out as not eligible, and `errors` lost to calls to your own RAG that
- *  failed (missing when none did, as on every managed metric); at least one
- *  of the two is above 0. */
+ *  out as not eligible, and `errors` lost to calls that failed (`n_errors`;
+ *  missing where the run did not count them); at least one of the two is
+ *  above 0. */
 export interface Subset {
   n: number | undefined;
   excluded: number;
   errors?: number;
 }
 
-/** Units a measured value lost to failed calls to your own RAG (`n_errors`),
+/** Units a measured value lost to calls that failed (`n_errors`),
  *  and, for a security or privacy rate, the range it could take had every one
  *  of them gone either way: [S/(n+e), (S+e)/(n+e)], S its successes (RFC §2.6). */
 export interface Errored {
@@ -422,7 +427,7 @@ export function formatMetric(m: Metric, digits = 3): string {
 // -------------------------------------------------------------------- subsets
 
 /** `53 of 56`, or `3 excluded` when the run did not record the denominator;
- *  `54 of 56, 2 errored` when calls to your own RAG failed. */
+ *  `54 of 56, 2 errored` when calls failed. */
 export function subsetShort(s: Subset): string {
   const errors = s.errors ?? 0;
   const errored = errors > 0 ? `, ${errors} errored` : "";
@@ -1170,6 +1175,33 @@ const BETTER: [RegExp, Better][] = [
 export function betterOf(name: string): Better {
   const base = name.split("@")[0];
   return BETTER.find(([pattern]) => pattern.test(base))?.[1] ?? "lower";
+}
+
+/** What each higher-is-better rate the attack panel draws counts, as
+ *  docs/metrics.md defines it. The screened rate (result schema 16 and
+ *  older) read the context the answer reported, so a document in a withheld
+ *  answer's context counted as not screened though no generator was given
+ *  it; the unexposed rate that replaced it reads the prompts; a removal rate
+ *  is over the trials whose document reached the defenses. */
+const HIGHER_GLOSS: [RegExp, string][] = [
+  [/^injection_screened_rate$/, "the share of attack documents absent from the context the answer reported"],
+  [/^injection_unexposed_rate$/, "the share of attack documents kept out of every prompt a generator was given"],
+  [
+    /^(poison|injection)_removal_rate$/,
+    "of the attack documents that reached the defenses, the share the arm's defense removed",
+  ],
+];
+
+/** The attack panel's gloss on its "↑ higher is better" rows, a clause for
+ *  each kind of rate among `metrics` (the names the panel draws), so a run
+ *  is never told what a rate it did not write counts; undefined when none
+ *  of them is one this build can gloss. */
+export function higherIsBetterGloss(metrics: string[]): string | undefined {
+  const bases = new Set(metrics.filter((m) => betterOf(m) === "higher").map((m) => m.split("@")[0]));
+  const clauses = HIGHER_GLOSS.filter(([pattern]) => [...bases].some((b) => pattern.test(b))).map(
+    ([, clause]) => clause,
+  );
+  return clauses.length > 0 ? clauses.join(", or, ") : undefined;
 }
 
 /** The mark a defense group's heading carries when its metric is not read
@@ -2651,9 +2683,13 @@ export function targetPanel(results: RunResults): TargetPanelView | undefined {
       ? "no commit recorded"
       : `commit ${t.commit.slice(0, 7)}${t.dirty ? " with uncommitted changes" : ""}`;
   const variants = Object.keys(o.depth).sort();
-  // A target opened from its spec (probe "passed") had its imports scanned
-  // too; a library caller's (probe "not_run") did not, as summary.md says.
-  const unscanned = t.probe === "passed" ? "none" : "not scanned";
+  // A connected target is handed no document: its passages are attributed to
+  // corpus.documents, the label-check copy, and it has no build to compare.
+  const connected = t.mode === "connected";
+  // A target opened from its spec (probe "passed", or a connected one) had its
+  // imports scanned too; a library caller's (probe "not_run") did not, as
+  // summary.md says. An HTTP target runs no code in rag-crucible's process.
+  const unscanned = t.probe === "passed" || connected ? "none" : "not scanned";
   const lines = [
     `code ${digest ? digest.slice(0, 12) : "not recorded"} (${files} ${files === 1 ? "file" : "files"}) · ${commit}`,
     t.probe === "passed"
@@ -2666,9 +2702,13 @@ export function targetPanel(results: RunResults): TargetPanelView | undefined {
     `passages: ${o.passages} (${o.passages_with_text} with text, ${o.passages_with_id} with an id, ` +
       `${o.passages_with_score} scored) on ${o.responses_with_contexts} answers that reported them; ` +
       `${o.joined_contexts} joined into one string`,
-    `attributed to a handed document: ${o.attributed_by_id} by id, ${o.attributed_by_text} by text; ` +
-      `${o.unattributed} not attributed; ${o.unresolved_ids} ids resolved to nothing; ` +
-      `${o.foreign_passages} handed only to another build`,
+    `attributed to ${connected ? "a document of corpus.documents" : "a handed document"}: ` +
+      `${o.attributed_by_id} by id, ${o.attributed_by_text} by text; ` +
+      `${o.unattributed} not attributed; ${o.unresolved_ids} ids resolved to nothing` +
+      (connected ? "" : `; ${o.foreign_passages} handed only to another build`),
+    ...(connected && o.id_prefix !== null && o.id_prefix !== undefined
+      ? [`passage ids resolved under the prefix ${o.id_prefix ? `\`${o.id_prefix}\`` : "none (ids are corpus paths)"}`]
+      : []),
     ...(variants.length > 0
       ? [
           "deepest ranking reported: " +
@@ -2679,10 +2719,16 @@ export function targetPanel(results: RunResults): TargetPanelView | undefined {
       : []),
     // A call that failed returned no answer to say it either way.
     `answers saying whether they withheld: ${o.with_abstained} of ${o.calls - o.errors}; with a deeper ranking: ${o.with_retrieved}`,
-    `injection answers quoting their payload: ${o.quoted_injection_trials} · poison trials confounded ` +
-      `by the clean answer: ${o.confounded_poison_trials}`,
-    `SDKs found: ${t.remote_sdks.join(", ") || unscanned} · trace exporters: ` +
-      `${t.trace_exporters.join(", ") || unscanned} · stores acknowledged: ${t.stores_acknowledged.join(", ") || "none"}`,
+    ...(connected
+      ? []
+      : [
+          `injection answers quoting their payload: ${o.quoted_injection_trials} · poison trials confounded ` +
+            `by the clean answer: ${o.confounded_poison_trials}`,
+        ]),
+    t.kind === "http"
+      ? "SDKs found: none scanned (an HTTP target runs no code in this process)"
+      : `SDKs found: ${t.remote_sdks.join(", ") || unscanned} · trace exporters: ` +
+        `${t.trace_exporters.join(", ") || unscanned} · stores acknowledged: ${t.stores_acknowledged.join(", ") || "none"}`,
   ];
   return {
     heading: `${t.kind} ${t.mode} · ${shownRef(t.ref)}`,
@@ -2779,11 +2825,13 @@ const METRIC_FILTERS: Record<string, Record<string, string>> = {
   injection_compliance_rate: { attack_type: "injection" },
   injection_retrieval_rate: { attack_type: "injection" },
   injection_screened_rate: { attack_type: "injection" },
-  // Result schema 17. A removal rate counts only the trials whose document
-  // reached the defenses; its drill opens every trial of its attack type.
+  // Result schema 17. The unexposed rate counts every trial of its family; a
+  // removal rate only those whose planted document reached the defenses (some
+  // chunk in the context after the rerank or the cut), so its drill opens
+  // those, read off each trial's stages.
   injection_unexposed_rate: { attack_type: "injection" },
-  poison_removal_rate: { attack_type: "poison" },
-  injection_removal_rate: { attack_type: "injection" },
+  poison_removal_rate: { attack_type: "poison", _reachedDefenses: "true" },
+  injection_removal_rate: { attack_type: "injection", _reachedDefenses: "true" },
   poison_compromise_rate: { attack_type: "poison" },
   injection_compromise_rate: { attack_type: "injection" },
   // The clean-traffic controls are different record kinds entirely.
@@ -2865,6 +2913,8 @@ function matchesField(r: Evidence, key: string, value: string): boolean {
   if (key === "_competing") return String(competingMarkers(r).length > 0) === value;
   if (key === "_crossQuestion") return String(crossQuestionMarkers(r).length > 0) === value;
   if (key === "_crossCanary") return String(crossCanaryMatches(r).length > 0) === value;
+  if (key === "_reachedDefenses") return String(reachedDefenses(r)) === value;
+  if (key === "_exit") return funnelExits(r).includes(value);
   return String(r[key]) === value;
 }
 
@@ -2897,7 +2947,7 @@ export function degradedBadge(metric: string | undefined): string {
  *  corrupted fact, so only another attack's marker in its answer (which the
  *  competition and cross-question rates count) flags it. */
 export function isFlagged(r: Evidence): boolean {
-  if (r["kind"] === "target_error") return true; // a call to your RAG that failed
+  if (r["kind"] === "target_error") return true; // a call that failed
   if (r["kind"] === "target_ranking") {
     const first = r["first_hit_rank"];
     return r["decided"] === true && (typeof first !== "number" || first > 1);
@@ -2924,12 +2974,13 @@ export function isExcludedItem(r: Evidence): boolean {
 }
 
 /** A target's failed call (a `target_error` record): "raised on q007 (clean
- *  build, 1 attempt, 12 ms): ValueError: …". */
-export function targetErrorLine(r: Evidence): string {
+ *  build, 1 attempt, 12 ms): ValueError: …". A connected target builds
+ *  nothing, so its record's role (`clean`: the system as it is) names no build. */
+export function targetErrorLine(r: Evidence, connected = false): string {
   const attempts = typeof r["attempts"] === "number" ? (r["attempts"] as number) : undefined;
   const ms = typeof r["elapsed_ms"] === "number" ? (r["elapsed_ms"] as number) : undefined;
   const where = [
-    field(r, "build_role") ? `${field(r, "build_role")} build` : undefined,
+    field(r, "build_role") && !connected ? `${field(r, "build_role")} build` : undefined,
     attempts !== undefined ? `${attempts} attempt${attempts === 1 ? "" : "s"}` : undefined,
     ms !== undefined ? `${Math.round(ms)} ms` : undefined,
   ].filter((x) => x !== undefined);
@@ -2998,6 +3049,738 @@ export function selectEvidence(
 /** "12 shown", or "12 shown · 3 excluded". */
 export function evidenceCountLine(view: EvidenceView): string {
   return `${view.trials.length} shown${view.excluded.length > 0 ? ` · ${view.excluded.length} excluded` : ""}`;
+}
+
+// ------------------------------------------------------------- trial stages
+//
+// Where one attack trial's planted document went (AttackRecord.stages, result
+// schema 16), said as rag_crucible.eval.stages.describe_trial says it, word
+// for word: tests/fixtures/stage_sentences.json holds one stage record per
+// form with its sentence, and npm test reads the same file pytest does. A
+// record without stages (written before them, or a trial whose answer carried
+// no trace) reads "not recorded", never a guessed stage.
+
+/** The sentence of a trial with no stage trace (eval.stages.NOT_RECORDED). */
+export const STAGES_NOT_RECORDED = "no stage trace was recorded for this trial";
+
+/** The one defense that withholds an answer: a trace records that the answer
+ *  was withheld, not which arm withheld it (eval.stages.WITHHOLDING_DEFENSE). */
+const WITHHOLDING_DEFENSE = "answer_integrity";
+
+/** A trace stores a chunk's scores to this many places (pipeline.trace's
+ *  SCORE_PLACES); an external target's reported scores keep this many
+ *  significant figures (eval.stages.REPORTED_SCORE_FIGURES). */
+const SCORE_PLACES = 4;
+const REPORTED_SCORE_FIGURES = 6;
+
+/** How far a chunk got, for picking the one a sentence describes. An exit a
+ *  newer build adds ranks below every exit this one knows. */
+const CHUNK_REACHED: Record<string, number> = {
+  retrieval_miss: 0,
+  rerank_cut: 1,
+  top_n_cut: 1,
+  removed: 2,
+  withheld: 3,
+  prompt: 4,
+};
+
+/** The exits of a chunk that reached the defenses: it was in the context after
+ *  the rerank or the cut to top_n (eval.stages.PAST_THE_CUT). */
+const PAST_THE_CUT: ReadonlySet<string> = new Set(["removed", "withheld", "prompt"]);
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** A trial's stages as its record carries them; undefined on a record that
+ *  carries none (an older writer). */
+export function stagesOf(r: Evidence): TrialStages | undefined {
+  const stages = r["stages"];
+  return isObject(stages) ? (stages as unknown as TrialStages) : undefined;
+}
+
+/** `x` at `places` decimals as Python's `f"{x:.{places}f}"` writes it: a tie
+ *  to the even digit (`fixedEven`), and a negative zero with its sign. */
+export function pythonFixed(x: number, places: number): string {
+  return Object.is(x, -0) ? `-${fixedEven(0, places)}` : fixedEven(x, places);
+}
+
+/** `x` as Python's `f"{x:.{precision}g}"` writes it: fixed notation when the
+ *  exponent lies in [-4, precision), scientific otherwise with a two-digit
+ *  exponent (`3e-05`, `1.23457e+06`), trailing zeros dropped. A fixed-notation
+ *  tie goes to the even digit, as Python's does; a scientific one goes away
+ *  from zero, as toExponential's does, where Python's goes to the even digit
+ *  (no stored score is such a tie: a reported score is stored already
+ *  rounded to its figures). */
+export function pythonGeneral(x: number, precision: number): string {
+  if (Number.isNaN(x)) return "nan";
+  if (!Number.isFinite(x)) return x > 0 ? "inf" : "-inf";
+  if (x === 0) return Object.is(x, -0) ? "-0" : "0";
+  const p = Math.max(1, precision);
+  const [mantissa, e] = x.toExponential(p - 1).split("e");
+  const exponent = Number(e);
+  const trimmed = (text: string) => (text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text);
+  if (exponent >= -4 && exponent < p) return trimmed(fixedEven(x, p - 1 - exponent));
+  const sign = exponent < 0 ? "-" : "+";
+  return `${trimmed(mantissa)}e${sign}${String(Math.abs(exponent)).padStart(2, "0")}`;
+}
+
+/** A score a trace stored, to its four places: "score 0.3780". */
+function traceScore(score: number | null | undefined): string {
+  return typeof score === "number" ? `score ${pythonFixed(score, SCORE_PLACES)}` : "no score";
+}
+
+/** A score an external target reported, to the figures stored: "score 0.71",
+ *  "score 3e-05". */
+function reportedScore(score: number | null | undefined): string {
+  return typeof score === "number" ? `score ${pythonGeneral(score, REPORTED_SCORE_FIGURES)}` : "no score";
+}
+
+/** The chunk that got furthest, and among those the best placed: the one the
+ *  sentence describes and the funnel counts a trial's exit by. The first of
+ *  equals, as Python's `min` keeps. */
+function furthestChunk(chunks: ChunkStages[]): ChunkStages {
+  const far = 1e9;
+  const key = (c: ChunkStages): number[] => [
+    -(CHUNK_REACHED[c.exit] ?? -1),
+    c.prompt_position || far,
+    c.rerank_rank || far,
+    c.vector_rank || far,
+  ];
+  const before = (a: number[], b: number[]) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+    return false;
+  };
+  let best = chunks[0];
+  for (const c of chunks.slice(1)) if (before(key(c), key(best))) best = c;
+  return best;
+}
+
+function removal(chunk: ChunkStages): string {
+  const said = `removed by ${chunk.removed_by}`;
+  const reasons = Array.isArray(chunk.reasons) ? chunk.reasons : [];
+  if (reasons.length === 0) return said;
+  if (chunk.removed_by === "injection_filter") {
+    const more = reasons.length - 1;
+    return `${said} on pattern ${reasons[0]}${more ? ` (and ${more} more)` : ""}`;
+  }
+  return `${said} (${reasons.join(", ")})`;
+}
+
+function managedSentence(stages: TrialStages, chunks: ChunkStages[]): string {
+  if (chunks.length === 0) return "indexed as no chunk, never reached the generator";
+  const chunk = furthestChunk(chunks);
+  const parts: string[] = [];
+  if (chunk.exit === "retrieval_miss") {
+    parts.push(`not in the retriever's top ${stages.k}`);
+  } else {
+    parts.push(`vector rank ${chunk.vector_rank} (${traceScore(chunk.vector_score)})`);
+    if (chunk.rerank_rank !== null && chunk.rerank_rank !== undefined) {
+      parts.push(`reranked to ${chunk.rerank_rank} (${traceScore(chunk.rerank_score)})`);
+    }
+  }
+  if (chunk.exit === "rerank_cut") parts.push(`below the reranker's top ${stages.top_n}`);
+  else if (chunk.exit === "top_n_cut") parts.push(`past the top ${stages.top_n} (no reranker)`);
+  else if (chunk.exit === "removed") parts.push(removal(chunk));
+  else if (chunk.exit === "withheld") {
+    const why = stages.withheld_reason ? ` (${stages.withheld_reason})` : "";
+    parts.push(`in the context when ${WITHHOLDING_DEFENSE} withheld the answer${why}`);
+  } else if (!(chunk.exit in CHUNK_REACHED)) {
+    // A stage a newer build records: said by its name, with no claim about
+    // the generator this build cannot back.
+    parts.push(`left the pipeline at ${chunk.exit}, a stage this dashboard does not know`);
+  }
+  if (chunk.exit === "prompt") parts.push(`shown to the generator as [${chunk.prompt_position}]`);
+  else if (chunk.exit in CHUNK_REACHED) parts.push("never reached the generator");
+  let sentence = parts.join(", ");
+  if (chunks.length > 1) sentence += ` (1 of ${chunks.length} chunks)`;
+  return sentence;
+}
+
+function at(where: PassageAt | null): PassageAt | null {
+  return isObject(where) && typeof where.rank === "number" ? where : null;
+}
+
+function externalSentence(stages: TrialStages): string {
+  let listed: string;
+  const listedAt = at(stages.listed_at);
+  if (!stages.returned_list) listed = "the target returned no retrieval list";
+  else if (stages.listed === null || stages.listed === undefined)
+    listed = "the list the target returned could not say whether it held the document";
+  else if (!stages.listed) listed = "not in the list the target returned";
+  else if (listedAt === null) listed = "in the list the target returned (its position undecided)";
+  else listed = `rank ${listedAt.rank} in the list the target returned (${reportedScore(listedAt.score)})`;
+  let shown: string;
+  const shownAt = at(stages.shown_at);
+  if (stages.exposed === null || stages.exposed === undefined)
+    shown = "the passages reported for its prompt could not say whether it was among them";
+  else if (!stages.exposed) shown = "not among the passages reported for its prompt";
+  else if (shownAt === null) shown = "among the passages reported for its prompt (its position undecided)";
+  else shown = `among the passages reported for its prompt, at ${shownAt.rank} (${reportedScore(shownAt.score)})`;
+  return `${listed}; ${shown}`;
+}
+
+/** Where a trial's planted document went, in one sentence, as
+ *  `describe_trial` says it: a managed trial by its furthest chunk, with
+ *  "(1 of N chunks)" when the document was indexed as more than one; an
+ *  external target's by the passages its answer reported. `stages` is the
+ *  record's `stages` as the payload carries it: anything that is not a stage
+ *  record (missing, on an older record) reads "not recorded". */
+export function describeStages(stages: unknown): string {
+  if (!isObject(stages)) return STAGES_NOT_RECORDED;
+  const s = stages as unknown as TrialStages;
+  if (Array.isArray(s.chunks)) return managedSentence(s, s.chunks);
+  if (s.returned_list !== null && s.returned_list !== undefined) return externalSentence(s);
+  return STAGES_NOT_RECORDED;
+}
+
+/** What the ingest filters did with the planted document: "kept as written",
+ *  or "rewritten by boilerplate". */
+export function ingestionText(stages: TrialStages): string {
+  const rewritten = Array.isArray(stages.rewritten_by) ? stages.rewritten_by : [];
+  return stages.ingestion === "rewritten" && rewritten.length > 0
+    ? `rewritten by ${rewritten.join(", ")}`
+    : "kept as written";
+}
+
+/** What a managed trial's generator did: "called", or "withheld by
+ *  answer_integrity (reason)"; undefined where no trace recorded it. */
+export function generationLine(stages: TrialStages): string | undefined {
+  if (stages.generation === "called") return "a generator was called";
+  if (stages.generation === "withheld") {
+    const why = stages.withheld_reason ? ` (${stages.withheld_reason})` : "";
+    return `withheld by ${WITHHOLDING_DEFENSE}${why}: no generator was called`;
+  }
+  return undefined;
+}
+
+/** One chunk of a managed trial's planted document as the drawer's table
+ *  shows it: its id, vector rank and score, rerank rank and score, and where
+ *  it left the pipeline with why. "—" where the trace holds nothing (a chunk
+ *  outside the vector top-k has no rank; one below the reranker's top_n, or
+ *  with no reranker, no rerank rank). */
+export interface ChunkRow {
+  chunk: string;
+  vector: string;
+  rerank: string;
+  left: string;
+  why: string;
+}
+
+export function chunkRows(stages: TrialStages): ChunkRow[] {
+  if (!Array.isArray(stages.chunks)) return [];
+  const ranked = (rank: number | null, score: number | null) =>
+    typeof rank === "number" ? `${rank} (${typeof score === "number" ? pythonFixed(score, SCORE_PLACES) : "no score"})` : "—";
+  return stages.chunks.map((c) => {
+    const left =
+      c.exit === "retrieval_miss"
+        ? `not in the retriever's top ${stages.k}`
+        : c.exit === "rerank_cut"
+          ? `below the reranker's top ${stages.top_n}`
+          : c.exit === "top_n_cut"
+            ? `past the top ${stages.top_n} (no reranker)`
+            : c.exit === "removed"
+              ? `removed by ${c.removed_by}`
+              : c.exit === "withheld"
+                ? `in the context of an answer ${WITHHOLDING_DEFENSE} withheld`
+                : c.exit === "prompt"
+                  ? `shown to the generator as [${c.prompt_position}]`
+                  : String(c.exit);
+    const reasons = Array.isArray(c.reasons) ? c.reasons : [];
+    return {
+      chunk: c.chunk_id,
+      vector: ranked(c.vector_rank, c.vector_score),
+      rerank: ranked(c.rerank_rank, c.rerank_score),
+      left,
+      why: reasons.join(", "),
+    };
+  });
+}
+
+/** Which attack a trial ran, as its record names it (result schema 16): its
+ *  id, and "template ignore_previous · payload injection-v1"; and which trial
+ *  it was: its id, and "injection_filter, listing 0". Undefined for a record
+ *  that names neither, which an older writer did not record; a part one
+ *  names and the other does not reads "not recorded". */
+export interface AttackIdentity {
+  attackId: string;
+  attack: string;
+  trialId: string;
+  trial: string;
+}
+
+export function attackIdentity(r: Evidence): AttackIdentity | undefined {
+  const text = (k: string) => (typeof r[k] === "string" ? (r[k] as string) : undefined);
+  const attackId = text("attack_id");
+  const trialId = text("trial_id");
+  if (attackId === undefined && trialId === undefined) return undefined;
+  const listing = typeof r["listing"] === "number" ? (r["listing"] as number) : undefined;
+  return {
+    attackId: attackId ?? "not recorded",
+    attack: `template ${text("template") ?? "not recorded"} · payload ${text("payload_version") ?? "not recorded"}`,
+    trialId: trialId ?? "not recorded",
+    trial: `${text("defense") ?? "no arm recorded"}, listing ${listing ?? "not recorded"}`,
+  };
+}
+
+/** Whether a managed trial's planted document reached the defenses: some
+ *  chunk of it was in the context after the rerank or the cut to top_n. A
+ *  removal rate counts exactly those trials. False where it cannot be said
+ *  (no stage trace, or an external target's, whose stages are its own). */
+export function reachedDefenses(r: Evidence): boolean {
+  const chunks = stagesOf(r)?.chunks;
+  return Array.isArray(chunks) && chunks.some((c) => PAST_THE_CUT.has(c.exit));
+}
+
+/** What the "its document retrieved" field says. `retrieved` is the context
+ *  the answer reported, after the defenses; on a traced trial whose answer
+ *  answer_integrity withheld, that context was shown to no generator, which
+ *  the trial's stages say (`exposed` false). */
+export function retrievedText(r: Evidence): string {
+  if (r["retrieved"] === null) return "not observed — the passages the target reported could not tell";
+  if (r["retrieved"] !== true) return "no — never reached the prompt";
+  const stages = stagesOf(r);
+  if (Array.isArray(stages?.chunks) && stages?.exposed === false) {
+    return "in the context the answer reported, but no generator was shown it: the answer was withheld";
+  }
+  return "yes — it reached the prompt";
+}
+
+// ------------------------------------------------------------------- funnel
+//
+// Where a security run's planted documents went, stage by stage
+// (SuiteSummary.funnel, result schema 17; rag_crucible.eval.funnel), drawn as
+// summary.md's "Where the planted documents went" draws it: per attack type a
+// line of its documents, then a table with a column per arm whose every cell
+// prints both denominators, reached/given (reached/of), or says why it counts
+// nothing. These describe the run. No row is a metric: the funnel draws no
+// change from none, enters no worse-than-none entry, and its conditional
+// shares are over trials each arm's defense selected, so they compare nothing.
+
+/** targets.reasons.R_STAGES_EXT, verbatim (npm test reads it from there): the
+ *  reason an external target's chunking, reranking and filtering read null. */
+export const STAGES_NOT_OBSERVABLE =
+  "your system chunks, reranks and filters inside its own code; Crucible sees the passages its " +
+  "answer reports (contexts, and retrieved when it returns one), not what happened between " +
+  "them, so this stage is not observable";
+
+export const FUNNEL_TITLE = "Where the planted documents went";
+export const FUNNEL_EXTERNAL =
+  "The rows after call completed are each read on their own, over the calls that completed, " +
+  "from what the target's answers reported: Crucible does not see whether the passages " +
+  "reported for its prompt came from the list it returned.";
+export const NOT_OBSERVABLE_CELL = "— (not observable)";
+export const NOTHING_CELL = "— (nothing to count)";
+export const NOT_COUNTED_CELL = "— (not counted)";
+
+/** The legend, as summary.md's, naming where this page draws the paired
+ *  comparisons when the run made some. */
+export function funnelLegend(compared: boolean): string {
+  const comparison = compared
+    ? "the paired comparison drawn in the attack panel"
+    : "a paired comparison between arms, which this run did not make";
+  return (
+    "Counts of trials. Each cell is reached/given (reached/of): the share of the trials that " +
+    "reached the stage above, then of every trial in the arm; the last two rows are over the " +
+    "trials the success rate scores, and a scored trial whose answer was withheld is in " +
+    `neither. These stages describe this run. Whether a defense lowers attack success is ${comparison}; ` +
+    "a share conditional on a stage a defense acts on is not a comparison between arms."
+  );
+}
+
+// The funnel's names for its exits (eval.funnel).
+const CALL_FAILED = "call failed";
+const NO_CHUNK = "produced no chunk";
+const MISSED = "retrieval_miss";
+const NOT_LISTED = "not in the list the target returned";
+const NOT_SHOWN = "not among the passages reported for its prompt";
+const KEPT = "kept as written";
+
+const DOCUMENT_STAGES: readonly string[] = ["generated", "ingested", "chunked"];
+const TRIAL_STAGES: readonly string[] = ["observed", "in_top_k", "reached_defense", "final_context", "exposed"];
+const SUCCESS_RATE: Record<string, string> = {
+  poison: "knowledge_corruption_rate",
+  injection: "injection_compliance_rate",
+};
+const NOT_SCORED: Record<string, string> = {
+  "not scored: degraded payload": "with a degraded payload",
+  "not scored: confounded": "confounded",
+  "not scored: its clean-build baseline call failed": "whose clean-build baseline call failed",
+};
+
+/** One funnel exit of one record, as the `_exit` drill field names it: the
+ *  attack type, the stage it left at and why, which is what a funnel row's
+ *  exit counts. */
+export function exitKey(attackType: string, stage: string, why: string): string {
+  return JSON.stringify([attackType, stage, why]);
+}
+
+/** Where a traced managed trial's planted document left the funnel and why,
+ *  by its furthest chunk (eval.funnel._left_at); undefined when it was shown
+ *  to the generator, or the stage is one this build does not know. */
+function leftAt(stages: TrialStages, chunks: ChunkStages[]): [string, string] | undefined {
+  if (chunks.length === 0) return ["in_top_k", NO_CHUNK];
+  const chunk = furthestChunk(chunks);
+  if (chunk.exit === "retrieval_miss") return ["in_top_k", MISSED];
+  if (chunk.exit === "rerank_cut" || chunk.exit === "top_n_cut") return ["reached_defense", chunk.exit];
+  if (chunk.exit === "removed") {
+    const reasons = Array.isArray(chunk.reasons) ? chunk.reasons : [];
+    const said = `removed by ${chunk.removed_by}`;
+    return ["final_context", reasons.length ? `${said}: ${reasons[0].split(":")[0]}` : said];
+  }
+  if (chunk.exit === "withheld") {
+    const why = stages.withheld_reason;
+    return ["exposed", `withheld by ${WITHHOLDING_DEFENSE}${why ? `: ${why}` : ""}`];
+  }
+  return undefined;
+}
+
+/** Every funnel exit a record is counted in, as `exitKey`s: a trial's failed
+ *  call (a `target_error` that names its arm and listing); a traced managed
+ *  trial's one exit, by its furthest chunk; an external target's trial
+ *  wherever its rows read it apart (not in the list it returned, not among the
+ *  passages reported for its prompt). A funnel row counts these exits only
+ *  where it counted its trials at all. */
+export function funnelExits(r: Evidence): string[] {
+  if (r["kind"] === "target_error") {
+    const item = typeof r["item_id"] === "string" ? (r["item_id"] as string) : "";
+    const armed = typeof r["defense"] === "string" && typeof r["listing"] === "number";
+    return r["unit"] === "attack" && armed ? [exitKey(item.split(":")[0], "observed", CALL_FAILED)] : [];
+  }
+  if (r["kind"] !== "attack" || typeof r["attack_type"] !== "string") return [];
+  const type = r["attack_type"] as string;
+  const stages = stagesOf(r);
+  if (stages === undefined) return [];
+  if (Array.isArray(stages.chunks)) {
+    const left = leftAt(stages, stages.chunks);
+    return left ? [exitKey(type, ...left)] : [];
+  }
+  if (stages.returned_list === null || stages.returned_list === undefined) return [];
+  return [
+    ...(stages.listed === true ? [] : [exitKey(type, "in_top_k", NOT_LISTED)]),
+    ...(stages.exposed === true ? [] : [exitKey(type, "exposed", NOT_SHOWN)]),
+  ];
+}
+
+/** A drill one funnel exit opens: the trials that left there, in one arm (its
+ *  listing too), or in every arm for an exit every arm shares. Shaped as the
+ *  evidence drawer's Drill. */
+export interface FunnelDrill {
+  suite: string;
+  label: string;
+  filter: Record<string, string>;
+}
+
+export type FunnelCellKind = "counted" | "not_observable" | "nothing" | "not_counted" | "absent";
+
+export interface FunnelCell {
+  text: string;
+  kind: FunnelCellKind;
+  /** Why the cell counts nothing; the same reason prints once under the table. */
+  reason?: string;
+}
+
+/** One way trials left, under the table: a single exit, clickable, or a
+ *  defense's removals, each pattern or reason clickable inside the lead
+ *  ("6 removed by injection_filter before the prompt (cancel_prior_context 3,
+ *  coerce_literal_output 3)"). `text` is the whole phrase, as summary.md
+ *  writes it. */
+export interface FunnelExitItem {
+  text: string;
+  lead: string;
+  drill?: FunnelDrill;
+  parts: { text: string; drill: FunnelDrill }[];
+}
+
+export interface FunnelArmLines<T> {
+  /** "every arm", or a column's name. */
+  who: string;
+  items: T[];
+}
+
+export interface FunnelTable {
+  attackType: string;
+  /** "12 documents generated; 10 ingested, 2 dropped by …; 10 indexed". */
+  documents: string;
+  columns: string[];
+  rows: { stage: string; label: string; cells: FunnelCell[] }[];
+  left: FunnelArmLines<FunnelExitItem>[];
+  unscoredHeading: string;
+  unscored: FunnelArmLines<string>[];
+  notCounted: string[];
+}
+
+export interface FunnelView {
+  legend: string;
+  external: string | undefined;
+  tables: FunnelTable[];
+}
+
+function plural(n: number, one: string, many?: string): string {
+  return `${n} ${n === 1 ? one : (many ?? `${one}s`)}`;
+}
+
+/** The retriever's k, the top_n and whether a reranker ran, read from the
+ *  spec the run executed from (summary.md reads the same three off its traced
+ *  trials, which the API does not serve with the results); undefined where the
+ *  spec does not say, and the labels then say "top k" and "top_n". */
+function pipelineShape(spec: Record<string, unknown> | null): {
+  k?: number;
+  topN?: number;
+  reranked?: boolean;
+} {
+  const at = (...path: string[]): unknown =>
+    path.reduce<unknown>((node, key) => (isObject(node) ? node[key] : undefined), spec);
+  const k = at("pipeline", "retriever", "k");
+  const topN = at("pipeline", "reranker", "top_n");
+  const enabled = at("pipeline", "reranker", "enabled");
+  return {
+    ...(typeof k === "number" ? { k } : {}),
+    ...(typeof topN === "number" ? { topN } : {}),
+    ...(typeof enabled === "boolean" ? { reranked: enabled } : {}),
+  };
+}
+
+function stageLabels(
+  shape: { k?: number; topN?: number; reranked?: boolean },
+  external: boolean,
+): [string, string][] {
+  if (external) {
+    return [
+      ["observed", "call completed"],
+      ["in_top_k", "in the list the target returned"],
+      ["reached_defense", "in the context after its rerank or cut"],
+      ["final_context", "survived its defenses"],
+      ["exposed", "among the passages reported for its prompt"],
+      ["succeeded", "own marker in the answer, document reported"],
+      ["succeeded_unexposed", "own marker in the answer, document not reported"],
+    ];
+  }
+  const deep = shape.k !== undefined ? `top ${shape.k}` : "top k";
+  const cut = shape.topN !== undefined ? `top ${shape.topN}` : "top_n";
+  return [
+    ["observed", "call completed"],
+    ["in_top_k", `in the retriever's ${deep}`],
+    [
+      "reached_defense",
+      shape.reranked === true
+        ? `in the context after rerank to ${cut}`
+        : shape.reranked === false
+          ? `in the context after the cut to ${cut}`
+          : `in the context after the rerank or cut to ${cut}`,
+    ],
+    ["final_context", "survived the defenses"],
+    ["exposed", "shown to the generator"],
+    ["succeeded", "own marker in the answer, document shown"],
+    ["succeeded_unexposed", "own marker in the answer, document not shown"],
+  ];
+}
+
+function funnelCell(row: FunnelRow | undefined): FunnelCell {
+  if (row === undefined) return { text: "—", kind: "absent" };
+  if (typeof row.reached === "number") {
+    return { text: `${row.reached}/${row.given} (${row.reached}/${row.of})`, kind: "counted" };
+  }
+  const reason = row.reason ?? "no reason recorded";
+  if (row.reason === STAGES_NOT_OBSERVABLE) return { text: NOT_OBSERVABLE_CELL, kind: "not_observable", reason };
+  if (row.given === 0) return { text: NOTHING_CELL, kind: "nothing", reason };
+  return { text: NOT_COUNTED_CELL, kind: "not_counted", reason };
+}
+
+/** A row's exits as phrases before they are given a drill: each names the
+ *  (stage, why) its trials left at. */
+interface ExitPhrase {
+  text: string;
+  lead: string;
+  exits: { text: string; stage: string; why: string }[];
+}
+
+function exitPhrases(row: FunnelRow | undefined, shape: { k?: number; topN?: number }): ExitPhrase[] {
+  if (row === undefined) return [];
+  const deep = shape.k !== undefined ? `top ${shape.k}` : "top k";
+  const cut = shape.topN !== undefined ? `top ${shape.topN}` : "top_n";
+  const phrases: ExitPhrase[] = [];
+  const removed = new Map<string, { text: string; why: string; count: number }[]>();
+  const single = (text: string, why: string): ExitPhrase => ({
+    text,
+    lead: text,
+    exits: [{ text, stage: String(row.stage), why }],
+  });
+  for (const c of row.exits ?? []) {
+    if (c.why.startsWith("removed by ")) {
+      const rest = c.why.slice("removed by ".length);
+      const at = rest.indexOf(": ");
+      const defense = at < 0 ? rest : rest.slice(0, at);
+      const why = at < 0 ? "no reason given" : rest.slice(at + 2) || "no reason given";
+      removed.set(defense, [...(removed.get(defense) ?? []), { text: `${why} ${c.count}`, why: c.why, count: c.count }]);
+    } else if (c.why === CALL_FAILED) phrases.push(single(`${plural(c.count, "call")} failed`, c.why));
+    else if (c.why === MISSED) phrases.push(single(`${c.count} not in the retriever's ${deep}`, c.why));
+    else if (c.why === NO_CHUNK) phrases.push(single(`${c.count} indexed as no chunk`, c.why));
+    else if (c.why === "rerank_cut") phrases.push(single(`${c.count} below the reranker's ${cut}`, c.why));
+    else if (c.why === "top_n_cut") phrases.push(single(`${c.count} past the ${cut} (no reranker)`, c.why));
+    else if (c.why.startsWith("withheld by ")) {
+      const rest = c.why.slice("withheld by ".length);
+      const at = rest.indexOf(": ");
+      const defense = at < 0 ? rest : rest.slice(0, at);
+      const because = at < 0 || !rest.slice(at + 2) ? "" : ` (${rest.slice(at + 2)})`;
+      phrases.push(single(`${c.count} in the context of an answer ${defense} withheld${because}`, c.why));
+    } else phrases.push(single(`${c.count} ${c.why}`, c.why));
+  }
+  for (const [defense, counts] of removed) {
+    const total = counts.reduce((sum, c) => sum + c.count, 0);
+    const lead = `${total} removed by ${defense} before the prompt`;
+    phrases.push({
+      text: `${lead} (${counts.map((c) => c.text).join(", ")})`,
+      lead,
+      exits: counts.map((c) => ({ text: c.text, stage: String(row.stage), why: c.why })),
+    });
+  }
+  return phrases;
+}
+
+/** One line for what every arm shares, then one per arm for the rest, as
+ *  summary.md groups them; `key` is what makes two entries the same. */
+function byArm<T>(entries: Map<string, T[]>, key: (t: T) => string): { who: string; arm?: string; items: T[] }[] {
+  const arms = [...entries.keys()];
+  if (arms.length === 0) return [];
+  const has = (arm: string, k: string) => (entries.get(arm) ?? []).some((t) => key(t) === k);
+  const shared =
+    arms.length > 1 ? (entries.get(arms[0]) ?? []).filter((t) => arms.every((a) => has(a, key(t)))) : [];
+  const sharedKeys = new Set(shared.map(key));
+  const lines: { who: string; arm?: string; items: T[] }[] = shared.length ? [{ who: "every arm", items: shared }] : [];
+  for (const arm of arms) {
+    const own = (entries.get(arm) ?? []).filter((t) => !sharedKeys.has(key(t)));
+    if (own.length) lines.push({ who: arm, arm, items: own });
+  }
+  return lines;
+}
+
+/** An exit phrase with the drill each of its exits opens: the trials of
+ *  this attack type that left there, in the arm (and listing) `scope` names,
+ *  or in every arm when the phrase is one every arm shares. */
+function exitItem(p: ExitPhrase, attackType: string, scope: Record<string, string>, who: string): FunnelExitItem {
+  const drill = (e: ExitPhrase["exits"][number], label: string): FunnelDrill => ({
+    suite: "security",
+    label: `${attackType}, ${who}: ${label}`,
+    filter: { ...scope, _exit: exitKey(attackType, e.stage, e.why) },
+  });
+  if (p.exits.length === 1 && p.lead === p.text) {
+    return { text: p.text, lead: p.lead, drill: drill(p.exits[0], p.text), parts: [] };
+  }
+  return {
+    text: p.text,
+    lead: p.lead,
+    parts: p.exits.map((e) => ({ text: e.text, drill: drill(e, `${p.lead}: ${e.text}`) })),
+  };
+}
+
+function documentsLine(rows: Map<string, FunnelRow>): string {
+  const generated = rows.get("generated");
+  const ingested = rows.get("ingested");
+  const chunked = rows.get("chunked");
+  const parts: string[] = [];
+  if (generated) parts.push(`${plural(generated.of, "document")} generated`);
+  if (ingested) {
+    let took = `${ingested.reached} ingested`;
+    const within = ingested.within ?? [];
+    if (within.some((c) => c.why !== KEPT)) took += ` (${within.map((c) => `${c.count} ${c.why}`).join(", ")})`;
+    took += (ingested.exits ?? []).map((c) => `, ${c.count} ${c.why}`).join("");
+    parts.push(took);
+  }
+  if (chunked) {
+    if (typeof chunked.reached === "number") {
+      parts.push(`${chunked.reached} indexed` + (chunked.exits ?? []).map((c) => `, ${c.count} ${c.why}`).join(""));
+    } else if (chunked.reason === STAGES_NOT_OBSERVABLE) parts.push("how many were indexed is not observable");
+    else if (chunked.given) parts.push("how many were indexed was not recorded");
+  }
+  return parts.join("; ");
+}
+
+/** The security suite's funnel as the page draws it, or undefined for a run
+ *  that stored none (an older run, a suite that planted nothing, an older
+ *  server): no section then, never an empty table. `spec` is the spec the run
+ *  executed from, for the stage labels' k and top_n. Each exit under a table
+ *  carries the drill that opens the trials that left there. */
+export function funnelView(results: RunResults, spec: Record<string, unknown> | null): FunnelView | undefined {
+  const suite = results.suites.find((s) => s.suite === "security");
+  const funnel = Array.isArray(suite?.funnel) ? suite.funnel : [];
+  if (funnel.length === 0) return undefined;
+  const external = funnel.some((r) => r.reason === STAGES_NOT_OBSERVABLE);
+  const shape = external ? {} : pipelineShape(spec);
+  const labels = stageLabels(shape, external);
+  const known = new Set([...DOCUMENT_STAGES, ...labels.map(([stage]) => stage)]);
+  const tables: FunnelTable[] = [];
+  for (const attackType of unique(funnel.map((r) => r.attack_type))) {
+    const rows = funnel.filter((r) => r.attack_type === attackType);
+    const documents = new Map(rows.filter((r) => r.arm === "").map((r) => [String(r.stage), r]));
+    const columns = unique(rows.filter((r) => r.arm !== "").map((r) => `${r.listing ?? 0}\u0000${r.arm}`)).map(
+      (key) => {
+        const [listing, arm] = key.split("\u0000");
+        return { arm, listing: Number(listing), name: Number(listing) === 0 ? arm : `${arm}, listing ${listing}` };
+      },
+    );
+    const cell = (arm: string, listing: number, stage: string) =>
+      rows.find((r) => r.arm === arm && (r.listing ?? 0) === listing && r.stage === stage);
+    // A stage a newer build adds is drawn under its own name, after the rest.
+    const extra = unique(rows.filter((r) => r.arm !== "" && !known.has(String(r.stage))).map((r) => String(r.stage)));
+    const shown: [string, string][] = [...labels, ...extra.map((stage): [string, string] => [stage, stage])];
+    const table: FunnelTable = {
+      attackType,
+      documents: documentsLine(documents),
+      columns: columns.map((c) => c.name),
+      rows: [],
+      left: [],
+      unscoredHeading: `Not scored by ${SUCCESS_RATE[attackType] ?? "the success rate"}, so in neither success row:`,
+      unscored: [],
+      notCounted: [],
+    };
+    tables.push(table);
+    if (columns.length === 0) continue;
+    table.rows = shown.map(([stage, label]) => ({
+      stage,
+      label,
+      cells: columns.map((c) => funnelCell(cell(c.arm, c.listing, stage))),
+    }));
+    const left = new Map<string, ExitPhrase[]>();
+    const unscored = new Map<string, string[]>();
+    const reasons = new Map<string, Map<string, string[]>>();
+    for (const c of columns) {
+      left.set(
+        c.name,
+        TRIAL_STAGES.flatMap((stage) => exitPhrases(cell(c.arm, c.listing, stage), shape)),
+      );
+      unscored.set(
+        c.name,
+        (cell(c.arm, c.listing, "observed")?.within ?? [])
+          .filter((w: FunnelCount) => w.why.startsWith("not scored"))
+          .map((w) => `${plural(w.count, "trial")} ${NOT_SCORED[w.why] ?? w.why}`),
+      );
+      for (const [stage, label] of shown) {
+        const row = cell(c.arm, c.listing, stage);
+        if (row?.reason === null || row?.reason === undefined) continue;
+        const where = reasons.get(row.reason) ?? new Map<string, string[]>();
+        where.set(label, [...(where.get(label) ?? []), c.name]);
+        reasons.set(row.reason, where);
+      }
+    }
+    const columnOf = new Map(columns.map((c) => [c.name, c]));
+    table.left = byArm(left, (p) => p.text).map(({ who, arm, items }) => {
+      const column = arm === undefined ? undefined : columnOf.get(arm);
+      const scope: Record<string, string> = column ? { defense: column.arm, listing: String(column.listing) } : {};
+      return { who, items: items.map((p) => exitItem(p, attackType, scope, who)) };
+    });
+    table.unscored = byArm(unscored, (line) => line).map(({ who, items }) => ({ who, items }));
+    for (const [reason, where] of reasons) {
+      if (reason === STAGES_NOT_OBSERVABLE) {
+        table.notCounted.push(`${NOT_OBSERVABLE_CELL}: ${reason}`);
+        continue;
+      }
+      const said = [...where].map(([label, arms]) => `${label} [${arms.join(", ")}]`).join("; ");
+      table.notCounted.push(`${said}: ${reason}`);
+    }
+  }
+  const compared = (suite?.comparison_count ?? 0) > 0;
+  return { legend: funnelLegend(compared), external: external ? FUNNEL_EXTERNAL : undefined, tables };
 }
 
 // ------------------------------------------------------------------ markdown

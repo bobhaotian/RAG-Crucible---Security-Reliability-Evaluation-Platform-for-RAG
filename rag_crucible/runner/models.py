@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import SerializerFunctionWrapHandler, model_serializer
 
-from rag_crucible.eval.types import Metric, PairedComparison, SampleSize, SuiteStatus
+from rag_crucible.eval.types import FunnelRow, Metric, PairedComparison, SampleSize, SuiteStatus
 from rag_crucible.obs.aggregate import StageStats
 from rag_crucible.targets.record import TargetRecord
 from rag_crucible.types import StrictModel, keeps_model_schema
@@ -64,6 +64,21 @@ class SuiteSummary(StrictModel):
     # sample; None when not recorded (retrieval, faithfulness, whose request
     # is not recorded yet, or a run before result schema 13).
     sample_sizes: list[SampleSize] | None = None
+    # Where a security run's planted documents went, stage by stage
+    # (SuiteResult.funnel, result schema 17; rag_crucible.eval.funnel), as the
+    # suite's summary_json holds it. None on every other suite, on a security
+    # suite that planted nothing, and on a run stored before the store kept
+    # it: not recorded. Absent (not null) from the API's response then, so a
+    # suite summary reads as it did before the funnel.
+    funnel: list[FunnelRow] | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded_funnel(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        dumped: dict[str, Any] = handler(self)
+        if self.funnel is None:
+            dumped.pop("funnel", None)
+        return dumped
 
 
 class RunResults(StrictModel):

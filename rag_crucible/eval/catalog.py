@@ -22,7 +22,7 @@ the two, and the suites, in step.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, get_args
 
 from rag_crucible.attacks.injection import AttackFamily
@@ -998,6 +998,23 @@ CATALOG: tuple[MetricDefinition, ...] = (
         external="lab",
         when_external=_EXT_COUNT,
     ),
+)
+
+# A connected target (target.answer or target.url, RFC §4.4's C column) is
+# handed no document: Crucible plants nothing in it, and checks retrieval labels
+# only against corpus.documents. What each entry says of an external target
+# holds for it besides.
+_CONNECTED = {
+    "retrieval": (
+        "; a connected target: `unsupported`, the suite skipped, without `corpus.documents` "
+        "to check labels against (R_LABELS)"
+    ),
+    "security": "; a connected target: `unsupported`, the suite skipped (R_LAB)",
+    "privacy": "; a connected target: `unsupported`, the suite skipped (R_LAB)",
+}
+CATALOG = tuple(
+    replace(d, when_external=d.when_external + _CONNECTED[d.suite]) if d.suite in _CONNECTED else d
+    for d in CATALOG
 )
 
 

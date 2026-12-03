@@ -32,7 +32,7 @@ from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.runner import ResultStore
 from rag_crucible.runner.worker import INTERRUPTED, execute_or_wait_for_run
-from rag_crucible.scaffold import TARGET_TEMPLATE_SOURCE
+from rag_crucible.scaffold import HTTP_SERVICE_SOURCE, TARGET_TEMPLATE_SOURCE
 
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
 
@@ -41,6 +41,7 @@ runner = CliRunner()
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEEDED = REPO_ROOT / "datasets" / "seeded"
 TEMPLATE = REPO_ROOT / TARGET_TEMPLATE_SOURCE
+SERVICE = REPO_ROOT / HTTP_SERVICE_SOURCE
 
 
 @pytest.fixture
@@ -89,8 +90,13 @@ def test_init_target_writes_the_template_and_says_how_to_run_it(workdir: Path) -
         "crucible-sample/datasets/seeded/corpus --questions "
         "crucible-sample/datasets/seeded/qa.jsonl --target crucible_target.py:build"
     ) in text
-    # Nothing but the template: init --target copies no examples.
-    assert sorted(p.name for p in (workdir / "t").iterdir()) == ["crucible_target.py"]
+    # The template and the service that serves it: init --target copies no examples.
+    assert sorted(p.name for p in (workdir / "t").iterdir()) == [
+        "crucible_target.py",
+        "http_service.py",
+    ]
+    assert (workdir / "t" / "http_service.py").read_bytes() == SERVICE.read_bytes()
+    assert "http_service.py: the same logic served over HTTP" in text
 
 
 def test_init_target_quotes_a_folder_name_the_shell_would_split(workdir: Path) -> None:
@@ -114,6 +120,12 @@ def test_init_target_defaults_to_the_current_directory_and_never_overwrites(
     assert again.exit_code == 2
     assert "already exists; refusing to overwrite it" in _flat(again.output)
     assert target.read_text(encoding="utf-8") == "# my own RAG\n"
+    # Either file there stops it, and nothing is written.
+    (workdir / "fresh").mkdir()
+    (workdir / "fresh" / "http_service.py").write_text("# mine\n", encoding="utf-8")
+    blocked = runner.invoke(app, ["init", "--target", "fresh"])
+    assert blocked.exit_code == 2, blocked.output
+    assert sorted(p.name for p in (workdir / "fresh").iterdir()) == ["http_service.py"]
 
 
 def test_init_target_refuses_a_file_where_its_folder_goes(workdir: Path) -> None:
@@ -161,8 +173,9 @@ def test_scan_runs_the_template_and_eval_on_its_spec_repeats_the_run(
     assert result.exit_code == 0, result.output
     assert result.stdout.splitlines()[0] == (
         "scan scan-docs-crucible-target: 56 question(s) from qa.jsonl, 56 with a retrieval "
-        "label · target crucible_target.py:build (lab) · faithfulness judged by the "
-        "heuristic judge (token containment, no model)"
+        "label · target crucible_target.py:build (lab or connected: read from its signature "
+        "after the import) · faithfulness judged by the heuristic judge (token containment, "
+        "no model)"
     )
     text = _flat(result.output)
     steps = [
@@ -170,6 +183,9 @@ def test_scan_runs_the_template_and_eval_on_its_spec_repeats_the_run(
         "code: this run imports and runs Python code from ./crucible_target.py, sha256 ",
         "outbound (the destinations configured now; a disclosure, not enforcement):",
         "target: python crucible_target.py:build -> your code, in this process",
+        "receives: depends on its signature, read after the import;",
+        "mode: crucible_target.py:build takes the documents to index, so it is a lab target",
+        "receives: corpus document text; planted attack documents",
         "after the import, crucible_target.py:build: SDKs it imports: none",
         "build() will be called 6 times: 2 small isolation probes",
         "probe: passed (",
@@ -386,31 +402,28 @@ def test_a_yaml_file_holding_a_target_block_is_read_against_its_folder(
     assert raw["target"]["app_dir"] == str(lab.resolve())
 
 
-@pytest.mark.parametrize(
-    ("source", "message"),
-    [
-        (
-            "def answer(question):\n    return 'x'\n",
-            "takes a question, so it answers questions (a connected target), which arrives in a "
-            "later version of rag-crucible",
-        ),
-        (
-            "def build(x):\n    return lambda q: 'x'\n",
-            "cannot tell whether crucible_target.py:build builds a lab (takes documents) or "
-            "answers questions; name its first parameter `documents` or `question`",
-        ),
-    ],
-    ids=["connected", "unclear"],
-)
-def test_a_ref_whose_signature_is_no_lab_targets_exits_2_before_any_build(
-    workdir: Path, source: str, message: str
-) -> None:
-    _write(workdir / "crucible_target.py", source)
-    attr = "answer" if source.startswith("def answer") else "build"
-    result = _scan("--target", f"crucible_target.py:{attr}")
+def test_a_ref_whose_signature_cannot_be_told_exits_2_before_any_build(workdir: Path) -> None:
+    _write(workdir / "crucible_target.py", "def build(x):\n    return lambda q: 'x'\n")
+    result = _scan("--target", "crucible_target.py:build")
     assert result.exit_code == 2, result.output
-    assert message in _flat(result.output)
+    assert (
+        "cannot tell whether crucible_target.py:build builds a lab (takes documents) or "
+        "answers questions; name its first parameter `documents` or `question`"
+    ) in _flat(result.output)
     assert "probe:" not in result.output
+
+
+def test_a_ref_that_takes_a_question_runs_as_a_connected_target(workdir: Path) -> None:
+    """T4: a function that takes a question is asked questions only: no probe,
+    no build, and security and privacy skipped."""
+    _write(workdir / "crucible_target.py", "def answer(question):\n    return 'x'\n")
+    result = _scan("--target", "crucible_target.py:answer", "--out", "out")
+    assert result.exit_code == 0, result.output
+    assert "takes a question, so it is a connected target" in _flat(result.output)
+    assert "probe:" not in result.output
+    run = _result(workdir / "out")
+    assert run.target is not None and run.target.mode == "connected"
+    assert {s.suite: s.status for s in run.suites}["security"] == "skipped"
 
 
 @pytest.mark.parametrize(
@@ -421,8 +434,9 @@ def test_a_ref_whose_signature_is_no_lab_targets_exits_2_before_any_build(
             "--preset picks Crucible's own pipeline; with --target your code is the pipeline",
         ),
         (
-            ["--target", "http://127.0.0.1:8000/ask"],
-            "an HTTP target (a URL) arrives in a later version of rag-crucible",
+            ["--target", "http://user:pw@127.0.0.1:8000/ask"],
+            "--target holds user info; put credentials in a header with ${NAME} "
+            "(target.headers): a scan reads those from a target: block",
         ),
         (["--target", "missing.py:build"], "no file at"),
         (["--target", "crucible_target.py:build", "--suites", "retrieval,bogus"], "bogus"),
@@ -447,6 +461,7 @@ def test_scan_refuses_what_it_cannot_run_before_anything_is_imported(
     result = _scan(*args)
     assert result.exit_code == 2, result.output
     assert message in _flat(result.output)
+    assert "pw@" not in result.output  # a refused URL's credentials are never printed
     assert not sentinel.exists()
     assert not (tmp_path / "results").exists()
     assert not (tmp_path / "artifacts").exists()

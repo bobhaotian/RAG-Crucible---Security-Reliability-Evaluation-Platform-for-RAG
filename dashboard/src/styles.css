@@ -1290,3 +1290,82 @@ pre.record-raw {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ------------------------------------------------------------- funnel */
+/* Where the planted documents went: a full-width panel after the grid. Its
+   cells are counts read as text, never bars, and nothing in it is a delta. */
+
+.panel.funnel {
+  margin-top: 18px;
+}
+
+.funnel-documents {
+  margin: 14px 0 8px;
+  font-size: 13px;
+}
+
+table.funnel-table {
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 0.25rem 0 0.5rem;
+}
+
+table.funnel-table th,
+table.funnel-table td {
+  text-align: left;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+table.funnel-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+table.funnel-table td.na {
+  color: var(--muted);
+}
+
+.funnel-left ul,
+.funnel-unscored ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+button.funnel-exit {
+  background: transparent;
+  border: none;
+  border-bottom: 1px dotted var(--muted);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+
+button.funnel-exit:hover {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+/* A trial's chunks in the evidence drawer. */
+table.chunk-stages {
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+table.chunk-stages th,
+table.chunk-stages td {
+  text-align: left;
+  padding: 2px 8px 2px 0;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+table.chunk-stages th {
+  color: var(--muted);
+  font-weight: 600;
+}

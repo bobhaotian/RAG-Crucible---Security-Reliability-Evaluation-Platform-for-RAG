@@ -2,8 +2,8 @@
 document, and the sentence that says where the document went.
 
 ``tests/fixtures/stage_sentences.json`` holds one ``TrialStages`` per form with
-its sentence; B1e's dashboard tests are to read the same file (nothing under
-``dashboard/`` reads it yet)."""
+its sentence; the dashboard's tests read the same file
+(``dashboard/test/funnel.test.mjs``), holding its ``describeStages`` to each."""
 
 from __future__ import annotations
 

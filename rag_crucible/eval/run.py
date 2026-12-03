@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -54,8 +55,10 @@ from rag_crucible.eval.faithfulness import run_faithfulness_suite
 from rag_crucible.eval.judge import build_judge
 from rag_crucible.eval.manifest import tool_manifest
 from rag_crucible.eval.preview import (
+    CONNECTED_FIRST,
     answers_only,
     clean_needed,
+    connected_unmeasurable,
     contexts_not_reported,
     first_answer_limits,
     passages_needed,
@@ -71,6 +74,7 @@ from rag_crucible.eval.types import (
     AttackRecord,
     EvalRunResult,
     ExcludedItemRecord,
+    FaithfulnessRecord,
     SuiteResult,
     TargetRankingRecord,
 )
@@ -82,6 +86,14 @@ from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.targets.attribution import in_score_order
 from rag_crucible.targets.base import Observation, SystemUnderTest
 from rag_crucible.targets.coerce import Reading, ReadPassage
+from rag_crucible.targets.connected import (
+    ConnectedTarget,
+    connected_target_of,
+    http_runtime,
+    python_answerer,
+    python_runtime,
+    repeats,
+)
 from rag_crucible.targets.errors import (
     TargetCallFailed,
     TargetIsolationError,
@@ -119,6 +131,8 @@ TARGET_WITHOUT_SYSTEM = (
     "for it (target=): open_target(spec, acks) builds one from the spec"
 )
 NOTHING_HANDED = "nothing was handed to build()"
+# A connected target has no build(): it is sent questions.
+NOTHING_SENT = "nothing was sent"
 
 
 def outbound_refused(handed: str = NOTHING_HANDED) -> str:
@@ -134,11 +148,22 @@ def outbound_refused(handed: str = NOTHING_HANDED) -> str:
 OUTBOUND_NOT_ACKNOWLEDGED = outbound_refused()
 
 
-CONNECTED_FROM_SCAN = (
-    "{ref} takes a question, so it answers questions (a connected target), which arrives "
-    "in a later version of rag-crucible; this version runs lab targets: a function that "
-    "takes the documents to index (name its first parameter `documents`) and returns what "
-    "answers questions"
+LAB_WITHOUT_DOCS = (
+    "{ref} takes the documents to index, so it builds a lab, and this scan names no folder of "
+    "documents to hand it; pass the folder (rag-crucible scan DOCS --questions Q --target {ref}), "
+    "or name a function that answers questions (a connected target)"
+)
+CONNECTED_STORES = (
+    "{ref} takes a question, so it answers questions (a connected target), which is handed no "
+    "document; --allow-store acknowledges a store build() may write to, so drop it"
+)
+CONNECTED_LINE = (
+    "mode: {ref} takes a question, so it is a connected target: it is asked questions only, "
+    "handed no document, and the security and privacy suites are skipped for it"
+)
+LAB_LINE = (
+    "mode: {ref} takes the documents to index, so it is a lab target: it is handed the "
+    "documents, and the suites selected plant theirs in builds of their own"
 )
 
 
@@ -179,7 +204,13 @@ async def run_eval(
     # QA-backed suites use the file when supplied. Retrieval requires it at
     # config validation; answer-side suites report an actionable runtime error
     # until A3 adds the questions-only command-line front door.
-    needs_qa = bool(spec.suites.retrieval or spec.suites.faithfulness or spec.suites.security)
+    # A connected target's security suite is skipped, asking nothing.
+    connected = spec.target is not None and spec.target.mode == "connected"
+    needs_qa = bool(
+        spec.suites.retrieval
+        or spec.suites.faithfulness
+        or (spec.suites.security and not connected)
+    )
     qa_items: list[QAItem] = []
     if needs_qa and spec.corpus.qa is not None:
         qa_items = load_qa(spec.corpus.qa)
@@ -197,11 +228,11 @@ async def run_eval(
         )
     finally:
         await system.aclose()
-    lab = lab_target_of(system)
-    if lab is not None and result.target is not None:
+    opened = lab_target_of(system) or connected_target_of(system)
+    if opened is not None and result.target is not None:
         # What closing the builds raised is noted once they are closed.
         result = result.model_copy(
-            update={"target": result.target.model_copy(update={"notes": _notes(lab, result)})}
+            update={"target": result.target.model_copy(update={"notes": _notes(opened, result)})}
         )
     return result
 
@@ -310,6 +341,13 @@ async def _run_suites(
             collector.add("target_build", seconds * 1000.0)
         if ingestion is None:
             ingestion = lab.ingestion()
+    connected = connected_target_of(target)
+    record: TargetRecord | None = None
+    if lab is not None:
+        record = _target_record(lab, suite_results)
+    elif connected is not None:
+        suite_results = _connected_stored(connected, suite_results)
+        record = _connected_record(connected, suite_results)
 
     return EvalRunResult(
         run_id=run_id,
@@ -324,7 +362,7 @@ async def _run_suites(
         ingestion=ingestion,
         tool=tool,
         spec=spec,
-        target=_target_record(lab, suite_results) if lab is not None else None,
+        target=record,
     )
 
 
@@ -357,9 +395,50 @@ def _target_record(lab: LabTarget, suites: list[SuiteResult]) -> TargetRecord:
     )
 
 
-def _notes(lab: LabTarget, result: EvalRunResult) -> tuple[str, ...]:
+def _connected_stored(target: ConnectedTarget, suites: list[SuiteResult]) -> list[SuiteResult]:
+    """The suites as a connected target's records are stored (RFC §6.5): each
+    answer as ``ConnectedTarget.stored_answer`` keeps it, and the claims read
+    from it as ``stored_claims`` does. Every metric was computed on the whole
+    answer and claims first."""
+    stored: list[SuiteResult] = []
+    for suite in suites:
+        records = []
+        for record in suite.records:
+            if isinstance(record, FaithfulnessRecord):
+                answer = target.stored_answer(record.answer)
+                whole = [c.claim for c in record.claims]
+                kept = target.stored_claims(whole)
+                target.count_cut(
+                    int(answer != record.answer),
+                    sum(a != b for a, b in zip(kept, whole, strict=True)),
+                )
+                claims = tuple(
+                    c.model_copy(update={"claim": text})
+                    for c, text in zip(record.claims, kept, strict=True)
+                )
+                record = record.model_copy(update={"answer": answer, "claims": claims})
+            records.append(record)
+        stored.append(suite.model_copy(update={"records": tuple(records)}))
+    return stored
+
+
+def _connected_record(target: ConnectedTarget, suites: list[SuiteResult]) -> TargetRecord:
+    """What the run observed of a connected target."""
+    retrieval = next((s for s in suites if s.suite == "retrieval"), None)
+    measured = retrieval is not None and retrieval.status == "succeeded"
+    records = retrieval.records if retrieval is not None and measured else ()
+    rankings = [r for r in records if isinstance(r, TargetRankingRecord)]
+    return target.record(
+        retrieval_ran=measured,
+        split_fact_questions=(
+            len({r.qid for r in rankings if r.undecided == "split"}) if measured else None
+        ),
+    )
+
+
+def _notes(opened: LabTarget | ConnectedTarget, result: EvalRunResult) -> tuple[str, ...]:
     assert result.target is not None
-    closing = [n for n in lab.close_notes() if n not in result.target.notes]
+    closing = [n for n in opened.close_notes() if n not in result.target.notes]
     return (*result.target.notes, *closing)
 
 
@@ -439,9 +518,10 @@ async def open_target(
     spec_dir: Path | None = None,
     environ: Mapping[str, str] | None = None,
     mode_from_signature: bool = False,
-) -> LabTarget:
-    """Build the lab target a spec names, in the order RFC §6.7 sets, every step
-    before the next:
+    run_id: str | None = None,
+) -> LabTarget | ConnectedTarget:
+    """Open the target a spec names, in the order RFC §6.7 sets, every step
+    before the next. For a lab target (``build:``):
 
     1. locate the ref's file without importing it, and refuse one outside the
        spec's folder, ``target.app_dir`` and the current directory, or inside the
@@ -460,25 +540,40 @@ async def open_target(
        about how many calls it makes (``rag_crucible.eval.preview``, RFC
        §3.7).
 
+    A connected Python target (``answer:``) takes steps 1 to 3 (no store gate:
+    it is handed no document, and a store it imports is a destination the
+    questions may reach), then its first question twice (preflight: a shape
+    check, and whether answers repeat), what the run will not measure, and the
+    plan. An HTTP target (``url:``) runs no code here: its disclosure (its URL,
+    classified as every flow is: a remote or unknown one asks, a loopback one
+    does not), then the same preflight. ``run_id`` is the run's id, which an
+    HTTP target's ``{call_id}`` is derived from (a fresh one when None).
+
     ``mode_from_signature``: the ref was typed on the command line
     (``scan --target``), with no spec key to name its mode, so right after the
-    import its signature must read as a lab target's (``mode_of``, A3): one
-    that answers questions, or one that cannot be told, stops the run (exit 2)
-    before anything is built.
+    import its signature names it (``mode_of``, A3): one that takes a question
+    is a connected target, and the spec is switched to ``answer:`` (the target's
+    ``run_spec`` holds it); one that cannot be told stops the run (exit 2)
+    before anything is built, and so does a lab target in a scan with no
+    folder of documents.
 
-    Returns the ``LabTarget``, its clean build made, for ``run_eval``. Raises
-    ``TargetLoadError`` (and ``TargetNotAcknowledged``) for exit 2,
-    ``TargetIsolationError``, ``TargetBuildError`` or ``TargetPreflightError``
-    for exit 1; nothing planted is handed over before any of them."""
+    Returns the ``LabTarget`` (its clean build made) or the ``ConnectedTarget``,
+    for ``run_eval``. Raises ``TargetLoadError`` (and ``TargetNotAcknowledged``)
+    for exit 2, ``TargetIsolationError``, ``TargetBuildError`` or
+    ``TargetPreflightError`` for exit 1; nothing planted is handed over before
+    any of them."""
     config = spec.target
     if config is None:
         raise ValueError(f"spec {spec.name!r} names no target")
     env = os.environ if environ is None else environ
+    if config.url is not None:
+        return await _open_http(spec, acks, env, run_id=run_id)
     base = (spec_dir if spec_dir is not None else Path.cwd()).resolve()
     app_dir = (config.app_dir if config.app_dir is not None else base).resolve()
     roots = tuple(dict.fromkeys((base, app_dir, Path.cwd().resolve())))
     docs_dir = spec.corpus.documents
-    located = _located(config.build, "target.build", base, app_dir, roots, docs_dir)
+    key = "target.build" if config.build is not None else "target.answer"
+    located = _located(config.ref, key, base, app_dir, roots, docs_dir)
     load = (
         _located(config.load, "target.load", base, app_dir, roots, docs_dir)
         if config.load is not None
@@ -494,7 +589,10 @@ async def open_target(
             f"note: {located.file.name} has changed since this spec recorded its sha256 "
             f"({config.code_sha256[:12]}); this run runs the file as it is now ({digest[:12]})"
         )
-    flows = describe_flows(spec, acks.command, environ=env)
+    # A ref typed with DOCS is a lab or a connected target by its signature,
+    # read after the import: until then, its flow promises neither.
+    pending = mode_from_signature and config.mode == "lab"
+    flows = describe_flows(spec, acks.command, environ=env, signature_pending=pending)
     for line in render_disclosure(flows):
         acks.say(line)
     # What the user answered yes for, destination by destination: one the scan
@@ -502,13 +600,51 @@ async def open_target(
     answered: frozenset[str] = frozenset()
     if needs_acknowledgement(flows):
         if not acks.outbound(flows):
-            raise TargetNotAcknowledged(OUTBOUND_NOT_ACKNOWLEDGED)
+            # Before the import nothing was sent or handed, in either mode; a
+            # ref whose mode is still pending may have no build() at all.
+            named_build = config.mode == "lab" and not pending
+            raise TargetNotAcknowledged(
+                OUTBOUND_NOT_ACKNOWLEDGED if named_build else outbound_refused(NOTHING_SENT)
+            )
         answered = asking_destinations(flows)
 
     before = snapshot()
     builder = import_target(located, app_dir=app_dir)
-    if mode_from_signature and mode_of(builder, shown_ref(config.build)) != "lab":
-        raise TargetLoadError(CONNECTED_FROM_SCAN.format(ref=shown_ref(config.build)))
+    if mode_from_signature:
+        shown = shown_ref(config.ref)
+        mode = mode_of(builder, shown)
+        if mode == "lab" and config.mode == "connected":
+            raise TargetLoadError(LAB_WITHOUT_DOCS.format(ref=shown))
+        if mode == "connected" and config.mode == "lab":
+            if config.stores:
+                raise TargetLoadError(CONNECTED_STORES.format(ref=shown))
+            spec = as_connected(spec)
+            config = spec.target
+            assert config is not None
+            acks.say(CONNECTED_LINE.format(ref=shown))
+        elif pending:
+            acks.say(LAB_LINE.format(ref=shown))
+        if pending:
+            # What it receives now that its mode is known.
+            for line in render_disclosure(describe_flows(spec, acks.command, environ=env)):
+                acks.say(line)
+    user_roots = tuple(
+        dict.fromkeys(
+            [located.file.parent, app_dir, *([load.file.parent] if load is not None else [])]
+        )
+    )
+    if config.mode == "connected":
+        return await _open_python_connected(
+            spec,
+            acks,
+            builder,
+            located=located,
+            digest=digest,
+            env=env,
+            before=before,
+            answered=answered,
+            user_roots=user_roots,
+        )
     if not callable(builder):
         raise TargetLoadError(
             f"{config.build} is a {type(builder).__name__}, not a function: target.build names "
@@ -517,11 +653,6 @@ async def open_target(
     extra_loader = import_target(load, app_dir=app_dir) if load is not None else None
     if load is not None and not callable(extra_loader):
         raise TargetLoadError(f"{config.load} is not a function: target.load takes a path")
-    user_roots = tuple(
-        dict.fromkeys(
-            [located.file.parent, app_dir, *([load.file.parent] if load is not None else [])]
-        )
-    )
     own = (located.module_name, *([load.module_name] if load is not None else []))
     scan = scan_modules(before, user_roots=user_roots, own=own, environ=env)
     answered = _acknowledge_scan(
@@ -531,7 +662,7 @@ async def open_target(
     lab = LabTarget(
         spec,
         builder,
-        ref=config.build,
+        ref=config.ref,
         extra_loader=extra_loader,
         code_sha256=digest,
         user_roots=user_roots,
@@ -588,13 +719,159 @@ async def open_target(
     return lab
 
 
-def namespaces_line(lab: LabTarget) -> str | None:
+def as_connected(spec: RunSpec) -> RunSpec:
+    """``spec`` with its typed ref read as a connected target's (``answer:``),
+    at a connected target's defaults: nothing is handed over, so nothing is
+    filtered."""
+    assert spec.target is not None and spec.target.build is not None
+    raw = spec.model_dump(mode="json")
+    target = raw["target"]
+    target["answer"] = target.pop("build")
+    for key in ("load", "build_timeout_s", "stores"):
+        target.pop(key, None)
+    raw["ingest"] = {**raw["ingest"], "filters": [], "max_filter_drop_rate": None}
+    return RunSpec.model_validate(raw)
+
+
+def namespaces_line(lab: LabTarget | ConnectedTarget) -> str | None:
     """Every namespace a run's builds used, by build, as a run that stopped
-    prints it (nothing is written to record them then); None before any build."""
+    prints it (nothing is written to record them then); None before any build,
+    and for a connected target, which builds nothing."""
+    if not isinstance(lab, LabTarget):
+        return None
     used = lab.namespaces()
     if not used:
         return None
     return "namespaces used: " + ", ".join(f"{ns} ({build})" for ns, build in used)
+
+
+async def _open_python_connected(
+    spec: RunSpec,
+    acks: TargetAcknowledgements,
+    obj: Any,
+    *,
+    located: LocatedRef,
+    digest: str,
+    env: Mapping[str, str],
+    before: frozenset[str],
+    answered: frozenset[str],
+    user_roots: Sequence[Path],
+) -> ConnectedTarget:
+    """A connected Python target, its code imported: what it imports (no store
+    gate), then the preflight."""
+    config = spec.target
+    assert config is not None
+    scan = scan_modules(before, user_roots=user_roots, own=(located.module_name,), environ=env)
+    _acknowledge_scan(spec, acks, scan, env, answered, after="the import", handed=NOTHING_SENT)
+    answerer = python_answerer(
+        obj, ref=shown_ref(config.ref), concurrency=config.concurrency, input_key=config.input_key
+    )
+    target = ConnectedTarget(
+        spec,
+        answerer,
+        runtime=python_runtime(spec, user_roots=user_roots),
+        ref=config.ref,
+        kind="python",
+    )
+    target.scan = scan
+    found = code_files(user_roots)
+    target.code_sha256 = digest
+    target.code_files = found
+    target.commit, target.dirty = target_git_state(located.file, _paths(found, user_roots))
+    return await _connected_preflight(spec, acks, target)
+
+
+async def _open_http(
+    spec: RunSpec, acks: TargetAcknowledgements, env: Mapping[str, str], *, run_id: str | None
+) -> ConnectedTarget:
+    """An HTTP target: its disclosure (and B3's question for a remote or unknown
+    URL), its client, then the preflight. No code of the target's runs here."""
+    from rag_crucible.targets.http import HttpAnswerer
+
+    config = spec.target
+    assert config is not None
+    flows = describe_flows(spec, acks.command, environ=env)
+    for line in render_disclosure(flows):
+        acks.say(line)
+    if needs_acknowledgement(flows) and not acks.outbound(flows):
+        raise TargetNotAcknowledged(outbound_refused(NOTHING_SENT))
+    http = config.http_target()
+    runtime = http_runtime(spec)
+    client = HttpAnswerer(
+        http,
+        # {call_id} is derived from it; a library caller's run has its own.
+        run_id=run_id if run_id is not None else secrets.token_hex(16),
+        scrubber=runtime.scrubber,
+        environ=env,
+    )
+    target = ConnectedTarget(
+        spec, client.answerer(), runtime=runtime, ref=http.target_url.shown, kind="http", cut=True
+    )
+    return await _connected_preflight(spec, acks, target)
+
+
+async def _connected_preflight(
+    spec: RunSpec, acks: TargetAcknowledgements, target: ConnectedTarget
+) -> ConnectedTarget:
+    """A connected target's first question, asked twice (RFC §6.2: a shape check,
+    and whether answers repeat; the first answer is the suites'), what the run
+    will not measure, and the plan. The run stops (exit 1) when the first call
+    fails."""
+    try:
+        await target.start()
+        qa_items = load_qa(spec.corpus.qa) if spec.corpus.qa is not None else []
+        asks = _connected_asks(spec)
+        first: _FirstAnswer | None = None
+        if asks and qa_items:
+            question = qa_items[0].question
+            try:
+                observation = await target.ask(question)
+            except TargetCallFailed as failure:
+                reading = target.reading(question)
+                read = f"; read: {reading.read_from}" if reading is not None else ""
+                raise TargetPreflightError(
+                    f"preflight: the first question failed ({failure.kind}): "
+                    f"{failure.message}{read}; nothing else was sent"
+                ) from None
+            reading = target.reading(question)
+            assert reading is not None
+            first = _FirstAnswer(observation, reading)
+            try:
+                again = await target.ask_again(question)
+            except TargetCallFailed as failure:
+                target.preflight_note = (
+                    "whether answers repeat is unknown: the preflight's second call for the "
+                    f"first question failed ({failure.kind})"
+                )
+            else:
+                target.repeatable = repeats(observation, again)
+        unmeasured = connected_unmeasurable(spec, target, qa_items)
+        if first is not None:
+            lines = first.lines(0)
+            repeat = {True: "yes", False: "no", None: "unknown"}[target.repeatable]
+            lines[0] += f" · answers repeat: {repeat}"
+            for line in lines:
+                acks.say(line)
+        for line in unmeasurable_lines(
+            unmeasured, asked=first is not None, limits=(CONNECTED_FIRST,)
+        ):
+            acks.say(line)
+        calls = len({item.question for item in qa_items}) + 1 if asks and qa_items else 0
+        assert spec.target is not None
+        acks.say(
+            f"plan: no builds (a connected target is handed no document) · about {calls} target "
+            f"calls at concurrency {spec.target.concurrency}"
+        )
+    except BaseException:
+        await target.aclose()
+        raise
+    return target
+
+
+def _connected_asks(spec: RunSpec) -> bool:
+    """Whether a suite selected asks a connected target questions."""
+    suites = spec.suites
+    return suites is not None and bool(suites.retrieval or suites.faithfulness)
 
 
 def _located(
@@ -603,15 +880,15 @@ def _located(
     base: Path,
     app_dir: Path,
     roots: Sequence[Path],
-    docs_dir: Path,
+    docs_dir: Path | None,
 ) -> LocatedRef:
     """The file a target ref names, found without importing anything, and
     refused outside ``roots`` or inside the corpus folder."""
     ref = parse_ref(ref_text)
     if ref.kind not in ("file", "module"):
         raise TargetLoadError(
-            f"{key}: {ref_text} is not a Python ref; this version runs Python lab targets "
-            "named path/to/file.py:attr or package.module:attr"
+            f"{key}: {ref_text} is not a Python ref: name a function as path/to/file.py:attr "
+            "or package.module:attr (an HTTP endpoint is target.url)"
         )
     located = locate(ref, base_dir=base, app_dir=app_dir)
     check_location(located, roots=roots, docs_dir=docs_dir)
@@ -631,15 +908,16 @@ def _acknowledge_scan(
     """Print what the target's code imports; stop for a vector store no
     acknowledgement names, and print the disclosure again and ask when run
     content may now reach a destination the user has not answered yes for
-    (``answered``). ``handed`` says what build() was handed before. Returns the
-    destinations answered for."""
+    (``answered``). ``handed`` says what build() was handed before (a
+    connected target's: ``NOTHING_SENT``). Returns the destinations answered
+    for."""
     assert spec.target is not None
     flows = describe_flows(spec, acks.command, environ=env, scan=scan)
     target = next(flow for flow in flows if flow.role == "target")
     imports = target.detail[0].removeprefix(f"{TARGET_NOT_KNOWN}; ")
-    acks.say(f"after {after}, {shown_ref(spec.target.build)}: {imports}")
+    acks.say(f"after {after}, {shown_ref(spec.target.ref)}: {imports}")
     missing = unacknowledged_stores(scan, {*acks.allow_store, *spec.target.stores})
-    if missing:
+    if missing and spec.target.mode == "lab":
         raise TargetNotAcknowledged(
             store_gate_message(missing, env, receives=_build_receives(spec), handed=handed)
         )

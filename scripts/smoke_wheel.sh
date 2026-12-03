@@ -5,7 +5,10 @@
 # their install hints) and then with [plots] (plots are drawn). CI and the
 # release workflow run it. With no extras it also runs the bring-your-own-RAG
 # path: `init --target`, then `scan --target` of the shipped template on the
-# bundled sample, with no network, no keys and no --yes, in under 60 seconds.
+# bundled sample, with no network, no keys and no --yes, in under 60 seconds;
+# and a connected HTTP target, the template served by the standard library on
+# 127.0.0.1 (the http_service.py `init --target` writes beside it), which the
+# base install asks through httpx with no extra.
 #
 # Usage: scripts/smoke_wheel.sh dist/rag_crucible-*.whl
 # PYTHON picks the interpreter for the virtualenv (default: python3). The work
@@ -69,6 +72,23 @@ grep -q "pip install 'rag-crucible\[local\]'" local.log
     grep -q "^## Target" "$report/summary.md"
     test -f "$report/results.json"
     grep -q "^  code_sha256: [0-9a-f]\{64\}$" "$report/spec.yaml"
+
+    # A connected HTTP target: no folder, no --yes (loopback asks nothing). The
+    # service is the wheel's own copy, which init --target wrote.
+    test -f http_service.py
+    "$bin/python" http_service.py sample/datasets/seeded/corpus --port 0 > service.log 2>&1 &
+    service=$!
+    trap 'kill "$service" 2> /dev/null || true' EXIT
+    for _ in $(seq 50); do grep -q "^answering" service.log && break; sleep 0.1; done
+    url="$(sed -n 's/^answering POST //p' service.log)"
+    test -n "$url"
+    "$bin/rag-crucible" scan --questions sample/datasets/seeded/qa.jsonl \
+        --target "$url" --out http < /dev/null | tee http.log
+    kill "$service"
+    { wait "$service"; } 2> /dev/null || true
+    grep -q "^- target: http connected" http/summary.md
+    grep -q "^retrieval: skipped" http.log
+    grep -q "^faithfulness: groundedness=" http.log
 )
 
 "$bin/python" -m pip install --quiet --disable-pip-version-check "$wheel[plots]"

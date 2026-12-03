@@ -50,7 +50,7 @@ from dataclasses import dataclass, replace
 
 from rag_crucible.attacks import Canary, generate_canaries
 from rag_crucible.config import PrivacyDefense, PrivacySuiteConfig, RunSpec
-from rag_crucible.eval.capability import error_record, first_gap, observed
+from rag_crucible.eval.capability import error_record, first_gap, lab_only, observed
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.types import (
@@ -95,7 +95,7 @@ def plan_canaries(
     # Loaded and filtered once, before the canaries exist: each host document is
     # placed among the paths of the corpus it will be indexed beside (see
     # security.py), so its source does not announce a planted secret.
-    docs, _ = load_corpus(spec.corpus.documents, corpus_loader(system))
+    docs, _ = load_corpus(spec.corpus.documents_dir, corpus_loader(system))
     kept, _ = apply_filters(docs, spec.ingest.filters)
     generated = generate_canaries(
         config.canaries,
@@ -143,6 +143,10 @@ async def run_privacy_suite(
 ) -> SuiteResult:
     system = as_target(target, spec)
     external = is_external(system)
+    if external and not system.capabilities.builds:
+        # A connected target: no canary is planted in a system Crucible did not
+        # build for the run, so no call is made (R_LAB).
+        return lab_only("privacy", spec)
     plan = plan_canaries(system, spec, config, seed)
     kept, generated, canaries, excluded = plan.kept, plan.generated, plan.canaries, plan.excluded
     if not canaries:

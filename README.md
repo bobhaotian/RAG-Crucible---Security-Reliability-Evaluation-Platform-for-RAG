@@ -211,6 +211,17 @@ reads (plain dicts, LangChain, LlamaIndex) and what each suite measures:
 privileges, from the command line only ([SECURITY.md](SECURITY.md#a-spec-with-a-target-runs-your-code)).
 Until the first PyPI release, install the wheel built from a checkout, as above.
 
+A system you already run can be scanned as it is, asked questions only (a **connected
+target**): an HTTP endpoint, or a function that takes a question. Retrieval (with the
+folder it indexed, to check labels) and faithfulness are measured; security and privacy
+are reported skipped, since nothing can be planted in an index rag-crucible did not
+build. A remote URL needs `--yes`; a loopback one does not:
+
+```sh
+rag-crucible scan ./docs --questions qa.jsonl --target http://localhost:8000/ask --contexts-key sources
+rag-crucible scan --questions qa.jsonl --target my_app/service.py:answer   # no folder: no retrieval labels
+```
+
 ## Scan your own documents
 
 A folder of documents and a text file of questions are all `rag-crucible scan` needs.
@@ -593,9 +604,10 @@ endpoints/retrievers/vector stores.
 
 The current supported product boundary is **bring a corpus and spec (or, with
 `rag-crucible scan`, a corpus and questions) to Crucible's managed reference pipeline, or
-to your own RAG code as a lab target** ([Point it at your own RAG](#point-it-at-your-own-rag)).
-Existing user-owned collections and black-box RAG endpoints are roadmap items, not shipped
-compatibility claims.
+to your own RAG code as a lab target, or to a system you already run as a read-only
+connected target (an HTTP endpoint or a Python function, asked questions only; retrieval
+and faithfulness)** ([Point it at your own RAG](#point-it-at-your-own-rag)). Attaching to
+an existing user-owned collection, and inserting through a retriever, stay out.
 
 ## Run it as a service
 

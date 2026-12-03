@@ -127,7 +127,7 @@ async def build_index(spec: RunSpec, out_dir: Path) -> IngestReport:
     while the corpus loads."""
     started = time.perf_counter()
     observed = spec.verify_content_digests()
-    docs, skipped = load_corpus(spec.corpus.documents)
+    docs, skipped = load_corpus(spec.corpus.documents_dir)
     kept, filter_stats = apply_filters(docs, spec.ingest.filters)
 
     refuse_excess_drops(docs, filter_stats, spec.ingest.max_filter_drop_rate)
@@ -224,7 +224,7 @@ def indexed_corpus(spec: RunSpec) -> IndexedCorpus:
     """The chunks ``build_index`` indexes for ``spec`` (same load, filters and
     chunker, no embedding), and why each corpus file that is not indexed is
     not: skipped at load, dropped by a filter, or chunked to nothing."""
-    docs, skipped = load_corpus(spec.corpus.documents)
+    docs, skipped = load_corpus(spec.corpus.documents_dir)
     kept, filter_stats = apply_filters(docs, spec.ingest.filters)
     chunks = chunk_documents(kept, spec.managed_chunker)
     absent = {file.source: f"skipped at load: {file.reason}" for file in skipped}

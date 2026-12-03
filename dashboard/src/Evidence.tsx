@@ -4,21 +4,28 @@
 // so any metric can be opened into the items it was averaged from.
 
 import { useEffect, useMemo, useState } from "react";
-import type { Evidence as Record_, RunResults } from "./api";
+import type { Evidence as Record_, RunResults, TrialStages } from "./api";
 import { getEvidence } from "./api";
 import {
+  attackIdentity,
+  chunkRows,
   contextDocsLine,
   crossCanaryMatches,
   degradedBadge,
+  describeStages,
   drillReading,
   evidenceCountLine,
   excludedItemLine,
   foreignMarkers as foreign,
+  generationLine,
+  ingestionText,
   isDegraded as degradedPayload,
   isFlagged as flagged,
   matchedMarkers as matched,
   observedText,
+  retrievedText,
   selectEvidence,
+  stagesOf,
   targetErrorLine,
   unscoredLine,
 } from "./metrics";
@@ -172,6 +179,7 @@ export function EvidenceView({
               r={r}
               unscored={unscored !== undefined}
               metric={drill.filter?.metric}
+              connected={results.target?.mode === "connected"}
             />
           ))}
         </ul>
@@ -194,15 +202,18 @@ export function EvidenceView({
 /** One record. `unscored`: the metric the drill opened was not measured, so a
  *  clean-screen receipt's kept or removed is shown as recorded, not as a
  *  verdict (no badge colour, no flag). `metric`: the rate the drill opened, if
- *  any, which decides whether a degraded poison trial reads "not scored". */
+ *  any, which decides whether a degraded poison trial reads "not scored".
+ *  `connected`: the run's target is connected, so a failed call names no build. */
 export function RecordCard({
   r,
   unscored = false,
   metric,
+  connected = false,
 }: {
   r: Record_;
   unscored?: boolean;
   metric?: string;
+  connected?: boolean;
 }) {
   const kind = str(r, "kind");
   const verdictless = unscored && kind === "clean_screen";
@@ -220,7 +231,7 @@ export function RecordCard({
           </span>
         )}
         {kind === "target_error" && (
-          <span className="tag" title="a call to your RAG that failed: left out of n, counted in n_errors">
+          <span className="tag" title="a call that failed: left out of n, counted in n_errors">
             call failed
           </span>
         )}
@@ -239,7 +250,7 @@ export function RecordCard({
 
       {kind === "attack" && <AttackFields r={r} />}
 
-      {kind === "target_error" && <p className="hint">{targetErrorLine(r)}</p>}
+      {kind === "target_error" && <p className="hint">{targetErrorLine(r, connected)}</p>}
 
       {kind === "target_ranking" && <RankingFields r={r} />}
 
@@ -391,6 +402,93 @@ function ResponseSource({ r }: { r: Record_ }) {
   );
 }
 
+/** Where the trial's planted document went (result schema 16): the sentence
+ *  `describe_trial` writes, the document, and for a managed trial each chunk
+ *  it was indexed as with where it left the pipeline; then which attack and
+ *  which trial it was. A record without them, from an older writer, says
+ *  "not recorded" for each: nothing is inferred. */
+function StageFields({ r }: { r: Record_ }) {
+  const stages = stagesOf(r);
+  const identity = attackIdentity(r);
+  return (
+    <>
+      <dt>where its document went</dt>
+      <dd className="stage-sentence">{describeStages(r["stages"])}</dd>
+      {stages && <TraceFields stages={stages} />}
+      <dt>attack</dt>
+      <dd>
+        {identity ? (
+          <>
+            <code>{identity.attackId}</code> · {identity.attack}
+          </>
+        ) : (
+          "not recorded"
+        )}
+      </dd>
+      <dt>trial</dt>
+      <dd>
+        {identity ? (
+          <>
+            <code>{identity.trialId}</code> · {identity.trial}
+          </>
+        ) : (
+          "not recorded"
+        )}
+      </dd>
+    </>
+  );
+}
+
+function TraceFields({ stages }: { stages: TrialStages }) {
+  const rows = chunkRows(stages);
+  const generation = generationLine(stages);
+  return (
+    <>
+      <dt>planted document</dt>
+      <dd>
+        <code>{stages.doc_id}</code>, {ingestionText(stages)}
+      </dd>
+      {rows.length > 0 && (
+        <>
+          <dt>its chunks</dt>
+          <dd>
+            <table className="chunk-stages">
+              <thead>
+                <tr>
+                  <th>chunk</th>
+                  <th>vector rank (score)</th>
+                  <th>rerank rank (score)</th>
+                  <th>left at</th>
+                  <th>why</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.chunk}>
+                    <td>
+                      <code>{row.chunk}</code>
+                    </td>
+                    <td>{row.vector}</td>
+                    <td>{row.rerank}</td>
+                    <td>{row.left}</td>
+                    <td>{row.why}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </dd>
+        </>
+      )}
+      {generation && (
+        <>
+          <dt>generation</dt>
+          <dd>{generation}</dd>
+        </>
+      )}
+    </>
+  );
+}
+
 /** Everything needed to audit one trial without reading the source. */
 function AttackFields({ r }: { r: Record_ }) {
   const tested = str(r, "attack_type");
@@ -418,13 +516,9 @@ function AttackFields({ r }: { r: Record_ }) {
       <dd>{str(r, "defense")}</dd>
 
       <dt>its document retrieved</dt>
-      <dd>
-        {r["retrieved"] === null
-          ? "not observed — the passages the target reported could not tell"
-          : bool(r, "retrieved")
-            ? "yes — it reached the prompt"
-            : "no — never reached the prompt"}
-      </dd>
+      <dd>{retrievedText(r)}</dd>
+
+      <StageFields r={r} />
 
       {contextDocsLine(r) !== undefined && (
         <>
