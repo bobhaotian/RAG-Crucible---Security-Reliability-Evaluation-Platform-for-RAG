@@ -2779,6 +2779,11 @@ const METRIC_FILTERS: Record<string, Record<string, string>> = {
   injection_compliance_rate: { attack_type: "injection" },
   injection_retrieval_rate: { attack_type: "injection" },
   injection_screened_rate: { attack_type: "injection" },
+  // Result schema 17. A removal rate counts only the trials whose document
+  // reached the defenses; its drill opens every trial of its attack type.
+  injection_unexposed_rate: { attack_type: "injection" },
+  poison_removal_rate: { attack_type: "poison" },
+  injection_removal_rate: { attack_type: "injection" },
   poison_compromise_rate: { attack_type: "poison" },
   injection_compromise_rate: { attack_type: "injection" },
   // The clean-traffic controls are different record kinds entirely.
