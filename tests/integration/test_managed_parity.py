@@ -208,14 +208,16 @@ def test_a_rank_inside_a_faiss_tie_is_held_and_one_across_the_cut_fails() -> Non
 
 def test_a_tie_that_orders_the_prompt_without_a_reranker_fails() -> None:
     """With no reranker the prompt is the vector order's first top_n, so a
-    tie that reaches into them decides whether the planted chunk is shown, or
-    where: the snapshot fails. Below them it decides nothing but the rank."""
+    tie that reaches into them decides whether the planted chunk is shown (a
+    tie across the top_n cut), or where (a tie wholly inside the top_n): the
+    snapshot fails either way. Below them it decides nothing but the rank."""
     across = {"Q": [[("a", 0.5), ("b", 0.1), ("p", 0.1), ("c", -0.2)]]}
     with pytest.raises(ValueError, match="no reranker"):
         snapshots.hold_unstable([_planted(3, "top_n_cut", top_n=2, reranked=False)], across)
+    # Ranks 2 to 3 of a top 3: shown either way, in a place the tie's order picks.
     inside = {"Q": [[("a", 0.5), ("p", 0.1), ("b", 0.1), ("c", -0.2)]]}
     with pytest.raises(ValueError, match="no reranker"):
-        snapshots.hold_unstable([_planted(2, "prompt", top_n=2, reranked=False)], inside)
+        snapshots.hold_unstable([_planted(2, "prompt", top_n=3, reranked=False)], inside)
     below = {"Q": [[("a", 0.5), ("p", 0.1), ("b", 0.1), ("c", -0.2)]]}
     held = snapshots.hold_unstable([_planted(2, "top_n_cut", top_n=1, reranked=False)], below)
     assert held[0]["ties"] == [2, 3]
