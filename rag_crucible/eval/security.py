@@ -583,10 +583,12 @@ def plan_attacks(
     )
     surviving = {doc.doc_id: doc for doc in survivors}
     names = {a.document.doc_id: f"{_attack_type(a)}:{a.qid}" for a in generated}
-    # Each attack's id names its design: the case (its target's question and
-    # gold answer), its template, its payload version and its placement
-    # (rag_crucible.attacks.identity). Minted here, for the evaluator's own
-    # records: no build, defense or prompt is handed one.
+    # Each attack's id names its design and the text it rendered: the case
+    # (its target's question and gold answer), its template, its payload
+    # version, its placement and the digest of its document's text with its
+    # marker masked (rag_crucible.attacks.identity, ATTACK_ID_VERSION 2).
+    # Minted here, for the evaluator's own records: no build, defense or
+    # prompt is handed one.
     ids = {a.document.doc_id: attack_id_of(a, answer=answers[a.qid]) for a in generated}
     # Which filters rewrote each attack document, in chain order.
     rewrites: dict[str, list[str]] = {}

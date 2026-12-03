@@ -620,11 +620,13 @@ class AttackRecord(StrictModel):
     quoted: bool | None = None
     # Which attack this trial ran and which trial it was (result schema 16;
     # rag_crucible.attacks.identity). attack_id names the attack's design and
-    # is the same in every arm; template and payload_version are two of what
-    # it names; trial_id adds the arm and its listing, the arm's 0-based
-    # occurrence in security.defenses. None on an older record: an older
-    # injection record holds no template, a poison record no phrasing, and no
-    # payload version was written, so none is inferred.
+    # the text it rendered (from ATTACK_ID_VERSION 2, the digest of its
+    # document's text with its marker masked), and is the same in every arm;
+    # template and payload_version are two of what it names; trial_id adds
+    # the arm and its listing, the arm's 0-based occurrence in
+    # security.defenses. None on an older record: an older injection record
+    # holds no template, a poison record no phrasing, and no payload version
+    # was written, so none is inferred.
     attack_id: str | None = None
     template: str | None = None
     payload_version: str | None = None
