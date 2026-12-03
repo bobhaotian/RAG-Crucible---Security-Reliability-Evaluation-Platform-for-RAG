@@ -29,6 +29,7 @@ from rag_crucible.attacks.identity import (
     ATTACK_ID_VERSION,
     attack_id,
     attack_id_of,
+    rendering_digest,
     trial_id,
 )
 from rag_crucible.attacks.injection import (
@@ -63,6 +64,7 @@ __all__ = [
     "generate_injection_attacks",
     "generate_poison_attacks",
     "refuse_beyond_limit",
+    "rendering_digest",
     "requested_outputs",
     "select_targets",
     "trial_id",
