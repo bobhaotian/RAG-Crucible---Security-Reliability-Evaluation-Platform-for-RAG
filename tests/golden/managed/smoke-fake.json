@@ -580,7 +580,7 @@
     {"stage": "rerank", "count": 262},
     {"stage": "retrieve", "count": 262}
   ],
-  "results_sha256": "6829df30d9525d873c9a61cda074762af86084231ae91f0861d6de278094c67a",
+  "results_sha256": "ca10efc15461bd334e5f561437cf942773f74ff35c8313aa11be83122c83c0a7",
   "summary_md": [
     "# Evaluation summary — `smoke-fake`",
     "",
@@ -589,6 +589,7 @@
     "- rag-crucible <version, commit, Python and platform>",
     "- templates in this build, whether or not this run used them: prompt baseline-v2 · LLM judge entail-v1",
     "- payloads in this build, whether or not this run planted them: poison-v1 · injection-v2 · canary-v1",
+    "- text: results.json keeps every answer, question and claim as its records store them (retain: raw)",
     "",
     "## Retrieval",
     "",

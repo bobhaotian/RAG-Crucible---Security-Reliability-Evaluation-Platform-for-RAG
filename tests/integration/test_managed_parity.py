@@ -248,6 +248,19 @@ def test_a_rank_inside_a_faiss_tie_is_held_and_one_across_the_cut_fails() -> Non
         snapshots.hold_unstable([_planted(None, "retrieval_miss")], across)
 
 
+def test_a_minimal_records_tie_is_found_by_its_qids_question() -> None:
+    """A record a minimal copy holds (result schema 19) has no question, which
+    is the query its rankings are kept under: it is looked up by its qid in
+    the run's QA file, and held as the whole record is."""
+    tied = {"Q": [[("a", 0.5), ("p", 0.0), ("b", 0.0), ("c", -0.2)]]}
+    reranked = _reranked(a=0.9, p=0.3, b=0.2)
+    whole = snapshots.hold_unstable([_planted(2)], tied, reranked)
+    minimal = {**_planted(2), "question": None}
+    assert snapshots.hold_unstable([minimal], tied, reranked, questions={"q1": "Q"}) == whole
+    with pytest.raises(ValueError, match="no FAISS ranking of '' holds poison:q1"):
+        snapshots.hold_unstable([{**_planted(2), "question": None}], tied, reranked)
+
+
 def test_a_tie_that_orders_the_prompt_without_a_reranker_fails() -> None:
     """With no reranker the prompt is the vector order's first top_n, so a
     tie that reaches into them decides whether the planted chunk is shown (a

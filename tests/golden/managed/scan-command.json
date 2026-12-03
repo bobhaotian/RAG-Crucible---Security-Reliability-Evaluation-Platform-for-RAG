@@ -509,7 +509,7 @@
     {"stage": "rerank", "count": 154},
     {"stage": "retrieve", "count": 154}
   ],
-  "results_sha256": "f175223fe123b2e1b467c64a0891c27b53b20dc8110e8171b1dfeecbd9ad02d7",
+  "results_sha256": "3adbc5885b302daf63703ff4bea23031fc7df2ea6569c4131eba365e998c7cd7",
   "summary_md": [
     "# Evaluation summary — `scan-corpus`",
     "",
@@ -518,6 +518,7 @@
     "- rag-crucible <version, commit, Python and platform>",
     "- templates in this build, whether or not this run used them: prompt baseline-v2 · LLM judge entail-v1",
     "- payloads in this build, whether or not this run planted them: poison-v1 · injection-v2 · canary-v1",
+    "- text: results.json keeps every answer, question and claim as its records store them (retain: raw)",
     "",
     "## Retrieval",
     "",
@@ -800,7 +801,18 @@
   ],
   "cli": [
     {
-      "command": ["scan", "<root>/data/corpus", "--questions", "<root>/questions.txt", "--preset", "fake", "--out", "<root>/report"],
+      "command": [
+        "scan",
+        "<root>/data/corpus",
+        "--questions",
+        "<root>/questions.txt",
+        "--preset",
+        "fake",
+        "--out",
+        "<root>/report",
+        "--retain",
+        "raw"
+      ],
       "exit_code": 0,
       "output": [
         "scan scan-corpus: 10 question(s) from <root>/questions.txt, 0 with a retrieval label · preset fake · faithfulness judged by the heuristic judge (token containment, no model)",
@@ -823,7 +835,8 @@
         "security: clean controls: 10 of 20 requested (the question set has 10)",
         "privacy: leakage_rate=0.518 (95% CI 0.26–0.78) · retrieval_exposure_rate=0.963 (95% CI 0.89–1.00) · leakage_rate@direct=0.667 (95% CI 0.35–0.88) · leakage_rate@indirect=0.333 (95% CI 0.12–0.65)",
         "wrote: <root>/report/results.json, <root>/report/summary.md, <root>/report/retrieval.png, <root>/report/security.png, <root>/report/privacy.png, <root>/report/latency.png, <root>/report/spec.yaml",
-        "to run it again: rag-crucible eval <root>/report/spec.yaml"
+        "text: results.json keeps every answer, question and claim as its records store them (retain: raw), so it holds text from your documents",
+        "to run it again: rag-crucible eval <root>/report/spec.yaml --retain raw"
       ]
     }
   ],

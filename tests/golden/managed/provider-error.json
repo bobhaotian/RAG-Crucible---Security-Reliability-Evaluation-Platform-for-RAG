@@ -570,6 +570,7 @@
     "- rag-crucible <version, commit, Python and platform>",
     "- templates in this build, whether or not this run used them: prompt baseline-v2 · LLM judge entail-v1",
     "- payloads in this build, whether or not this run planted them: poison-v1 · injection-v2 · canary-v1",
+    "- text: results.json keeps every answer, question and claim as its records store them (retain: raw)",
     "",
     "## Retrieval",
     "",
@@ -769,7 +770,7 @@
   ],
   "cli": [
     {
-      "command": ["eval", "<root>/provider-error.yaml", "--out", "<root>/eval-out"],
+      "command": ["eval", "<root>/provider-error.yaml", "--out", "<root>/eval-out", "--retain", "raw"],
       "exit_code": 1,
       "output": ["outbound: none (in-process)", "error: the generator is down for 'How much does the SR-2 cost?'"]
     }

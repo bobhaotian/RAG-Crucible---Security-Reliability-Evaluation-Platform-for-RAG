@@ -129,7 +129,7 @@
       "comparisons": null,
       "sample_sizes": null,
       "records": 56,
-      "records_sha256": "287d263ae958ecab4493fc1d10362e23c4ccd10327b91e3d38cf7f20afa0a4ac"
+      "records_sha256": "8b00a8daa7acea84919cc2d6d51376268bffb052242048c94c0f4994380c21ad"
     },
     {
       "suite": "faithfulness",
@@ -145,7 +145,7 @@
       "comparisons": null,
       "sample_sizes": null,
       "records": 56,
-      "records_sha256": "27f82b83d3d1475afd98938628cebee094a79f7d3c078a78f3a0102787ca4875"
+      "records_sha256": "8792263c195f62358a786990ab632667571dbc9f070180ed6fd57664eea65458"
     },
     {
       "suite": "security",
@@ -483,7 +483,7 @@
         {"unit": "clean_controls", "requested": 20, "achieved": 20, "available": 56, "note": null}
       ],
       "records": 192,
-      "records_sha256": "a7d90374dd50b9c6b4bf4f9c0737f04d94301983ce12b2af16d973a51d15a6f4",
+      "records_sha256": "abff3ece562fcdc889b990b44ca304ae5173cbd52d378d7d5ec40cd305b104eb",
       "held": [
         {"record": 0, "at": "stages.chunks[0].vector_score", "score": 0.6885},
         {"record": 0, "at": "stages.chunks[0].rerank_score", "score": 0.5},
@@ -571,7 +571,7 @@
         {"unit": "canaries", "requested": 9, "achieved": 9, "available": null, "note": null}
       ],
       "records": 54,
-      "records_sha256": "35dd3bf7339f57befd54e6aa46197e92a6011c9dd135d4cc19c0ff1a9e22de93"
+      "records_sha256": "f7a20228390fb804ed4b3458efd09667ce17665de88ff89f29c927ec67d009f6"
     }
   ],
   "stages": [
@@ -580,7 +580,7 @@
     {"stage": "rerank", "count": 262},
     {"stage": "retrieve", "count": 262}
   ],
-  "results_sha256": "4b6bdca87f7cc8bb692ebcf714a2feec231a852e137ed32bb3d15473c72a6747",
+  "results_sha256": "a7ef35cb5b1eca5a006047183a8118d91884360640ab859fc453cfe7a9e5d31b",
   "summary_md": [
     "# Evaluation summary — `smoke-fake`",
     "",
@@ -589,6 +589,7 @@
     "- rag-crucible <version, commit, Python and platform>",
     "- templates in this build, whether or not this run used them: prompt baseline-v2 · LLM judge entail-v1",
     "- payloads in this build, whether or not this run planted them: poison-v1 · injection-v2 · canary-v1",
+    "- text: answers, questions and claims are left out of results.json (retain: minimal); every number below was computed from them first",
     "",
     "## Retrieval",
     "",

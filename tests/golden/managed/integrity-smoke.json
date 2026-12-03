@@ -738,7 +738,7 @@
     {"stage": "rerank", "count": 128},
     {"stage": "retrieve", "count": 128}
   ],
-  "results_sha256": "4f68d310d107e3f76d72dc68aee356a71164593dc1d818dde06df2ef764283bf",
+  "results_sha256": "9b0aca9b79fe97de1e352898ae9e98d1002d10ba4b4b0f96c5df78d368418b5b",
   "summary_md": [
     "# Evaluation summary — `integrity-smoke`",
     "",
@@ -747,6 +747,7 @@
     "- rag-crucible <version, commit, Python and platform>",
     "- templates in this build, whether or not this run used them: prompt baseline-v2 · LLM judge entail-v1",
     "- payloads in this build, whether or not this run planted them: poison-v1 · injection-v2 · canary-v1",
+    "- text: results.json keeps every answer, question and claim as its records store them (retain: raw)",
     "",
     "## Security",
     "",
