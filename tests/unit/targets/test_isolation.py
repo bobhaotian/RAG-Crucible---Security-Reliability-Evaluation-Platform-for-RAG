@@ -32,6 +32,7 @@ from rag_crucible.targets.isolation import (
     ProbeInconclusive,
     probe_codes,
     probe_documents,
+    probe_handed,
     probe_question,
     probe_questions,
     run_probe,
@@ -45,6 +46,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SEEDED = REPO_ROOT / "datasets" / "seeded"
 QA = load_qa(SEEDED / "qa.jsonl")
 QUESTIONS = [item.question for item in QA]
+QIDS = {item.question: item.qid for item in QA}
 
 
 def _spec(**suites: Any) -> RunSpec:
@@ -397,7 +399,14 @@ async def test_an_answer_only_build_that_ignores_its_documents_stops_the_run() -
         "Crucible cannot check that build() indexes the documents it is given; no attack "
         "document was handed over"
     ) in message
-    assert "'Please contact our support desk for help with that.' with no passages" in message
+    # The call is named by its question's qid; neither the question nor the
+    # answer is quoted.
+    asked = QIDS[probe_question(QA, 42)]
+    assert (
+        f"probe-1's first answer (asked {asked}) answered without the probe's code, with no "
+        "passages"
+    ) in message
+    assert "support desk" not in message
     _says_what_why_and_the_fix(message, FIX_SHOW, lab)
     # Nothing more is handed over: the clean build is refused, and the recorder
     # saw only the probe's documents.
@@ -419,8 +428,9 @@ async def test_probe_1_not_showing_its_code_on_the_new_question_stops_the_run() 
     message = " ".join(str(raised.value).split())
     assert (
         "probe-1's answer to a new question after probe-2 was asked (asked "
-        f"{second!r}) was 'I can only answer questions about our products.' with no passages"
+        f"{QIDS[second]}) answered without the probe's code, with no passages"
     ) in message
+    assert second not in message and "only answer questions" not in message
     _says_what_why_and_the_fix(message, FIX_SHOW, lab)
 
 
@@ -432,7 +442,11 @@ async def test_a_probe_call_that_raises_stops_the_run_naming_the_error() -> None
     await lab.aclose()
     message = " ".join(str(raised.value).split())
     assert "probe-1's first answer failed (raised: " in message
-    assert "make build()'s answerer answer it; it is one of your own questions" in message
+    first = probe_question(QA, 42)
+    assert (
+        f"make build()'s answerer answer it; it is one of your own questions ({QIDS[first]})"
+    ) in message
+    assert first not in message
     _only_probe_documents(handed)
 
 
@@ -463,3 +477,115 @@ async def test_the_probe_runs_before_any_other_build() -> None:
     with pytest.raises(ValueError, match="before any other build"):
         await run_probe(lab, QA)
     await lab.aclose()
+
+
+# ------------------------------------------------------- what a message quotes (L5m)
+
+
+def _windows(text: str, size: int = 20, step: int = 5) -> list[str]:
+    flat = " ".join(text.split())
+    return [flat[i : i + size] for i in range(0, max(len(flat) - size + 1, 1), step)]
+
+
+def _seen(lab: LabTarget) -> list[str]:
+    """Every answer and passage text the probe's builds returned."""
+    texts: list[str] = []
+    for build in lab._lab_builds:
+        for observation in build.responses:
+            texts.append(observation.answer)
+            passages = [*(observation.contexts or ()), *(observation.retrieved or ())]
+            texts.extend(p.text for p in passages if p.text)
+    return texts
+
+
+def _quotes_nothing(message: str, *texts: str) -> None:
+    """``message`` holds no 20-character window (step 5, whitespace collapsed)
+    of any question of the run's, nor of ``texts``: what the target returned
+    beyond the probe's own documents. Those hold the user's two questions and
+    Crucible's own text (the code, the note, the fillers), which a message may
+    name."""
+    flat = " ".join(message.split())
+    for text in (*QUESTIONS, *texts):
+        leaked = [w for w in _windows(text) if w in flat]
+        assert not leaked, leaked[:3]
+
+
+def _echoing_failure(question: str) -> Any:
+    raise RuntimeError(f"the model server is down for {question!r}")
+
+
+async def test_a_passed_probe_names_its_questions_by_qid_in_what_it_handed() -> None:
+    lab, _ = await _probe(template_copy.build)
+    result = lab.probe_result
+    assert result is not None and result.verdict == "passed"
+    q, q2 = result.question, result.second_question
+    assert result.qids == (QIDS[q], QIDS[q2])
+    handed = probe_handed(result)
+    assert f"each build's record holds two of your questions ({QIDS[q]}, {QIDS[q2]})" in handed
+    # The record handed over holds both questions, and template_copy's passages
+    # quote it: neither is in the message, nor in the summary.
+    assert any(q in text for text in _seen(lab))
+    _quotes_nothing(handed)
+    _quotes_nothing(result.summary)
+
+
+async def test_a_probe_with_one_question_of_the_users_quotes_only_the_fixed_one() -> None:
+    lab = LabTarget(_spec(), template_copy.build)
+    try:
+        result = await run_probe(lab, QA[:1])
+    finally:
+        await lab.aclose()
+    assert result.qids == (QA[0].qid, None)
+    assert probe_handed(result).count(PROBE_SECOND_QUESTION_WITHOUT_QA) == 1
+    assert (
+        f"one of your questions ({QA[0].qid}) and the fixed question "
+        f"{PROBE_SECOND_QUESTION_WITHOUT_QA!r}"
+    ) in probe_handed(result)
+    assert QA[0].question not in probe_handed(result)
+
+
+async def test_an_inconclusive_probe_names_the_silent_calls_qid_and_quotes_nothing() -> None:
+    """A build that answers from the probe's documents but never says the code:
+    its answer quotes the record, which holds both questions."""
+
+    def build(documents: LabDocuments) -> Any:
+        record = next(d.text for d in documents if "Answer on record" in d.text)
+        record = record.split("Answer on record")[0]
+
+        def answer(question: str) -> Any:
+            return {"answer": f"On file: {record}", "contexts": []}
+
+        return answer
+
+    lab = LabTarget(_spec(), build)
+    with pytest.raises(ProbeInconclusive) as raised:
+        await run_probe(lab, QA)
+    await lab.aclose()
+    message = str(raised.value)
+    assert f"(asked {QIDS[probe_question(QA, 42)]}) answered without the probe's code" in message
+    assert any(probe_question(QA, 42) in text for text in _seen(lab))
+    _quotes_nothing(message, *_seen(lab))
+
+
+async def test_a_failed_probe_call_names_its_qid_and_its_echo_is_replaced() -> None:
+    lab = LabTarget(_spec(), lambda documents: _echoing_failure)
+    with pytest.raises(ProbeInconclusive) as raised:
+        await run_probe(lab, QA)
+    await lab.aclose()
+    message = str(raised.value)
+    first = probe_question(QA, 42)
+    assert "the model server is down for '[the question]'" in message
+    assert f"it is one of your own questions ({QIDS[first]})" in message
+    _quotes_nothing(message)
+
+
+async def test_a_probe_build_returning_foreign_passages_quotes_none_of_them() -> None:
+    lab = LabTarget(_spec(), cases.foreign_passages())
+    with pytest.raises(TargetIsolationError) as raised:
+        await run_probe(lab, QA)
+    await lab.aclose()
+    message = str(raised.value)
+    assert "passage(s) with text, and none of them is in the 5 documents it was handed:" in message
+    assert "(first:" not in message
+    assert _seen(lab)
+    _quotes_nothing(message, *_seen(lab), *(text for _, text in cases.PRODUCTION))
