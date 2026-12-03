@@ -823,7 +823,7 @@ Anything else is listed by destination, with what it receives. This is
 ```
 outbound (the destinations configured now; a disclosure, not enforcement):
   generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)
-    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences)
+    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus
   model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)
     receives: requests naming each model and its files, with library versions, and HF_TOKEN when set
   in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)
