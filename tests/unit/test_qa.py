@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from rag_crucible.qa import (
+    FACT_NOT_INDEXED,
+    FACT_SPLIT_BY_CHUNKER,
     IndexedCorpus,
     QADatasetError,
     QAItem,
@@ -302,12 +304,12 @@ def test_an_unresolved_label_says_why_it_points_at_nothing() -> None:
         "gold_docs name no indexed document: products/x1-copy.md (dropped by filter 'dedup'), "
         "x1.md (no such file in the corpus)"
     )
-    assert why(gold_fact="The X1 has a battery life of 72 hours.") == (
-        "gold_fact is split across chunks by the chunker: 'The X1 has a battery life of 72 hours.'"
-    )
-    assert why(gold_fact="The X1 weighs 205 grams.") == (
-        "gold_fact is in no indexed chunk: 'The X1 weighs 205 grams.'"
-    )
+    # A fact is never quoted: the reason is a code, kept wherever the run's
+    # results are, and the record names the question by its qid.
+    split = why(gold_fact="The X1 has a battery life of 72 hours.")
+    assert split == FACT_SPLIT_BY_CHUNKER == "gold_fact is split across chunks by the chunker"
+    missing = why(gold_fact="The X1 weighs 205 grams.")
+    assert missing == FACT_NOT_INDEXED == "gold_fact is in no indexed chunk"
     # gold_fact decides relevance when both are set, so it decides resolution too.
     assert why(gold_fact="Not there.", gold_docs=["products/x1.md"]) is not None
     with pytest.raises(ValueError, match="no retrieval label"):

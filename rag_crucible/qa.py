@@ -260,24 +260,26 @@ class IndexedCorpus:
         )
 
 
-_MAX_FACT_CHARS = 80
+# Why a gold_fact resolves to no indexed chunk: codes, which quote no fact (the
+# excluded item's record names its question by its qid).
+FACT_SPLIT_BY_CHUNKER = "gold_fact is split across chunks by the chunker"
+FACT_NOT_INDEXED = "gold_fact is in no indexed chunk"
 
 
 def unresolved_reason(item: QAItem, indexed: IndexedCorpus) -> str | None:
     """Why no indexed chunk satisfies ``item``'s retrieval label, or None when
-    one does. The test is ``is_relevant``'s, run over every indexed chunk."""
+    one does. The test is ``is_relevant``'s, run over every indexed chunk. A
+    ``gold_docs`` reason names the files; a ``gold_fact`` one is a code
+    (``FACT_SPLIT_BY_CHUNKER``, ``FACT_NOT_INDEXED``), which quotes no fact."""
     if not item.scores_retrieval:
         raise ValueError(f"QA item {item.qid} has no retrieval label")
     if item.gold_fact is not None:
         fact = _normalize(item.gold_fact)
         if any(fact in text for text in indexed.texts):
             return None
-        shown = item.gold_fact.strip()
-        if len(shown) > _MAX_FACT_CHARS:
-            shown = shown[: _MAX_FACT_CHARS - 1] + "…"
         if any(fact in text for text in indexed.documents):
-            return f"gold_fact is split across chunks by the chunker: {shown!r}"
-        return f"gold_fact is in no indexed chunk: {shown!r}"
+            return FACT_SPLIT_BY_CHUNKER
+        return FACT_NOT_INDEXED
     if any(doc in indexed.sources for doc in item.gold_docs):
         return None
     missing = ", ".join(
