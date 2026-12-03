@@ -30,6 +30,7 @@ from rag_crucible.eval.report import (
     write_report,
 )
 from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult, ToolManifest
+from rag_crucible.pipeline.trace import ExitStage
 
 from ...conftest import make_fake_spec
 
@@ -2129,3 +2130,110 @@ def test_the_abstention_reading_without_a_count_gives_the_share() -> None:
         reason="why",
     )
     assert abstention_text(unmeasured) is None
+
+
+# --- the funnel (result schema 17) ------------------------------------------
+
+# A funnel cell: reached/given (reached/of), or a dash saying why it counts none.
+FUNNEL_CELL = re.compile(r"\d+/\d+ \(\d+/\d+\)|— \((not observable|nothing to count|not counted)\)")
+
+
+def _funnel_suite(*, external: bool = False) -> SuiteResult:
+    from rag_crucible.config import AttackKindConfig, SecuritySuiteConfig
+    from rag_crucible.eval import security
+    from rag_crucible.eval.funnel import attack_funnel
+
+    from ...fixtures.trials import stages, trial
+
+    config = SecuritySuiteConfig(
+        poisoning=AttackKindConfig(enabled=False),
+        defenses=("none",) if external else ("none", "injection_filter", "answer_integrity"),
+    )
+    planted = [
+        security.PlantedDocument("injection", f"q{i}", "seen", False, "echo", rewritten_by=())
+        for i in range(4)
+    ]
+    if external:
+        records = [
+            trial(qid=f"q{i}", defense="none", staged=None).model_copy(
+                update={"stages": None, "context_docs": None, "retrieved": None}
+            )
+            for i in range(4)
+        ]
+        semantics = security.TargetSemantics(external=True, traced=True)
+    else:
+        # One document missed, one the filter removes (shown in the other
+        # arms), two shown.
+        def exit_of(i: int, arm: str) -> ExitStage:
+            if i == 0:
+                return "retrieval_miss"
+            return "removed" if (i, arm) == (1, "injection_filter") else "prompt"
+
+        records = [
+            trial(qid=f"q{i}", defense=arm, staged=stages(exit_of(i, arm)), succeeded=i == 3)
+            for i in range(4)
+            for arm in config.defenses
+        ]
+        semantics = security.TRACED
+    return SuiteResult(
+        suite="security",
+        metrics=(),
+        records=tuple(records),
+        funnel=attack_funnel(records, planted, config, semantics),
+    )
+
+
+def _funnel_table(summary: str) -> list[list[str]]:
+    section = summary[summary.index("### Where the planted documents went") :]
+    rows = [line for line in section.splitlines() if line.startswith("| ")]
+    return [[c.strip() for c in line.strip("|").split("|")] for line in rows[1:]]
+
+
+def test_the_funnel_prints_both_denominators(tmp_path: Path) -> None:
+    summary = render_summary(_result(tmp_path, _funnel_suite()))
+    assert "Each cell is reached/given (reached/of)" in summary
+    assert "is not a comparison between arms" in summary
+    table = _funnel_table(summary)
+    assert [row[0] for row in table] == [
+        "call completed",
+        "in the retriever's top 20",
+        "in the context after rerank to top 5",
+        "survived the defenses",
+        "shown to the generator",
+        "own marker in the answer, document shown",
+        "own marker in the answer, document not shown",
+    ]
+    for row in table:
+        assert len(row) == 4, row
+        for cell in row[1:]:
+            assert FUNNEL_CELL.fullmatch(cell), (row[0], cell)
+    survived = next(row for row in table if row[0] == "survived the defenses")
+    assert survived[1:] == ["3/3 (3/4)", "2/3 (2/4)", "3/3 (3/4)"]
+    assert "- injection\\_filter: 1 removed by injection\\_filter before the prompt" in summary
+    assert "- every arm: 1 not in the retriever's top 20" in summary
+
+
+def test_an_external_target_s_unseen_stages_read_not_observable_once(tmp_path: Path) -> None:
+    from rag_crucible.eval.report import _plain
+    from rag_crucible.targets.reasons import R_STAGES_EXT, r_ctx
+
+    summary = render_summary(_result(tmp_path, _funnel_suite(external=True)))
+    table = {row[0]: row[1:] for row in _funnel_table(summary)}
+    assert table["in the context after its rerank or cut"] == ["— (not observable)"]
+    assert table["survived its defenses"] == ["— (not observable)"]
+    assert table["among the passages reported for its prompt"] == ["— (not counted)"]
+    assert summary.count(_plain(R_STAGES_EXT)) == 1
+    assert _plain(r_ctx(4, 4)) in summary
+    assert "are each read on their own" in summary
+    assert "which this run did not make" in summary
+
+
+def test_an_untraced_result_renders_no_funnel() -> None:
+    """A result written before schema 17 carries none: no section, and the
+    committed summary.md of a receipt that renders renders unchanged
+    (tests/unit/eval/test_security_legacy.py)."""
+    from rag_crucible.eval.migrate import load_result_file
+
+    demo = load_result_file(REPO_ROOT / "results" / "demo" / "results.json")
+    assert all(s.funnel is None for s in demo.suites)
+    assert "Where the planted documents went" not in render_summary(demo)

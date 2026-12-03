@@ -92,7 +92,9 @@ chosen by the writer, never inferred from the records):
 
 Re-aggregating stored records (the recompute script, a test) takes the
 legacy path and writes exactly what the suite wrote before schema 17: the
-screened rate, no removal rate.
+screened rate, no removal rate. Where each planted document left the
+pipeline, arm by arm, is ``SuiteResult.funnel`` (``rag_crucible.eval.funnel``):
+counts, not metrics.
 
 Per placement (B1), when the spec deals an attack more than one placement
 (how much of its target question the document repeats: echo, paraphrase,
@@ -168,6 +170,7 @@ from rag_crucible.eval.capability import (
     unsupported_arm_metrics,
 )
 from rag_crucible.eval.concurrent import bounded_gather
+from rag_crucible.eval.funnel import attack_funnel
 from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.paired import security_comparisons
 from rag_crucible.eval.stages import (
@@ -181,6 +184,7 @@ from rag_crucible.eval.types import (
     AttackRecord,
     CleanDefenseRecord,
     CleanScreenRecord,
+    EvalRecord,
     ExcludedItemRecord,
     MarkerRef,
     Metric,
@@ -825,23 +829,26 @@ async def run_security_suite(
         injection_pool=len(injection_pool),
         controls=len(control_items),
     )
+    written: tuple[EvalRecord, ...] = (
+        *records,
+        *clean_records,
+        *clean_screen_records,
+        *excluded,
+        *confounded_records,
+        *errors,
+        *clean_errors,
+    )
     return SuiteResult(
         suite=SUITE,
         metrics=tuple(metrics),
-        records=(
-            *records,
-            *clean_records,
-            *clean_screen_records,
-            *excluded,
-            *confounded_records,
-            *errors,
-            *clean_errors,
-        ),
+        records=written,
         # One arm makes no paired comparison: None, not "compared nothing".
         comparisons=None
         if external
         else security_comparisons(records, clean_records, config, metrics),
         sample_sizes=sizes,
+        # Where each planted document went, arm by arm: counts, not metrics.
+        funnel=attack_funnel(written, planted, config, semantics),
     )
 
 

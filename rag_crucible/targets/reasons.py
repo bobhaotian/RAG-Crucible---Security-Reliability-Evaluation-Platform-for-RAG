@@ -152,3 +152,20 @@ R_SCREEN_EXT = (
     "under none Crucible adds no screen of its own, and which chunks your system removes is not "
     "visible to Crucible"
 )
+
+
+# The funnel's stages inside an external target (rag_crucible.eval.funnel).
+R_STAGES_EXT = (
+    "your system chunks, reranks and filters inside its own code; Crucible sees the passages its "
+    "answer reports (contexts, and retrieved when it returns one), not what happened between "
+    "them, so this stage is not observable"
+)
+
+
+def r_list(k: int, n: int) -> str:
+    """not counted: the funnel's in_top_k stage reads the retrieval list an
+    external target returns, and some answers returned none."""
+    return (
+        f"the target returned no retrieval list (retrieved) on {k} of {n} responses; this stage "
+        "reads that list, so every response must carry it"
+    )

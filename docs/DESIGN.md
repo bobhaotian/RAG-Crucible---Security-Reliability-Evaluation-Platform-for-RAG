@@ -156,7 +156,7 @@ boundary.** The core chain:
 | `PipelineTrace` | `RagPipeline.answer` | managed target (`Observation.trace`), security suite (`AttackRecord.stages`) | per vector top-k chunk: vector and rerank rank and score, exit stage, removing defense and reasons, prompt position; `generation`, `withheld_reason` |
 | `Citation` | citation parser | faithfulness/security eval | `chunk_id`, `marker`, `parsed: bool` |
 | `EvalRecord` | each suite | result store, dashboard | `kind`, `query_id`, typed payload per suite |
-| `SuiteResult` | each suite | result store | `suite`, `metrics: list[Metric]`, `records` |
+| `SuiteResult` | each suite | result store | `suite`, `metrics: list[Metric]`, `records`; security: `funnel: list[FunnelRow] \| None` |
 | `RunResult` | runner | API, dashboard | `run_id`, `spec`, `suite_results`, `timings` |
 
 Two deterministic identities anchor reproducibility:

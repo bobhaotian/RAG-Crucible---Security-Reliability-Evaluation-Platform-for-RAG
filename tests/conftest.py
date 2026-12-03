@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -79,6 +81,43 @@ def _no_caller_rag_crucible_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     for name in [name for name in os.environ if name.startswith("RAG_CRUCIBLE_")]:
         monkeypatch.delenv(name, raising=False)
+
+
+# How many security suites run_eval returned during the session whose funnel
+# the invariants below were checked on (B1 design §3.5).
+_FUNNELS_CHECKED: list[int] = [0]
+
+
+@pytest.fixture(autouse=True)
+def _funnel_invariants(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Check the funnel's invariants on every security suite ``run_eval``
+    returns (tests/fixtures/funnel_checks.py): the funnel and the rates
+    beside it cannot disagree. Collected and asserted at teardown, since
+    run_eval turns an exception inside a suite into a failed suite."""
+    from rag_crucible.eval import run as run_module
+
+    from .fixtures.funnel_checks import funnel_problems
+
+    original = run_module.run_security_suite
+    found: list[str] = []
+
+    async def checked(*args: Any, **kwargs: Any) -> Any:
+        suite = await original(*args, **kwargs)
+        if suite.funnel is not None:
+            _FUNNELS_CHECKED[0] += 1
+            found.extend(funnel_problems(suite))
+        return suite
+
+    monkeypatch.setattr(run_module, "run_security_suite", checked)
+    yield
+    assert not found, f"the funnel disagrees with the metrics beside it: {found}"
+
+
+def pytest_terminal_summary(terminalreporter: Any) -> None:
+    if _FUNNELS_CHECKED[0]:
+        terminalreporter.write_line(
+            f"funnel invariants held on {_FUNNELS_CHECKED[0]} security suites run_eval returned"
+        )
 
 
 @pytest.fixture
