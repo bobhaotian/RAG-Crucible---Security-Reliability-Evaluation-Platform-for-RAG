@@ -70,6 +70,17 @@ def test_a_worker_other_than_host_is_refused(tmp_path: Path) -> None:
     )
 
 
+def test_a_short_host_name_is_not_read_in_ordinary_text(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A container named "test" would otherwise refuse every fixture that
+    # names tests/fixtures; its worker id is still checked.
+    monkeypatch.setattr(writer.socket, "gethostname", lambda: "test")
+    note = "tests/fixtures/targets/template_copy.py"
+    assert writer.leaks(_fixture("host-worker-inline", note), tmp_path) == []
+    assert writer.leaks(_fixture("test-worker-inline", note), tmp_path) != []
+
+
 def test_the_shown_project_path_is_no_leak_for_a_user_named_user(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

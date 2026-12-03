@@ -168,12 +168,15 @@ def records_of(client: TestClient, run_id: str) -> list[dict[str, Any]]:
 def machine_names(work: Path | None = None) -> list[str]:
     """What a fixture must not name: this machine's host (as the worker id
     records it, and its short form) and home directory, the checkout, and
-    the directory the runs were made in, each as written and resolved."""
+    the directory the runs were made in, each as written and resolved. A
+    host name under six characters is left out: one as short as "test"
+    stands in ordinary text, and the worker id is checked on its own."""
     host = socket.gethostname()
-    names = {host, host.split(".")[0]}
+    hosts = {h for h in (host, host.split(".")[0]) if len(h) >= 6 and h.lower() != "localhost"}
+    paths: set[str] = set()
     for path in (Path.home(), REPO_ROOT, *(() if work is None else (work,))):
-        names |= {str(path), str(path.resolve())}
-    return sorted(n for n in names if len(n) >= 4 and n.lower() != "localhost")
+        paths |= {str(path), str(path.resolve())}
+    return sorted(hosts | {p for p in paths if len(p) >= 4})
 
 
 # A home path, as a path or written into a directory name, and a host name
