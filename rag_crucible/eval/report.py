@@ -297,23 +297,23 @@ _NAMED_EXCLUSIONS = 10
 
 def _partial(suite: SuiteResult) -> list[str]:
     """Measured metrics computed over part of their scope, one line per distinct
-    (n, n_excluded), so a subset score is never read as a full-set one; then
-    the excluded items the suite named, with why. Empty when nothing was
-    excluded, which leaves a report of a fully eligible run unchanged."""
-    grouped: dict[tuple[int, int, int], list[Metric]] = {}
+    (n, n_excluded, n_errors) and eligibility rule, so a subset score is never
+    read as a full-set one and each line says which items its metrics were
+    eligible over: the same counts can exclude different items (a document
+    the filters dropped, one the retriever missed). Then the excluded items
+    the suite named, with why. Empty when nothing was excluded, which leaves
+    a report of a fully eligible run unchanged."""
+    grouped: dict[tuple[int, int, int, str | None], list[Metric]] = {}
     for m in suite.metrics:
         if m.value is not None and m.n is not None and (m.n_excluded or m.n_errors):
-            grouped.setdefault((m.n, m.n_excluded or 0, m.n_errors or 0), []).append(m)
+            d = definition_for(m.suite, m.name)
+            rule = None if d is None else d.eligible
+            grouped.setdefault((m.n, m.n_excluded or 0, m.n_errors or 0, rule), []).append(m)
     if not grouped:
         return []
     lines = ["Scored over part of the set:", ""]
-    for (n, excluded, errored), metrics in grouped.items():
-        rules = list(
-            dict.fromkeys(
-                d.eligible for m in metrics if (d := definition_for(m.suite, m.name)) is not None
-            )
-        )
-        eligible = f" (eligible: {'; '.join(rules)})" if len(rules) == 1 else ""
+    for (n, excluded, errored, rule), metrics in grouped.items():
+        eligible = f" (eligible: {rule})" if rule is not None else ""
         labels = ", ".join(_label(m) for m in metrics)
         failed = f", {errored} errored (the target call failed)" if errored else ""
         lines.append(

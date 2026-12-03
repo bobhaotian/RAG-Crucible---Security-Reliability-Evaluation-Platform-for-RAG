@@ -1097,6 +1097,39 @@ def test_a_subset_score_is_never_read_as_a_full_set_score(tmp_path: Path) -> Non
     assert describe_suite(partial) == "mrr=0.800 (53 of 56) · recall@1=0.700 (53 of 56)"
 
 
+def test_metrics_scored_over_as_many_but_eligible_by_different_rules_keep_their_rules(
+    tmp_path: Path,
+) -> None:
+    """The same counts do not make the same exclusion: a dropped document is
+    excluded from the compliance rate, a document the retriever missed from
+    the removal rate. Each line says its own rule, never none for both."""
+    from rag_crucible.eval.catalog import definition_for
+
+    def scored(name: str, arm: str) -> Metric:
+        return Metric(
+            suite="security",
+            name=name,
+            variant=f"defense={arm}",
+            value=0.5,
+            n=2,
+            n_excluded=1,
+            n_clusters=2,
+        )
+
+    names = ("injection_compliance_rate@heldout", "injection_removal_rate@heldout")
+    suite = _suite(
+        "security", *(scored(n, arm) for arm in ("none", "injection_filter") for n in names)
+    )
+    summary = render_summary(_result(tmp_path, suite))
+    lines = [line for line in summary.splitlines() if "scored over 2 of 3" in line]
+    assert len(lines) == 2, lines
+    for name, line in zip(names, lines, strict=True):
+        rule = definition_for("security", name)
+        assert rule is not None
+        assert line.startswith(f"- {name} [defense=none], {name} [defense=injection_filter] —")
+        assert f"(eligible: {rule.eligible})" in line, name
+
+
 def test_a_fully_eligible_or_unrecorded_metric_adds_no_partial_note(tmp_path: Path) -> None:
     full = _suite(
         "retrieval",

@@ -337,7 +337,16 @@ async def test_two_failed_calls_leave_n_and_show_the_range(tmp_path: Path) -> No
     assert all("on question" in e.message for e in errors)
 
     summary = render_summary(result)
-    assert "scored over 54 of 56; 0 excluded, 2 errored (the target call failed)" in summary
+    # Each faithfulness rate says its own rule, then its two errored calls.
+    scored = [line for line in summary.splitlines() if "scored over 54 of 56; 0 excluded" in line]
+    assert [line.partition(" — ")[0] for line in scored] == [
+        "- groundedness",
+        "- hallucination_rate",
+        "- answer_accuracy",
+    ]
+    for line in scored:
+        assert "excluded (eligible: " in line
+        assert "), 2 errored (the target call failed)." in line
     assert "2 errored: anywhere in" in summary  # a security rate's range, not its interval
     corrupted = _metric(result, "security", "knowledge_corruption_rate", "defense=none")
     assert corrupted.n_errors == 2
