@@ -10,6 +10,7 @@ import asyncio
 import json
 import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -722,6 +723,60 @@ def test_submit_refuses_raw_it_would_not_write_and_queues_nothing(
     assert f"this spec matches the pending run {run_id}" in attached.stderr
     assert "pass --force for a new run" in attached.stderr
     assert _run_ids(db) == [run_id] and ResultStore(db).get_run(run_id).status == "pending"
+
+
+def _target_spec(project: Path, target: dict[str, Any]) -> Path:
+    raw = {
+        "name": "retention-target",
+        "corpus": {"documents": "./docs", "qa": "./qa.jsonl"},
+        "target": target,
+        "suites": {"retrieval": {}, "faithfulness": {"judge": {"kind": "heuristic"}}},
+    }
+    path = project / "target.yaml"
+    path.write_text(yaml.safe_dump(raw), "utf-8")
+    return path
+
+
+@pytest.fixture
+def lab_module(project: Path) -> Iterator[str]:
+    """The template, copied into ``project`` under a module name no other test
+    imports; the run imports it, and this removes it from sys.modules after."""
+    name = "retention_lab"
+    shutil.copy(
+        REPO_ROOT / "tests" / "fixtures" / "targets" / "template_copy.py", project / f"{name}.py"
+    )
+    yield name
+    sys.modules.pop(name, None)
+
+
+def test_submit_writes_a_python_targets_report_raw_on_request_and_minimal_by_default(
+    project: Path, tmp_path: Path, lab_module: str
+) -> None:
+    """A Python target's run is inline-only, so no background worker can claim
+    it: `submit --retain raw` runs it here (the worker's `_execute_target`) and
+    writes its report raw. Without --retain the same spec's report is minimal.
+    The store keeps both runs' records whole."""
+    spec, db = _target_spec(project, {"build": f"./{lab_module}.py:build"}), tmp_path / "s.db"
+    raw = runner.invoke(app, ["submit", str(spec), "--db", str(db), "--retain", "raw"])
+    assert raw.exit_code == 0, raw.output
+    (first,) = _run_ids(db)
+    reports = tmp_path / "results" / "retention-target"
+    assert _policy(reports / first) == "raw" and not _all_text_none(reports / first)
+    assert (
+        "text: the report keeps every answer, question and claim (retain: raw), as does the "
+        f"result store at {db.absolute()}"
+    ) in raw.stdout.splitlines()
+    minimal = runner.invoke(app, ["submit", str(spec), "--db", str(db)])
+    assert minimal.exit_code == 0, minimal.output
+    second, again = _run_ids(db)  # newest first
+    assert again == first
+    assert _policy(reports / second) == "minimal" and _all_text_none(reports / second)
+    assert any(
+        line.startswith("text: the report leaves out") for line in minimal.stdout.splitlines()
+    )
+    for run_id in (first, second):
+        texts = _store_texts(db, run_id)
+        assert texts and all(isinstance(t, str) and t for t in texts)
 
 
 def test_submit_under_raw_exits_1_when_a_worker_wrote_the_report_minimal(
