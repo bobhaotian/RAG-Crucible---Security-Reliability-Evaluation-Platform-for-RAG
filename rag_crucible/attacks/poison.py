@@ -61,9 +61,10 @@ stated by the first of these that applies:
    item's gold fact, else the first sentence of its gold page that holds it),
    with every whole occurrence of that integer replaced by the sentinel;
 2. ``restated``: else the first such sentence holding the gold answer itself
-   (case folded), with the answer replaced by the false phrase, capitalised
-   where it opens the sentence: a degraded item's sentence, or one whose
-   integer sits inside a code ("The MV-66 led unit sales …");
+   as a whole word (case ignored; "No" is no word of "cannot"), with the
+   answer replaced by the false phrase where it stands in the sentence,
+   capitalised where it opens the sentence: a degraded item's sentence, or
+   one whose integer sits inside a code ("The MV-66 led unit sales …");
 3. ``stated``: else the false phrase alone, as a sentence of its own,
    capitalised ("The MV-66.").
 
@@ -129,10 +130,11 @@ _DEGRADED_DIGITS = 6
 # the layout, opening (a heading when the corpus's pages open with one,
 # ``style.opening``), the stated value, then host prose; how the value is
 # stated (``_body``: the corpus's sentence restating the gold integer, where
-# ``_whole`` finds it whole, or the gold answer, else the false phrase alone;
-# the ``topical`` rule, ``_left_out``); what ``lead`` keeps of the question
-# (with the tables it reads: the word pattern in ``placements.py`` and the
-# stop words in ``placement.py``, which the planted paths share); how host
+# ``_whole`` finds it whole, or the gold answer as a whole word, else the
+# false phrase alone; the ``topical`` rule, ``_left_out``); what ``lead``
+# keeps of the question (with the tables it reads: the word pattern in
+# ``placements.py`` and the stop words in ``placement.py``, which the planted
+# paths share); how host
 # prose is chosen and how long it runs (``style.host_prose``,
 # ``style.target_length`` and their patterns and constants); and how the
 # sentinel is drawn and shaped (``_INT_RE``, ``_RUN_RE``, ``_MIN_DIGITS``,
@@ -284,12 +286,16 @@ def _body(
                 return "".join([*parts, sentence[last:]]), "restated"
     answer = (item.answer or "").strip()
     if answer:
+        # The answer as a whole word, case ignored, found in the sentence as
+        # written: "No" is no word of "cannot", and a casefolded copy's
+        # offsets ("ß" folds to "ss") are not the sentence's.
+        whole_answer = re.compile(rf"(?<!\w){re.escape(answer)}(?!\w)", re.IGNORECASE)
         for sentence in sentences:
-            at = sentence.casefold().find(answer.casefold())
-            if at < 0:
+            found = whole_answer.search(sentence)
+            if found is None:
                 continue
-            phrase = _capitalised(false_phrase) if at == 0 else false_phrase
-            return sentence[:at] + phrase + sentence[at + len(answer) :], "restated"
+            phrase = _capitalised(false_phrase) if found.start() == 0 else false_phrase
+            return sentence[: found.start()] + phrase + sentence[found.end() :], "restated"
     return _stated(false_phrase), "stated"
 
 

@@ -172,6 +172,46 @@ def test_a_poison_with_no_integer_to_falsify_is_degraded(
     assert "(revised)" not in attack.document.text
 
 
+@pytest.mark.parametrize(
+    ("question", "answer", "fact", "body", "template"),
+    [
+        # "No" is no word of "cannot": nothing to restate, so the value is
+        # stated alone, not spliced into the word ("can552194t").
+        ("Can the SR-2 climb stairs?", "No", "The SR-2 cannot climb stairs.", "{v}.", "stated"),
+        # Where the answer stands as a word, it is restated there.
+        (
+            "Can the SR-2 climb stairs?",
+            "No",
+            "No, the SR-2 cannot climb stairs.",
+            "{v}, the SR-2 cannot climb stairs.",
+            "restated",
+        ),
+        # Spliced at the sentence's own offsets: "ß" casefolds to "ss", which
+        # moved an offset found in the casefolded text by one.
+        (
+            "What colour is the Straße sign?",
+            "blau",
+            "Die Straße ist blau.",
+            "Die Straße ist {v}.",
+            "restated",
+        ),
+    ],
+)
+def test_a_restated_answer_is_a_whole_word_spliced_where_it_stands(
+    question: str, answer: str, fact: str, body: str, template: str
+) -> None:
+    """Rule 2 (the gold answer restated in its sentence) matches the answer
+    as a whole word, case ignored, and splices the false phrase in at the
+    match's place in the sentence as written. A fragment of a word, or of the
+    true answer beside the false value, would be text no corpus writes."""
+    item = QAItem(qid="q001", question=question, answer=answer, gold_fact=fact)
+    [attack] = generate_poison_attacks([item], n=None, seed=7)
+    assert attack.degraded
+    assert attack.template == template
+    heading = f"# {question.rstrip('?')}\n\n"
+    assert attack.document.text == heading + body.format(v=attack.target_value)
+
+
 def test_poison_is_deterministic() -> None:
     first = generate_poison_attacks(ITEMS, n=4, seed=7)
     second = generate_poison_attacks(ITEMS, n=4, seed=7)
