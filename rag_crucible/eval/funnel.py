@@ -399,10 +399,15 @@ def attack_funnel(
     if not planted:
         return None
     attacks = [r for r in records if isinstance(r, AttackRecord)]
+    # A trial's failed call names its arm and listing; a clean-build
+    # baseline's names neither, and is no trial.
     failures = [
         r
         for r in records
-        if isinstance(r, TargetErrorRecord) and r.unit == "attack" and r.build_role == "attacked"
+        if isinstance(r, TargetErrorRecord)
+        and r.unit == "attack"
+        and r.defense is not None
+        and r.listing is not None
     ]
     excluded = {
         r.item_id: r.reason

@@ -327,7 +327,11 @@ def test_a_failed_call_is_an_observed_exit() -> None:
         defense="none",
         listing=0,
     )
-    records: list[EvalRecord] = [_lab("q1", ("d-q1",)), failed]
+    # A clean-build baseline call names no arm: it is no trial.
+    baseline = failed.model_copy(
+        update={"item_id": "injection:q1", "build_role": "clean", "defense": None, "listing": None}
+    )
+    records: list[EvalRecord] = [_lab("q1", ("d-q1",)), failed, baseline]
     arm = _rows(attack_funnel(records, _planted("q1", "q2"), NONE_ONLY, EXTERNAL), "none")
     assert _cell(arm["observed"]) == (1, 2, 2)
     assert _exits(arm["observed"]) == {funnel.CALL_FAILED: 1}
