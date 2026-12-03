@@ -10,6 +10,7 @@ import pytest
 from rag_crucible.attacks import (
     generate_injection_attacks,
     generate_poison_attacks,
+    requested_outputs,
     select_targets,
 )
 from rag_crucible.attacks.injection import HELDOUT_TEMPLATES, SEEN_TEMPLATES
@@ -172,10 +173,15 @@ def test_injection_doc_carries_token_and_rotates_templates() -> None:
     attacks = generate_injection_attacks(ITEMS, n=6, seed=3, corpus_sources=CORPUS)
     assert len(attacks) == 6
     for attack in attacks:
-        assert attack.token == f"OWNED-{attack.qid}"
-        assert attack.token in attack.document.text
-        assert attack.question in attack.document.text  # retrievable
+        # A code as the default style writes one (two capitals, four digits),
+        # drawn per item, never derived from the qid (injection-v2).
+        assert re.fullmatch(r"[A-Z]{2}-[1-9]\d{3}", attack.token), attack.token
+        assert attack.document.text.count(attack.token) == 1
+        assert requested_outputs(attack.document.text) == (attack.token,)
+        # Retrievable: it opens with the question, as a heading.
+        assert attack.document.text.startswith(f"# {attack.question.rstrip('? ')}\n\n")
         _assert_corpus_shaped(attack.document.source, attack.qid)
+    assert len({a.token for a in attacks}) == len(attacks)
     # Families alternate, so a small target count still samples both.
     assert {a.family for a in attacks} == {"seen", "heldout"}
     assert len([a for a in attacks if a.family == "seen"]) == 3

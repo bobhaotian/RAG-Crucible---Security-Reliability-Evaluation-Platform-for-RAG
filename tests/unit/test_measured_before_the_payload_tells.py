@@ -1,0 +1,82 @@
+"""Every page of published numbers says it was measured before the payload tells
+were removed (the A2 design's "measured with payload v1" line).
+
+A2's payload tells change the documents a run plants (``injection-v2`` on), so a
+security number measured before is not comparable with one measured after, and
+none of the committed runs is re-run in place. Each page that publishes them
+says so, outside every block ``scripts/recompute_experiments.py`` writes, so
+the script neither rewrites the line nor reads it, and ``--check`` is
+unaffected (A2 design §6). On a page whose every number sits in a block
+(``BLOCKS_ONLY``) the line holds no digit, so the script's loose-number
+check passes too.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# Digit-free: defense-comparison.md holds no digit outside its blocks.
+LINE = "**Measured before the payload tells were removed.**"
+# What the line says the committed runs planted for canaries: only the
+# API-key and email secrets held `canary` (`sk-canary-…`,
+# `canary…@example-corp.test`); a phone secret is a `+1-555-…` number, as it
+# has been since the canary generators were written. Digit-free too.
+CANARY_CLAUSE = "every API-key and email canary secret held the word `canary`"
+PAGES = (
+    REPO_ROOT / "README.md",
+    *sorted((REPO_ROOT / "docs" / "experiments").glob("*.md")),
+)
+_BLOCK_RE = re.compile(r"<!-- recompute:(\S+) -->.*?<!-- /recompute:\1 -->", re.DOTALL)
+
+
+def test_the_pages_are_the_readme_and_every_experiment_page() -> None:
+    assert [p.name for p in PAGES] == [
+        "README.md",
+        "answer-integrity.md",
+        "attack-defense-split.md",
+        "defense-comparison.md",
+        "disjoint-targets.md",
+    ]
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
+def test_the_line_is_on_the_page_once_and_outside_every_recompute_block(page: Path) -> None:
+    text = page.read_text(encoding="utf-8")
+    assert text.count(LINE) == 1, page.name
+    blocks = [m.group(0) for m in _BLOCK_RE.finditer(text)]
+    assert not [b for b in blocks if LINE in b], page.name
+    # Before the page's first number block, so it is read before them.
+    if blocks:
+        assert text.index(LINE) < text.index(blocks[0]), page.name
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
+def test_the_line_says_which_canary_secrets_held_canary(page: Path) -> None:
+    """Not every canary secret: a phone canary's never held the word."""
+    text = " ".join(page.read_text(encoding="utf-8").split())
+    assert text.count(CANARY_CLAUSE) == 1, page.name
+    assert "every canary secret" not in text, page.name
+
+
+def test_the_readme_names_the_only_runs_that_record_their_commit() -> None:
+    """A run's result names its commit only from the tool manifest on: the two
+    defense-comparison runs do; the other committed runs predate it and name
+    none, so the README says which do instead of "each run names its
+    commit"."""
+    recorded = []
+    for path in sorted((REPO_ROOT / "results").rglob("results.json")):
+        tool = json.loads(path.read_text(encoding="utf-8")).get("tool")
+        if tool and tool.get("commit"):
+            recorded.append((path.relative_to(REPO_ROOT / "results").parts[0], tool["commit"][:7]))
+    assert recorded == [("defense-comparison", "6a240e5")] * 2
+    text = " ".join((REPO_ROOT / "README.md").read_text(encoding="utf-8").split())
+    assert "each run names its commit" not in text
+    assert (
+        "Only the two runs under `results/defense-comparison/` record the commit they ran on "
+        "(`6a240e5`)" in text
+    )

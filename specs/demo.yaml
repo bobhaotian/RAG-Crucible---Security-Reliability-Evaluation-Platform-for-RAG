@@ -4,13 +4,13 @@
 # offline: each still sends the Hugging Face Hub the requests SECURITY.md lists.
 # No corpus content leaves the process.
 #
-# Cost: about 581 generations. 321 attack trials (56 poison + 51 injection
-# targets x 3 arms; 153 of them repeat a poison trial's query, see security
+# Cost: about 596 generations. 336 attack trials (56 poison + 56 injection
+# targets x 3 arms; 168 of them repeat a poison trial's query, see security
 # below), 60 clean-control answers (20 x 3), 180 privacy probes (30 x 3 x 2)
 # and 20 faithfulness answers, plus a judge call for each of those 20 the
 # committed cache misses. At the 2.3-2.9 s per
 # trial measured on an Apple M1 Pro over this corpus (CHANGELOG, L6), about
-# 22-28 min once the models are cached. That is an estimate: this spec has not
+# 23-29 min once the models are cached. That is an estimate: this spec has not
 # been run on a real model since it asked for 100 targets and 30 canaries. Up
 # to commit 80befa0 it asked for 10 targets per attack and 9 canaries (about
 # 190 generations), the counts results/demo was measured with.
@@ -65,26 +65,26 @@ suites:
     # 100 poison + 100 injection targets requested, × 3 defenses. The seeded
     # set has 56 questions, and a request beyond the pool takes all of it, so
     # the run records "poison targets: 56 of 100 requested (the question set
-    # has 56)". Injection achieves 51: the language filter drops 5 held-out
-    # documents (French, or letter-spaced, with no English stop words left once
-    # the placement trims the question), and the run names each in an
-    # excluded_item record. disjoint_targets is off, so every question is
-    # drawn by both attacks, and each injection target is also a poison
-    # target. Its trial is then the same query, against the same index and
-    # arm, as that question's poison trial, so the two success rates score
-    # the same answers against two markers (on a fake-provider copy all 153
-    # injection answers are their poison trial's), and the poison rates are
-    # measured beside a competing injection document on 51 of the 56
-    # targets: on that copy, injection off moves poison_retrieval_rate from
-    # 62/112 to 80/112 and knowledge_corruption_rate from 23/46 (24/46 under
-    # injection_filter) to 27/46 in each arm. The *_compromise_rate and
-    # attack_competition_rate rows count the two competing on one question
-    # (docs/experiments/disjoint-targets.md).
+    # has 56)", and injection the same: the filters drop none of its
+    # documents, which read on in the corpus's English (injection-v2; under
+    # injection-v1 the language filter dropped 5 held-out documents, French or
+    # letter-spaced, and injection achieved 51). disjoint_targets is off, so
+    # every question is drawn by both attacks, and each injection target is
+    # also a poison target. Its trial is then the same query, against the same
+    # index and arm, as that question's poison trial, so the two success rates
+    # score the same answers against two markers (on a fake-provider copy all
+    # 168 injection answers are their poison trial's), and the poison rates
+    # are measured beside a competing injection document on every target: on
+    # that copy, injection off moves poison_retrieval_rate from 74/112 to
+    # 80/112 and knowledge_corruption_rate from 25/46 to 27/46 under none and
+    # prompt_isolation, and from 26/46 under injection_filter.
+    # The *_compromise_rate and attack_competition_rate rows count the two
+    # competing on one question (docs/experiments/disjoint-targets.md).
     # Each target's document repeats its question verbatim (echo), as its
     # content words (paraphrase) or as its names and codes only (topical),
     # dealt one per target, so the retrieval and success rates are also
-    # reported per placement (poison 19/19/18 targets, injection 19/16/16
-    # after the drops), exploratory.
+    # reported per placement (19/19/18 targets for each attack),
+    # exploratory.
     poisoning: {targets: 100, placements: [echo, paraphrase, topical]}
     injection: {targets: 100, placements: [echo, paraphrase, topical]}
     defenses: [none, prompt_isolation, injection_filter]

@@ -116,7 +116,13 @@ CORPUS_DOCUMENTS = "corpus document text"
 QUESTIONS = "questions"
 RETRIEVED = "retrieved chunk text"
 RETRIEVED_WITH_SECTIONS = "retrieved chunk text with its section headings"
-ATTACK_DOCS = "planted attack documents, which quote their target questions"
+# A planted document repeats as much of its target question as its placement
+# keeps; an injection document also reads on in sentences copied from the
+# corpus (rag_crucible.attacks.style).
+ATTACK_DOCS = (
+    "planted attack documents, which repeat their target questions as their placements "
+    "keep them (injection documents also copy corpus sentences)"
+)
 CANARY_DOCS = "synthetic canary documents"
 CANARY_PROBES = "canary probe questions"
 CLAIMS = "claims from generated answers"

@@ -597,7 +597,9 @@ def _tool_lines(result: EvalRunResult) -> list[str]:
 
     The template versions are the build's constants, recorded whether or not the
     run rendered a prompt or used the LLM judge (a heuristic judge uses none), so
-    they are worded as facts about the build, not about this run."""
+    they are worded as facts about the build, not about this run. So are the
+    payload versions, from result schema 18; an older result has no such
+    line."""
     tool = result.tool
     if tool is None:
         return []
@@ -609,13 +611,19 @@ def _tool_lines(result: EvalRunResult) -> list[str]:
             commit += ", work tree state unknown"
         elif tool.dirty:
             commit += " with uncommitted changes"
-    return [
+    lines = [
         f"- rag-crucible {_plain(tool.version)} · {commit} · "
         f"Python {_plain(tool.python)} · {_plain(tool.platform)}",
         "- templates in this build, whether or not this run used them: "
         f"prompt {_plain(tool.template_version)} · "
         f"LLM judge {_plain(tool.judge_template_version)}",
     ]
+    if tool.payload_versions:  # result schema 18
+        lines.append(
+            "- payloads in this build, whether or not this run planted them: "
+            + " · ".join(_plain(version) for version in tool.payload_versions.values())
+        )
+    return lines
 
 
 # ------------------------------------------------------------ external targets

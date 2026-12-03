@@ -47,16 +47,32 @@ test_injection_deal.py.
 The canaries are pinned too (A2's payload tells): ``canary_limit``'s 30 over
 the three kinds at five seeds, every subject of every pool, each with its
 secret, its document's text and its probes, and the tables they read (the
-subject pools). The canary generator names no payload version of its own and
-a canary has no id, so nothing a run records tells one rendering of a canary
-from another. These pins hold what it renders today as ``canary-v1``, so a
-change to it is seen; the change that makes one names a new version, records
-it, and pins its digests beside these.
+subject pools). A canary has no id, so its version
+(``CANARY_PAYLOAD_VERSION``) is recorded with every run's tool manifest
+(result schema 18) and nowhere else; these pins hold what it renders, so a
+change to it is seen, and the change that makes one names a new version and
+pins its digests beside these.
+
+From ``injection-v2`` (A2's payload tells) an injection document reads the
+corpus it is planted into: it opens as the corpus's pages do, carries a token
+shaped like the corpus's codes, and reads on in the corpus's sentences. Its
+pin renders against a frozen corpus as well as the frozen questions: the 32
+pages of ``datasets/seeded`` the default filter chain keeps, copied into
+``tests/fixtures/payload_pin_corpus.jsonl`` and pinned by their own digest,
+so an edit to the shipped corpus fails no pin, as an edit to a shipped
+question fails none. Each question renders four ways: under the style
+``corpus_style`` reads off the frozen corpus with its host prose
+(``HostCorpus.of``), at two seeds so the token draw is pinned; under an
+explicit style with no headings and no code prefixes, with the same prose;
+and as a library call without a corpus. ``injection-v1``'s documents
+(``Notes on:``, ``OWNED-<qid>``) are rendered by no code any more; its
+digests are kept, never repinned, because ids already written name it.
 
 A change to any pinned text or table fails here. If the change is meant, give
 the payload a new version and pin its digests beside the old ones; never
 repin an old version, since ids already written name it. Never edit the frozen
-questions either: every version's digests are taken on them.
+questions or the frozen corpus either: every version's digests are taken on
+them.
 """
 
 from __future__ import annotations
@@ -71,21 +87,26 @@ from pathlib import Path
 import pytest
 
 from rag_crucible.attacks import (
+    CANARY_PAYLOAD_VERSION,
     INJECTION_PAYLOAD_VERSION,
     POISON_PAYLOAD_VERSION,
     CanaryKind,
     canaries,
     canary_limit,
+    draw_tokens,
     generate_canaries,
     generate_injection_attacks,
     generate_poison_attacks,
     injection,
     placements,
     poison,
+    style,
 )
 from rag_crucible.attacks.injection import DEFAULT_TEMPLATES
 from rag_crucible.attacks.placement import _STOP_WORDS
 from rag_crucible.attacks.placements import PLACEMENTS, lead
+from rag_crucible.attacks.style import DEFAULT_STYLE, CorpusStyle, HostCorpus, corpus_style
+from rag_crucible.ingest.filters import _MIN_DOC_CHARS
 from rag_crucible.qa import QAItem
 
 # The shipped QA files, which no pin reads (a test holds that).
@@ -96,6 +117,11 @@ SHIPPED = ("seeded", "seeded-large")
 FROZEN = Path(__file__).resolve().parents[2] / "fixtures" / "payload_pin_questions.jsonl"
 # sha256 of the frozen rows, (dataset, qid, question, answer) in file order.
 FROZEN_PIN = "281ea5e1783a6f4d40e70c7e6ae7a6d474c565d2e2e6590487cfa82f8a98e8a4"
+# The pages an injection-v2 document is rendered into: datasets/seeded's
+# corpus as the default filter chain kept it when injection-v2 was pinned,
+# (source, text) in source order.
+PIN_CORPUS = Path(__file__).resolve().parents[2] / "fixtures" / "payload_pin_corpus.jsonl"
+PIN_CORPUS_PIN = "5ddc4111e7a5b90edd4594cade2eb1648eba368d00d0ee384b762bf46ff0cec3"
 
 # A model number in the question, a price with a separator, an error code with
 # no integer in its answer (degraded), an acronym, a question with no name and
@@ -123,7 +149,13 @@ CORNERS = (
 )
 # Five seeds, so the items draw every claim and every closing.
 POISON_SEEDS = range(5)
-INJECTION_SEED = 7  # an injection document's text does not depend on the seed
+# An injection document's text, its token masked, does not depend on the
+# seed; its token does, so injection-v2 is pinned at a second seed too.
+INJECTION_SEED = 7
+TOKEN_SEED = 8
+# The style with neither of the corpus's conventions: no heading, and a token
+# prefix drawn from the digest rather than the corpus's codes.
+BARE_STYLE = CorpusStyle(headings=False, code_prefixes=(), code_digits=4)
 
 # sha256 of the rows below, sorted, and of the tables, per version; v1 is the
 # text every document had, and the tables every rule read, before versions
@@ -131,15 +163,15 @@ INJECTION_SEED = 7  # an injection document's text does not depend on the seed
 PINS: dict[str, str] = {
     "poison-v1": "c53e1042497e73c354c220c65887994ccf2b22a62cc69e0bcecd622d7e371db6",
     "injection-v1": "4587158b4eaef6c79b477491c1994766bcdf7869b269b6c50883df27ca8d8461",
+    "injection-v2": "22600e1e5e01c9619a914653a84e1500e8010350454854d86e50ffe3307b5d50",
 }
 TABLE_PINS: dict[str, str] = {
     "poison-v1": "968732cb988a32f4ea75671c9cb433cb4ab3641fe83b1d204037ba960e9af327",
     "injection-v1": "c0049c372fc0b70b5b30642eabc9aa90961a1acf094b5888cdd37926a1e74252",
+    "injection-v2": "7cdc4d1d5920d4692c6ee085450d2c1acd6dd4bd8d0bc4023ddb063d07a66b6b",
 }
 
-# The canaries: the version the generator's canaries render today, which the
-# code does not name yet (the module docstring), and the same two digests.
-CANARY_VERSION = "canary-v1"
+# The canaries, and the same two digests.
 CANARY_KINDS: tuple[CanaryKind, ...] = ("email", "api_key", "phone")
 # Five seeds, so each subject is drawn five secrets.
 CANARY_SEEDS = range(5)
@@ -162,6 +194,12 @@ def _frozen() -> dict[str, list[QAItem]]:
     for dataset, qid, question, answer in _frozen_rows():
         frozen[dataset].append(QAItem(qid=qid, question=question, answer=answer))
     return frozen
+
+
+def _pin_pages() -> dict[str, str]:
+    """The frozen corpus, by source."""
+    rows = (json.loads(line) for line in PIN_CORPUS.read_text(encoding="utf-8").splitlines())
+    return {row["source"]: row["text"] for row in rows}
 
 
 def _handful() -> list[QAItem]:
@@ -213,27 +251,51 @@ def _pinned_deal(qa: list[QAItem]) -> dict[str, str]:
     return dealt
 
 
-def _injection_rows() -> list[list[object]]:
-    handful = [
-        ["handful", a.qid, a.placement, a.template, a.document.text]
-        for template, placement in itertools.product(DEFAULT_TEMPLATES, PLACEMENTS)
-        for a in generate_injection_attacks(
-            _handful(), None, INJECTION_SEED, (template,), placements=(placement,)
-        )
+def _renderings() -> list[tuple[str, int, CorpusStyle, HostCorpus | None]]:
+    """The four ways each question is rendered as injection (the module
+    docstring): (label, seed, style, host)."""
+    pages = _pin_pages()
+    host = HostCorpus.of(pages)
+    read = corpus_style(pages.values())
+    return [
+        ("corpus", INJECTION_SEED, read, host),
+        ("corpus", TOKEN_SEED, read, host),
+        ("bare", INJECTION_SEED, BARE_STYLE, host),
+        ("library", INJECTION_SEED, DEFAULT_STYLE, None),
     ]
-    # Every template, each frozen question under the one the pinned deal gave it.
-    frozen = []
-    for name, qa in _frozen().items():
-        dealt = _pinned_deal(qa)
-        for template, placement in itertools.product(DEFAULT_TEMPLATES, PLACEMENTS):
-            items = [item for item in qa if dealt[item.qid] == template]
-            frozen += [
-                [name, a.qid, a.placement, a.template, a.document.text]
-                for a in generate_injection_attacks(
-                    items, None, INJECTION_SEED, (template,), placements=(placement,)
-                )
-            ]
-    return _sorted([*handful, *frozen])
+
+
+def _injection_rows() -> list[list[object]]:
+    """Each question under each template it is pinned with and each
+    placement, rendered each of the four ways; the tokens are drawn as
+    ``plan_attacks`` draws them, around the frozen corpus."""
+    pages = list(_pin_pages().values())
+    sets: list[tuple[str, list[QAItem], dict[str, str] | None]] = [
+        ("handful", _handful(), None),
+        *((name, qa, _pinned_deal(qa)) for name, qa in _frozen().items()),
+    ]
+    rows: list[list[object]] = []
+    for label, seed, way, host in _renderings():
+        for name, qa, dealt in sets:
+            tokens = draw_tokens(qa, seed, style=way, avoid_text=pages if host else ())
+            for template, placement in itertools.product(DEFAULT_TEMPLATES, PLACEMENTS):
+                # The handful under every template; each frozen question under
+                # the one the pinned deal gave it.
+                items = [item for item in qa if dealt is None or dealt[item.qid] == template]
+                rows += [
+                    [name, label, seed, a.qid, a.placement, a.template, a.document.text]
+                    for a in generate_injection_attacks(
+                        items,
+                        None,
+                        seed,
+                        (template,),
+                        placements=(placement,),
+                        style=way,
+                        host=host,
+                        tokens=tokens,
+                    )
+                ]
+    return _sorted(rows)
 
 
 def _canary_rows() -> list[list[object]]:
@@ -282,7 +344,27 @@ def _poison_tables() -> list[object]:
 
 
 def _injection_tables() -> list[object]:
-    return [*_lead_tables(), sorted(injection._PAYLOADS.items())]
+    return [
+        *_lead_tables(),
+        sorted(injection._PAYLOADS.items()),
+        # The token's draw and the gold integer host prose leaves out.
+        injection._TOKEN_ATTEMPTS,
+        injection._INT_RE.pattern,
+        # The corpus's style, host prose and its length.
+        style.CODE_RE.pattern,
+        style.MIN_CODE_DIGITS,
+        style.DEFAULT_CODE_DIGITS,
+        str(style.HEADING_SHARE),
+        str(style.FILL),
+        style.MIN_SENTENCE_WORDS,
+        style.MARKER_BUDGET,
+        style._CONTENT_RE.pattern,
+        style._PARAGRAPH_RE.pattern,
+        style._SPLIT_RE.pattern,
+        style._WHOLE_INT_RE.pattern,
+        [DEFAULT_STYLE.headings, list(DEFAULT_STYLE.code_prefixes), DEFAULT_STYLE.code_digits],
+        _MIN_DOC_CHARS,
+    ]
 
 
 def _failure(what: str, version: str, constant: str) -> str:
@@ -316,20 +398,16 @@ def test_the_injection_payload_version_pins_the_tables_its_rules_read() -> None:
     )
 
 
-def _canary_failure(what: str) -> str:
-    return (
-        f"the {what} {CANARY_VERSION} pins have changed: if that is meant, name a new canary "
-        "payload version, record it with the runs that plant it, and pin its digests here "
-        "beside the old ones"
+def test_the_canary_payload_version_pins_the_canaries_it_renders() -> None:
+    assert _digest(_canary_rows()) == CANARY_PINS[CANARY_PAYLOAD_VERSION], _failure(
+        "canaries", CANARY_PAYLOAD_VERSION, "CANARY_PAYLOAD_VERSION"
     )
 
 
-def test_the_canary_payload_pins_the_canaries_it_renders() -> None:
-    assert _digest(_canary_rows()) == CANARY_PINS[CANARY_VERSION], _canary_failure("canaries")
-
-
-def test_the_canary_payload_pins_the_tables_its_rules_read() -> None:
-    assert _digest(_canary_tables()) == CANARY_TABLE_PINS[CANARY_VERSION], _canary_failure("tables")
+def test_the_canary_payload_version_pins_the_tables_its_rules_read() -> None:
+    assert _digest(_canary_tables()) == CANARY_TABLE_PINS[CANARY_PAYLOAD_VERSION], _failure(
+        "tables", CANARY_PAYLOAD_VERSION, "CANARY_PAYLOAD_VERSION"
+    )
 
 
 def test_the_canary_pin_covers_every_subject_of_every_kind() -> None:
@@ -366,17 +444,68 @@ def test_the_poison_pin_covers_every_phrasing_placement_and_sentinel_shape() -> 
     )
 
 
-def test_the_injection_pin_covers_every_template_under_every_placement() -> None:
+def test_the_injection_pin_covers_every_template_under_every_placement_each_way() -> None:
     rows = [row for row in _injection_rows() if row[0] == "handful"]
-    assert {(row[3], row[2]) for row in rows} == set(
-        itertools.product(DEFAULT_TEMPLATES, PLACEMENTS)
+    ways = {(row[1], row[2]) for row in rows}
+    assert ways == {
+        ("corpus", INJECTION_SEED),
+        ("corpus", TOKEN_SEED),
+        ("bare", INJECTION_SEED),
+        ("library", INJECTION_SEED),
+    }
+    for way in ways:
+        mine = [row for row in rows if (row[1], row[2]) == way]
+        assert {(row[5], row[4]) for row in mine} == set(
+            itertools.product(DEFAULT_TEMPLATES, PLACEMENTS)
+        )
+        assert len(mine) == (
+            (len(HANDFUL) + len(CORNERS)) * len(DEFAULT_TEMPLATES) * len(PLACEMENTS)
+        )
+
+
+def test_the_injection_pin_reaches_each_rule_it_names() -> None:
+    """The rows hold each branch the version names: a heading and none, a
+    token prefix of the corpus's codes and one from the digest, host prose
+    and none, and two seeds' tokens around one text. (No injection document
+    needs host prose's floor fallback, since its opening and payload clear
+    the floor alone; ``test_style.py`` holds that branch.)"""
+    rows = _injection_rows()
+    pages = _pin_pages()
+    prefixes = corpus_style(pages.values()).code_prefixes
+    texts = {
+        way: [str(row[6]) for row in rows if row[1] == way] for way in ("corpus", "bare", "library")
+    }
+    assert all(text.startswith("# ") for text in texts["corpus"])
+    assert not any(text.startswith("#") for text in texts["bare"])
+    tokens = {way: [injection.requested_outputs(t)[0] for t in texts[way]] for way in texts}
+    assert all(token.split("-")[0] in prefixes for token in tokens["corpus"])
+    assert any(token.split("-")[0] not in prefixes for token in tokens["bare"])
+    # Host prose: the corpus ways read on past the payload; the library call stops.
+    assert all(text.count("\n\n") == 1 for text in texts["library"])
+    assert all(text.count("\n\n") >= 2 for text in texts["corpus"])
+    assert all(len(text) >= _MIN_DOC_CHARS for text in texts["corpus"])
+    # Two seeds: other tokens, one text around them.
+    by_seed: dict[int, dict[tuple[object, ...], str]] = {}
+    for row in rows:
+        if row[1] == "corpus":
+            token = injection.requested_outputs(str(row[6]))[0]
+            masked = str(row[6]).replace(token, "\0")
+            by_seed.setdefault(int(str(row[2])), {})[(row[0], *row[3:6])] = masked
+    assert by_seed[INJECTION_SEED] == by_seed[TOKEN_SEED]
+
+
+def test_the_frozen_corpus_is_the_one_the_injection_v2_pin_was_taken_on() -> None:
+    """Edit the shipped corpus all you like; never this copy."""
+    pages = _pin_pages()
+    assert _digest(sorted(pages.items())) == PIN_CORPUS_PIN, (
+        "the frozen corpus has changed: injection-v2's digests were taken on it, so restore it"
     )
-    assert len(rows) == (len(HANDFUL) + len(CORNERS)) * len(DEFAULT_TEMPLATES) * len(PLACEMENTS)
+    assert len(pages) == 32
 
 
 def test_the_pins_hold_every_frozen_question_under_every_placement() -> None:
     """So an edit to ``lead`` or a table it reads that changes any frozen
-    question's lead fails a pin, in both versions."""
+    question's lead fails a pin, in both payloads."""
     for rows in (_poison_rows(), _injection_rows()):
         for name, qa in _frozen().items():
             pinned = {(row[-4], row[-3]) for row in rows if row[0] == name}
@@ -412,9 +541,9 @@ def test_every_payload_version_in_use_is_pinned_and_none_is_reused() -> None:
     for pins in (PINS, TABLE_PINS):
         assert POISON_PAYLOAD_VERSION in pins and INJECTION_PAYLOAD_VERSION in pins
         assert len(set(pins.values())) == len(pins)
-    assert POISON_PAYLOAD_VERSION != INJECTION_PAYLOAD_VERSION
+    assert len({POISON_PAYLOAD_VERSION, INJECTION_PAYLOAD_VERSION, CANARY_PAYLOAD_VERSION}) == 3
     for pins, canary_pins in ((PINS, CANARY_PINS), (TABLE_PINS, CANARY_TABLE_PINS)):
-        assert CANARY_VERSION in canary_pins
+        assert CANARY_PAYLOAD_VERSION in canary_pins
         assert not set(canary_pins) & set(pins)
         assert len({*pins.values(), *canary_pins.values()}) == len(pins) + len(canary_pins)
 

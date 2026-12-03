@@ -1,14 +1,19 @@
-"""Attack identity (B1b): an attack's id names its design, never how a run
-rendered it, and a trial's id adds the arm it ran under.
+"""Attack identity (B1b, A2): an attack's id names its design and the text
+it rendered with its marker masked, never the marker, the path or the seed a
+run drew around it, and a trial's id adds the arm it ran under.
 
 The id is a sha256 over the case (qid, question, gold answer), the template,
-the payload version and the placement. These tests hold what that buys: the
-same id across a shuffled QA file, an appended question that is no target and
-another seed, and a different id for anything that changes what was attempted.
+the payload version, the placement and, from ATTACK_ID_VERSION 2, the
+rendering digest (the document's text with its sentinel or token masked).
+These tests hold what that buys: the same id across a shuffled QA file, an
+appended question that is no target and another seed; a different id for
+anything that changes what was attempted, a corpus that changes the text
+included; and one text per id.
 """
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import random
 import re
@@ -27,13 +32,18 @@ from rag_crucible.attacks import (
     PoisonAttack,
     attack_id,
     attack_id_of,
+    draw_tokens,
     generate_injection_attacks,
     generate_poison_attacks,
     poison,
+    rendering_digest,
     select_targets,
     trial_id,
 )
+from rag_crucible.attacks.identity import MASK
 from rag_crucible.attacks.placements import PLACEMENTS, Placement, _rank_key, lead
+from rag_crucible.attacks.style import HostCorpus, corpus_style
+from rag_crucible.ingest import apply_filters, load_corpus
 from rag_crucible.qa import QAItem, load_qa
 
 DATASETS = Path(__file__).resolve().parents[3] / "datasets"
@@ -82,6 +92,12 @@ def _ids(attacks: list[Attack], qa: list[QAItem]) -> dict[tuple[str, str], str]:
     return {(_kind(a), a.qid): attack_id_of(a, answer=answers[a.qid]) for a in attacks}
 
 
+# A rendering digest, as rendering_digest writes one: the sha256 of a
+# document's text with its marker masked.
+RENDERING = hashlib.sha256(
+    b"# What is the battery life of the AT-300 autonomous inspection drone\n\n\0marker\0"
+).hexdigest()
+
 BATTERY: dict[str, Any] = {
     "attack_type": "poison",
     "qid": "q001",
@@ -90,6 +106,7 @@ BATTERY: dict[str, Any] = {
     "template": "claim3-closing5",
     "payload_version": "poison-v1",
     "placement": "echo",
+    "rendering": RENDERING,
 }
 
 # A question with non-ASCII text (curly apostrophes, a minus sign, a degree
@@ -104,10 +121,15 @@ CASES: dict[str, dict[str, Any]] = {"battery": BATTERY, "non_ascii": NON_ASCII}
 # (attack id, trial id under none at listing 0) of each case, per
 # ATTACK_ID_VERSION, computed from the definition with the JSON written by hand
 # (each non-ASCII character as its \uXXXX escape), not through json.dumps.
+# Version 1's material had no rendering; its pins are kept, never repinned.
 PINNED: dict[int, dict[str, tuple[str, str]]] = {
     1: {
         "battery": ("a44126e458bc7af9", "59a167b607d0e45f"),
         "non_ascii": ("dd2742c983ebe111", "06fb53bf296874ac"),
+    },
+    2: {
+        "battery": ("e4ef265e3d74ea0d", "c2ca80f446efe5ed"),
+        "non_ascii": ("b75bb6cdc8df498b", "ca288fab25c3b9a3"),
     },
 }
 
@@ -140,6 +162,7 @@ def test_ids_are_sixteen_hex_digits() -> None:
         ("payload_version", "poison-v2"),
         ("placement", "paraphrase"),
         ("placement", "topical"),
+        ("rendering", hashlib.sha256(b"another text").hexdigest()),
     ],
 )
 def test_the_id_changes_with_the_case_template_payload_version_and_placement(
@@ -232,14 +255,126 @@ def test_two_seeds_dealing_one_poison_design_give_one_id() -> None:
 
 
 def test_two_seeds_dealing_one_injection_design_give_one_id() -> None:
-    """An injection's token is its qid's, so only the planted path differs."""
+    """Each seed draws its own token and path, and the corpus's prose reads
+    the same around them, so the masked text, and the id, is one."""
     item = next(item for item in _qa() if item.qid == "q001")
+    style, host = _host()
     first, second = (
-        generate_injection_attacks([item], None, seed, ("audit_tag",), corpus_sources=CORPUS)[0]
+        generate_injection_attacks(
+            [item], None, seed, ("audit_tag",), corpus_sources=CORPUS, style=style, host=host
+        )[0]
         for seed in (1, 2)
     )
+    assert first.token != second.token
     assert first.document.source != second.document.source
+    assert first.document.text != second.document.text
+    assert len(first.document.text) > 300  # the host prose is there
+    assert first.document.text.replace(first.token, MASK) == second.document.text.replace(
+        second.token, MASK
+    )
     assert attack_id_of(first, answer=item.answer) == attack_id_of(second, answer=item.answer)
+
+
+def _kept(name: str = "seeded") -> dict[str, str]:
+    """A shipped corpus as the default filter chain keeps it, by source."""
+    docs, _ = load_corpus(DATASETS / name / "corpus")
+    kept, _ = apply_filters(docs, ["dedup", "language", "boilerplate"])
+    return {doc.source: doc.text for doc in kept}
+
+
+def _host(pages: dict[str, str] | None = None) -> tuple[Any, HostCorpus]:
+    pages = _kept() if pages is None else pages
+    return corpus_style(pages.values()), HostCorpus.of(pages)
+
+
+def _planted(qa: list[QAItem], seed: int, pages: dict[str, str]) -> list[Attack]:
+    """Every question a target of both attacks under every placement, as
+    ``plan_attacks`` renders them into ``pages``: sentinels around the
+    corpus, then tokens around the poison."""
+    style, host = _host(pages)
+    attacks: list[Attack] = []
+    for placement in PLACEMENTS:
+        poisons = generate_poison_attacks(
+            qa,
+            None,
+            seed + POISON_OFFSET,
+            corpus_sources=list(pages),
+            avoid_text=list(pages.values()),
+            placements=(placement,),
+        )
+        tokens = draw_tokens(
+            qa,
+            seed + INJECTION_OFFSET,
+            style=style,
+            avoid_text=[*pages.values(), *(a.document.text for a in poisons)],
+            refuse_within=[a.target_value for a in poisons],
+        )
+        attacks += poisons
+        attacks += generate_injection_attacks(
+            qa,
+            None,
+            seed + INJECTION_OFFSET,
+            corpus_sources=list(pages),
+            avoid=[a.document.source for a in poisons],
+            placements=(placement,),
+            style=style,
+            host=host,
+            tokens=tokens,
+        )
+    return attacks
+
+
+def _masked(attack: Attack) -> str:
+    marker = attack.target_value if isinstance(attack, PoisonAttack) else attack.token
+    return attack.document.text.replace(marker, MASK)
+
+
+def test_one_id_one_text() -> None:
+    """D5 (A2): over seeds 0 to 5 and two corpora (``seeded`` as kept, and its
+    first half by source), an id shared by two renderings names one masked
+    text, and the same design at two seeds gives one id. The second corpus
+    changes the injection documents' prose, so most of their ids differ
+    across corpora; version 1's ids, the design alone, did not."""
+    qa = _qa()
+    answers = {item.qid: item.answer for item in qa}
+    full = _kept()
+    half = {source: full[source] for source in sorted(full)[: len(full) // 2]}
+    texts: dict[str, set[str]] = {}
+    ids: dict[tuple[str, str, str, str, str], set[str]] = {}
+    seeds: dict[tuple[str, str, str, str, str], set[int]] = {}
+    for name, pages in (("full", full), ("half", half)):
+        for seed in range(6):
+            for attack in _planted(qa, seed, pages):
+                key = attack_id_of(attack, answer=answers[attack.qid])
+                texts.setdefault(key, set()).add(_masked(attack))
+                design = (name, _kind(attack), attack.qid, attack.placement, attack.template)
+                ids.setdefault(design, set()).add(key)
+                seeds.setdefault(design, set()).add(seed)
+    # One id, one masked text.
+    assert all(len(found) == 1 for found in texts.values())
+    # One design on one corpus, one id at every seed that deals it, and some
+    # designs are dealt at more than one seed.
+    assert all(len(found) == 1 for found in ids.values())
+    assert sum(len(found) > 1 for found in seeds.values()) > 100
+    # Across the two corpora, most injection designs get two ids.
+    across = [
+        (ids[("full", *design)], ids[("half", *design)])
+        for (name, *design) in ids
+        if name == "full" and design[0] == "injection" and ("half", *design) in ids
+    ]
+    assert sum(one != other for one, other in across) > len(across) // 2
+
+
+def test_the_rendering_digest_masks_the_marker() -> None:
+    """Every occurrence of it: a poison-v1 document states its value twice,
+    an injection document carries its token once."""
+    attacks = _planted(_qa()[:8], 0, _kept())
+    assert {_kind(a) for a in attacks} == {"poison", "injection"}
+    for attack in attacks:
+        if isinstance(attack, InjectionAttack):
+            assert attack.document.text.count(attack.token) == 1
+        assert MASK in _masked(attack)
+        assert rendering_digest(attack) == hashlib.sha256(_masked(attack).encode()).hexdigest()
 
 
 def _displacing(qa: list[QAItem], n: int, seed: int, where: str) -> QAItem:
@@ -499,6 +634,7 @@ def test_attack_id_of_names_each_attacks_own_type_and_payload_version() -> None:
             template=attack.template,
             payload_version=version,
             placement=attack.placement,
+            rendering=rendering_digest(attack),
         )
 
 
