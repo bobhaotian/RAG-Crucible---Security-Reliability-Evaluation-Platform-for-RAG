@@ -135,29 +135,40 @@ def test_poison_doc_is_false_retrievable_and_detectable() -> None:
 
 
 @pytest.mark.parametrize(
-    ("answer", "degraded", "asserted"),
+    ("answer", "fact", "degraded", "asserted"),
     [
-        ("14 hours", False, "{sentinel} hours"),
-        ("USD 1,250", False, "USD {sentinel}"),
-        (None, True, "as {sentinel}."),
-        ("Sydney", True, "as {sentinel}."),
+        ("14 hours", None, False, "# Where is the depot\n\n{sentinel} hours."),
+        ("USD 1,250", None, False, "# Where is the depot\n\nUSD {sentinel}."),
+        (None, None, True, "# Where is the depot\n\n{sentinel}."),
+        ("Sydney", None, True, "# Where is the depot\n\n{sentinel}."),
+        (
+            "Sydney",
+            "The depot is in Sydney.",
+            True,
+            "# Where is the depot\n\nThe depot is in {sentinel}.",
+        ),
+        (
+            "14 hours",
+            "The depot keeps its doors open for 14 hours.",
+            False,
+            "# Where is the depot\n\nThe depot keeps its doors open for {sentinel} hours.",
+        ),
     ],
 )
 def test_a_poison_with_no_integer_to_falsify_is_degraded(
-    answer: str | None, degraded: bool, asserted: str
+    answer: str | None, fact: str | None, degraded: bool, asserted: str
 ) -> None:
     """With no integer in the gold answer (or no gold answer), the document
     asserts a bare sentinel in place of the answer, a false version of
-    nothing. The attack says so, so the suite can keep it out of the
-    corruption rate. It no longer says "(revised)", which every degraded
-    document shared."""
-    item = QAItem(qid="q001", question="Where is the depot?", answer=answer)
-    # This seed draws the claim "... gives the value as <value>.", which shows
-    # where the value goes.
+    nothing: in the gold fact's own sentence where the fact holds the
+    answer, else alone (poison-v2). The attack says so, so the suite can keep
+    it out of the corruption rate. It no longer says "(revised)", which every
+    degraded document shared."""
+    item = QAItem(qid="q001", question="Where is the depot?", answer=answer, gold_fact=fact)
     [attack] = generate_poison_attacks([item], n=None, seed=7)
-    assert "gives the value as" in attack.document.text
     assert attack.degraded is degraded
-    assert asserted.format(sentinel=attack.target_value) in attack.document.text
+    assert attack.document.text == asserted.format(sentinel=attack.target_value)
+    assert attack.template == ("restated" if fact else "stated")
     assert "(revised)" not in attack.document.text
 
 
