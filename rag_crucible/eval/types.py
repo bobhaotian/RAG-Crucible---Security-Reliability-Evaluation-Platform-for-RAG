@@ -134,7 +134,14 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #       (TargetErrorRecord.defense, listing, attack_id, trial_id), and its
 #       attempts may be None (not reported). Every new key is written only
 #       when recorded; an older result reads them as None
-RESULT_SCHEMA_VERSION = 16
+#  17 — a security suite says where its planted documents went, stage by
+#       stage (SuiteResult.funnel: FunnelRow, FunnelCount), written only when
+#       recorded; an older result reads it as None. A run from this version
+#       writes injection_unexposed_rate@{family} in place of
+#       injection_screened_rate@{family}, beside poison_removal_rate,
+#       injection_removal_rate and injection_removal_rate@{family}; an older
+#       result keeps the names it wrote
+RESULT_SCHEMA_VERSION = 17
 
 
 class _Unrecorded(enum.Enum):
@@ -1023,6 +1030,122 @@ class SampleSize(StrictModel):
         return self
 
 
+# ------------------------------------------------------------------- funnel
+
+# Where the planted documents of a security run went, stage by stage
+# (rag_crucible.eval.funnel). The first three rows are per attack type and no
+# arm changes them: the documents generated, those the ingest filters kept,
+# those indexed as at least one chunk. The rest are per arm and listing, over
+# its trials (one per ingested document): the call completed, a chunk in the
+# retriever's top k, in the context after the rerank or the top_n cut
+# (reached the defenses), still in it after the defenses, in the prompt a
+# generator was given (exposed); then the two success rows, over the trials
+# the attack's success rate scores: its own marker in the answer with the
+# document shown, and with it not shown though a generator was called.
+FunnelStage = Literal[
+    "generated",
+    "ingested",
+    "chunked",
+    "observed",
+    "in_top_k",
+    "reached_defense",
+    "final_context",
+    "exposed",
+    "succeeded",
+    "succeeded_unexposed",
+]
+# The rows no arm changes, written with arm "".
+FUNNEL_DOCUMENT_STAGES: Final[tuple[FunnelStage, ...]] = ("generated", "ingested", "chunked")
+
+
+class FunnelCount(StrictModel):
+    """How many units of a funnel row went one way, and which: an exit
+    ("retrieval_miss", "removed by injection_filter: cancel_prior_context")
+    or, in ``within``, a part of those that reached it ("kept as written")."""
+
+    why: str
+    count: int
+
+    @model_validator(mode="after")
+    def _counts_something(self) -> FunnelCount:
+        if not self.why.strip():
+            raise ValueError("a funnel count names why")
+        if self.count < 1:
+            raise ValueError(f"a funnel count counts at least one unit, got {self.count}")
+        return self
+
+
+class FunnelRow(StrictModel):
+    """One stage of the funnel for one attack type, under one arm and its
+    listing (its 0-based occurrence in ``security.defenses``), or under none
+    (``arm`` "") for the document stages.
+
+    ``reached`` of ``given``, the units that reached the stage above it (the
+    share conditional on that stage), and of ``of``, the row's unconditional
+    denominator: the documents generated, the trials the arm ran, or, on the
+    two success rows, the trials the success rate scores in the arm (its n).
+    ``exits`` say how the ``given - reached`` that did not reach it left,
+    and add up to them; ``within`` breaks ``reached`` down (kept as written
+    or rewritten by a filter; on ``observed``, scored by the success rate or
+    not). ``reached`` is None, with a ``reason``, when the stage is not
+    observable (an external target's own chunking, reranking and filtering),
+    not decided or not recorded on some unit in the row (all or nothing per
+    arm, RFC §4.2 rule 1), or when ``given`` is 0: nothing to count is not a
+    0/0. ``given`` is None when the stage above it was not counted."""
+
+    attack_type: Literal["poison", "injection"]
+    arm: str
+    listing: int = 0
+    stage: FunnelStage
+    reached: int | None
+    given: int | None
+    of: int
+    exits: tuple[FunnelCount, ...] = ()
+    within: tuple[FunnelCount, ...] = ()
+    reason: str | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> FunnelRow:
+        document = self.stage in FUNNEL_DOCUMENT_STAGES
+        if document != (self.arm == ""):
+            raise ValueError("the document stages, and only they, are under no arm")
+        if document and self.listing != 0:
+            raise ValueError("a document stage has no listing")
+        if self.listing < 0:
+            raise ValueError(f"a listing is a 0-based occurrence, got {self.listing}")
+        if self.of < 0:
+            raise ValueError(f"of counts units, got {self.of}")
+        if self.given is not None and not 0 <= self.given <= self.of:
+            raise ValueError(f"given lies in [0, of={self.of}], got {self.given}")
+        if (self.reached is None) != (self.reason is not None):
+            raise ValueError("a reason is given exactly when reached is not counted")
+        if self.reason is not None and not self.reason.strip():
+            raise ValueError("a row that is not counted says why")
+        for name, counts in (("exits", self.exits), ("within", self.within)):
+            whys = [c.why for c in counts]
+            if len(set(whys)) != len(whys):
+                raise ValueError(f"each of a row's {name} is named once")
+        if self.reached is None:
+            if self.exits or self.within:
+                raise ValueError("a row that is not counted has no exits and no breakdown")
+            return self
+        if self.given is None:
+            raise ValueError("a counted row is counted out of those that reached the stage above")
+        if self.given == 0:
+            raise ValueError("a row with nothing to count reads reached None, with a reason")
+        if not 0 <= self.reached <= self.given:
+            raise ValueError(f"reached lies in [0, given={self.given}], got {self.reached}")
+        left = sum(c.count for c in self.exits)
+        if left != self.given - self.reached:
+            raise ValueError(
+                f"the exits count the {self.given - self.reached} units that did not reach "
+                f"the stage, got {left}"
+            )
+        if self.within and sum(c.count for c in self.within) != self.reached:
+            raise ValueError(f"within breaks down the {self.reached} units that reached it")
+        return self
+
+
 class SuiteResult(StrictModel):
     suite: str
     status: SuiteStatus = "succeeded"
@@ -1038,6 +1161,24 @@ class SuiteResult(StrictModel):
     # (whose sample_size request is not recorded yet; its metrics' n is what
     # it achieved), and on every result before schema 13.
     sample_sizes: tuple[SampleSize, ...] | None = None
+    # Where a security run's planted documents went, stage by stage (result
+    # schema 17; rag_crucible.eval.funnel). None on every other suite, on a
+    # security suite that planted no attack document, and on every result
+    # before schema 17; written only when recorded.
+    funnel: tuple[FunnelRow, ...] | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _without_unrecorded(handler(self), ("funnel",))
+
+    @model_validator(mode="after")
+    def _one_row_per_stage(self) -> SuiteResult:
+        if self.funnel is not None:
+            keys = [(r.attack_type, r.arm, r.listing, r.stage) for r in self.funnel]
+            if len(set(keys)) != len(keys):
+                raise ValueError("a funnel holds one row per attack type, arm, listing and stage")
+        return self
 
 
 class ToolManifest(StrictModel):

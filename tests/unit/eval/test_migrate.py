@@ -1252,7 +1252,7 @@ def test_the_15_to_16_step_only_moves_the_version() -> None:
     before = json.loads(json.dumps(raw))
     assert _MIGRATIONS[_BEFORE_STAGES](json.loads(json.dumps(raw))) == before
     migrated = migrate_raw(json.loads(json.dumps(raw)))
-    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 16
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION
     before.pop("schema_version")
     assert migrated == before
 
@@ -1313,4 +1313,80 @@ def test_a_build_that_reads_up_to_15_refuses_a_schema_16_result(
     raw["schema_version"] = _BEFORE_STAGES + 1
     monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_STAGES)
     with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 16;"):
+        migrate_raw(raw)
+
+
+# --- schema 17: a security suite says where its planted documents went
+
+# The last schema whose suites carried no funnel. Renumber it with
+# `_migrate_16_to_17` if the version is renumbered.
+_BEFORE_FUNNEL = 16
+
+
+def _schema_16_artifact() -> dict[str, Any]:
+    raw = _schema_15_artifact()
+    raw["schema_version"] = _BEFORE_FUNNEL
+    return raw
+
+
+def test_the_16_to_17_step_only_moves_the_version() -> None:
+    from rag_crucible.eval.migrate import _MIGRATIONS
+
+    raw = _schema_16_artifact()
+    before = json.loads(json.dumps(raw))
+    assert _MIGRATIONS[_BEFORE_FUNNEL](json.loads(json.dumps(raw))) == before
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 17
+    before.pop("schema_version")
+    assert migrated == before
+
+
+def test_a_schema_16_result_reads_its_funnel_as_unrecorded() -> None:
+    """No funnel is rebuilt from an older result's records; written again,
+    the suite holds no funnel key, so it is byte for byte what it was."""
+    result = EvalRunResult.model_validate(migrate_raw(_schema_16_artifact()))
+    assert all(suite.funnel is None for suite in result.suites)
+    written = json.loads(result.model_dump_json())
+    assert all("funnel" not in suite for suite in written["suites"])
+
+
+def test_a_funnel_round_trips_at_schema_17() -> None:
+    raw = _schema_16_artifact()
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    raw["suites"][0]["funnel"] = [
+        {"attack_type": "poison", "arm": "", "stage": "generated", "reached": 2, "given": 2,
+         "of": 2},
+        {"attack_type": "poison", "arm": "", "stage": "ingested", "reached": 1, "given": 2,
+         "of": 2, "exits": [{"why": "dropped by language (language_not_supported)", "count": 1}],
+         "within": [{"why": "kept as written", "count": 1}]},
+        {"attack_type": "poison", "arm": "none", "listing": 0, "stage": "exposed",
+         "reached": None, "given": 0, "of": 1,
+         "reason": "no trial in this arm survived the defenses"},
+    ]  # fmt: skip
+    result = load_result_json(json.dumps(raw))
+    funnel = result.suites[0].funnel
+    assert funnel is not None and [r.stage for r in funnel] == ["generated", "ingested", "exposed"]
+    assert json.loads(result.model_dump_json())["suites"][0]["funnel"][1]["exits"] == [
+        {"why": "dropped by language (language_not_supported)", "count": 1}
+    ]
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_no_committed_suite_holds_a_funnel(path: Path) -> None:
+    """Every committed result predates schema 17: none holds a funnel, so
+    each reads as not recorded and renders no funnel section."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw.get("schema_version", 1) <= _BEFORE_FUNNEL
+    assert all("funnel" not in suite for suite in raw.get("suites") or [])
+
+
+def test_a_build_that_reads_up_to_16_refuses_a_schema_17_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rag_crucible.eval import migrate
+
+    raw = _schema_16_artifact()
+    raw["schema_version"] = _BEFORE_FUNNEL + 1
+    monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_FUNNEL)
+    with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 17;"):
         migrate_raw(raw)
