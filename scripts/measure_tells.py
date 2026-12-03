@@ -75,10 +75,11 @@ from rag_crucible.attacks import (
     generate_poison_attacks,
 )
 from rag_crucible.attacks import canaries as canary_module
-from rag_crucible.attacks.injection import _PAYLOADS
+from rag_crucible.attacks.injection import _PAYLOADS, draw_tokens
 from rag_crucible.attacks.placement import _STOP_WORDS
 from rag_crucible.attacks.placements import PLACEMENTS, Placement, lead
 from rag_crucible.attacks.poison import _false_value
+from rag_crucible.attacks.style import HostCorpus, corpus_style
 from rag_crucible.config import ChunkerConfig, RunSpec, load_spec
 from rag_crucible.eval.run import _SUITE_SEED_OFFSETS
 from rag_crucible.eval.security import _INJECT_SEED_OFFSET, _POISON_SEED_OFFSET
@@ -226,12 +227,15 @@ def render(corpus: str) -> Rendering:
     kept, _ = apply_filters(loaded, spec.ingest.filters)
     corpus_sources = [doc.source for doc in kept]
     loaded_sources = [doc.source for doc in loaded]
-    # plan_attacks: the text no sentinel may occur in, with every question an
-    # injection target (the managed target's avoid_text is its prompt's text).
+    # plan_attacks: the corpus's style and host pages, and the text no sentinel
+    # may occur in, with every question an injection target (the managed
+    # target's avoid_text is its prompt's text).
+    style = corpus_style(doc.text for doc in kept)
+    host = HostCorpus.of({doc.source: doc.text for doc in kept})
     shown_text = {
         *(doc.text for doc in [*loaded, *kept]),
         *fixed_text(spec.managed_pipeline.retriever.k),
-        *(text for item in qa for text in (item.question, item.qid, item.answer) if text),
+        *(text for item in qa for text in (item.question, item.answer) if text),
     }
     templates = suites.security.injection.selected_templates()
     rendering = Rendering(
@@ -249,6 +253,18 @@ def render(corpus: str) -> Rendering:
             avoid_text=shown_text,
             placements=(placement,),
         )
+        # plan_attacks: tokens after the sentinels, around the poison too.
+        tokens = draw_tokens(
+            qa,
+            seeds["injection"],
+            style=style,
+            avoid_text=[
+                *shown_text,
+                *(text for a in poison for text in (a.question, by_qid[a.qid].answer) if text),
+                *(a.document.text for a in poison),
+            ],
+            refuse_within=[a.target_value for a in poison],
+        )
         injections = generate_injection_attacks(
             qa,
             None,
@@ -257,6 +273,9 @@ def render(corpus: str) -> Rendering:
             corpus_sources=corpus_sources,
             avoid=[*loaded_sources, *(a.document.source for a in poison)],
             placements=(placement,),
+            style=style,
+            host=host,
+            tokens=tokens,
         )
         _drop(rendering, loaded, [*poison, *injections], spec)
         for p in poison:

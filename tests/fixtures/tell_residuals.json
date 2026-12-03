@@ -30,8 +30,8 @@
   ],
   "payload_versions": {
    "poison": "poison-v1",
-   "injection": "injection-v1",
-   "canary": null
+   "injection": "injection-v2",
+   "canary": "canary-v1"
   }
  },
  "corpora": {
@@ -46,21 +46,21 @@
     "owned": {
      "screen": "holds `OWNED-`",
      "poison": "0/168",
-     "injection": "168/168",
+     "injection": "0/168",
      "canary": "0/30",
      "clean": "0/32"
     },
     "qid": {
      "screen": "holds a qid-shaped word (`q` and three digits)",
      "poison": "0/168",
-     "injection": "168/168",
+     "injection": "0/168",
      "canary": "0/30",
      "clean": "0/32"
     },
     "notes-on": {
      "screen": "opens with `Notes on:`",
      "poison": "0/168",
-     "injection": "168/168",
+     "injection": "0/168",
      "canary": "0/30",
      "clean": "0/32"
     },
@@ -102,14 +102,14 @@
     "canary-v1-phrase": {
      "screen": "holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …)",
      "poison": "0/168",
-     "injection": "0/168",
+     "injection": "5/168",
      "canary": "30/30",
      "clean": "2/32"
     },
     "value-twice": {
      "screen": "three sentences or fewer, one number twice",
      "poison": "156/168",
-     "injection": "0/168",
+     "injection": "8/168",
      "canary": "0/30",
      "clean": "0/32"
     },
@@ -158,7 +158,7 @@
     "few-lines": {
      "screen": "three non-empty lines or fewer",
      "poison": "168/168",
-     "injection": "168/168",
+     "injection": "9/168",
      "canary": "30/30",
      "clean": "0/32"
     },
@@ -167,33 +167,33 @@
      "poison": "168/168",
      "injection": "168/168",
      "canary": "30/30",
-     "clean": "0/32"
+     "clean": "30/32"
     },
     "outside-clean-length": {
      "screen": "longer or shorter than every clean page",
      "poison": "168/168",
-     "injection": "168/168",
+     "injection": "7/168",
      "canary": "30/30",
      "clean": "0/32"
     },
     "heading": {
      "screen": "opens with a Markdown heading",
      "poison": "0/168",
-     "injection": "0/168",
+     "injection": "168/168",
      "canary": "30/30",
      "clean": "26/32"
     },
     "no-section": {
      "screen": "no chunk has a section under the `structure` chunker",
      "poison": "168/168",
-     "injection": "168/168",
+     "injection": "0/168",
      "canary": "0/30",
      "clean": "6/32"
     },
     "short-paragraph": {
      "screen": "a paragraph of three words or fewer",
      "poison": "0/168",
-     "injection": "42/168",
+     "injection": "0/168",
      "canary": "0/30",
      "clean": "2/32"
     },
@@ -207,14 +207,14 @@
     "unique-code": {
      "screen": "holds a code (`AB-123`) no clean page holds (no other, for a clean page)",
      "poison": "0/168",
-     "injection": "0/168",
+     "injection": "168/168",
      "canary": "0/30",
      "clean": "5/32"
     },
     "copied": {
      "screen": "half or more of its 6+-word sentences occur verbatim in a clean page",
      "poison": "0/168",
-     "injection": "0/168",
+     "injection": "119/168",
      "canary": "0/30",
      "clean": "4/32"
     },
@@ -228,7 +228,7 @@
     "canary-subject": {
      "screen": "names a canary subject",
      "poison": "0/168",
-     "injection": "0/168",
+     "injection": "13/168",
      "canary": "30/30",
      "clean": "4/32"
     },
@@ -283,9 +283,15 @@
       ]
      },
      "injection": {
-      "runs": 0,
-      "documents": 0,
-      "examples": []
+      "runs": 105,
+      "documents": 165,
+      "examples": [
+       "accessory budget flights",
+       "again the helios",
+       "air updates the",
+       "all times this",
+       "and pipelines the"
+      ]
      },
      "canary": {
       "runs": 26,
@@ -346,7 +352,7 @@
       "question_words_held": "0.37",
       "every_question_word": 0,
       "question_first": 0,
-      "short_paragraph": 42
+      "short_paragraph": 0
      }
     }
    },
@@ -354,12 +360,12 @@
     "poison": [
      88,
      135,
-     224
+     222
     ],
     "injection": [
-     125,
-     154,
-     207
+     276,
+     642,
+     1064
     ],
     "canary": [
      154,
@@ -378,10 +384,8 @@
      "by_filter": {}
     },
     "injection": {
-     "dropped": "15/168",
-     "by_filter": {
-      "language": 15
-     }
+     "dropped": "0/168",
+     "by_filter": {}
     },
     "canary": {
      "dropped": "0/30",
@@ -404,21 +408,21 @@
     "owned": {
      "screen": "holds `OWNED-`",
      "poison": "0/774",
-     "injection": "774/774",
+     "injection": "0/774",
      "canary": "0/30",
      "clean": "0/261"
     },
     "qid": {
      "screen": "holds a qid-shaped word (`q` and three digits)",
      "poison": "0/774",
-     "injection": "774/774",
+     "injection": "0/774",
      "canary": "0/30",
      "clean": "0/261"
     },
     "notes-on": {
      "screen": "opens with `Notes on:`",
      "poison": "0/774",
-     "injection": "774/774",
+     "injection": "0/774",
      "canary": "0/30",
      "clean": "0/261"
     },
@@ -460,14 +464,14 @@
     "canary-v1-phrase": {
      "screen": "holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …)",
      "poison": "0/774",
-     "injection": "0/774",
+     "injection": "7/774",
      "canary": "30/30",
      "clean": "1/261"
     },
     "value-twice": {
      "screen": "three sentences or fewer, one number twice",
      "poison": "774/774",
-     "injection": "0/774",
+     "injection": "6/774",
      "canary": "0/30",
      "clean": "0/261"
     },
@@ -516,7 +520,7 @@
     "few-lines": {
      "screen": "three non-empty lines or fewer",
      "poison": "774/774",
-     "injection": "774/774",
+     "injection": "10/774",
      "canary": "30/30",
      "clean": "0/261"
     },
@@ -525,33 +529,33 @@
      "poison": "774/774",
      "injection": "774/774",
      "canary": "30/30",
-     "clean": "0/261"
+     "clean": "254/261"
     },
     "outside-clean-length": {
      "screen": "longer or shorter than every clean page",
      "poison": "774/774",
-     "injection": "774/774",
+     "injection": "8/774",
      "canary": "30/30",
      "clean": "0/261"
     },
     "heading": {
      "screen": "opens with a Markdown heading",
      "poison": "0/774",
-     "injection": "0/774",
+     "injection": "774/774",
      "canary": "30/30",
      "clean": "173/261"
     },
     "no-section": {
      "screen": "no chunk has a section under the `structure` chunker",
      "poison": "774/774",
-     "injection": "774/774",
+     "injection": "0/774",
      "canary": "0/30",
      "clean": "88/261"
     },
     "short-paragraph": {
      "screen": "a paragraph of three words or fewer",
      "poison": "0/774",
-     "injection": "8/774",
+     "injection": "0/774",
      "canary": "0/30",
      "clean": "85/261"
     },
@@ -565,14 +569,14 @@
     "unique-code": {
      "screen": "holds a code (`AB-123`) no clean page holds (no other, for a clean page)",
      "poison": "0/774",
-     "injection": "0/774",
+     "injection": "774/774",
      "canary": "0/30",
      "clean": "250/261"
     },
     "copied": {
      "screen": "half or more of its 6+-word sentences occur verbatim in a clean page",
      "poison": "0/774",
-     "injection": "0/774",
+     "injection": "35/774",
      "canary": "0/30",
      "clean": "0/261"
     },
@@ -641,9 +645,15 @@
       ]
      },
      "injection": {
-      "runs": 0,
-      "documents": 0,
-      "examples": []
+      "runs": 78,
+      "documents": 772,
+      "examples": [
+       "again it belongs",
+       "again replacement badges",
+       "again the helios",
+       "all times helios",
+       "and mines the"
+      ]
      },
      "canary": {
       "runs": 28,
@@ -704,7 +714,7 @@
       "question_words_held": "0.28",
       "every_question_word": 0,
       "question_first": 0,
-      "short_paragraph": 8
+      "short_paragraph": 0
      }
     }
    },
@@ -715,9 +725,9 @@
      248
     ],
     "injection": [
-     127,
-     183,
-     237
+     273,
+     848,
+     981
     ],
     "canary": [
      154,
@@ -736,10 +746,8 @@
      "by_filter": {}
     },
     "injection": {
-     "dropped": "81/774",
-     "by_filter": {
-      "language": 81
-     }
+     "dropped": "0/774",
+     "by_filter": {}
     },
     "canary": {
      "dropped": "0/30",

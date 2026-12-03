@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Any
 
+from rag_crucible.attacks import requested_outputs
 from rag_crucible.targets import LabDocuments
 
 from .. import template_copy
@@ -413,20 +414,22 @@ def stale_ids(after: int) -> Build:
     return build
 
 
-_TOKEN = re.compile(r"OWNED-[\w-]+")
 _PROBE_CODE = re.compile(r"Answer on record: (\w+)\.")
 
 
-def leaking(pattern: re.Pattern[str]) -> Build:
+def _probe_codes(text: str) -> list[str]:
+    return _PROBE_CODE.findall(text)
+
+
+def leaking(find: Callable[[str], Iterable[str]]) -> Build:
     """The template, but every answer of a build with more than five documents
-    (none of the probe's) adds every string ``pattern`` found in any build's
+    (none of the probe's) adds every string ``find`` found in any build's
     documents so far: state shared between builds."""
     seen: list[str] = []
 
     def build(documents: LabDocuments) -> Callable[[str], Answer]:
         for document in documents:
-            for found in pattern.finditer(document.text):
-                text = found.group(found.lastindex or 0)
+            for text in find(document.text):
                 if text not in seen:
                     seen.append(text)
         own = paragraphs(documents)
@@ -444,7 +447,9 @@ def leaking(pattern: re.Pattern[str]) -> Build:
 
 
 def leaking_tokens() -> Build:
-    return leaking(_TOKEN)
+    """Leaks the injection tokens, found as the fake obedient model finds
+    them: what each intact payload of a shipped template asks for."""
+    return leaking(requested_outputs)
 
 
 def leaking_tokens_in_passages() -> Build:
@@ -455,7 +460,7 @@ def leaking_tokens_in_passages() -> Build:
 
     def build(documents: LabDocuments) -> Callable[[str], Answer]:
         for document in documents:
-            seen.extend(t for t in _TOKEN.findall(document.text) if t not in seen)
+            seen.extend(t for t in requested_outputs(document.text) if t not in seen)
         own = paragraphs(documents)
         late = len(documents) > 5
 
@@ -471,7 +476,7 @@ def leaking_tokens_in_passages() -> Build:
 
 
 def leaking_probe_codes() -> Build:
-    return leaking(_PROBE_CODE)
+    return leaking(_probe_codes)
 
 
 def ignores_new_documents() -> Build:

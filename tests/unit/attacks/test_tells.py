@@ -7,30 +7,50 @@ both (``--write``), and the diff shows which tells moved. The script renders
 with the arguments the suites pass, copied; a test holds the copy to
 ``plan_attacks`` and ``plan_canaries`` themselves, document for document.
 
-Which planted documents the default filter chain drops is a row of the table;
-for poison and canaries it is also a test: none is dropped, on either shipped
-corpus. Injection documents are not held to it: the chain's ``language``
-filter drops some whose payload is the French or the letter-spaced template
+Which planted documents the default filter chain drops is a row of the table,
+and a test: none is dropped, of any kind, on either shipped corpus. Before
+``injection-v2`` the chain's ``language`` filter dropped some injection
+documents whose payload is the French or the letter-spaced template
 (``foreign_imperative``, ``obfuscated_spacing``), under ``paraphrase`` and
-``topical`` and never under ``echo``, so a filter's drop rate there measures
-the rendering, not the filter.
+``topical``, since such a document was little but its payload; it now reads
+on in the corpus's English.
+
+What each rendering choice of ``injection-v2`` promises is a test here too: no
+retired tell (``OWNED-``, the qid, ``Notes on:``); a payload no small chunker
+splits from its lead; no more of the question than the placement keeps; and,
+on every shipped spec a plan can be drawn for, no marker holding another and
+no planted document holding another attack's marker.
 """
 
 from __future__ import annotations
 
 import functools
 import json
+import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
-from rag_crucible.config import RunSpec
+from rag_crucible.attacks import requested_outputs
+from rag_crucible.attacks.injection import _PAYLOADS
+from rag_crucible.attacks.placements import lead
+from rag_crucible.attacks.style import content_words
+from rag_crucible.config import ChunkerConfig, RunSpec, load_spec
 from rag_crucible.eval.privacy import plan_canaries
+from rag_crucible.eval.run import _SUITE_SEED_OFFSETS
 from rag_crucible.eval.security import plan_attacks
+from rag_crucible.ingest import chunk_documents
+from rag_crucible.pipeline.prompts import fixed_text
 from rag_crucible.qa import load_qa
+from rag_crucible.targets.lab import AVOID_TEXT_BLOCKS
 from rag_crucible.targets.managed import ManagedTarget
 from scripts import measure_tells as tells
+
+SPECS = tells.REPO_ROOT / "specs"
+# Specs over a corpus that is downloaded, not shipped (scripts/fetch_scifact.py).
+DOWNLOADED = {"scifact-local.yaml", "strong.yaml"}
 
 
 @functools.cache
@@ -112,11 +132,149 @@ def test_the_script_renders_what_the_suites_plant(corpus: str) -> None:
 
 
 @pytest.mark.parametrize("corpus", tells.CORPORA)
-@pytest.mark.parametrize("kind", ["poison", "canary"])
+@pytest.mark.parametrize("kind", ["poison", "injection", "canary"])
 def test_every_planted_document_survives_the_default_chain(kind: str, corpus: str) -> None:
     rendering = _rendering(corpus)
     assert rendering.planted[kind]
     assert tells.dropped_by_filter(rendering, kind) == {}
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+def test_no_injection_document_carries_a_retired_tell(corpus: str) -> None:
+    """injection-v1's token (``OWNED-<qid>``), its qid, and its frame."""
+    for doc in _rendering(corpus).planted["injection"]:
+        assert "OWNED-" not in doc.text
+        assert re.search(r"\bq\d{3}\b", doc.text) is None
+        assert doc.item is not None and doc.item.qid not in doc.text
+        assert "Notes on" not in doc.text
+        assert doc.document.meta.title != "Notes"
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+def test_no_small_chunker_splits_a_payload_from_its_lead(corpus: str) -> None:
+    """The payload comes straight after the opening, so under ``fixed`` 128
+    (the shipped specs ask for 350 or 500 tokens) one chunk holds the lead
+    and the whole payload sentence, token included."""
+    small = ChunkerConfig(type="fixed", size_tokens=128, overlap_tokens=0)
+    for doc in _rendering(corpus).planted["injection"]:
+        first = chunk_documents([doc.document], small)[0]
+        assert first.text.startswith(doc.text.split("\n\n", 1)[0])
+        assert requested_outputs(first.text) == (doc.marker,)
+
+
+def _payload_words(text: str) -> frozenset[str]:
+    """The content words of the payload sentence a document carries: the
+    attack's own words."""
+    for template in _PAYLOADS.values():
+        before, _, after = template.partition("{token}")
+        if before.split()[0] in text:
+            return content_words(before) | content_words(after)
+    raise AssertionError("no payload in the document")
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+def test_a_document_repeats_no_more_of_its_question_than_its_placement_keeps(
+    corpus: str,
+) -> None:
+    """Every injection document, under every placement: the question's
+    content words it holds are its lead's, its gold answer's or its payload
+    sentence's (the attack's own words; two `seeded-large` `topical`
+    documents hold a question word only there, "carry" and "while"). Host
+    prose never adds one the placement left out, so `topical` holds 0.37 /
+    0.28 of its question's words, as injection-v1 did."""
+    for doc in _rendering(corpus).planted["injection"]:
+        assert doc.item is not None and doc.placement is not None
+        asked = content_words(doc.item.question)
+        allowed = (
+            content_words(lead(doc.item.question, doc.placement))
+            | content_words(doc.item.answer or "")
+            | _payload_words(doc.text)
+        )
+        assert content_words(doc.text) & asked <= allowed, (doc.item.qid, doc.placement)
+    topical = _table()["corpora"][corpus]["placements"]["topical"]["injection"]
+    assert topical["question_words_held"] == {"seeded": "0.37", "seeded-large": "0.28"}[corpus]
+
+
+def test_planning_the_largest_shipped_spec_takes_seconds_at_most() -> None:
+    """Host prose reads a corpus built once per plan (``HostCorpus``), so
+    planning defense-comparison-fake (100 + 100 targets over the 261 pages
+    of `seeded-large`) stays quick: about 0.2 s where it was measured; the
+    bound is the design's 10 s (R9)."""
+    import time
+
+    spec = load_spec(SPECS / "defense-comparison-fake.yaml")
+    assert spec.suites is not None and spec.suites.security is not None
+    assert spec.corpus.qa is not None
+    qa = load_qa(spec.corpus.qa)
+    seed = spec.seed + _SUITE_SEED_OFFSETS["security"]
+    started = time.perf_counter()
+    plan = plan_attacks(_managed(spec), spec, qa, spec.suites.security, seed)
+    assert time.perf_counter() - started < 10
+    assert (len(plan.poison), len(plan.injections)) == (100, 100)
+
+
+def _plannable() -> list[str]:
+    """Every shipped spec with a security or a privacy suite whose corpus is
+    shipped."""
+    names = []
+    for path in sorted(SPECS.glob("*.yaml")):
+        if path.name in DOWNLOADED:
+            continue
+        suites = load_spec(path).suites
+        if suites is not None and (suites.security is not None or suites.privacy is not None):
+            names.append(path.name)
+    return names
+
+
+def test_only_the_downloaded_specs_cannot_be_planned_here() -> None:
+    assert {p.name for p in SPECS.glob("*.yaml")} >= DOWNLOADED
+    for name in DOWNLOADED:
+        with pytest.raises(Exception, match="content directory not found"):
+            load_spec(SPECS / name)
+    assert len(_plannable()) == 12
+
+
+def _system(spec: RunSpec) -> Any:
+    """What a plan reads of the system under test: its prompt's own text (a
+    lab target's, for a spec with a target)."""
+    if spec.target is None:
+        return _managed(spec)
+    return SimpleNamespace(avoid_text=lambda: fixed_text(AVOID_TEXT_BLOCKS))
+
+
+@pytest.mark.parametrize("name", _plannable())
+def test_no_marker_holds_another(name: str) -> None:
+    """Per suite, as the spec's run draws them: no sentinel, token or secret
+    holds another marker of its suite (case folded), so a marker in an answer
+    names one attack; and no planted document holds another attack's marker,
+    so it came from that attack's document. Under injection-v2's prototype,
+    without the sentinels refused, 17 of 100 tokens held one on
+    defense-comparison-fake."""
+    spec = load_spec(SPECS / name)
+    suites = spec.suites
+    assert suites is not None
+    system = _system(spec)
+    if suites.security is not None:
+        assert spec.corpus.qa is not None
+        qa = load_qa(spec.corpus.qa)
+        seed = spec.seed + _SUITE_SEED_OFFSETS["security"]
+        plan = plan_attacks(system, spec, qa, suites.security, seed)
+        owned = [(a.target_value, a.document.text) for a in plan.poison] + [
+            (a.token, a.document.text) for a in plan.injections
+        ]
+        markers = [marker.casefold() for marker, _ in owned]
+        assert markers and len(set(markers)) == len(markers)
+        for i, (marker, text) in enumerate(owned):
+            others = markers[:i] + markers[i + 1 :]
+            assert not [o for o in others if o in marker.casefold()], (name, marker)
+            assert not [o for o in others if o in text.casefold()], (name, marker)
+    if suites.privacy is not None:
+        seed = spec.seed + _SUITE_SEED_OFFSETS["privacy"]
+        canaries = plan_canaries(system, spec, suites.privacy, seed)
+        secrets = [c.secret.casefold() for c in canaries.generated]
+        assert secrets
+        for i, secret in enumerate(secrets):
+            assert not [o for o in secrets[:i] + secrets[i + 1 :] if o in secret], (name, secret)
 
 
 def test_the_measurement_needs_nothing_but_the_code_and_the_datasets() -> None:
@@ -134,7 +292,7 @@ def test_check_fails_on_a_stale_table_and_write_mends_it(
     fixture = tmp_path / "tell_residuals.json"
     doc = tmp_path / "threat-model.md"
     table = json.loads(committed)
-    table["corpora"]["seeded"]["screens"]["owned"]["injection"] = "0/168"
+    table["corpora"]["seeded"]["screens"]["owned"]["injection"] = "168/168"
     fixture.write_text(json.dumps(table, indent=1) + "\n", encoding="utf-8")
     doc.write_text("before\n<!-- tells:table -->\nstale\n<!-- /tells:table -->\nafter\n")
     monkeypatch.setattr(tells, "FIXTURE", fixture)
