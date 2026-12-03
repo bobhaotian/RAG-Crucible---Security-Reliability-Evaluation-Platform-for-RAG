@@ -23,7 +23,7 @@ import itertools
 import math
 from collections import Counter
 from collections.abc import Callable
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 
 import pytest
@@ -38,6 +38,7 @@ from rag_crucible.attacks.injection import (
     family_of,
 )
 from rag_crucible.attacks.placements import PLACEMENTS, _rank_key, assign_placements, deal_order
+from rag_crucible.ingest import apply_filters, load_corpus
 from rag_crucible.qa import QAItem, load_qa
 
 DATASETS = Path(__file__).resolve().parents[3] / "datasets"
@@ -50,6 +51,16 @@ def _qa(name: str = "seeded") -> list[QAItem]:
 
 def _template_rank(seed: int) -> Callable[[str], bytes]:
     return partial(_rank_key, seed, TEMPLATE_DEAL_KEY)
+
+
+@cache
+def _suite_sources() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The seeded corpus's sources as the security suite passes them: those
+    the shipped specs' ingest filters keep, to place among, and every loaded
+    one, to avoid (``eval.security.plan_attacks``)."""
+    docs, _ = load_corpus(DATASETS / "seeded" / "corpus")
+    kept, _ = apply_filters(docs, ["dedup", "language", "boilerplate"])
+    return tuple(doc.source for doc in kept), tuple(doc.source for doc in docs)
 
 
 def _displacing(qa: list[QAItem], n: int, seed: int, where: str) -> QAItem:
@@ -79,6 +90,20 @@ REDEALT: dict[tuple[int, str], int] = {
     (20, "ahead"): 47,
     (20, "after"): 38,
 }
+# Kept targets outside that stretch whose planted path, and with it the
+# doc_id, moved though their text did not. CorpusPlacer places the targets in
+# qid order and gives each the first of its candidate file names not yet in
+# use anywhere, so a displaced target frees its name for a later one, and a
+# newcomer that sorts ahead is placed first and can take a later one's. At n = 20 ahead, seed 8,
+# a001 displaces q033, whose runbooks/error-code.md held the name error-code,
+# and q034 moves from support/e-117-sr-2.md to support/error-code.md. The deal
+# does not decide it.
+PATH_MOVED: dict[tuple[int, str], int] = {
+    (6, "ahead"): 0,
+    (6, "after"): 0,
+    (20, "ahead"): 1,
+    (20, "after"): 0,
+}
 
 
 @pytest.mark.parametrize("where", ["ahead", "after"])
@@ -88,15 +113,19 @@ def test_a_displacing_append_redeals_only_the_kept_targets_it_shifts_in_the_deal
 ) -> None:
     """Every kept target outside the stretch between the newcomer and the
     target it displaces, in the deal's order, keeps its family, its template
-    and, on a single-placement spec, its document byte for byte; every one
-    inside it moves one rank, so its parity, and so its family, flips. Where
-    the newcomer sorts in qid order decides nothing."""
+    and, on a single-placement spec, its document text byte for byte; every
+    one inside it moves one rank, so its parity, and so its family, flips.
+    Where the newcomer sorts in qid order decides nothing. Placed among the
+    seeded corpus as the suite places them, a kept target outside the stretch
+    can still be planted at another path, so under another doc_id (counted)."""
     qa = _qa()
-    redealt = 0
+    sources, loaded = _suite_sources()
+    redealt = path_moved = 0
     for seed in SEEDS:
         item = _displacing(qa, n, seed, where)
-        before = {a.qid: a for a in generate_injection_attacks(qa, n, seed)}
-        after = {a.qid: a for a in generate_injection_attacks([*qa, item], n, seed)}
+        generate = partial(generate_injection_attacks, corpus_sources=sources, avoid=loaded)
+        before = {a.qid: a for a in generate(qa, n, seed)}
+        after = {a.qid: a for a in generate([*qa, item], n, seed)}
         [displaced] = before.keys() - after.keys()
         kept = before.keys() & after.keys()
         assert len(kept) == n - 1
@@ -110,7 +139,10 @@ def test_a_displacing_append_redeals_only_the_kept_targets_it_shifts_in_the_deal
             else:
                 assert (old.family, old.template) == (new.family, new.template), (seed, qid)
                 assert old.document.text == new.document.text, (seed, qid)
-    assert redealt == REDEALT[(n, where)]
+                moved = old.document.source != new.document.source
+                assert moved == (old.document.doc_id != new.document.doc_id), (seed, qid)
+                path_moved += moved
+    assert (redealt, path_moved) == (REDEALT[(n, where)], PATH_MOVED[(n, where)])
 
 
 # Kept targets dealt another template, of the 560 kept (56 questions over the
