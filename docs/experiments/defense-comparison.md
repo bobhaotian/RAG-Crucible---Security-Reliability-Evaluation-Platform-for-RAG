@@ -640,12 +640,12 @@ uv run rag-crucible eval artifacts/defense-comparison-seed-7.yaml --yes --out ar
 The runs were made on commit `6a240e5` (see What was run), with the three models already in the local Hugging Face cache, from copies of the spec and `datasets/seeded-large` in `/private/tmp/rc-l6` rather than from a checkout. A receipt records the absolute corpus paths its run read, so a run from a checkout under a home directory records its owner's name there, and `tests/unit/test_artifact_privacy.py` fails on such a receipt once it is committed. The commands above, run from a checkout, record the same digests and a different `spec_hash`, which hashes the paths.
 <!-- /recompute:reproduce -->
 
-Run on code newer than those runs, the commands above do not plant the same injection
-documents. The injection templates are now dealt over an order keyed on each question,
-not by position among the targets in qid order (the CHANGELOG's entry on the injection
-deal), so most injection targets are dealt another template than the committed runs
-planted, and the injection numbers need not match theirs. The targets drawn and their
-placements are the same.
+Run on code from the injection-deal change on (the CHANGELOG's entry on the injection
+deal), the commands above do not plant the same injection documents. That change deals
+the injection templates over an order keyed on each question, not by position among the
+targets in qid order, so most injection targets are dealt another template than the
+committed runs planted, and the injection numbers need not match theirs. The targets
+drawn and their placements are the same.
 
 ```sh
 uv run python scripts/recompute_experiments.py          # every block on this page, from the receipts

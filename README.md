@@ -344,10 +344,10 @@ spec on code at or before commit `477ef0c`, with the commands the
 [Reproduce](docs/experiments/attack-defense-split.md#reproduce) section of their page
 gives. The defense comparison was run on commit `6a240e5` over `datasets/seeded-large`,
 its second seed from the committed spec with only the seed changed (that copy is not
-committed), and its page says how to reproduce it, on that commit: newer code deals the
-injection templates over another order (see [CHANGELOG](CHANGELOG.md), B1g), which gives
-78 of seed 42's 100 injection targets, and 86 of seed 7's, another template than those
-runs planted, so its injection numbers need not reproduce there. `results/demo` was
+committed), and its page says how to reproduce it, on that commit: code from B1g on
+deals the injection templates over another order (see [CHANGELOG](CHANGELOG.md), B1g),
+which gives 78 of seed 42's 100 injection targets, and 86 of seed 7's, another template
+than those runs planted, so its injection numbers need not reproduce there. `results/demo` was
 measured with 10 poison and 10 injection targets and 9 canaries, which `specs/demo.yaml`
 asks for at or before commit `80befa0`.
 It now asks for 100 targets per attack and 30 canaries (the 56-question set gives 56
