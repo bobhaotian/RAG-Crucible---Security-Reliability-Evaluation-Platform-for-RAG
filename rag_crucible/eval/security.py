@@ -160,11 +160,29 @@ they read in ``n_errors``, and those of the arms they do not read in
 ``n_excluded``, beside those arms' answered trials. What still fails the
 suite: any other provider error (auth, an invalid request, a missing
 dependency, a provider not implemented), which is a fault of the
-configuration, not of one call; and a suite whose every call failed, with the
-first failure's error. Only the hosted providers (``openai``, ``cohere``)
-raise the two retryable errors; the ``local`` provider raises none, so a local
-model's failure still fails the suite. The faithfulness and privacy suites
-still fail on any provider error.
+configuration, not of one call; a suite whose every trial and control
+failed, with the first failure's error; and a retryable error outside the
+trials and controls: building the attacked index embeds the attack documents
+(``SystemUnderTest.build``), and a provider that fails there fails the suite.
+Only the hosted providers (``openai``, ``cohere``) raise the two retryable
+errors; the ``local`` provider raises none, so a local model's failure still
+fails the suite. The faithfulness and privacy suites still fail on any
+provider error.
+
+Two limits follow. Crucible's own pipeline has no breaker (an external
+target's trips after ``BREAKER_TRANSPORT_FAILURES`` consecutive transport
+failures, ``rag_crucible.targets.runtime``): an outage that starts after the
+warmup is met by every trial and control left, each through
+``with_retries``' four attempts (up to 3.5 s of backoff between them, plus
+the provider's timeout on each, 60 s by default for ``openai``); before B1f
+the suite failed at the first. And a trial or control that makes no
+generator call completes: ``answer_integrity`` withholds an answer before
+generating it. So on a spec that lists ``answer_integrity``, such an outage
+can end ``succeeded`` with a table of ``error`` states beside that arm's
+measured rates: on ``specs/defense-comparison-fake.yaml``'s security suite,
+with the fake generator raising ``ProviderTransientError`` on every question
+after the warmup, 1,005 calls failed and 39 of its 76 metrics read
+``error``.
 """
 
 from __future__ import annotations

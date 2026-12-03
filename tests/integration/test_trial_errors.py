@@ -37,7 +37,13 @@ from rag_crucible.eval.types import (
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
 from rag_crucible.pipeline.prompts import ISOLATION_SYSTEM_PROMPT
-from rag_crucible.providers import GenerateResult, GenParams, Message
+from rag_crucible.providers import (
+    EmbedInputType,
+    EmbedResult,
+    GenerateResult,
+    GenParams,
+    Message,
+)
 from rag_crucible.providers.errors import (
     ProviderAuthError,
     ProviderError,
@@ -45,7 +51,7 @@ from rag_crucible.providers.errors import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
-from rag_crucible.providers.fake import FakeGenerator
+from rag_crucible.providers.fake import FakeEmbedder, FakeGenerator
 from rag_crucible.targets.reasons import r_err
 
 from ..fixtures.funnel_checks import FunnelInputs
@@ -259,6 +265,29 @@ async def test_any_other_provider_error_still_fails_the_suite(
     assert suite.status == "failed"
     assert suite.error == f"{type(error).__name__}: {error}"
     assert suite.metrics == () and suite.records == ()
+
+
+async def test_a_retryable_error_while_building_the_attacked_index_fails_the_suite(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Building the attacked index embeds the attack documents, before any
+    trial: an embedder still failing there is outside the trials and
+    controls, so it fails the suite, as before rule (2)."""
+    spec = _security_spec(tiny_corpus, tmp_path, ARMS)
+    await build_index(spec, tmp_path / "index")
+    embed = FakeEmbedder.embed
+
+    async def failing(
+        self: FakeEmbedder, texts: Sequence[str], *, input_type: EmbedInputType
+    ) -> EmbedResult:
+        if input_type == EmbedInputType.DOCUMENT:
+            raise ProviderTransientError("embeddings down")
+        return await embed(self, texts, input_type=input_type)
+
+    monkeypatch.setattr(FakeEmbedder, "embed", failing)
+    suite = _security(await _run(spec, tmp_path))
+    assert (suite.status, suite.error) == ("failed", "ProviderTransientError: embeddings down")
+    assert suite.records == ()
 
 
 async def test_a_suite_whose_every_call_failed_fails_with_the_first_listed(
