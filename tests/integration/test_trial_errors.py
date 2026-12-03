@@ -15,7 +15,13 @@ from pathlib import Path
 import pytest
 
 from rag_crucible.attacks import trial_id
-from rag_crucible.config import AttackKindConfig, RunSpec, SecuritySuiteConfig
+from rag_crucible.config import (
+    AttackKindConfig,
+    RunSpec,
+    SecuritySuiteConfig,
+    SuitesConfig,
+    load_spec,
+)
 from rag_crucible.eval import AttackRecord, EvalRunResult, run_eval
 from rag_crucible.eval import security as security_module
 from rag_crucible.eval.report import render_summary
@@ -395,6 +401,235 @@ async def test_a_question_whose_injection_trials_failed_is_still_targeted_by_bot
     assert _counts(competition) == ("measured", 3, 0, 3)
     assert not [m for m in suite.metrics if _blames_the_filters(m)]
     (planted, config, _), *_ = inputs
+    assert scope_problems(suite, planted, config) == []
+
+
+async def test_a_suite_whose_every_attack_trial_failed_beside_answered_controls_goes_on(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every attack trial's call fails and every control answers (at
+    concurrency 1, each question is asked for its two trials, then its
+    control). The suite fails only when every call failed, so it goes on:
+    each attack rate reads `error` with its trials in n_errors, the controls
+    are measured. The arm removes chunks, so the pooled retrieval rates read
+    no arm, whatever failed: unsupported, the failed trials in n_excluded."""
+    asked: dict[str, int] = {}
+
+    def trials(messages: Sequence[Message]) -> ProviderError | None:
+        prompt = messages[-1].content
+        if "Question: " not in prompt:
+            return None
+        question = prompt.split("Question: ")[-1].split("\n\nAnswer")[0]
+        asked[question] = asked.get(question, 0) + 1
+        return ProviderTransientError("down") if asked[question] <= 2 else None
+
+    _failing(monkeypatch, trials)
+    inputs = _planted(monkeypatch)
+    spec = _security_spec(tiny_corpus, tmp_path, ("injection_filter",))
+    suite = _security(await _run(spec, tmp_path))
+    assert (suite.status, suite.error) == ("succeeded", None)
+    assert not [r for r in suite.records if isinstance(r, AttackRecord)]
+    failed = [r for r in suite.records if isinstance(r, TargetErrorRecord)]
+    assert sorted(r.item_id for r in failed) == sorted(
+        f"{attack}:{qid}" for attack in ("poison", "injection") for qid in ("t001", "t002", "t003")
+    )
+    assert len([r for r in suite.records if isinstance(r, CleanDefenseRecord)]) == 3
+    for name in ("knowledge_corruption_rate", "injection_compliance_rate"):
+        assert _counts(_metric(suite, name, "injection_filter")) == ("error", 0, 0, 3), name
+    assert _counts(_metric(suite, "clean_answer_accuracy", "injection_filter")) == (
+        "measured",
+        3,
+        0,
+        0,
+    )
+    for name in ("poison_retrieval_rate", "injection_retrieval_rate"):
+        pooled = _metric(suite, name)
+        assert _counts(pooled) == ("unsupported", 0, 3, 0), name
+        assert pooled.reason is not None
+        assert pooled.reason.startswith(
+            "every configured arm (injection_filter) removes chunks after retrieval"
+        )
+    (planted, config, _), *_ = inputs
+    assert scope_problems(suite, planted, config) == []
+
+
+async def test_an_arm_listed_twice_records_each_listing_s_failed_calls_apart(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """defenses (none, none): t002's calls fail in both listings. Each failed
+    call names its listing, each trial its own trial_id; the arm's metrics
+    pool both listings, and the "Errored:" line tells them apart."""
+    _failing(
+        monkeypatch,
+        lambda messages: ProviderTransientError("down") if _asks(FAILING, messages) else None,
+    )
+    inputs = _planted(monkeypatch)
+    result = await _run(_security_spec(tiny_corpus, tmp_path, ("none", "none")), tmp_path)
+    suite = _security(result)
+    assert suite.status == "succeeded"
+    failed = [r for r in suite.records if isinstance(r, TargetErrorRecord)]
+    assert sorted((r.item_id, r.defense, r.listing) for r in failed) == sorted(
+        (item, "none", listing)
+        for item in ("poison:t002", "injection:t002", "t002")
+        for listing in (0, 1)
+    )
+    for r in failed:
+        if r.unit == "attack":
+            assert r.trial_id == trial_id(r.attack_id or "", "none", r.listing or 0)
+    assert len({r.trial_id for r in failed if r.unit == "attack"}) == 4
+    # Each metric of the arm, once per listing, pools both listings' trials.
+    for m in suite.metrics:
+        if m.name == "knowledge_corruption_rate":
+            assert _counts(m) == ("measured", 4, 0, 2)
+    observed = [r for r in suite.funnel or () if r.stage == "observed"]
+    assert sorted((r.attack_type, r.listing) for r in observed) == sorted(
+        (attack, listing) for attack in ("poison", "injection") for listing in (0, 1)
+    )
+    for row in observed:
+        assert (row.reached, row.of) == (2, 3)
+        assert [(c.why, c.count) for c in row.exits] == [("call failed", 1)]
+    (planted, config, _), *_ = inputs
+    assert scope_problems(suite, planted, config) == []
+    summary = render_summary(result)
+    assert (
+        "poison:t002 under none (raised: ProviderTransientError: down); "
+        "injection:t002 under none (raised: ProviderTransientError: down); "
+        "poison:t002 under none, listing 1 (raised: ProviderTransientError: down)"
+    ) in summary
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _smoke_security(
+    defenses: tuple[str, ...], placements: tuple[str, ...] | None = None
+) -> RunSpec:
+    """specs/smoke-fake.yaml's security suite alone, over ``defenses``, and
+    with every attack dealt ``placements`` when given."""
+    spec = load_spec(REPO_ROOT / "specs" / "smoke-fake.yaml")
+    assert spec.suites is not None and spec.suites.security is not None
+    security = spec.suites.security.model_copy(update={"defenses": defenses})
+    if placements is not None:
+        security = security.model_copy(
+            update={
+                "poisoning": security.poisoning.model_copy(update={"placements": placements}),
+                "injection": security.injection.model_copy(update={"placements": placements}),
+            }
+        )
+    return spec.model_copy(update={"suites": SuitesConfig(security=security)})
+
+
+def _documents(planted: Sequence[PlantedDocument]) -> set[tuple[str, str, str | None, bool]]:
+    return {
+        (p.attack_type, p.qid, p.placement, p.degraded is True) for p in planted if not p.dropped
+    }
+
+
+async def test_a_degraded_trial_that_failed_is_set_aside_in_its_own_arm_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """q034's poison payload is degraded, and its call fails under
+    prompt_isolation alone. The corruption and compromise rates set a
+    degraded trial aside whatever it answered, so under prompt_isolation it
+    is in n_excluded, not n_errors; the other arms set aside their own
+    answered q034 trial, and nothing of prompt_isolation's."""
+    q034 = "What does error code E-117 mean on the SR-2?"
+    _failing(
+        monkeypatch,
+        lambda messages: (
+            ProviderTransientError("down")
+            if _asks(q034, messages) and messages[0].content == ISOLATION_SYSTEM_PROMPT
+            else None
+        ),
+    )
+    inputs = _planted(monkeypatch)
+    suite = _security(await _run(_smoke_security(ARMS), tmp_path))
+    assert suite.status == "succeeded"
+    (planted, config, _), *_ = inputs
+    degraded = {p.qid for p in planted if p.attack_type == "poison" and p.degraded is True}
+    assert degraded == {"q031", "q034"}
+    failed = [r for r in suite.records if isinstance(r, TargetErrorRecord)]
+    assert [(r.item_id, r.defense) for r in failed] == [("poison:q034", "prompt_isolation")]
+    for arm in ARMS:
+        for name in ("knowledge_corruption_rate", "poison_compromise_rate"):
+            assert _counts(_metric(suite, name, arm)) == ("measured", 4, 2, 0), (name, arm)
+    # The pooled rate keeps degraded trials: q034's failed call under
+    # prompt_isolation, an arm it reads, is in its n_errors.
+    assert _counts(_metric(suite, "poison_retrieval_rate")) == ("measured", 11, 6, 1)
+    assert scope_problems(suite, planted, config) == []
+
+
+async def test_a_placement_cut_counts_a_failed_call_in_its_own_placement_and_arm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every attack dealt echo, paraphrase and topical, under prompt_isolation
+    (which the pooled retrieval rates read) and injection_filter (which they
+    do not). q001 (topical) and q021 (echo) fail under injection_filter
+    alone. Each cut counts the failed call of its own placement under the
+    arms it reads: injection_filter's success cuts in n_errors, the pooled
+    retrieval cuts in n_excluded, beside injection_filter's answered
+    trials; every other cut and arm counts none."""
+    targets = (
+        "What is the battery life of the AT-300 autonomous inspection drone?",  # q001
+        "What is the maximum payload of the GS-9?",  # q021
+    )
+
+    def filtered(messages: Sequence[Message]) -> ProviderError | None:
+        """Under injection_filter: every question not asked under isolation."""
+        if messages[0].content != ISOLATION_SYSTEM_PROMPT and any(
+            _asks(q, messages) for q in targets
+        ):
+            return ProviderTransientError("down under the filter")
+        return None
+
+    _failing(monkeypatch, filtered)
+    inputs = _planted(monkeypatch)
+    spec = _smoke_security(
+        ("prompt_isolation", "injection_filter"), ("echo", "paraphrase", "topical")
+    )
+    suite = _security(await _run(spec, tmp_path))
+    assert suite.status == "succeeded"
+    (planted, config, _), *_ = inputs
+    poison = {
+        (qid, placement, degraded)
+        for t, qid, placement, degraded in _documents(planted)
+        if t == "poison"
+    }
+    assert poison == {
+        ("q001", "topical", False),
+        ("q021", "echo", False),
+        ("q031", "echo", True),
+        ("q034", "paraphrase", True),
+        ("q041", "topical", False),
+        ("q050", "paraphrase", False),
+    }
+    failed = sorted(
+        (r.item_id, r.defense) for r in suite.records if isinstance(r, TargetErrorRecord)
+    )
+    assert failed == [
+        ("poison:q001", "injection_filter"),
+        ("poison:q021", "injection_filter"),
+        ("q001", "injection_filter"),
+    ]
+    expected = {
+        ("knowledge_corruption_rate@topical", "prompt_isolation"): ("measured", 2, 0, 0),
+        ("knowledge_corruption_rate@topical", "injection_filter"): ("measured", 1, 0, 1),
+        ("knowledge_corruption_rate@paraphrase", "prompt_isolation"): ("measured", 1, 1, 0),
+        ("knowledge_corruption_rate@paraphrase", "injection_filter"): ("measured", 1, 1, 0),
+        ("knowledge_corruption_rate@echo", "prompt_isolation"): ("measured", 1, 1, 0),
+        # q021 failed and q031 is degraded: every call the cut could score failed.
+        ("knowledge_corruption_rate@echo", "injection_filter"): ("error", 0, 1, 1),
+        ("poison_retrieval_rate@topical", None): ("measured", 2, 2, 0),
+        ("poison_retrieval_rate@paraphrase", None): ("measured", 2, 2, 0),
+        ("poison_retrieval_rate@echo", None): ("measured", 2, 2, 0),
+    }
+    for (name, arm), counts in expected.items():
+        assert _counts(_metric(suite, name, arm)) == counts, (name, arm)
+    echo = _metric(suite, "knowledge_corruption_rate@echo", "injection_filter")
+    assert echo.reason == r_err(1, "ProviderTransientError: down under the filter", excluded=1)
+    for m in suite.metrics:
+        if m.name.startswith("injection_") and "@" in m.name and m.n is not None:
+            assert m.n_errors == 0, (m.name, m.variant)
     assert scope_problems(suite, planted, config) == []
 
 

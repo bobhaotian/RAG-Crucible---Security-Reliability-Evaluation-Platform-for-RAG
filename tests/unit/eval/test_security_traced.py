@@ -332,6 +332,27 @@ def test_a_failed_control_with_no_gold_answer_is_excluded_from_accuracy_not_an_e
     assert (accuracy.n, accuracy.n_excluded, accuracy.n_errors) == (1, 2, 1)
 
 
+def test_an_arm_whose_every_control_failed_with_none_graded_is_unsupported_not_unsampled() -> None:
+    """Controls were sampled and asked, and each call failed; none carries a
+    gold answer. clean_answer_accuracy has no graded control to read, as
+    when they answer: unsupported, the failed controls in n_excluded, never
+    "no clean control question was sampled"."""
+    semantics = security.TargetSemantics(
+        traced=True,
+        clean_errors=(
+            security.ControlError("none", 0, "down: c1"),
+            security.ControlError("none", 0, "down: c2"),
+        ),
+    )
+    config = SecuritySuiteConfig(defenses=("none",))
+    metrics = security._aggregate([], config, [], semantics=semantics)
+    accuracy = _by_key(metrics)[("clean_answer_accuracy", "none")]
+    assert (accuracy.state, accuracy.reason) == ("unsupported", security.NO_GRADED_CONTROL)
+    assert (accuracy.n, accuracy.n_excluded, accuracy.n_errors) == (0, 2, 0)
+    abstention = _by_key(metrics)[("clean_abstention_rate", "none")]
+    assert abstention.state == "inapplicable"
+
+
 def test_a_disabled_attack_s_removal_rate_counts_errors_as_its_other_rates_do() -> None:
     """A run of the suite counts n_errors (0) on every rate of an attack the
     spec disables, the removal rate in the removing arm among them, so the
