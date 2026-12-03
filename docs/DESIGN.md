@@ -286,7 +286,9 @@ A small shared taxonomy so the runner can be generic:
 - `ProviderAuthError` — fail fast, never retry, name the env var.
 - `ProviderRateLimitError`, `ProviderTransientError` — retried by a shared wrapper:
   capped exponential backoff + jitter, budget configurable per run, retries counted in
-  run telemetry.
+  run telemetry. Once its attempts are spent, the security suite records the attack
+  trial or clean control as a `target_error` of its arm, counted in that arm's
+  `n_errors` (B1f), and fails only when every call failed; the other suites fail.
 - `ProviderInvalidRequestError` — bug or bad config; fail the suite item, record it.
 
 Hosted SDK/HTTP exceptions are translated at the provider boundary; nothing outside
