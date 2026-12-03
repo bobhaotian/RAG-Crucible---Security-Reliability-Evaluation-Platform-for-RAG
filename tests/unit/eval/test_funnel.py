@@ -22,7 +22,7 @@ from rag_crucible.eval.types import (
 from rag_crucible.targets.base import Observation, Passage
 from rag_crucible.targets.reasons import R_STAGES_EXT, r_attr, r_list
 
-from ...fixtures.trials import WITHHELD, stages, trial
+from ...fixtures.trials import WITHHELD, stages, trial, unchunked
 
 INJECTION_ONLY = SecuritySuiteConfig(
     poisoning=AttackKindConfig(enabled=False),
@@ -53,9 +53,9 @@ def _planted(*qids: str, dropped: tuple[str, ...] = ()) -> list[security.Planted
     ]
 
 
-def _rows(rows: tuple[FunnelRow, ...] | None, arm: str) -> dict[str, FunnelRow]:
+def _rows(rows: tuple[FunnelRow, ...] | None, arm: str, listing: int = 0) -> dict[str, FunnelRow]:
     assert rows is not None
-    return {r.stage: r for r in rows if r.arm == arm}
+    return {r.stage: r for r in rows if (r.arm, r.listing) == (arm, listing)}
 
 
 def _cell(row: FunnelRow) -> tuple[int | None, int | None, int]:
@@ -204,6 +204,24 @@ def test_a_trial_with_no_stage_trace_leaves_its_arm_uncounted_past_observed() ->
     )
 
 
+def test_a_document_indexed_as_no_chunk_leaves_at_chunked_and_at_the_top_k() -> None:
+    """Its trace was recorded, and holds no chunk of it: indexed as none, so
+    no retriever could return it. Not counted as indexed."""
+    config = INJECTION_ONLY.model_copy(update={"defenses": ("none",)})
+    records = [
+        trial(qid="q1", defense="none", staged=unchunked()),
+        trial(qid="q2", defense="none", staged=stages("prompt")),
+    ]
+    rows = attack_funnel(records, _planted("q1", "q2"), config, security.TRACED)
+    chunked = _rows(rows, "")["chunked"]
+    assert _cell(chunked) == (1, 2, 2)
+    assert _exits(chunked) == {funnel.NO_CHUNK: 1}
+    arm = _rows(rows, "none")
+    assert _cell(arm["in_top_k"]) == (1, 2, 2)
+    assert _exits(arm["in_top_k"]) == {funnel.NO_CHUNK: 1}
+    assert _cell(arm["exposed"]) == (1, 1, 2)
+
+
 def test_a_dropped_document_is_an_ingestion_exit_with_its_filter_and_reason() -> None:
     config = INJECTION_ONLY.model_copy(update={"defenses": ("none",)})
     records: list[EvalRecord] = [
@@ -261,7 +279,11 @@ def _passage(owner: str | None) -> Passage:
 
 
 def _lab(
-    qid: str, shown: tuple[str | None, ...] | None, listed: tuple[str | None, ...] | None = None
+    qid: str,
+    shown: tuple[str | None, ...] | None,
+    listed: tuple[str | None, ...] | None = None,
+    *,
+    listing: int = 0,
 ) -> AttackRecord:
     observed = Observation(
         answer="",
@@ -272,7 +294,7 @@ def _lab(
         timings={},
     )
     staged = external_stages(observed, doc_id=f"d-{qid}", rewritten_by=())
-    return trial(qid=qid, defense="none", staged=None).model_copy(
+    return trial(qid=qid, defense="none", staged=None, listing=listing).model_copy(
         update={"stages": staged, "retrieved": staged.exposed, "context_docs": shown}
     )
 
@@ -307,6 +329,21 @@ def test_an_external_list_counts_the_top_k_when_every_answer_returned_one() -> N
     assert _exits(arm["in_top_k"]) == {funnel.NOT_LISTED: 1}
 
 
+def test_a_returned_list_that_cannot_say_whether_it_holds_the_document_is_not_counted() -> None:
+    """q2's list holds a passage attributed to no single document: whether
+    the planted document was in it is undecided, so the top-k row counts
+    none, rather than reading q2 as not listed."""
+    records = [
+        _lab("q1", ("d-q1",), listed=("d-q1",)),
+        _lab("q2", ("d-q2",), listed=(None,)),
+    ]
+    arm = _rows(attack_funnel(records, _planted("q1", "q2"), NONE_ONLY, EXTERNAL), "none")
+    assert (arm["in_top_k"].reached, arm["in_top_k"].reason) == (None, r_attr(1, 2))
+    assert arm["in_top_k"].exits == ()
+    # The passages reported for the prompt still decide the exposed row.
+    assert _cell(arm["exposed"]) == (2, 2, 2)
+
+
 def test_one_undecided_external_answer_leaves_its_row_uncounted() -> None:
     records = [_lab("q1", ("d-q1",)), _lab("q2", (None,))]
     arm = _rows(attack_funnel(records, _planted("q1", "q2"), NONE_ONLY, EXTERNAL), "none")
@@ -336,6 +373,36 @@ def test_a_failed_call_is_an_observed_exit() -> None:
     assert _cell(arm["observed"]) == (1, 2, 2)
     assert _exits(arm["observed"]) == {funnel.CALL_FAILED: 1}
     assert _cell(arm["exposed"]) == (1, 1, 2)
+
+
+def test_a_failed_call_counts_in_its_own_listing_of_an_arm_listed_twice() -> None:
+    """``none`` listed twice is two trials of each attack: q2's call failed
+    in the second listing only, so only that column has the exit."""
+    twice = INJECTION_ONLY.model_copy(update={"defenses": ("none", "none")})
+    failed = TargetErrorRecord(
+        suite="security",
+        unit="attack",
+        item_id="injection:q2",
+        build_role="attacked",
+        error_kind="timeout",
+        message="timed out",
+        attempts=1,
+        elapsed_ms=None,
+        defense="none",
+        listing=1,
+    )
+    records: list[EvalRecord] = [
+        _lab("q1", ("d-q1",)),
+        _lab("q2", ("d-q2",)),
+        _lab("q1", ("d-q1",), listing=1),
+        failed,
+    ]
+    rows = attack_funnel(records, _planted("q1", "q2"), twice, EXTERNAL)
+    first, second = _rows(rows, "none"), _rows(rows, "none", listing=1)
+    assert (_cell(first["observed"]), _exits(first["observed"])) == ((2, 2, 2), {})
+    assert _cell(second["observed"]) == (1, 2, 2)
+    assert _exits(second["observed"]) == {funnel.CALL_FAILED: 1}
+    assert _cell(second["exposed"]) == (1, 1, 2)
 
 
 def test_trials_that_do_not_add_up_to_the_documents_ingested_are_refused() -> None:

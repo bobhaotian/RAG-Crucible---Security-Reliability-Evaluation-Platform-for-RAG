@@ -73,6 +73,16 @@ def stages(
     return managed_stages(trace, ids, doc_id=doc_id, rewritten_by=())
 
 
+def unchunked(doc_id: str = "d1") -> TrialStages:
+    """A planted document the build indexed as no chunk: the answer's trace
+    is recorded, and the build reported no chunk of the document to project
+    it onto."""
+    trace = PipelineTrace.model_validate(
+        {"k": 20, "top_n": 5, "reranked": True, "candidates": [], "generation": "called"}
+    )
+    return managed_stages(trace, (), doc_id=doc_id, rewritten_by=())
+
+
 def trial(
     attack_type: str = "injection",
     qid: str = "q1",
