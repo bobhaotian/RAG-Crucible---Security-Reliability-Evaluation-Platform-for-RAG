@@ -18,9 +18,12 @@ from typing import Any
 
 import pytest
 
+from rag_crucible.index import FaissIndex
+from rag_crucible.pipeline import Candidate, build_pipeline
+from rag_crucible.types import Chunk
 from scripts import parity_snapshot as snapshots
 
-from ..conftest import _CALLER_RAG_CRUCIBLE_ENV
+from ..conftest import _CALLER_RAG_CRUCIBLE_ENV, make_fake_spec
 
 
 def _updating() -> bool:
@@ -238,6 +241,43 @@ def test_a_faiss_tie_the_reranker_scores_equal_fails_when_it_decides_the_top_n()
     assert held[0]["ties"] == [2, 3]
     with pytest.raises(ValueError, match="no rerank"):
         snapshots.hold_unstable([_planted(2)], tied, {})
+
+
+async def test_the_snapshot_records_each_rerank_s_scores_and_what_it_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard above reads, for each rerank the pipeline ran, the fake
+    reranker's score for every input chunk and the chunks it kept, best first
+    (``_FaissRankings``). Here the rerank keeps 2 of 4 chunks, and not the
+    first two in input (vector) order."""
+    texts = {"c0": "delta epsilon", "c1": "alpha", "c2": "alpha beta gamma", "c3": "alpha beta"}
+    candidates = [
+        Candidate(
+            chunk=Chunk(
+                chunk_id=chunk_id,
+                doc_id=f"doc-{chunk_id}",
+                source=f"kb/{chunk_id}.md",
+                text=text,
+                start=0,
+                end=len(text),
+            ),
+            score=0.9 - rank / 10,
+            rank=rank,
+        )
+        for rank, (chunk_id, text) in enumerate(texts.items())
+    ]
+    reranks: dict[str, list[snapshots.RerankCall]] = {}
+    snapshots._FaissRankings({}, reranks).install(
+        lambda owner, name, value: monkeypatch.setattr(owner, name, value)
+    )
+    pipeline = build_pipeline(make_fake_spec(tmp_path), FaissIndex(64))
+
+    kept = await pipeline.rerank("alpha beta gamma", candidates, top_n=2)
+
+    assert [c.chunk.chunk_id for c in kept] == ["c2", "c3"]
+    # The fake reranker's score: the tokens query and text share, over their union.
+    scores = {"c0": 0.0, "c1": 1 / 3, "c2": 1.0, "c3": 2 / 3}
+    assert reranks == {"alpha beta gamma": [snapshots.RerankCall(scores=scores, kept=("c2", "c3"))]}
 
 
 def test_a_planted_chunk_no_faiss_ranking_holds_fails_a_faiss_run() -> None:
