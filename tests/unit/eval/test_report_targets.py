@@ -101,8 +101,9 @@ def _failed(item_id: str, defense: str | None, listing: int | None = 0) -> Targe
 def test_a_failed_call_is_named_with_its_arm_when_the_suite_ran_more_than_one() -> None:
     """A managed security suite records a failed call per arm (B1f): the same
     question fails under each, so each is named with the arm it was made
-    under, and an arm listed twice with its listing. A suite of one arm (an
-    external target's) and a call made under no arm read as before."""
+    under, and an arm listed twice with its listing, even when that arm is
+    the suite's only one. A suite of one arm listed once (an external
+    target's) and a call made under no arm read as before."""
     metric = _rate("privacy", n_errors=1)
     calls = (
         _failed("injection:q005", "none"),
@@ -122,6 +123,20 @@ def test_a_failed_call_is_named_with_its_arm_when_the_suite_ran_more_than_one() 
     assert (
         "- Errored: injection:q005 (raised: ProviderTransientError: down); "
         "q005 (raised: ProviderTransientError: down)"
+    ) in lines
+    # defenses: (none, none): one arm, listed twice.
+    twice = (
+        _failed("injection:q005", "none"),
+        _failed("injection:q005", "none", listing=1),
+        _failed("q005", "none"),
+        _failed("q005", "none", listing=1),
+    )
+    lines = _partial(SuiteResult(suite="security", metrics=(metric,), records=twice))
+    assert (
+        "- Errored: injection:q005 under none (raised: ProviderTransientError: down); "
+        "injection:q005 under none, listing 1 (raised: ProviderTransientError: down); "
+        "q005 under none (raised: ProviderTransientError: down); "
+        "q005 under none, listing 1 (raised: ProviderTransientError: down)"
     ) in lines
 
 

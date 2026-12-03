@@ -75,8 +75,8 @@ could take had every errored unit gone either way. A managed result records
 no target, and no errors outside its security suite, whose attack trials and
 clean controls a retryable provider error fails one by one (B1f): those
 render as a target's do, each failed call named with its arm when the suite
-ran more than one. A managed result with no failed call renders exactly as
-before.
+ran more than one, or one arm listed more than once. A managed result with
+no failed call renders exactly as before.
 """
 
 from __future__ import annotations
@@ -350,22 +350,27 @@ def _partial(suite: SuiteResult) -> list[str]:
     return lines
 
 
-def _arms_of(suite: SuiteResult) -> set[str]:
-    """The arms a suite's trials, controls and failed calls were made under."""
-    return {
-        r.defense
-        for r in suite.records
-        if isinstance(r, (AttackRecord, CleanDefenseRecord, TargetErrorRecord))
-        and r.defense is not None
-    }
+def _arms_of(suite: SuiteResult) -> set[tuple[str, int]]:
+    """The arms a suite's trials, controls and failed calls were made under,
+    each with its listing (its occurrence in ``security.defenses``): an arm
+    listed twice is two passes. A control records no listing; every listed
+    arm has a listing 0, which it is counted under."""
+    arms: set[tuple[str, int]] = set()
+    for r in suite.records:
+        if isinstance(r, (AttackRecord, TargetErrorRecord)) and r.defense is not None:
+            arms.add((r.defense, r.listing or 0))
+        elif isinstance(r, CleanDefenseRecord):
+            arms.add((r.defense, 0))
+    return arms
 
 
-def _under(failed: TargetErrorRecord, arms: set[str]) -> str:
+def _under(failed: TargetErrorRecord, arms: set[tuple[str, int]]) -> str:
     """`` under injection_filter``: the arm a failed call was made under, when
-    the suite ran more than one (Crucible's own pipeline, whose security
-    suite records a failed call per arm since B1f); its listing too when the
-    arm was listed more than once. Nothing for a suite of one arm, as an
-    external target's, or a call made under none."""
+    the suite made more than one pass (Crucible's own pipeline, whose
+    security suite records a failed call per arm since B1f), so more than
+    one arm, or one arm listed more than once; its listing too when above 0.
+    Nothing for a suite of one arm listed once, as an external target's, or
+    a call made under none."""
     if failed.defense is None or len(arms) < 2:
         return ""
     listing = f", listing {failed.listing}" if failed.listing else ""
