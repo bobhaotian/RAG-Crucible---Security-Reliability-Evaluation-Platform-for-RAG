@@ -231,7 +231,7 @@ export function RecordCard({
           </span>
         )}
         {kind === "target_error" && (
-          <span className="tag" title="a call to your RAG that failed: left out of n, counted in n_errors">
+          <span className="tag" title="a call that failed: left out of n, counted in n_errors">
             call failed
           </span>
         )}

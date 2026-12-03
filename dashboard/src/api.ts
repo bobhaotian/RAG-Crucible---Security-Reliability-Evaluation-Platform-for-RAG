@@ -63,9 +63,11 @@ export interface Metric {
   ci_low?: number | null;
   ci_high?: number | null;
   method?: IntervalMethod | null;
-  /** Units in scope whose call to your own RAG failed (raised, timed out,
-   *  returned what Crucible cannot read): they left `n` and are not
-   *  `n_excluded`. Missing on every managed metric: never 0 for that. */
+  /** Units in scope whose call failed: a call to your own RAG that raised,
+   *  timed out or returned what Crucible cannot read, or a managed security
+   *  trial or control whose provider still failed after its retries (B1f).
+   *  They left `n` and are not `n_excluded`. Missing where the run did not
+   *  count them (a managed metric outside those): never 0 for that. */
   n_errors?: number | null;
 }
 

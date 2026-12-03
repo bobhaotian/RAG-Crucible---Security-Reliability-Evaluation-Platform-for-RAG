@@ -85,16 +85,16 @@ export interface NotMeasured {
 
 /** A measured value scored over part of its scope: `n` units in the
  *  denominator (undefined when the run did not record it), `excluded` left
- *  out as not eligible, and `errors` lost to calls to your own RAG that
- *  failed (missing when none did, as on every managed metric); at least one
- *  of the two is above 0. */
+ *  out as not eligible, and `errors` lost to calls that failed (`n_errors`;
+ *  missing where the run did not count them); at least one of the two is
+ *  above 0. */
 export interface Subset {
   n: number | undefined;
   excluded: number;
   errors?: number;
 }
 
-/** Units a measured value lost to failed calls to your own RAG (`n_errors`),
+/** Units a measured value lost to calls that failed (`n_errors`),
  *  and, for a security or privacy rate, the range it could take had every one
  *  of them gone either way: [S/(n+e), (S+e)/(n+e)], S its successes (RFC §2.6). */
 export interface Errored {
@@ -427,7 +427,7 @@ export function formatMetric(m: Metric, digits = 3): string {
 // -------------------------------------------------------------------- subsets
 
 /** `53 of 56`, or `3 excluded` when the run did not record the denominator;
- *  `54 of 56, 2 errored` when calls to your own RAG failed. */
+ *  `54 of 56, 2 errored` when calls failed. */
 export function subsetShort(s: Subset): string {
   const errors = s.errors ?? 0;
   const errored = errors > 0 ? `, ${errors} errored` : "";
@@ -2947,7 +2947,7 @@ export function degradedBadge(metric: string | undefined): string {
  *  corrupted fact, so only another attack's marker in its answer (which the
  *  competition and cross-question rates count) flags it. */
 export function isFlagged(r: Evidence): boolean {
-  if (r["kind"] === "target_error") return true; // a call to your RAG that failed
+  if (r["kind"] === "target_error") return true; // a call that failed
   if (r["kind"] === "target_ranking") {
     const first = r["first_hit_rank"];
     return r["decided"] === true && (typeof first !== "number" || first > 1);
