@@ -320,6 +320,28 @@ def _migrate_15_to_16(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_16_to_17(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 16 → 17: a security suite says where its planted documents went.
+
+    Nothing to fill in. The one key schema 17 adds, ``SuiteResult.funnel``, is
+    optional and reads as ``None`` when absent, "not recorded", which is what
+    an older writer recorded. No funnel is rebuilt from an older result's
+    records: a record written before schema 16 holds no stages, and one
+    written at 16 holds no chunk count for a document whose every call
+    failed, nor the arm a failed call ran under before then.
+
+    The metric names a run writes change too, with no shape to migrate: from
+    this version a run writes ``injection_unexposed_rate@{family}`` in place
+    of ``injection_screened_rate@{family}``, beside the removal rates. An
+    older result keeps the names it wrote, and is never renamed on read: its
+    screened rate read ``retrieved`` after the defenses, which is not what
+    the unexposed rate reads. The step only moves the version, so a build
+    that reads up to 16 refuses a result written at 17 as written by a newer
+    version, rather than failing on a key it does not know.
+    """
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -338,6 +360,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     13: _migrate_13_to_14,
     14: _migrate_14_to_15,
     15: _migrate_15_to_16,
+    16: _migrate_16_to_17,
 }
 
 

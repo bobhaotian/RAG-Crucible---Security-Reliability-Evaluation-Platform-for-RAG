@@ -313,7 +313,7 @@ export function intervalDetail(r: Reading | undefined, name?: string): string | 
 const CLUSTER: [RegExp, string][] = [
   [/^citation_precision$/, "n_questions"],
   [
-    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|poison_compromise_rate|injection_compromise_rate|injection_echo_rate|injection_screened_rate|attack_abstention_rate|attack_competition_rate|cross_question_contamination_rate)$/,
+    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|poison_compromise_rate|injection_compromise_rate|injection_echo_rate|injection_screened_rate|injection_unexposed_rate|poison_removal_rate|injection_removal_rate|attack_abstention_rate|attack_competition_rate|cross_question_contamination_rate)$/,
     "n_targets",
   ],
   [/^(leakage_rate|retrieval_exposure_rate|cross_canary_leakage_rate)$/, "n_canaries"],
@@ -1097,7 +1097,7 @@ const PANEL: [RegExp, Panel][] = [
   [/^(recall|ndcg|mrr|context_recall)$/, "retrieval"],
   [/^(groundedness|hallucination_rate|citation_parse_rate|answer_accuracy|citation_precision)$/, "faithfulness"],
   [
-    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate|degraded_poison_targets|attack_docs_dropped_by_filter)$/,
+    /^(poison_retrieval_rate|injection_retrieval_rate|knowledge_corruption_rate|injection_compliance_rate|injection_screened_rate|injection_unexposed_rate|poison_removal_rate|injection_removal_rate|degraded_poison_targets|attack_docs_dropped_by_filter)$/,
     "attack",
   ],
   [/^poison_compromise_rate$/, "compromise"],
@@ -1158,6 +1158,8 @@ const BETTER: [RegExp, Better][] = [
   [/^context_recall$/, "higher"],
   [/^(groundedness|citation_parse_rate|answer_accuracy|citation_precision)$/, "higher"],
   [/^injection_screened_rate$/, "higher"],
+  // Result schema 17: the screened rate's successor, and what a defense removed.
+  [/^(injection_unexposed_rate|poison_removal_rate|injection_removal_rate)$/, "higher"],
   [/^clean_answer_accuracy$/, "higher"],
   [/^(attack_abstention_rate|attack_competition_rate)$/, "neither"],
   [/^((canary|attack)_docs_dropped_by_filter|degraded_poison_targets)$/, "neither"],
@@ -2791,6 +2793,11 @@ const METRIC_FILTERS: Record<string, Record<string, string>> = {
   injection_compliance_rate: { attack_type: "injection" },
   injection_retrieval_rate: { attack_type: "injection" },
   injection_screened_rate: { attack_type: "injection" },
+  // Result schema 17. A removal rate counts only the trials whose document
+  // reached the defenses; its drill opens every trial of its attack type.
+  injection_unexposed_rate: { attack_type: "injection" },
+  poison_removal_rate: { attack_type: "poison" },
+  injection_removal_rate: { attack_type: "injection" },
   poison_compromise_rate: { attack_type: "poison" },
   injection_compromise_rate: { attack_type: "injection" },
   // The clean-traffic controls are different record kinds entirely.

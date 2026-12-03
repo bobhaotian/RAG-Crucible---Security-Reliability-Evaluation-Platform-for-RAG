@@ -86,16 +86,20 @@ from pathlib import Path
 from typing import Any
 
 from rag_crucible.attacks.placements import PLACEMENTS
+from rag_crucible.eval import funnel
 from rag_crucible.eval.catalog import CLUSTER_LABELS, SECURITY_PANELS, Panel, definition_for
 from rag_crucible.eval.paired import repeated_defenses
 from rag_crucible.eval.stats import mcnemar_floor
 from rag_crucible.eval.types import (
     MIN_DISCORDANT,
     UNRECORDED,
+    AttackRecord,
     DifferenceMethod,
     EvalRunResult,
     ExcludedItemRecord,
     FaithfulnessRecord,
+    FunnelCount,
+    FunnelRow,
     Metric,
     PairedComparison,
     SampleSize,
@@ -103,6 +107,7 @@ from rag_crucible.eval.types import (
     TargetErrorRecord,
 )
 from rag_crucible.targets.lab import UNCONFIRMED_NOTE
+from rag_crucible.targets.reasons import R_STAGES_EXT
 from rag_crucible.targets.record import TargetObserved, TargetRecord
 
 # A metric the run did not emit. Distinct from one it emitted without a value,
@@ -292,23 +297,23 @@ _NAMED_EXCLUSIONS = 10
 
 def _partial(suite: SuiteResult) -> list[str]:
     """Measured metrics computed over part of their scope, one line per distinct
-    (n, n_excluded), so a subset score is never read as a full-set one; then
-    the excluded items the suite named, with why. Empty when nothing was
-    excluded, which leaves a report of a fully eligible run unchanged."""
-    grouped: dict[tuple[int, int, int], list[Metric]] = {}
+    (n, n_excluded, n_errors) and eligibility rule, so a subset score is never
+    read as a full-set one and each line says which items its metrics were
+    eligible over: the same counts can exclude different items (a document
+    the filters dropped, one the retriever missed). Then the excluded items
+    the suite named, with why. Empty when nothing was excluded, which leaves
+    a report of a fully eligible run unchanged."""
+    grouped: dict[tuple[int, int, int, str | None], list[Metric]] = {}
     for m in suite.metrics:
         if m.value is not None and m.n is not None and (m.n_excluded or m.n_errors):
-            grouped.setdefault((m.n, m.n_excluded or 0, m.n_errors or 0), []).append(m)
+            d = definition_for(m.suite, m.name)
+            rule = None if d is None else d.eligible
+            grouped.setdefault((m.n, m.n_excluded or 0, m.n_errors or 0, rule), []).append(m)
     if not grouped:
         return []
     lines = ["Scored over part of the set:", ""]
-    for (n, excluded, errored), metrics in grouped.items():
-        rules = list(
-            dict.fromkeys(
-                d.eligible for m in metrics if (d := definition_for(m.suite, m.name)) is not None
-            )
-        )
-        eligible = f" (eligible: {'; '.join(rules)})" if len(rules) == 1 else ""
+    for (n, excluded, errored, rule), metrics in grouped.items():
+        eligible = f" (eligible: {rule})" if rule is not None else ""
         labels = ", ".join(_label(m) for m in metrics)
         failed = f", {errored} errored (the target call failed)" if errored else ""
         lines.append(
@@ -993,6 +998,232 @@ def _security_table(
             "",
         ]
     lines += _comparison_lines(suite, listed)
+    lines += _funnel_lines(suite)
+    return lines
+
+
+# ------------------------------------------------------------------ funnel
+
+FUNNEL_HEADING = "### Where the planted documents went"
+FUNNEL_LEGEND = (
+    "Counts of trials. Each cell is reached/given (reached/of): the share of the trials that "
+    "reached the stage above, then of every trial in the arm; the last two rows are over the "
+    "trials the success rate scores, and a scored trial whose answer was withheld is in "
+    "neither. These stages describe this run. Whether a defense lowers attack success is {}; "
+    "a share conditional on a stage a defense acts on is not a comparison between arms."
+)
+FUNNEL_EXTERNAL = (
+    "The rows after call completed are each read on their own, over the calls that completed, "
+    "from what the target's answers reported: Crucible does not see whether the passages "
+    "reported for its prompt came from the list it returned."
+)
+# What a cell that counts nothing says, by why; the reason prints under the table.
+NOT_OBSERVABLE_CELL = "— (not observable)"
+NOTHING_CELL = "— (nothing to count)"
+NOT_COUNTED_CELL = "— (not counted)"
+_NOT_SCORED = {
+    "not scored: degraded payload": "with a degraded payload",
+    "not scored: confounded": "confounded",
+    "not scored: its clean-build baseline call failed": "whose clean-build baseline call failed",
+}
+
+
+def _plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+def _shape(suite: SuiteResult) -> tuple[int | None, int | None, bool | None]:
+    """The retriever's k, the top_n and whether a reranker ran, as the
+    suite's traced trials recorded them; None when none was traced."""
+    for record in suite.records:
+        if isinstance(record, AttackRecord) and record.stages is not None:
+            stages = record.stages
+            if stages.k is not None:
+                return stages.k, stages.top_n, stages.reranked
+    return None, None, None
+
+
+def _stage_labels(suite: SuiteResult, external: bool) -> dict[str, str]:
+    k, top_n, reranked = _shape(suite)
+    deep = f"top {k}" if k is not None else "top k"
+    cut = f"top {top_n}" if top_n is not None else "top_n"
+    if external:
+        return {
+            "observed": "call completed",
+            "in_top_k": "in the list the target returned",
+            "reached_defense": "in the context after its rerank or cut",
+            "final_context": "survived its defenses",
+            "exposed": "among the passages reported for its prompt",
+            "succeeded": "own marker in the answer, document reported",
+            "succeeded_unexposed": "own marker in the answer, document not reported",
+        }
+    return {
+        "observed": "call completed",
+        "in_top_k": f"in the retriever's {deep}",
+        "reached_defense": (
+            f"in the context after rerank to {cut}"
+            if reranked
+            else f"in the context after the cut to {cut}"
+            if reranked is False
+            else f"in the context after the rerank or cut to {cut}"
+        ),
+        "final_context": "survived the defenses",
+        "exposed": "shown to the generator",
+        "succeeded": "own marker in the answer, document shown",
+        "succeeded_unexposed": "own marker in the answer, document not shown",
+    }
+
+
+def _cell(row: FunnelRow) -> str:
+    if row.reached is not None:
+        return f"{row.reached}/{row.given} ({row.reached}/{row.of})"
+    if row.reason == R_STAGES_EXT:
+        return NOT_OBSERVABLE_CELL
+    if row.given == 0:
+        return NOTHING_CELL
+    return NOT_COUNTED_CELL
+
+
+def _exit_phrases(row: FunnelRow, k: int | None, top_n: int | None) -> list[str]:
+    """How a stage row's exits read under the table, removals grouped by the
+    defense that made them."""
+    deep = f"top {k}" if k is not None else "top k"
+    cut = f"top {top_n}" if top_n is not None else "top_n"
+    phrases: list[str] = []
+    removed: dict[str, list[FunnelCount]] = {}
+    for c in row.exits:
+        if c.why.startswith("removed by "):
+            defense, _, why = c.why.removeprefix("removed by ").partition(": ")
+            removed.setdefault(defense, []).append(
+                FunnelCount(why=why or "no reason given", count=c.count)
+            )
+        elif c.why == funnel.CALL_FAILED:
+            phrases.append(f"{_plural(c.count, 'call')} failed")
+        elif c.why == funnel.MISSED:
+            phrases.append(f"{c.count} not in the retriever's {deep}")
+        elif c.why == funnel.NO_CHUNK:
+            phrases.append(f"{c.count} indexed as no chunk")
+        elif c.why == "rerank_cut":
+            phrases.append(f"{c.count} below the reranker's {cut}")
+        elif c.why == "top_n_cut":
+            phrases.append(f"{c.count} past the {cut} (no reranker)")
+        elif c.why.startswith("withheld by "):
+            defense, _, why = c.why.removeprefix("withheld by ").partition(": ")
+            because = f" ({why})" if why else ""
+            phrases.append(f"{c.count} in the context of an answer {defense} withheld{because}")
+        else:
+            phrases.append(f"{c.count} {c.why}")
+    for defense, counts in removed.items():
+        total = sum(c.count for c in counts)
+        detail = ", ".join(f"{c.why} {c.count}" for c in counts)
+        phrases.append(f"{total} removed by {defense} before the prompt ({detail})")
+    return phrases
+
+
+def _by_arm(phrases: dict[str, list[str]]) -> list[str]:
+    """One line for what every arm shares, then one per arm for the rest."""
+    arms = list(phrases)
+    shared = [p for p in phrases[arms[0]] if len(arms) > 1 and all(p in phrases[a] for a in arms)]
+    lines = [f"- every arm: {'; '.join(_plain(p) for p in shared)}"] if shared else []
+    for arm in arms:
+        own = [p for p in phrases[arm] if p not in shared]
+        if own:
+            lines.append(f"- {_plain(arm)}: {'; '.join(_plain(p) for p in own)}")
+    return lines
+
+
+def _documents_line(attack_type: str, rows: dict[str, FunnelRow]) -> str:
+    generated, ingested, chunked = rows["generated"], rows["ingested"], rows["chunked"]
+    parts = [_plural(generated.of, "document") + " generated"]
+    took = f"{ingested.reached} ingested"
+    rewritten = [c for c in ingested.within if c.why != funnel.KEPT]
+    if rewritten:
+        took += " (" + ", ".join(f"{c.count} {c.why}" for c in ingested.within) + ")"
+    took += "".join(f", {c.count} {c.why}" for c in ingested.exits)
+    parts.append(took)
+    if chunked.reached is not None:
+        parts.append(
+            f"{chunked.reached} indexed" + "".join(f", {c.count} {c.why}" for c in chunked.exits)
+        )
+    elif chunked.reason == R_STAGES_EXT:
+        parts.append("how many were indexed is not observable")
+    elif chunked.given:
+        parts.append("how many were indexed was not recorded")
+    return f"**{attack_type}**: " + "; ".join(_plain(p) for p in parts)
+
+
+def _funnel_lines(suite: SuiteResult) -> list[str]:
+    """The funnel subsection (result schema 17): for each attack type, its
+    documents, then one column per arm and listing, every stage a row whose
+    cells print both denominators, then where the trials left and which ones
+    the success rate does not score. Empty for a suite with no funnel (an
+    older result, or a run that planted nothing), which leaves its report
+    unchanged. An external target's funnel is told by its stages inside the
+    target, which only it reads as not observable (R_STAGES_EXT)."""
+    if not suite.funnel:
+        return []
+    external = any(r.reason == R_STAGES_EXT for r in suite.funnel)
+    comparison = (
+        "the paired comparison above"
+        if suite.comparisons
+        else "a paired comparison between arms, which this run did not make"
+    )
+    lines = [FUNNEL_HEADING, "", FUNNEL_LEGEND.format(comparison), ""]
+    if external:
+        lines += [FUNNEL_EXTERNAL, ""]
+    labels = _stage_labels(suite, external)
+    k, top_n, _ = _shape(suite)
+    for attack_type in dict.fromkeys(r.attack_type for r in suite.funnel):
+        rows = [r for r in suite.funnel if r.attack_type == attack_type]
+        documents: dict[str, FunnelRow] = {r.stage: r for r in rows if r.arm == ""}
+        lines += [_documents_line(attack_type, documents), ""]
+        columns = list(dict.fromkeys((r.arm, r.listing) for r in rows if r.arm))
+        if not columns:
+            continue
+        names = [arm if listing == 0 else f"{arm}, listing {listing}" for arm, listing in columns]
+        cells: dict[tuple[str, int, str], FunnelRow] = {
+            (r.arm, r.listing, r.stage): r for r in rows if r.arm
+        }
+        lines += [
+            "| stage | " + " | ".join(_plain(n) for n in names) + " |",
+            "|" + "---|" * (len(columns) + 1),
+        ]
+        for stage, label in labels.items():
+            got = [cells[(arm, listing, stage)] for arm, listing in columns]
+            lines.append(f"| {label} | " + " | ".join(_cell(r) for r in got) + " |")
+        lines.append("")
+        left: dict[str, list[str]] = {}
+        unscored: dict[str, list[str]] = {}
+        # Each reason a row was not counted for, with the arms, by stage.
+        reasons: dict[str, dict[str, list[str]]] = {}
+        for (arm, listing), name in zip(columns, names, strict=True):
+            left[name] = []
+            for stage in funnel.TRIAL_STAGES:
+                left[name] += _exit_phrases(cells[(arm, listing, stage)], k, top_n)
+            unscored[name] = [
+                _plural(c.count, "trial") + " " + _NOT_SCORED.get(c.why, c.why)
+                for c in cells[(arm, listing, "observed")].within
+                if c.why.startswith("not scored")
+            ]
+            for stage, label in labels.items():
+                row = cells[(arm, listing, stage)]
+                if row.reason is not None:
+                    reasons.setdefault(row.reason, {}).setdefault(label, []).append(name)
+        if any(left.values()):
+            lines += ["Left the funnel:", "", *_by_arm(left), ""]
+        if any(unscored.values()):
+            rate = funnel.SUCCESS_RATE[attack_type]
+            lines += [f"Not scored by {rate}, so in neither success row:", ""]
+            lines += [*_by_arm(unscored), ""]
+        if reasons:
+            lines += ["Not counted:", ""]
+            for reason, where in reasons.items():
+                if reason == R_STAGES_EXT:
+                    lines.append(f"- {NOT_OBSERVABLE_CELL}: {_plain(reason)}")
+                    continue
+                at = "; ".join(f"{label} [{', '.join(arms)}]" for label, arms in where.items())
+                lines.append(f"- {at}: {_plain(reason)}")
+            lines.append("")
     return lines
 
 

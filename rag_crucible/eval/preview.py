@@ -364,10 +364,13 @@ def emitted(
     ``ranking=retrieved`` too, a per-arm metric once per arm it runs, a cut
     once per placement (when an attack deals more than one), per template
     family drawn and per probe style. Arms it cannot run and rerank lift are
-    named apart."""
+    named apart. A retired entry (``MetricDefinition.retired_in``) names
+    what an older result wrote, which no run writes now: it is skipped, so
+    the preview never names a metric the run cannot emit."""
     return [
         key
         for definition in CATALOG
+        if definition.retired_in is None
         for key in _keys(definition, spec, lab, families, retrieved=retrieved)
     ]
 
@@ -436,14 +439,19 @@ def unmeasurable(
     retrieved = first is not None and first.retrieved is not None
     keys = emitted(spec, lab, plan.families, retrieved=retrieved)
     definitions = {key: _definition(key) for key in keys}
+    # What the question set and the draws settle comes first in the suite: a
+    # removal rate of an attack left no target reads as that attack's other
+    # rates do, not as a metric of Crucible's own pipeline.
+    settled = _settled(spec, lab, qa_items, plan, keys)
+    taken = {key for item in settled for key in item.metrics}
     managed: dict[str, list[MetricKey]] = {}
     for key in keys:
         definition = definitions[key]
-        if Needed("managed") in definition.needs:
+        if Needed("managed") in definition.needs and key not in taken:
             managed.setdefault(_managed_reason(definition), []).append(key)
     for reason, found in managed.items():
         items.append(Unmeasurable(reason, _managed_text(reason, found), metrics=tuple(found)))
-    items += _settled(spec, lab, qa_items, plan, keys)
+    items += settled
     if first is None:
         return items
     named = {key for item in items for key in item.metrics}

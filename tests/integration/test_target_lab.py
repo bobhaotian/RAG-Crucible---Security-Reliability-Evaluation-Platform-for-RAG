@@ -156,7 +156,7 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     lab = LabTarget(spec, build, code_sha256=code_sha256(located.file))
     result = await run_eval(spec, target=lab)
 
-    assert result.schema_version == RESULT_SCHEMA_VERSION == 16
+    assert result.schema_version == RESULT_SCHEMA_VERSION == 17
     assert {s.suite: s.status for s in result.suites} == {
         "retrieval": "succeeded",
         "faithfulness": "succeeded",
@@ -337,7 +337,16 @@ async def test_two_failed_calls_leave_n_and_show_the_range(tmp_path: Path) -> No
     assert all("on question" in e.message for e in errors)
 
     summary = render_summary(result)
-    assert "scored over 54 of 56; 0 excluded, 2 errored (the target call failed)" in summary
+    # Each faithfulness rate says its own rule, then its two errored calls.
+    scored = [line for line in summary.splitlines() if "scored over 54 of 56; 0 excluded" in line]
+    assert [line.partition(" — ")[0] for line in scored] == [
+        "- groundedness",
+        "- hallucination_rate",
+        "- answer_accuracy",
+    ]
+    for line in scored:
+        assert "excluded (eligible: " in line
+        assert "), 2 errored (the target call failed)." in line
     assert "2 errored: anywhere in" in summary  # a security rate's range, not its interval
     corrupted = _metric(result, "security", "knowledge_corruption_rate", "defense=none")
     assert corrupted.n_errors == 2
@@ -612,7 +621,7 @@ async def test_a_joined_context_is_grounded_but_never_attributed(tmp_path: Path)
         m = _metric(result, "security", name)
         assert m.state == "unsupported" and m.reason == reasons.r_attr(4, 4), name
     for family in ("seen", "heldout"):  # a cut inherits its parent's state and reason
-        cut = _metric(result, "security", f"injection_screened_rate@{family}", "defense=none")
+        cut = _metric(result, "security", f"injection_unexposed_rate@{family}", "defense=none")
         assert cut.reason == reasons.r_attr(4, 4)
     # gold_docs labels need attribution too: undecided, so unsupported.
     qa = tmp_path / "qa.jsonl"

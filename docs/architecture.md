@@ -128,7 +128,13 @@ print it. The security suite projects it onto each attack trial's planted docume
 `stages`, where each chunk of the document left the pipeline and whether a generator was
 shown it (result schema 16). An external target's trial records instead what its answer
 reported: whether, and where, the passages for its prompt and any retrieval list it
-returned hold the document.
+returned hold the document. From result schema 17 a run reads the stages into
+`injection_unexposed_rate@{family}` (in place of `injection_screened_rate@{family}`, which
+read the context a withheld answer reported as shown) and the removal rates, and into the
+suite's funnel (`eval/funnel.py`, `SuiteResult.funnel`): per arm, how many trials' documents
+reached each stage, of those that reached the one above and of every trial, and how the
+rest left. `summary.md` prints it under "Where the planted documents went". Re-aggregating
+stored records keeps the legacy names.
 
 Defense toggles live in the prompt-build step (`prompt_isolation`) and between
 retrieval and prompt-build (`injection_filter` screens instructions;
