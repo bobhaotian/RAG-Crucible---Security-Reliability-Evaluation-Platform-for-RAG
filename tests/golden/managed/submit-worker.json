@@ -813,7 +813,8 @@
           {"unit": "poison_targets", "requested": 6, "achieved": 6, "available": 56, "note": null},
           {"unit": "injection_targets", "requested": 6, "achieved": 6, "available": 56, "note": null},
           {"unit": "clean_controls", "requested": 20, "achieved": 20, "available": 56, "note": null}
-        ]
+        ],
+        "funnel_rows": 48
       }
     ],
     "metric_rows": 91,

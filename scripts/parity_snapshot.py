@@ -904,7 +904,10 @@ def _store_record(report_dir: Path, workspace: _Workspace, exposure: Exposure) -
     """The store's rows for the one run in it, checked against its results.json.
     What each stored record's stages carry that can move between platforms is
     held out of its hash (``hold_unstable``) and checked equal to the
-    results.json's: one run wrote both."""
+    results.json's: one run wrote both. A suite's stored funnel (its
+    summary_json, result schema 17) is checked equal to the results.json's
+    and recorded as its row count (``funnel_rows``), which the results.json's
+    sha256 and ``summary.md`` already pin row by row."""
     from rag_crucible.paths import default_db_path
     from rag_crucible.runner import ResultStore
 
@@ -938,10 +941,22 @@ def _store_record(report_dir: Path, workspace: _Workspace, exposure: Exposure) -
                 for i, (r, payload) in enumerate(zip(rows, payloads, strict=True))
             ]
         )
+    written_funnels = {s["suite"]: s.get("funnel") for s in portable["suites"]}
+    suites: list[dict[str, Any]] = []
+    for s in results.suites:
+        summary = s.model_dump(mode="json")
+        funnel = summary.pop("funnel", None)
+        if funnel != written_funnels.get(s.suite):
+            raise AssertionError(
+                f"the store's {s.suite} funnel differs from the run's results.json"
+            )
+        if funnel is not None:
+            summary["funnel_rows"] = len(funnel)
+        suites.append(summary)
     return {
         "status": row.status,
         "error": row.error,
-        "suites": [s.model_dump(mode="json") for s in results.suites],
+        "suites": suites,
         "metric_rows": len(stored),
         "comparisons_sha256": _sha256([c.model_dump(mode="json") for c in results.comparisons]),
         "records_sha256": records_sha256,

@@ -86,6 +86,8 @@ def test_submit_poll_results_roundtrip(
     assert results["comparisons"] == []
     assert all(s["comparison_count"] is None for s in results["suites"])
     assert all(s["sample_sizes"] is None for s in results["suites"])
+    # No security suite, so no funnel: the key is absent, not null.
+    assert all("funnel" not in s for s in results["suites"])
     assert (tmp_path / "results" / "api-run" / run_id / "results.json").is_file()
 
     page = client.get(f"/runs/{run_id}/records", params={"suite": "retrieval", "limit": 2}).json()

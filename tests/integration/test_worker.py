@@ -268,12 +268,13 @@ async def test_a_queued_run_asking_for_too_many_canaries_runs_no_suite_and_store
     assert not (tmp_path / "results" / spec.name / run_id).exists()
 
 
-async def test_a_security_run_stores_its_comparisons_and_sample_sizes(
+async def test_a_security_run_stores_its_comparisons_sample_sizes_and_funnel(
     store: ResultStore, tiny_corpus: Path, tmp_path: Path
 ) -> None:
     """The worker's run reaches the store with every comparison the suite
     made, in its order, and the suite summary says how many and what was
-    requested: what the API serves the dashboard."""
+    requested, and holds the suite's funnel row for row: what the API serves
+    the dashboard."""
     from rag_crucible.config import AttackKindConfig, SecuritySuiteConfig, SuitesConfig
 
     spec = _eval_spec(tiny_corpus, tmp_path, name="worker-security").model_copy(
@@ -300,4 +301,6 @@ async def test_a_security_run_stores_its_comparisons_and_sample_sizes(
     assert results.comparisons == list(written.comparisons)
     assert summary.comparison_count == len(written.comparisons) > 0
     assert summary.sample_sizes == list(written.sample_sizes)
+    assert written.funnel is not None
+    assert summary.funnel == list(written.funnel)
     assert [c.family for c in results.comparisons][:4] == ["primary"] * 4
