@@ -447,7 +447,10 @@ class PassageAt(StrictModel):
     """Where an external target reported a planted document among a list of
     passages: the 1-based position of the first passage attributed to it
     alone, when no passage before it might be it too, and that passage's own
-    score to ``SCORE_PLACES`` places (None: the target gave none)."""
+    score (None: the target gave none), to six significant figures
+    (``rag_crucible.eval.stages.REPORTED_SCORE_FIGURES``), not to a trace's
+    ``SCORE_PLACES`` places: a target's score is of its own scale, and a
+    small one it reported is never stored as zero."""
 
     rank: int = Field(ge=1)
     score: float | None

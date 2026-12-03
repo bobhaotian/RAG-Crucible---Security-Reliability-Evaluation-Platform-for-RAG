@@ -11,7 +11,8 @@ namespaces (random per build), build seconds, stage latencies and the commit.
 The scores an attack record's stages carry (``TrialStages.listed_at`` and
 ``shown_at``, from result schema 16) are held out of the records' sha256, as
 the managed goldens hold theirs (``scripts.parity_snapshot.hold_unstable``), and
-kept beside it, compared within one unit of their fourth place.
+kept beside it, each compared within one unit of its sixth significant figure,
+the figures a reported score is kept to.
 
 T4 measures its connected and ASGI targets against these metrics. A change
 that moves them on purpose rewrites the golden

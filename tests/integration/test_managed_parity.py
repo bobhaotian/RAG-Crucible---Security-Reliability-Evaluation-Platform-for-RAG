@@ -54,7 +54,8 @@ def test_a_managed_run_matches_its_golden(run: str, tmp_path: Path) -> None:
                 for field, value in want.items():
                     if field == "held":
                         # Held out of the hashes (scripts/parity_snapshot.py):
-                        # scores within one unit of the fourth place, a rank
+                        # a chunk score within one unit of the fourth place, a
+                        # reported score within one of its sixth figure, a rank
                         # in a FAISS tie anywhere in the tie.
                         assert snapshots.held_match(got[field], value), (run, want["suite"])
                     else:
@@ -138,7 +139,7 @@ def test_the_new_key_check_finds_every_key_schema_14_adds() -> None:
 
 
 def test_the_held_values_are_compared_by_what_can_move() -> None:
-    """A held score may move by one unit of its fourth place and no more; a
+    """A held chunk score may move by one unit of its fourth place and no more; a
     rank held in a FAISS tie may land anywhere in the tie, which must span the
     same ranks; nothing else may differ."""
     score = {"record": 3, "at": "stages.chunks[0].vector_score", "score": 0.4811}
@@ -152,6 +153,23 @@ def test_the_held_values_are_compared_by_what_can_move() -> None:
     assert not snapshots.held_match([{**rank, "ties": [9, 14]}, score], want)
     assert not snapshots.held_match([rank, {**score, "record": 4}], want)
     assert not snapshots.held_match([score], want)
+
+
+def test_a_held_external_score_is_compared_to_its_significant_figures() -> None:
+    """A score an external target reported is kept to six significant figures
+    whatever its scale, so it is compared relatively: within one unit of its
+    sixth figure, not of a fourth place it may not have."""
+    shown = {"record": 0, "at": "stages.shown_at.score", "score": 3.00001e-05}
+    assert snapshots.held_match([{**shown, "score": 3.00002e-05}], [shown])
+    assert snapshots.held_match([{**shown, "score": 3.0e-05}], [shown])
+    assert not snapshots.held_match([{**shown, "score": 3.00003e-05}], [shown])
+    assert not snapshots.held_match([{**shown, "score": 0.0}], [shown])
+    listed = {"record": 0, "at": "stages.listed_at.score", "score": 12345.6}
+    assert snapshots.held_match([{**listed, "score": 12345.7}], [listed])
+    assert not snapshots.held_match([{**listed, "score": 12345.9}], [listed])
+    # A chunk's score, which a trace stores to four places, keeps its 1e-4.
+    chunk = {"record": 0, "at": "stages.chunks[0].vector_score", "score": 0.0}
+    assert snapshots.held_match([{**chunk, "score": 0.0001}], [chunk])
 
 
 def _planted(

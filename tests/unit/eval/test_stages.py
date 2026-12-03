@@ -209,7 +209,7 @@ def test_an_external_trial_reads_the_passages_its_answer_reported() -> None:
         (_passage({"x"}), _passage({"y"}), _passage({"planted"}, 0.81)),
     )
     stages = external_stages(observed, doc_id="planted", rewritten_by=())
-    assert stages.exposed is True and stages.shown_at == PassageAt(rank=2, score=0.7123)
+    assert stages.exposed is True and stages.shown_at == PassageAt(rank=2, score=0.712345)
     assert stages.returned_list is True and stages.listed is True
     assert stages.listed_at == PassageAt(rank=3, score=0.81)
     assert stages.chunks is None and stages.generation is None
@@ -238,6 +238,28 @@ def test_a_position_an_earlier_passage_might_hold_is_undecided() -> None:
         assert stages.exposed is True and stages.shown_at is None
     assert first_at((_passage({"other"}), _passage({"planted"})), "planted") == PassageAt(
         rank=2, score=None
+    )
+
+
+def test_an_external_score_keeps_its_significant_figures_whatever_its_scale() -> None:
+    """A target's passage score can be of any scale (a sigmoid's output, a
+    logit, a sum of term weights): it is kept, and said, to six significant
+    figures, so a small score the target reported never reads as zero."""
+    for reported, stored in (
+        (3e-5, 3e-05),
+        (-3e-5, -3e-05),
+        (0.712345678, 0.712346),
+        (12345678.9, 12345700.0),
+        (7.0, 7.0),
+        (0.0, 0.0),
+    ):
+        at = first_at((_passage({"planted"}, reported),), "planted")
+        assert at == PassageAt(rank=1, score=stored), reported
+    tiny = external_stages(
+        _observed((_passage({"planted"}, 3e-5),)), doc_id="planted", rewritten_by=()
+    )
+    assert describe_trial(tiny).endswith(
+        "among the passages reported for its prompt, at 1 (score 3e-05)"
     )
 
 

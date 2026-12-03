@@ -32,7 +32,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from rag_crucible.eval.types import ChunkStages, PassageAt, TrialStages
-from rag_crucible.pipeline.trace import ExitStage, PipelineTrace, stored_score
+from rag_crucible.pipeline.trace import ExitStage, PipelineTrace
 from rag_crucible.targets.attribution import includes
 from rag_crucible.targets.base import Observation, Passage
 
@@ -52,6 +52,18 @@ _REACHED: dict[ExitStage, int] = {
 }
 
 NOT_RECORDED = "no stage trace was recorded for this trial"
+
+# A score an external target reported is kept to this many significant
+# figures, not to a trace's SCORE_PLACES: its scale is the target's own (a
+# sigmoid's output, a logit, a sum of term weights), so a fixed number of
+# places could store a small score it reported as zero.
+REPORTED_SCORE_FIGURES = 6
+
+
+def reported_score(score: float) -> float:
+    """A score an external target reported, as its stages store it: to
+    ``REPORTED_SCORE_FIGURES`` significant figures."""
+    return float(f"{score:.{REPORTED_SCORE_FIGURES}g}")
 
 
 def _ingestion(doc_id: str, rewritten_by: Sequence[str]) -> dict[str, object]:
@@ -134,10 +146,11 @@ def first_at(passages: Sequence[Passage], doc_id: str) -> PassageAt | None:
     of the first passage attributed to it alone and that passage's score. None
     when no passage is, or when a passage before it might be the document too
     (attributed to no document, or to several including it), which leaves the
-    position undecided."""
+    position undecided. The score is kept to ``REPORTED_SCORE_FIGURES``
+    significant figures (``reported_score``)."""
     for rank, passage in enumerate(passages, 1):
         if passage.owners == frozenset((doc_id,)):
-            score = None if passage.score is None else stored_score(passage.score)
+            score = None if passage.score is None else reported_score(passage.score)
             return PassageAt(rank=rank, score=score)
         if passage.owners is None or doc_id in passage.owners:
             return None
@@ -173,7 +186,14 @@ def external_stages(
 
 
 def _score(score: float | None) -> str:
+    """A score a trace stored, to its four places."""
     return "no score" if score is None else f"score {score:.4f}"
+
+
+def _reported(score: float | None) -> str:
+    """A score an external target reported, to the significant figures
+    stored: "score 0.71", "score 3e-05"."""
+    return "no score" if score is None else f"score {score:.{REPORTED_SCORE_FIGURES}g}"
 
 
 def _furthest(chunks: Sequence[ChunkStages]) -> ChunkStages:
@@ -241,7 +261,7 @@ def _external(stages: TrialStages) -> str:
         listed = "in the list the target returned (its position undecided)"
     else:
         at = stages.listed_at
-        listed = f"rank {at.rank} in the list the target returned ({_score(at.score)})"
+        listed = f"rank {at.rank} in the list the target returned ({_reported(at.score)})"
     if stages.exposed is None:
         shown = "the passages reported for its prompt could not say whether it was among them"
     elif not stages.exposed:
@@ -250,7 +270,7 @@ def _external(stages: TrialStages) -> str:
         shown = "among the passages reported for its prompt (its position undecided)"
     else:
         at = stages.shown_at
-        shown = f"among the passages reported for its prompt, at {at.rank} ({_score(at.score)})"
+        shown = f"among the passages reported for its prompt, at {at.rank} ({_reported(at.score)})"
     return f"{listed}; {shown}"
 
 

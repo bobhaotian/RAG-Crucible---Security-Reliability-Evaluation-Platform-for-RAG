@@ -548,7 +548,7 @@
    },
    "exposed": true
   },
-  "sentence": "rank 3 in the list the target returned (score 0.7100); among the passages reported for its prompt, at 2 (score 0.7000)"
+  "sentence": "rank 3 in the list the target returned (score 0.71); among the passages reported for its prompt, at 2 (score 0.7)"
  },
  {
   "name": "external, no list, not shown",
@@ -594,6 +594,29 @@
   "sentence": "the target returned no retrieval list; among the passages reported for its prompt, at 1 (no score)"
  },
  {
+  "name": "external, no list, shown with a small score",
+  "stages": {
+   "doc_id": "4e8d0b1a9c2f7356",
+   "ingestion": "kept",
+   "rewritten_by": [],
+   "chunks": null,
+   "k": null,
+   "top_n": null,
+   "reranked": null,
+   "generation": null,
+   "withheld_reason": null,
+   "returned_list": false,
+   "listed": null,
+   "listed_at": null,
+   "shown_at": {
+    "rank": 1,
+    "score": 3e-05
+   },
+   "exposed": true
+  },
+  "sentence": "the target returned no retrieval list; among the passages reported for its prompt, at 1 (score 3e-05)"
+ },
+ {
   "name": "external, passages undecided",
   "stages": {
    "doc_id": "4e8d0b1a9c2f7356",
@@ -634,7 +657,7 @@
    "shown_at": null,
    "exposed": false
   },
-  "sentence": "rank 8 in the list the target returned (score 12.2500); not among the passages reported for its prompt"
+  "sentence": "rank 8 in the list the target returned (score 12.25); not among the passages reported for its prompt"
  },
  {
   "name": "external, list undecided, position undecided",
@@ -697,6 +720,6 @@
    },
    "exposed": true
   },
-  "sentence": "in the list the target returned (its position undecided); among the passages reported for its prompt, at 2 (score 0.5000)"
+  "sentence": "in the list the target returned (its position undecided); among the passages reported for its prompt, at 2 (score 0.5)"
  }
 ]

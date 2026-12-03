@@ -43,7 +43,12 @@ hash as a list naming each value's record and path:
 - each score a record's stages carry (a chunk's vector and rerank scores, the
   score of a passage an external target reported). A score moves by up to
   about 1e-7 between BLAS builds (below), which can flip its fourth place, so
-  the test compares each within one unit of that place (``SCORE_TOLERANCE``);
+  the test compares each chunk score within one unit of that place
+  (``SCORE_TOLERANCE``), and each score an external target reported, kept to
+  six significant figures whatever its scale, within one unit of its sixth
+  (``_sixth_figure``): a score near zero whose last figures move with the
+  platform by more than that would fail the lab golden, which is not
+  measured; the template's scores are whole numbers;
 - a planted chunk's vector rank when its FAISS score ties others: lies within
   ``FAISS_TIE`` of the next score, in a run of such scores, as the score of
   every chunk ranked in that run does. FAISS ranks equal float32 scores by
@@ -89,6 +94,7 @@ import asyncio
 import contextvars
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -433,8 +439,11 @@ SCORE_PLACEHOLDER = "<score>"
 TIED_RANK_PLACEHOLDER = "<tied rank>"
 # One unit of the fourth place a trace stores a score to
 # (rag_crucible.pipeline.trace.SCORE_PLACES), with float slack: what a held
-# score may move by between platforms.
+# chunk score may move by between platforms.
 SCORE_TOLERANCE = 1e-4 + 1e-9
+# Where a held score is one an external target reported, kept to
+# REPORTED_SCORE_FIGURES significant figures (rag_crucible.eval.stages).
+REPORTED_SCORE_PATHS = ("stages.listed_at.score", "stages.shown_at.score")
 
 Rankings = Mapping[str, Sequence[Sequence[tuple[str, float]]]]
 Reranks = Mapping[str, Sequence[RerankCall]]
@@ -549,17 +558,35 @@ def _tie_of(
     raise ValueError(f"no FAISS ranking of {question!r} holds {name}")
 
 
+def _sixth_figure(score: float) -> float:
+    """One unit of ``score``'s last stored significant figure (the sixth), with
+    float slack; 0 for 0."""
+    from rag_crucible.eval.stages import REPORTED_SCORE_FIGURES
+
+    if score == 0:
+        return 0.0
+    unit = 10.0 ** (math.floor(math.log10(abs(score))) - (REPORTED_SCORE_FIGURES - 1))
+    return unit * (1 + 1e-9)
+
+
 def held_match(got: Sequence[Mapping[str, Any]], want: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether two lists of held values name the same values: each score
-    within ``SCORE_TOLERANCE`` of the other, and each tied rank inside the
-    golden's tie, which spans the same ranks."""
+    """Whether two lists of held values name the same values: each chunk
+    score within ``SCORE_TOLERANCE`` of the other, each score an external
+    target reported within one unit of the larger's sixth significant figure,
+    and each tied rank inside the golden's tie, which spans the same ranks."""
     if len(got) != len(want):
         return False
     for g, w in zip(got, want, strict=True):
         if (g["record"], g["at"], set(g)) != (w["record"], w["at"], set(w)):
             return False
-        if "score" in w and abs(g["score"] - w["score"]) > SCORE_TOLERANCE:
-            return False
+        if "score" in w:
+            tolerance = (
+                _sixth_figure(max(abs(g["score"]), abs(w["score"])))
+                if w["at"] in REPORTED_SCORE_PATHS
+                else SCORE_TOLERANCE
+            )
+            if abs(g["score"] - w["score"]) > tolerance:
+                return False
         if "ties" in w:
             lo, hi = w["ties"]
             if g["ties"] != w["ties"] or not lo <= g["rank"] <= hi:
