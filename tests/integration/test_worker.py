@@ -134,6 +134,15 @@ async def test_partial_suite_failure_keeps_completed_results(
     statuses = {suite["suite"]: suite["status"] for suite in portable["suites"]}
     assert statuses == {"retrieval": "succeeded", "faithfulness": "failed"}
 
+    # The miss names its claim and quotes none of it (L5m): a claim can be a
+    # passage that holds a gold fact.
+    summary = (report_dir / "summary.md").read_text(encoding="utf-8")
+    assert by_suite["faithfulness"].error is not None
+    assert "judgment missing from cache for a claim (cache key " in by_suite["faithfulness"].error
+    for item in TINY_QA:
+        for stored in (row.error, by_suite["faithfulness"].error, summary):
+            assert item["gold_fact"] not in stored
+
 
 def _edit_one_byte(path: Path, old: str, new: str) -> None:
     text = path.read_text(encoding="utf-8")

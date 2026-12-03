@@ -11,6 +11,7 @@ reading table's verdict to it.
 from __future__ import annotations
 
 from rag_crucible.providers.errors import ProviderError
+from rag_crucible.targets.scrub import EchoScrubber, Scrubber, body_excerpt
 
 
 class TargetError(ProviderError):
@@ -72,6 +73,26 @@ def exception_text(exc: BaseException) -> str:
     except Exception:
         detail = "(its message could not be read)"
     return f"{name}: {detail}" if detail else name
+
+
+def stored_error_text(
+    exc: BaseException, echoes: EchoScrubber, scrubber: Scrubber | None = None
+) -> str:
+    """``Type: message`` of an error that is stored, with the echoes of
+    ``echoes``' questions replaced and then, given a ``scrubber``, its secrets
+    scrubbed, before any cut. A provider's error for an HTTP status shows only
+    an excerpt of its response body: it is rebuilt from the whole body
+    (``ProviderError.body``), replaced and scrubbed first, then collapsed and cut
+    as the excerpt is (``body_excerpt``), so that cut cannot split an echo or a
+    secret. The caller cuts the whole after."""
+
+    def clean(text: str) -> str:
+        text = echoes.text(text)
+        return scrubber.text(text) if scrubber is not None else text
+
+    if isinstance(exc, ProviderError) and exc.body is not None:
+        return clean(f"{type(exc).__name__}: {exc.head}") + body_excerpt(clean(exc.body))
+    return clean(f"{type(exc).__name__}: {exc}")
 
 
 class TargetCallFailed(Exception):

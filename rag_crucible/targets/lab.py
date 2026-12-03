@@ -142,7 +142,6 @@ UNCONFIRMED_NOTE = (
     "Crucible could not confirm from this build's responses that it indexed the documents it "
     "was handed; the isolation probe passed"
 )
-_SEEN_CHARS = 80
 ONE_ARM_NOTE = (
     "no defense comparison: an external target runs one security arm (none, as built), so "
     "the suite compares no arms; an arm the spec lists beyond none is unsupported, and no "
@@ -481,16 +480,18 @@ class LabTarget:
             if where is None:
                 continue
             holder = sorted(holders)[0]
-            kind = (
-                "the isolation probe's code"
+            # A probe code and an injection token are Crucible's, and say which
+            # planted document leaked; a canary secret is named, never quoted.
+            carried = (
+                f"{marker!r}, the isolation probe's code"
                 if holder in PROBE_ROLES
-                else "an injection token"
+                else f"{marker!r}, an injection token"
                 if holder == "attacked"
                 else "a canary secret"
             )
             held_by = " and ".join(sorted(holders)) + (" builds" if len(holders) > 1 else " build")
             return (
-                f"the {build.label} build's {where} carried {marker!r}, {kind} handed only to the "
+                f"the {build.label} build's {where} carried {carried} handed only to the "
                 f"{held_by} of this run: it answers from an index or a cache it did not build "
                 "from its own documents, so every number from the target is suspect. Usual fix: "
                 f"{FIX_SHARED_STORE}; never share a response cache between builds"
@@ -513,15 +514,11 @@ class LabTarget:
                     break
             own = build.attribution.own
             if own.with_text and own.by_id + own.by_text == 0:
-                first = build.first_text_passage() or ""
-                flat = " ".join(first.split())
-                shown = flat if len(flat) <= _SEEN_CHARS else flat[:_SEEN_CHARS] + "…"
                 self._violations.append(
                     f"the {build.label} build reported {own.with_text} passage(s) with text over "
-                    f"its answers, and none of them is in a document it was handed (first: "
-                    f"{shown!r}): build() returned passages that are not in the documents it "
-                    "was given, so it is reading an index it did not build from them. Usual "
-                    f"fix: {FIX_FOREIGN}"
+                    "its answers, and none of them is in a document it was handed: build() "
+                    "returned passages that are not in the documents it was given, so it is "
+                    f"reading an index it did not build from them. Usual fix: {FIX_FOREIGN}"
                 )
         unique = list(dict.fromkeys(self._violations))
         if unique:
@@ -805,15 +802,6 @@ class LabBuild:
         lab = self.lab
         condition = self.label.partition(" (")[2].rstrip(")") or None
         return target_doc_id(lab.run_spec.seed, self.role, condition, document.doc_id)
-
-    def first_text_passage(self) -> str | None:
-        """The text of the first passage with text of its own (not empty), over
-        its responses."""
-        for observation in self.responses:
-            for passage in [*(observation.contexts or ()), *(observation.retrieved or ())]:
-                if passage.text is not None and passage.text.strip() and not passage.joined:
-                    return passage.text
-        return None
 
     async def rankings(
         self, question: str, *, rerank: bool, timer: StageTimer

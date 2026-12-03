@@ -943,7 +943,11 @@ def test_a_first_question_that_fails_stops_the_run_after_one_request(project: Pa
         server.server_close()
     assert result.exit_code == 1, result.output
     text = _flat(result.output)
-    assert "preflight: the first question failed (http_status)" in text
+    # The question is named by its qid, never quoted (L5m).
+    first = load_qa(project / "qa.jsonl")[0]
+    stop = text.partition("preflight: the first question failed ")[2]
+    assert stop.startswith(f"(http_status, {first.qid}): POST ")
+    assert first.question not in stop
     assert "nothing else was sent" in text
     assert asked == ["/ask"]  # a 500 is not retried, and nothing else was asked
     assert not (project / "out").exists()

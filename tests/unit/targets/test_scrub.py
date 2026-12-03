@@ -3,18 +3,30 @@ never reach a stored string."""
 
 from __future__ import annotations
 
+import ast
+import json
+from pathlib import Path
+from urllib.parse import quote, quote_plus
+
 import pytest
 
 from rag_crucible.targets.scrub import (
+    ECHO_MIN_CHARS,
     ELLIPSIS,
     ERROR_CHARS,
     HEAD_MIN_CHARS,
+    THE_QUESTION,
+    EchoScrubber,
     Scrubber,
     cap,
+    question_forms,
     scrub_and_cap,
     scrub_and_cap_head,
     secret_env_values,
+    without_question,
 )
+
+PACKAGE = Path(__file__).resolve().parents[3] / "rag_crucible"
 
 ENV = {
     "OPENAI_API_KEY": "sk-live-0123456789",
@@ -125,10 +137,12 @@ def test_scrubbing_comes_before_the_cut_so_no_part_of_a_secret_survives() -> Non
 
 def test_the_head_is_cut_first_so_the_tail_survives_whole() -> None:
     scrubber = Scrubber({"OPENAI_API_KEY": "sk-live-0123456789"})
-    tail = " (at app.py:3) on question 'sk-live-0123456789?'"
+    tail = " (at app.py:3); the client was given 'sk-live-0123456789'"
     out = scrub_and_cap_head("x" * 600, tail, scrubber)
     assert len(out) == ERROR_CHARS
-    assert out.endswith("x" + ELLIPSIS + " (at app.py:3) on question '[redacted OPENAI_API_KEY]?'")
+    assert out.endswith(
+        "x" + ELLIPSIS + " (at app.py:3); the client was given '[redacted OPENAI_API_KEY]'"
+    )
     assert scrub_and_cap_head("short", tail, scrubber) == "short" + scrubber.text(tail)
     # A tail that would crowd the head out leaves it HEAD_MIN_CHARS (100), and is cut
     # itself. The literal pins the floor: an expectation derived from the constant
@@ -139,3 +153,121 @@ def test_the_head_is_cut_first_so_the_tail_survives_whole() -> None:
     assert out.startswith("x" * 99 + ELLIPSIS + " ttt")
     assert out.endswith("t" + ELLIPSIS)
     assert scrub_and_cap_head("", "t" * 600, Scrubber()) == cap("t" * 600, ERROR_CHARS)
+
+
+# ------------------------------------------------------------------ echoes of a question
+
+
+def test_the_forms_of_a_question_are_each_way_an_error_carries_it_verbatim() -> None:
+    question = 'What  does the "X1"\ncost in Zürich?'
+    forms = question_forms(question)
+    assert (
+        set(forms)
+        == {
+            question,
+            'What does the "X1" cost in Zürich?',  # whitespace collapsed
+            json.dumps(question)[1:-1],
+            json.dumps(question, ensure_ascii=False)[1:-1],
+            repr(question)[1:-1],
+            quote(question, safe=""),
+            quote_plus(question, safe=""),
+        }
+    )
+    assert len(forms) == len(set(forms)) == 7
+    assert [len(f) for f in forms] == sorted((len(f) for f in forms), reverse=True)
+    # A plain question is one form as sent, JSON-escaped and repr-escaped.
+    assert question_forms("How much does the SR-2 cost?") == (
+        "How%20much%20does%20the%20SR-2%20cost%3F",
+        "How+much+does+the+SR-2+cost%3F",
+        "How much does the SR-2 cost?",
+    )
+
+
+def test_a_question_shorter_than_eight_characters_has_no_forms() -> None:
+    assert ECHO_MIN_CHARS == 8
+    assert question_forms("abcdefg") == ()
+    assert question_forms("a b c d") == ()  # 7 characters, though URL-encoded it is longer
+    assert question_forms("  a b  c  ") == ()  # whitespace collapsed, 5
+    assert question_forms("abcdefgh") == ("abcdefgh",)
+    assert without_question("see abcdefg", "abcdefg") == "see abcdefg"
+
+
+def test_without_question_replaces_every_form_and_nothing_else() -> None:
+    question = "How much does the SR-2 cost?"
+    text = (
+        f"422 {json.dumps({'input': {'question': question}})} for "
+        f"/ask?q={quote_plus(question)}; KeyError({question!r}); How much does the SR-3 cost?"
+    )
+    assert without_question(text, question) == (
+        f'422 {{"input": {{"question": "{THE_QUESTION}"}}}} for /ask?q={THE_QUESTION}; '
+        f"KeyError('{THE_QUESTION}'); How much does the SR-3 cost?"
+    )
+
+
+def test_an_echo_scrubber_labels_each_question_and_the_longer_of_two_wins() -> None:
+    echoes = EchoScrubber(
+        {
+            "What does the X1 cost?": "[question q001]",
+            "What does the X1 cost? And the X2?": "[question q002]",
+            "short": "[question q003]",
+        }
+    )
+    text = "down for 'What does the X1 cost? And the X2?' and 'What does the X1 cost?'"
+    assert echoes.text(text) == "down for '[question q002]' and '[question q001]'"
+    assert echoes.text("short and sweet") == "short and sweet"
+    assert EchoScrubber({}).text("What does the X1 cost?") == "What does the X1 cost?"
+
+
+def _calls(tree: ast.AST, names: set[str]) -> set[str]:
+    """The functions (``Class.method`` or ``function``) holding a call of one of
+    ``names``, or of a ``.text`` method on a name ``echoes``."""
+    found: set[str] = set()
+
+    def visit(node: ast.AST, where: list[str]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+                visit(child, [*where, child.name])
+                continue
+            if isinstance(child, ast.Call):
+                func = child.func
+                called = (
+                    func.id
+                    if isinstance(func, ast.Name)
+                    else func.attr
+                    if isinstance(func, ast.Attribute)
+                    else None
+                )
+                on_echoes = (
+                    isinstance(func, ast.Attribute)
+                    and func.attr == "text"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == "echoes"
+                )
+                if called in names or on_echoes:
+                    found.add(".".join(where))
+            visit(child, where)
+
+    visit(tree, [])
+    return found
+
+
+def test_echoes_are_replaced_only_where_an_error_string_is_built() -> None:
+    """The echo scrubber never reaches an answer, a passage or a claim, which are
+    scored (L5m): it is called only in the runtime's error outcome, an HTTP
+    target's excerpt, a failed suite's error and a provider error's record, the
+    last two through ``stored_error_text``."""
+    names = {"EchoScrubber", "without_question", "stored_error_text"}
+    sites = {
+        f"{path.relative_to(PACKAGE.parent).as_posix()}:{where}"
+        for path in sorted(PACKAGE.rglob("*.py"))
+        for where in _calls(ast.parse(path.read_text("utf-8")), names)
+    }
+    assert sites == {
+        "rag_crucible/targets/scrub.py:without_question",
+        "rag_crucible/targets/errors.py:stored_error_text.clean",
+        "rag_crucible/targets/runtime.py:TargetRuntime._outcome",
+        "rag_crucible/targets/http.py:HttpAnswerer._excerpt",
+        "rag_crucible/eval/run.py:_run_suites",  # builds the run's labels
+        "rag_crucible/eval/run.py:_suite_error",
+        "rag_crucible/eval/capability.py:provider_error_record",
+    }

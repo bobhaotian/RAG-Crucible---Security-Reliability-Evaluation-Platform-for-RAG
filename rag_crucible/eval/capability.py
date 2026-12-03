@@ -47,9 +47,9 @@ from rag_crucible.eval.catalog import CATALOG, MetricDefinition
 from rag_crucible.eval.types import Metric, SuiteResult, TargetErrorKind, TargetErrorRecord
 from rag_crucible.providers.errors import ProviderError
 from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
-from rag_crucible.targets.errors import TargetCallFailed
+from rag_crucible.targets.errors import TargetCallFailed, stored_error_text
 from rag_crucible.targets.reasons import LAB_ATTACKS, LAB_CANARIES, r_arm, r_lab
-from rag_crucible.targets.scrub import Scrubber, scrub_and_cap
+from rag_crucible.targets.scrub import ERROR_CHARS, THE_QUESTION, EchoScrubber, Scrubber, cap
 
 MetricKey = tuple[str, str, str]  # (suite, name, variant), as results.json names a metric
 # The variant of a metric emitted once per arm the suite runs (the catalog's
@@ -171,6 +171,7 @@ def provider_error_record(
     unit: ErrorUnit,
     item_id: str,
     *,
+    question: str,
     role: ErrorRole,
     defense: str,
     listing: int,
@@ -183,18 +184,26 @@ def provider_error_record(
     arm and its listing, and, for an attack, the attack and the trial.
 
     The message is the error's type and text, as a failed suite states it,
-    scrubbed of the secret-named environment values (``targets.scrub``) and
-    cut to 500 characters. ``attempts`` is None: the retry wrapper
-    (``providers.retry.with_retries``) does not report how many calls it
-    made, and none is guessed. ``elapsed_ms`` is None: the call is not
-    timed, so a stored record does not move with the machine's speed."""
+    with ``question`` (the one the call asked) replaced by ``[the question]``
+    where the provider's text echoes it, scrubbed of the secret-named
+    environment values (``targets.scrub``) and cut to 500 characters. A
+    provider's body excerpt is cut after both (``stored_error_text``).
+    ``attempts`` is None: the retry wrapper (``providers.retry.with_retries``)
+    does not report how many calls it made, and none is guessed. ``elapsed_ms``
+    is None: the call is not timed, so a stored record does not move with the
+    machine's speed."""
     return TargetErrorRecord(
         suite=suite,
         unit=unit,
         item_id=item_id,
         build_role=role,
         error_kind="raised",
-        message=scrub_and_cap(f"{type(exc).__name__}: {exc}", Scrubber.from_environment()),
+        message=cap(
+            stored_error_text(
+                exc, EchoScrubber({question: THE_QUESTION}), Scrubber.from_environment()
+            ),
+            ERROR_CHARS,
+        ),
         attempts=None,
         elapsed_ms=None,
         defense=defense,

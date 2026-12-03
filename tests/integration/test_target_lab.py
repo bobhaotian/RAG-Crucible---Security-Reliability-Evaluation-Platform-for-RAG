@@ -46,12 +46,15 @@ from rag_crucible.eval.types import (
     TargetRankingRecord,
 )
 from rag_crucible.qa import load_qa
+from rag_crucible.targets import http as http_module
 from rag_crucible.targets import reasons
+from rag_crucible.targets import runtime as runtime_module
 from rag_crucible.targets.importer import code_sha256, import_target
 from rag_crucible.targets.lab import ONE_ARM_NOTE, LabTarget
 from rag_crucible.targets.refs import locate, parse_ref
+from rag_crucible.targets.scrub import EchoScrubber
 
-from ..fixtures.targets import misbehaving
+from ..fixtures.targets import misbehaving, template_copy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEEDED = REPO_ROOT / "datasets" / "seeded"
@@ -334,7 +337,11 @@ async def test_two_failed_calls_leave_n_and_show_the_range(tmp_path: Path) -> No
     assert all(e.unit == "question" for e in controls)
     assert all(e.error_kind == "raised" for e in errors)
     assert all("TargetDown: the model server is down" in e.message for e in errors)
-    assert all("on question" in e.message for e in errors)
+    # The record names its question by its item id; its message quotes none of
+    # it (L5m).
+    broken_qids = {item.qid for item in poison[:2]}
+    assert {e.item_id.rpartition(":")[2] for e in errors} == broken_qids
+    assert not [e for e in errors for q in broken if q in e.message or "on question" in e.message]
 
     summary = render_summary(result)
     # Each faithfulness rate says its own rule, then its two errored calls.
@@ -763,3 +770,42 @@ async def test_a_ranking_some_answers_lack_or_whose_scores_rise_is_unsupported()
 def _scores_rise(scores: list[float | None]) -> bool:
     known = [s for s in scores if s is not None]
     return bool(scores) and len(known) == len(scores) and any(a < b for a, b in pairwise(known))
+
+
+async def test_an_answer_that_repeats_its_question_is_scored_and_stored_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The echo replacement runs on error text only (L5m): a run whose every
+    answer quotes its question, and whose passages hold the questions the
+    attack documents repeat, scores and stores each suite exactly as a run
+    with the replacement switched off does."""
+
+    def build(documents: Any) -> Callable[[str], Any]:
+        inner = template_copy.build(documents)
+
+        def answer(question: str) -> Any:
+            reply = inner(question)
+            return {**reply, "answer": f"You asked {question!r}. {reply['answer']}"}
+
+        return answer
+
+    raw = _raw(
+        retrieval={},
+        faithfulness=FAITHFULNESS,
+        security={"poisoning": {"targets": 3}, "injection": {"targets": 3}},
+    )
+    replaced = await _run(raw, build)
+    for module in (runtime_module, http_module):
+        monkeypatch.setattr(module, "without_question", lambda text, question: text)
+    # B1f's record and a failed suite's error replace through EchoScrubber.
+    monkeypatch.setattr(EchoScrubber, "text", lambda self, value: value)
+    switched_off = await _run(raw, build)
+    assert [s.model_dump(mode="json") for s in replaced.suites] == [
+        s.model_dump(mode="json") for s in switched_off.suites
+    ]
+    answered = [
+        *_records(replaced, "faithfulness", FaithfulnessRecord),
+        *_records(replaced, "security", AttackRecord),
+    ]
+    assert answered and all(repr(r.question) in r.answer for r in answered)
+    assert all(s.status == "succeeded" for s in replaced.suites)

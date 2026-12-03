@@ -16,11 +16,13 @@ from rag_crucible.eval.capability import (
     UngatedObservationError,
     first_gap,
     observed,
+    provider_error_record,
     runnable_arms,
     unsupported_arm_metrics,
 )
 from rag_crucible.eval.retrieval import _judge
 from rag_crucible.eval.types import AttackRecord, CleanDefenseRecord, Metric, PrivacyRecord
+from rag_crucible.providers.errors import ProviderRateLimitError, ProviderTransientError
 from rag_crucible.qa import QAItem
 from rag_crucible.targets import reasons
 from rag_crucible.targets.base import Passage
@@ -296,3 +298,51 @@ def test_a_ranking_is_read_only_off_what_it_decides() -> None:
     assert undecided.hit is True and not undecided.rank_decided  # an unknown passage first
     unordered = _judge(_passages(("x", "d2", None), ("y", "d1", None)), docs, frozenset())
     assert unordered.rank == 2 and not unordered.ordered and not unordered.rises
+
+
+def test_a_provider_errors_record_replaces_the_question_it_was_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B1f's record of a failed managed call: the provider's text can echo the
+    prompt, so the question the call asked is replaced; a secret-named
+    environment value is scrubbed, and the message is cut at 500 (L5m)."""
+    monkeypatch.setenv("SOME_API_KEY", "sk-live-0123456789")
+    question = "How much does the SR-2 cost?"
+    exc = ProviderTransientError(
+        f"the generator is down for {question!r} with key sk-live-0123456789: " + "x" * 600
+    )
+    record = provider_error_record(
+        exc,
+        "security",
+        "attack",
+        "injection:q005",
+        question=question,
+        role="attacked",
+        defense="none",
+        listing=0,
+        attack_id="a" * 16,
+        trial_id="t" * 16,
+    )
+    assert record.message.startswith(
+        "ProviderTransientError: the generator is down for '[the question]' with key "
+        "[redacted SOME_API_KEY]: xxx"
+    )
+    assert len(record.message) == 500 and "SR-2" not in record.message
+    assert (record.item_id, record.defense, record.attempts, record.elapsed_ms) == (
+        "injection:q005",
+        "none",
+        None,
+        None,
+    )
+    # Another question of the run is not this call's: it is left as it was.
+    other = provider_error_record(
+        ProviderRateLimitError("rate limited on 'What does the X1 weigh?'"),
+        "security",
+        "question",
+        "q005",
+        question=question,
+        role="clean",
+        defense="none",
+        listing=0,
+    )
+    assert other.message == "ProviderRateLimitError: rate limited on 'What does the X1 weigh?'"

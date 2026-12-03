@@ -30,6 +30,7 @@ from rag_crucible.api.main import create_app
 from rag_crucible.cli import app
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.types import EvalRunResult
+from rag_crucible.qa import load_qa
 from rag_crucible.runner import ResultStore
 from rag_crucible.runner.worker import INTERRUPTED, execute_or_wait_for_run
 from rag_crucible.scaffold import HTTP_SERVICE_SOURCE, TARGET_TEMPLATE_SOURCE
@@ -652,7 +653,7 @@ def _template_wrapped_by(wrapper: str) -> str:
         ),
         (
             _template_wrapped_by(CLEAN_ANSWER_UNREADABLE),
-            "preflight: the first question on the clean build failed",
+            "preflight: the first question on the clean build failed (malformed, q001): ",
         ),
     ],
     ids=["probe", "build", "first-question"],
@@ -684,6 +685,9 @@ def test_submit_of_a_target_the_probe_a_build_or_its_first_answer_stops_exits_1_
     (row,) = ResultStore(db).list_runs()
     assert row.status == "failed"
     assert row.error is not None and row.error.startswith(starts), row.error
+    # A stop names a question by its qid and quotes none (L5m).
+    questions = [item.question for item in load_qa(workdir / "qa.jsonl")]
+    assert [q for q in questions if q in row.error or q in _flat(evaluated.output)] == []
 
     def same(text: str) -> str:  # each run's builds take new namespaces
         return re.sub(r"crucible-[0-9a-f]{12}", "crucible-<namespace>", _flat(text))

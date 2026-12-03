@@ -8,9 +8,16 @@ import json
 import httpx
 import pytest
 
+from rag_crucible.eval.capability import provider_error_record
+from rag_crucible.eval.run import _suite_error
 from rag_crucible.providers import EmbedInputType, GenParams, Message
-from rag_crucible.providers.errors import ProviderAuthError, ProviderInvalidRequestError
+from rag_crucible.providers.errors import (
+    ProviderAuthError,
+    ProviderInvalidRequestError,
+    ProviderTransientError,
+)
 from rag_crucible.providers.openai_provider import OpenAIEmbedder, OpenAIGenerator
+from rag_crucible.targets.scrub import THE_QUESTION, EchoScrubber, cap
 
 
 def _client(handler: httpx.MockTransport) -> httpx.AsyncClient:
@@ -103,3 +110,104 @@ async def test_generate_sends_the_seed_and_omits_it_when_unset() -> None:
 
     assert bodies[0]["seed"] == 42
     assert "seed" not in bodies[1]
+
+
+async def test_an_error_body_is_kept_as_an_excerpt_of_300_characters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A gateway's error body can echo the whole request, the prompt included:
+    the error keeps its status and an excerpt, whitespace collapsed, cut at 300
+    characters, as an HTTP target's is (L5m)."""
+
+    async def _noop(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("rag_crucible.providers.retry.asyncio.sleep", _noop)
+    # Indented, so the body holds newlines and runs of spaces outside its strings.
+    body = json.dumps({"error": "upstream failed", "request": "word\n  " * 700}, indent=2)
+    assert len(body) > 5000 and "\n" in body and "  " in body
+
+    def down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, text=body)
+
+    generator = OpenAIGenerator("m", client=_client(httpx.MockTransport(down)))
+    with pytest.raises(ProviderTransientError) as raised:
+        await generator.generate([Message(role="user", content="x")], params=GenParams())
+    message = str(raised.value)
+    head = "openai server error 502: "
+    assert message.startswith(head + '{ "error": "upstream failed", "request": "word')
+    excerpt = message.removeprefix(head)
+    assert len(excerpt) == 300 and excerpt.endswith("…")
+    assert "\n" not in excerpt and "  " not in excerpt  # whitespace collapsed
+
+
+QUESTION = "How much does the SR-2 cost when shipped to Bern?"
+TOKEN = "gw-0123456789abcdef"
+
+
+async def _raised_for(body: str, monkeypatch: pytest.MonkeyPatch) -> ProviderTransientError:
+    """The error the generator raises when every call answers 503 with ``body``."""
+
+    async def _noop(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("rag_crucible.providers.retry.asyncio.sleep", _noop)
+
+    def down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text=body)
+
+    generator = OpenAIGenerator("m", client=_client(httpx.MockTransport(down)))
+    with pytest.raises(ProviderTransientError) as raised:
+        await generator.generate([Message(role="user", content="x")], params=GenParams())
+    return raised.value
+
+
+def _record(exc: ProviderTransientError) -> str:
+    return provider_error_record(
+        exc,
+        "security",
+        "question",
+        "q005",
+        question=QUESTION,
+        role="clean",
+        defense="none",
+        listing=0,
+    ).message
+
+
+async def test_an_echo_or_a_secret_the_excerpts_cut_would_split_is_replaced_whole_where_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The message shows a 300-character excerpt of the body, but the error keeps
+    the body whole: B1f's record and a failed suite's error replace the question
+    in the whole body, and scrub a secret, before the excerpt is cut, so the cut
+    cannot leave the start of either (L5m)."""
+    monkeypatch.setenv("GATEWAY_TOKEN", TOKEN)
+    head = "ProviderTransientError: openai server error 503: "
+
+    # A gateway's body that echoes the request: the question starts at character
+    # 289 of the body, whitespace collapsed, so the excerpt's cut would split it.
+    context = "The SR-2 is a field radio sold in kits of two units, with a charger and a strap. "
+    content = f"Context: [1] {context * 2}Question: {QUESTION}"
+    request = {"messages": [{"role": "user", "content": content}]}
+    body = json.dumps({"error": {"message": "upstream gateway timeout", "request": request}})
+    collapsed = " ".join(body.split())
+    assert collapsed.index(QUESTION) == 289
+    exc = await _raised_for(body, monkeypatch)
+    assert str(exc).endswith("Question: How much d…")  # as raised, for the terminal
+    record = _record(exc)
+    assert record == head + cap(collapsed.replace(QUESTION, THE_QUESTION), 300)
+    suite = _suite_error(exc, EchoScrubber({QUESTION: "[question q005]"}))
+    assert suite == head + cap(collapsed.replace(QUESTION, "[question q005]"), 300)
+    assert "How much" not in record and "How much" not in suite
+
+    # A secret-named environment value at character 296: the record and a failed
+    # suite's error scrub it from the whole body before the cut.
+    body = "z" * 295 + f" {TOKEN} and the rest of the body"
+    exc = await _raised_for(body, monkeypatch)
+    assert str(exc).endswith(" gw-…")
+    record = _record(exc)
+    assert record == head + cap(body.replace(TOKEN, "[redacted GATEWAY_TOKEN]"), 300)
+    suite = _suite_error(exc, EchoScrubber({QUESTION: "[question q005]"}))
+    assert suite == record
+    assert "gw-" not in record

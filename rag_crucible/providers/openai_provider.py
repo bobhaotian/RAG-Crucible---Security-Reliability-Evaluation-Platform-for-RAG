@@ -35,6 +35,7 @@ from rag_crucible.providers.errors import (
     ProviderTransientError,
 )
 from rag_crucible.providers.retry import with_retries
+from rag_crucible.targets.scrub import body_excerpt
 
 DEFAULT_API_KEY_ENV = "OPENAI_API_KEY"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -69,13 +70,26 @@ def _build_client(api_key_env: str, base_url: str, timeout_s: float) -> Any:
 
 
 def _translate_status(status: int, body: str) -> ProviderError:
+    """The error for an HTTP status. Its message is the status and an excerpt of
+    the body, whitespace collapsed and cut to 300 characters (``body_excerpt``):
+    a gateway's error body can echo the request, the prompt included. The body
+    is kept whole on the error (``ProviderError.body``), so a site that stores
+    the error replaces an echo of a question and scrubs secrets before it cuts
+    the excerpt (``targets.errors.stored_error_text``), as an HTTP target's
+    excerpt does. The message as raised, which the terminal prints under
+    ``fail_fast``, is cut with neither."""
+    error: type[ProviderError]
     if status in (401, 403):
-        return ProviderAuthError(f"openai auth failed: {body}")
-    if status == 429:
-        return ProviderRateLimitError(f"openai rate limited: {body}")
-    if status >= 500:
-        return ProviderTransientError(f"openai server error {status}: {body}")
-    return ProviderInvalidRequestError(f"openai rejected the request ({status}): {body}")
+        error, head = ProviderAuthError, "openai auth failed: "
+    elif status == 429:
+        error, head = ProviderRateLimitError, "openai rate limited: "
+    elif status >= 500:
+        error, head = ProviderTransientError, f"openai server error {status}: "
+    else:
+        error, head = ProviderInvalidRequestError, f"openai rejected the request ({status}): "
+    exc = error(head + body_excerpt(body))
+    exc.head, exc.body = head, body
+    return exc
 
 
 class _OpenAIBase:

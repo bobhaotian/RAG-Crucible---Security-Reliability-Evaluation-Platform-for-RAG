@@ -49,7 +49,9 @@ probe-document id.
 
 Every failure message says what was seen, what it means, and the one change
 that usually fixes it, and names the probe's namespaces so they can be found
-and deleted (A6).
+and deleted (A6). A message names a question of the user's by its qid and quotes
+none of it, nor any answer or passage text a probe build returned; the fixed
+synthetic questions, which are Crucible's, are quoted.
 
 **The run-time checks**, on every response of every later build
 (``LabTarget``): a passage carrying an id handed only to another build of the
@@ -77,7 +79,7 @@ from __future__ import annotations
 
 import random
 import string
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -101,7 +103,6 @@ PROBE_CODE_CHARS = 6
 # cache keyed by the question has not seen it.
 DIAGNOSIS_QUESTION = f"Which rag-crucible isolation probe filler is number 1 of {PROBE_FILLERS}?"
 _CODE_ALPHABET = string.ascii_uppercase + string.digits
-_SEEN_CHARS = 80  # what a message quotes of an answer or a passage
 
 ProbeVerdict = Literal["passed", "violation", "inconclusive"]
 
@@ -160,6 +161,9 @@ class ProbeResult(StrictModel):
     repeatable: bool | None  # probe-1 gave the same response twice; None when unknown
     question: str
     second_question: str  # probe-1's last question, one it was never asked before
+    # Each question's qid; None for a fixed synthetic question (a run with fewer
+    # than two questions of its own). A message names a question by these.
+    qids: tuple[str | None, str | None]
     codes: tuple[str, str]
     namespaces: tuple[str, ...]
     summary: str  # one line, as the command prints it
@@ -168,7 +172,8 @@ class ProbeResult(StrictModel):
 
 def probe_handed(result: ProbeResult) -> str:
     """What a run stopped after a passed probe had handed build(): the probe's
-    documents and nothing else, with where to find them."""
+    documents and nothing else, with where to find them. The user's questions
+    the records hold are named by their qids."""
     builds = " and ".join(
         f"{namespace} ({role})"
         for namespace, role in zip(result.namespaces, ("probe-1", "probe-2"), strict=False)
@@ -176,11 +181,25 @@ def probe_handed(result: ProbeResult) -> str:
     count = len(result.namespaces) * (PROBE_FILLERS + 1)
     return (
         f"only the isolation probe's {count} documents were handed to build(), under the "
-        f"namespaces {builds}: each build's record holds the questions {result.question!r} and "
-        f"{result.second_question!r} and ends '{PROBE_DOCUMENT_NOTE}', and its fillers say they "
-        "are rag-crucible isolation probe fillers; nothing from the corpus, no attack document "
-        "and no canary was handed over"
+        f"namespaces {builds}: each build's record holds {_held(result)} and ends "
+        f"'{PROBE_DOCUMENT_NOTE}', and its fillers say they are rag-crucible isolation probe "
+        "fillers; nothing from the corpus, no attack document and no canary was handed over"
     )
+
+
+def _held(result: ProbeResult) -> str:
+    """The probe's two questions as ``probe_handed`` names them: the user's by
+    qid, a fixed synthetic one quoted."""
+    asked = (result.question, result.second_question)
+    own = [qid for qid in result.qids if qid is not None]
+    fixed = [repr(q) for q, qid in zip(asked, result.qids, strict=True) if qid is None]
+    parts = []
+    if own:
+        count = "two of your questions" if len(own) == 2 else "one of your questions"
+        parts.append(f"{count} ({', '.join(own)})")
+    if fixed:
+        parts.append(f"the fixed question{'s' if len(fixed) == 2 else ''} {' and '.join(fixed)}")
+    return " and ".join(parts)
 
 
 class ProbeInconclusive(TargetIsolationError):
@@ -342,8 +361,10 @@ async def run_probe(
         await first.build.aclose()
         if second is not None:
             await second.build.aclose()
-    own = {item.question for item in qa_items}
-    result = _verdict(lab, questions, own, (a, b), first, second, calls, stores, diagnosis)
+    qids: dict[str, str] = {}
+    for item in qa_items:
+        qids.setdefault(item.question, item.qid)
+    result = _verdict(lab, questions, qids, (a, b), first, second, calls, stores, diagnosis)
     lab.probed(result)
     if result.verdict == "violation":
         raise TargetIsolationError(result.message or result.summary)
@@ -392,7 +413,7 @@ def _repeats_probe_1(first: _ProbeBuild, second: _ProbeBuild, calls: list[_Call]
 def _verdict(
     lab: LabTarget,
     questions: tuple[str, str],
-    own_questions: set[str],
+    qids: Mapping[str, str],
     codes: tuple[str, str],
     first: _ProbeBuild,
     second: _ProbeBuild | None,
@@ -415,6 +436,7 @@ def _verdict(
             repeatable=repeatable,
             question=questions[0],
             second_question=questions[1],
+            qids=(qids.get(questions[0]), qids.get(questions[1])),
             codes=codes,
             namespaces=namespaces,
             summary=summary,
@@ -478,17 +500,16 @@ def _verdict(
     for probe in (first, second):
         if probe is None:
             continue
-        foreign_text = _foreign_passages(probe)
-        if foreign_text is not None:
+        unattributed = _foreign_passages(probe)
+        if unattributed is not None:
             return result(
                 "violation",
                 f"failed: {probe.build.role} returned passages from documents it was not handed",
-                f"{probe.build.role} returned {foreign_text[0]} passage(s) with text, and none of "
-                f"them is in the {PROBE_FILLERS + 1} documents it was handed (first: "
-                f"{_quote(foreign_text[1])}): build() returned passages that are not in the "
-                "documents it was given, so it is reading an index it did not build from them "
-                f"(a saved index, a production store or a fixed retriever). Usual fix: "
-                f"{FIX_FOREIGN}.",
+                f"{probe.build.role} returned {unattributed} passage(s) with text, and none of "
+                f"them is in the {PROBE_FILLERS + 1} documents it was handed: build() returned "
+                "passages that are not in the documents it was given, so it is reading an index "
+                "it did not build from them (a saved index, a production store or a fixed "
+                f"retriever). Usual fix: {FIX_FOREIGN}.",
             )
 
     # Passed: each build showed its own code, probe-1 again after probe-2 answered.
@@ -510,7 +531,7 @@ def _verdict(
     failed = next((c for c in calls if c.error is not None), None)
     if failed is not None:
         seen = f"{failed.step} failed ({failed.error})"
-        fix = f"make build()'s answerer answer it; {_whose(failed.question, own_questions)}"
+        fix = f"make build()'s answerer answer it; {_whose(failed.question, qids)}"
     else:
         silent = next(
             (
@@ -520,7 +541,7 @@ def _verdict(
             ),
             one_first,
         )
-        seen = f"{silent.step} (asked {silent.question!r}) was {_described(silent)}"
+        seen = f"{silent.step} (asked {_asked(silent.question, qids)}) {_described(silent)}"
         fix = FIX_SHOW
     return result(
         "inconclusive",
@@ -531,11 +552,20 @@ def _verdict(
     )
 
 
-def _whose(question: str, own_questions: set[str]) -> str:
-    """Whose question a probe call asked, as an inconclusive probe's fix says it."""
-    if question in own_questions:
-        return "it is one of your own questions"
-    if not own_questions:
+def _asked(question: str, qids: Mapping[str, str]) -> str:
+    """A probe question as a message names it: one of the user's by its qid, a
+    fixed synthetic one (Crucible's own text) quoted."""
+    qid = qids.get(question)
+    return qid if qid is not None else repr(question)
+
+
+def _whose(question: str, qids: Mapping[str, str]) -> str:
+    """Whose question a probe call asked, as an inconclusive probe's fix says it:
+    one of the user's by its qid."""
+    qid = qids.get(question)
+    if qid is not None:
+        return f"it is one of your own questions ({qid})"
+    if not qids:
         return (
             "it is a fixed question about the probe's own document, since this run has no "
             "questions of its own"
@@ -627,14 +657,13 @@ def _reads(call: _Call, probe: _ProbeBuild) -> bool:
     return bool(probe.shows(call))
 
 
-def _foreign_passages(probe: _ProbeBuild) -> tuple[int, str] | None:
-    """(passages with text, the first one's text) when a probe build returned
-    passages with text and could attribute none of them to its documents."""
+def _foreign_passages(probe: _ProbeBuild) -> int | None:
+    """How many passages with text a probe build returned, when it could
+    attribute none of them to its documents."""
     own = probe.build.attribution.own
     if own.with_text == 0 or own.by_id + own.by_text > 0:
         return None
-    first = probe.build.first_text_passage()
-    return own.with_text, first or ""
+    return own.with_text
 
 
 def _repeatable(calls: list[_Call]) -> bool | None:
@@ -652,20 +681,16 @@ def _same_response(x: Observation, y: Observation) -> bool:
 
 
 def _described(call: _Call) -> str:
+    """What a call that showed no code returned, quoting none of its answer."""
     if call.observation is None:
-        return "not answered"
+        return "was not answered"
     passages = call.passages
     reported = (
         "no passages"
         if not passages
         else f"{len(passages)} passage(s), none holding its code or its document's id"
     )
-    return f"{_quote(call.observation.answer)} with {reported}"
-
-
-def _quote(text: str) -> str:
-    flat = " ".join(text.split())
-    return repr(flat if len(flat) <= _SEEN_CHARS else flat[:_SEEN_CHARS] + "…")
+    return f"answered without the probe's code, with {reported}"
 
 
 def _unique(items: Sequence[str]) -> list[str]:

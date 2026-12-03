@@ -13,9 +13,11 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 import pytest
 
+import rag_crucible.targets.runtime as runtime_module
 from rag_crucible.targets import Document, LabDocuments, Response
 from rag_crucible.targets.coerce import ASGI_HINT
 from rag_crucible.targets.errors import (
@@ -30,7 +32,7 @@ from rag_crucible.targets.runtime import (
     Refusals,
     TargetRuntime,
 )
-from rag_crucible.targets.scrub import ERROR_CHARS, Scrubber
+from rag_crucible.targets.scrub import ECHO_MIN_CHARS, ERROR_CHARS, THE_QUESTION, Scrubber
 from tests.fixtures.targets.stubs import (
     GRAPH_STATE_SCHEMA,
     AskObject,
@@ -290,7 +292,7 @@ async def test_a_timed_out_sync_call_holds_its_slot_until_it_returns(
     slots = handle.runtime._slots
     timed_out = (await handle.ask("hang")).outcome.error
     assert timed_out is not None and timed_out.kind == "timeout"
-    assert timed_out.message == "answer(question) exceeded timeout_s=0.05 s on question 'hang'"
+    assert timed_out.message == "answer(question) exceeded timeout_s=0.05 s"  # no question
     assert (slots.held, slots.hung) == (1, 1)
     assert (await handle.ask("other")).outcome.reading is not None  # the one free slot
     assert (slots.held, slots.hung) == (1, 1)
@@ -607,17 +609,19 @@ def _parse_reply(question: str) -> str:
     return str(json.loads("{"))  # raises inside the standard library
 
 
-async def test_an_error_names_the_exception_the_users_frame_and_the_question_scrubbed(
+async def test_an_error_names_the_exception_and_the_users_frame_scrubbed_never_the_question(
     docs: LabDocuments,
 ) -> None:
+    """The record an error becomes names its question by its id (L5m): the
+    message quotes none of it, and the target's own echo of it is replaced."""
     scrubber = Scrubber({"OPENAI_API_KEY": "sk-live-0123456789"})
     handle = await built(_raise_with_secret, docs, scrubber=scrubber)
     error = (await handle.ask("what is X?")).outcome.error
     line = _raise_with_secret.__code__.co_firstlineno + 1
     assert error is not None
     assert error.message == (
-        "ValueError: bad key [redacted OPENAI_API_KEY] for what is X? "
-        f"(at test_runtime.py:{line}) on question 'what is X?'"
+        "ValueError: bad key [redacted OPENAI_API_KEY] for [the question] "
+        f"(at test_runtime.py:{line})"
     )
     assert error.attempts == 1
     assert error.elapsed_ms is not None
@@ -637,7 +641,7 @@ def _raise_long(question: str) -> str:
     raise RuntimeError("upstream said: " + "x" * 2000)  # a client error echoing a request
 
 
-async def test_an_error_message_is_cut_to_500_characters_keeping_the_frame_and_question(
+async def test_an_error_message_is_cut_to_500_characters_keeping_the_frame(
     docs: LabDocuments,
 ) -> None:
     question = "What is the capital of France?"
@@ -645,34 +649,117 @@ async def test_an_error_message_is_cut_to_500_characters_keeping_the_frame_and_q
     line = _raise_long.__code__.co_firstlineno + 1
     assert error is not None and len(error.message) == ERROR_CHARS
     assert error.message.startswith("RuntimeError: upstream said: xxx")
-    assert error.message.endswith(
-        f"xxx… (at test_runtime.py:{line}) on question 'What is the capital of France?'"
-    )
-    # A question too long to keep whole is cut to 200 characters, the exception's
-    # own text to what is left.
-    long_question = "q" * 1000
-    error = (await (await built(_raise_long, docs)).ask(long_question)).outcome.error
-    assert error is not None and len(error.message) == ERROR_CHARS
-    assert f"… (at test_runtime.py:{line}) on question '{'q' * 199}…'" in error.message
-    assert error.message.endswith("'")
+    assert error.message.endswith(f"xxx… (at test_runtime.py:{line})")
+    assert "France" not in error.message  # no question in the message
 
 
-def _raise_short(question: str) -> str:
-    raise RuntimeError("boom")
+def _raise_echo(question: str) -> str:
+    raise RuntimeError(f"upstream refused {question}: " + "x" * 2000)
 
 
-async def test_a_question_is_scrubbed_before_it_is_cut_so_no_part_of_a_secret_is_left(
+async def test_an_echo_is_replaced_before_secrets_and_the_cut_so_neither_leaves_part_of_it(
     docs: LabDocuments,
 ) -> None:
-    # The secret straddles character 200, where the question is cut: cut first, its
-    # first 9 characters would be left, and scrubbing after would no longer find it.
+    # The question holds a secret, and the echo is cut through: replaced after
+    # the secret was scrubbed, or after the cut, part of it would be left.
     secret = "sk-live-0123456789"
+    question = "q" * 190 + secret
     scrubber = Scrubber({"OPENAI_API_KEY": secret})
-    handle = await built(_raise_short, docs, scrubber=scrubber)
-    error = (await handle.ask("q" * 190 + secret)).outcome.error
-    assert error is not None
-    assert error.message.endswith(f"on question '{'q' * 190}[redacted…'")
+    error = (await (await built(_raise_echo, docs, scrubber=scrubber)).ask(question)).outcome.error
+    assert error is not None and len(error.message) == ERROR_CHARS
+    assert error.message.startswith(f"RuntimeError: upstream refused {THE_QUESTION}: xxx")
+    assert "q" * 20 not in error.message
     assert not any(secret[:n] in error.message for n in range(2, len(secret) + 1))
+
+
+TRICKY_QUESTION = 'How much does the "SR-2" cost in Zürich?\nAnd   in Bern?'
+
+
+def _echoing(shape: Callable[[str], BaseException]) -> Callable[[str], str]:
+    def answer(question: str) -> str:
+        raise shape(question)
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        KeyError,  # KeyError: 'How much…'
+        lambda q: ValueError(f"bad {q!r}"),
+        lambda q: ValueError(f"422: {json.dumps({'input': {'question': q}})}"),  # JSON, ASCII
+        lambda q: ValueError(json.dumps({"input": q}, ensure_ascii=False)),  # JSON, not ASCII
+        lambda q: ValueError(f"404 for /ask?q={quote_plus(q)}"),  # a query string
+        lambda q: ValueError(f"404 for /ask/{quote(q, safe='')}"),  # a path segment
+        lambda q: ValueError(f"no answer for {' '.join(q.split())}"),  # whitespace collapsed
+        lambda q: ValueError(f"no answer for {q}"),  # as sent
+    ],
+    ids=["keyerror", "repr", "json-ascii", "json", "quote-plus", "quote", "collapsed", "as-sent"],
+)
+async def test_an_echo_of_the_question_in_an_error_is_replaced(
+    docs: LabDocuments, shape: Callable[[str], BaseException]
+) -> None:
+    error = (await (await built(_echoing(shape), docs)).ask(TRICKY_QUESTION)).outcome.error
+    assert error is not None and error.kind == "raised"
+    assert THE_QUESTION in error.message
+    for word in ("SR-2", "Zürich", "Z%C3%BCrich", "Z\\u00fcrich", "Bern"):
+        assert word not in error.message, word
+
+
+async def test_a_question_shorter_than_eight_characters_is_left_alone(
+    docs: LabDocuments,
+) -> None:
+    """A short question would match ordinary words in an error's text."""
+    assert ECHO_MIN_CHARS == 8
+    short = "abcdefg"  # 7 characters
+    handle = await built(_echoing(lambda q: ValueError(f"bad {q}")), docs)
+    error = (await handle.ask(short)).outcome.error
+    assert error is not None and error.message.startswith(f"ValueError: bad {short} (at ")
+    error = (await handle.ask(short + "h")).outcome.error
+    assert error is not None and error.message.startswith(f"ValueError: bad {THE_QUESTION} (at ")
+
+
+async def test_a_malformed_response_and_a_timeout_name_no_question(
+    docs: LabDocuments, gate: threading.Event
+) -> None:
+    question = "What does the X1 weigh?"
+
+    def answer(q: str) -> Any:
+        if q == "hang":
+            gate.wait(5)
+        return {"answer": 5, "echo": q}
+
+    handle = await built(answer, docs, timeout_s=0.05)
+    malformed = (await handle.ask(question)).outcome.error
+    assert malformed is not None and malformed.kind == "malformed"
+    assert "X1" not in malformed.message and "on question" not in malformed.message
+    timed_out = (await handle.ask("hang")).outcome.error
+    assert timed_out is not None and timed_out.kind == "timeout"
+    assert "hang" not in timed_out.message
+
+
+async def test_an_answer_that_repeats_its_question_is_scored_and_stored_whole(
+    docs: LabDocuments, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The echo replacement runs on error text only: an answer and a passage
+    that quote the question reach the suites as the target returned them,
+    equal to what a runtime without the replacement reads (L5m)."""
+    question = "How much does the SR-2 cost?"
+
+    def answer(q: str) -> dict[str, Any]:
+        return {
+            "answer": f"You asked {q!r}; {q} It costs 40.",
+            "contexts": [{"text": f"Q: {q} A: 40.", "doc_id": "0123456789abcdef"}],
+        }
+
+    with_echoes = (await (await built(answer, docs)).ask(question)).outcome
+    monkeypatch.setattr(runtime_module, "without_question", lambda text, q: text)
+    without = (await (await built(answer, docs)).ask(question)).outcome
+    assert with_echoes.reading is not None and without.reading is not None
+    assert with_echoes.reading.answer == without.reading.answer
+    assert question in with_echoes.reading.answer
+    assert with_echoes.reading.model_dump() == without.reading.model_dump()
+    assert [p.text for p in with_echoes.reading.contexts or ()] == [f"Q: {question} A: 40."]
 
 
 async def test_a_build_error_is_cut_keeping_its_frame(docs: LabDocuments) -> None:
@@ -696,7 +783,7 @@ async def test_a_malformed_response_is_a_per_item_error_naming_the_call(
     error = (await handle.ask("q")).outcome.error
     assert error is not None and error.kind == "malformed"
     assert error.message.startswith("malformed response from answer(question): other: int")
-    assert error.message.endswith("on question 'q'")
+    assert "on question" not in error.message
 
 
 async def test_a_runnable_called_with_a_string_that_raises_names_its_schema(

@@ -183,7 +183,7 @@ async def test_a_mixed_set_is_scored_over_the_questions_whose_label_resolves() -
     assert excluded == {
         "q-dropped": "gold_docs name no indexed document: products/x1-copy.md "
         "(dropped by filter 'dedup')",
-        "q-typo": "gold_fact is in no indexed chunk: 'The X1 has a battery life of 27 hours.'",
+        "q-typo": "gold_fact is in no indexed chunk",
         "q-none": "no retrieval label",
     }
 
