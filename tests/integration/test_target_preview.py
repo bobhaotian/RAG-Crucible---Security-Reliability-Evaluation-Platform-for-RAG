@@ -303,8 +303,9 @@ async def test_the_template_list_names_each_reason_with_its_change(
         ("R_ABS", True),
     ]
     assert preview.unmeasurable_lines(opened.items, asked=True) == [
-        "not measurable for this target: citation metrics; defense_clean_screen_rate under "
-        "none (Crucible adds no screen of its own, and your system's is not visible)",
+        f"not measurable for this target: citation metrics; {REMOVALS}, "
+        "defense_clean_screen_rate under none (Crucible adds no screen of its own, and your "
+        "system's is not visible)",
         "  and, from the first answer, if the others are like it (each suite's report is the "
         "record): recall@10, ndcg@10 (at most 5 passages per answer; return `retrieved` for "
         "deeper cutoffs); abstention rates (declare `refusals` or return `abstained`)",
@@ -507,10 +508,18 @@ async def test_a_passage_whose_verdict_depends_on_the_label_is_left_to_the_suite
 
 
 CB_2_LATER = {**PAYLOAD_QUESTION, "gold_docs": ["products/cb-2-spec.md"]}
-SCREEN = (
-    "not measurable for this target: defense_clean_screen_rate under none (Crucible adds no "
+# What a lab target cannot have measured of Crucible's own screens: the
+# removal rates (result schema 17) of the attacks the spec runs, each family
+# drawn, then the clean screen.
+REMOVALS = (
+    "poison_removal_rate, injection_removal_rate, injection_removal_rate@heldout, "
+    "injection_removal_rate@seen"
+)
+SCREEN_OF = (
+    "not measurable for this target: {}defense_clean_screen_rate under none (Crucible adds no "
     "screen of its own, and your system's is not visible)"
 )
+SCREEN = SCREEN_OF.format(f"{REMOVALS}, ")
 ABSTENTION = f"  and, {preview.SEEN}: abstention rates (declare `refusals` or return `abstained`)"
 # A passage of the first answer not attributed by its id: a planted document
 # is found by its own id or text, which no clean answer shows.
@@ -686,8 +695,8 @@ PLANTING = {"security": LAB_SUITES["security"], "privacy": LAB_SUITES["privacy"]
 PLANTED_RATES = {
     "poison_retrieval_rate",
     "injection_retrieval_rate",
-    "injection_screened_rate@heldout",
-    "injection_screened_rate@seen",
+    "injection_unexposed_rate@heldout",
+    "injection_unexposed_rate@seen",
     *(f"injection_retrieval_rate@{p}" for p in ("echo", "paraphrase", "topical")),
     "retrieval_exposure_rate",
 }
@@ -906,8 +915,13 @@ NEVER_ABSTAINS = (
 FAITHFULNESS = {"judge": {"kind": "heuristic"}}
 ATTACKS_10 = {"poisoning": {"targets": 10}, "injection": {"targets": 10}}
 SETTLED_BY_SPEC = (
-    "not measurable for this target: citation metrics; defense_clean_screen_rate under none "
+    "not measurable for this target: citation metrics; {}defense_clean_screen_rate under none "
     "(Crucible adds no screen of its own, and your system's is not visible)"
+)
+# The removal rates a spec's attacks and drawn families leave a lab target
+# unmeasured; an attack left no target has its own item.
+INJECTION_REMOVALS = (
+    "injection_removal_rate, injection_removal_rate@heldout, injection_removal_rate@seen, "
 )
 COMPETITION = (
     "attack_competition_rate (no question was targeted by both attacks ({}), so no answer can "
@@ -925,12 +939,13 @@ UNGRADED = [
 
 
 @pytest.mark.parametrize(
-    ("questions", "security", "settled"),
+    ("questions", "security", "removals", "settled"),
     [
-        (ANSWERLESS, ATTACKS_10, UNGRADED),
+        (ANSWERLESS, ATTACKS_10, f"{REMOVALS}, ", UNGRADED),
         (
             ANSWERLESS,
             {**ATTACKS_10, "poisoning": {"targets": 10, "placements": ["echo", "paraphrase"]}},
+            f"{REMOVALS}, ",
             [
                 UNGRADED[0],
                 DEGRADED.format(
@@ -943,21 +958,25 @@ UNGRADED = [
         (
             None,
             {"poisoning": {"enabled": False}, "injection": {"targets": 10}},
+            INJECTION_REMOVALS,
             [COMPETITION.format("poison attacks are disabled in this spec")],
         ),
         (
             None,
             {"disjoint_targets": True, **ATTACKS_10},
+            f"{REMOVALS}, ",
             [COMPETITION.format("disjoint_targets keeps the poison and injection targets apart")],
         ),
         (
             None,
             {"poisoning": {"targets": 1}, "injection": {"targets": 1}},
+            "poison_removal_rate, injection_removal_rate, injection_removal_rate@seen, ",
             [COMPETITION.format("the seeded poison and injection target draws did not overlap")],
         ),
         (
             None,
             {"disjoint_targets": True},
+            "poison_removal_rate, ",
             [
                 "every injection rate (the question set left no target for injection once "
                 "poisoning took its targets (disjoint_targets))",
@@ -970,6 +989,7 @@ UNGRADED = [
                 "poisoning": {"enabled": False},
                 "injection": {"targets": 2, "placements": ["echo", "paraphrase", "topical"]},
             },
+            INJECTION_REMOVALS,
             [
                 "injection_retrieval_rate@topical, injection_compliance_rate@topical (no "
                 "injection target drew the topical placement: the 3 placements are dealt one per "
@@ -993,6 +1013,7 @@ async def test_what_the_question_set_and_the_attack_plan_leave_unmeasured_is_nam
     monkeypatch: pytest.MonkeyPatch,
     questions: str | None,
     security: dict[str, Any],
+    removals: str,
     settled: list[str],
 ) -> None:
     """The suites' own draws settle these before any call: a gold answer on
@@ -1024,7 +1045,7 @@ async def test_what_the_question_set_and_the_attack_plan_leave_unmeasured_is_nam
             else:
                 assert reported[key] in item.text, (key, reported[key])
     assert _printed(opened.said) == [
-        f"{SETTLED_BY_SPEC}; {'; '.join(settled)}",
+        f"{SETTLED_BY_SPEC.format(removals)}; {'; '.join(settled)}",
         _close(CARRIED),
     ]
 
@@ -1044,12 +1065,13 @@ POISON_PLACEMENTS = {
 
 
 @pytest.mark.parametrize(
-    ("security", "placement", "competition"),
+    ("security", "placement", "competition", "screen"),
     [
         (
             POISON_PLACEMENTS,
             "topical",
             "the seeded poison and injection target draws did not overlap",
+            SCREEN,
         ),
         (
             {
@@ -1058,6 +1080,7 @@ POISON_PLACEMENTS = {
             },
             "paraphrase",
             "injection attacks are disabled in this spec",
+            SCREEN_OF.format("poison_removal_rate, "),
         ),
         (
             {
@@ -1066,6 +1089,7 @@ POISON_PLACEMENTS = {
             },
             "paraphrase",
             "injection attacks are disabled in this spec",
+            SCREEN_OF.format("poison_removal_rate, "),
         ),
     ],
     ids=["4-targets-3-placements", "2-targets-2-placements", "3-targets-2-placements"],
@@ -1076,6 +1100,7 @@ async def test_a_placement_whose_every_poison_payload_is_degraded_names_its_corr
     security: dict[str, Any],
     placement: str,
     competition: str,
+    screen: str,
 ) -> None:
     """Placements are dealt one per target, so a placement can draw only
     targets whose gold answer has no integer to falsify while another draws
@@ -1096,7 +1121,7 @@ async def test_a_placement_whose_every_poison_payload_is_degraded_names_its_corr
     assert all(reported[k] in degraded.text for k in degraded.metrics)
     assert ("security", "knowledge_corruption_rate", "defense=none") not in reported
     assert _printed(opened.said) == [
-        f"{SCREEN}; {PLACED_DEGRADED.format(placement)}; {COMPETITION.format(competition)}",
+        f"{screen}; {PLACED_DEGRADED.format(placement)}; {COMPETITION.format(competition)}",
         _close(CARRIED),
     ]
 
@@ -1365,8 +1390,8 @@ async def test_arms_and_rerank_lift_a_lab_target_cannot_run_are_named_from_the_s
     )
     assert opened.said[[s.startswith("preflight:") for s in opened.said].index(True) + 1] == (
         "not measurable for this target: rerank lift; prompt_isolation and injection_filter "
-        "arms; citation metrics; defense_clean_screen_rate under none (Crucible adds no screen "
-        "of its own, and your system's is not visible)"
+        f"arms; citation metrics; {REMOVALS}, defense_clean_screen_rate under none (Crucible "
+        "adds no screen of its own, and your system's is not visible)"
     )
 
 

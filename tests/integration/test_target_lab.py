@@ -612,7 +612,7 @@ async def test_a_joined_context_is_grounded_but_never_attributed(tmp_path: Path)
         m = _metric(result, "security", name)
         assert m.state == "unsupported" and m.reason == reasons.r_attr(4, 4), name
     for family in ("seen", "heldout"):  # a cut inherits its parent's state and reason
-        cut = _metric(result, "security", f"injection_screened_rate@{family}", "defense=none")
+        cut = _metric(result, "security", f"injection_unexposed_rate@{family}", "defense=none")
         assert cut.reason == reasons.r_attr(4, 4)
     # gold_docs labels need attribution too: undecided, so unsupported.
     qa = tmp_path / "qa.jsonl"

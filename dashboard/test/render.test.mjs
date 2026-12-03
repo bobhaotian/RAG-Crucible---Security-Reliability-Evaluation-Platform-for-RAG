@@ -45,6 +45,9 @@ const PER_ARM = [
   "injection_compliance_rate@heldout",
   "injection_screened_rate@seen",
   "injection_screened_rate@heldout",
+  // Result schema 17 writes these in the screened rate's place.
+  "injection_unexposed_rate@seen",
+  "injection_unexposed_rate@heldout",
   "poison_compromise_rate",
   "injection_compromise_rate",
   // An external target's (result schema 14), which runs the none arm alone.
@@ -59,6 +62,11 @@ const PER_ARM = [
   "knowledge_corruption_rate@echo",
   "knowledge_corruption_rate@topical",
   "injection_compliance_rate@paraphrase",
+  // Removal rates (result schema 17), after the placement cuts.
+  "poison_removal_rate",
+  "injection_removal_rate",
+  "injection_removal_rate@seen",
+  "injection_removal_rate@heldout",
 ];
 
 /** Every metric a run can emit, as [suite, name, variant]: each catalogued

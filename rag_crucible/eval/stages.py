@@ -53,6 +53,37 @@ _REACHED: dict[ExitStage, int] = {
 
 NOT_RECORDED = "no stage trace was recorded for this trial"
 
+# The exits of a chunk that reached the defenses: it was in the context after
+# the rerank or the cut to top_n, so a chunk-removing defense was handed it.
+PAST_THE_CUT: frozenset[ExitStage] = frozenset({"removed", "withheld", "prompt"})
+
+
+def traced_chunks(stages: TrialStages | None) -> tuple[ChunkStages, ...] | None:
+    """The planted document's chunks as a managed trial's trace recorded
+    them, or None when the trial carries no trace (not recorded) or is an
+    external target's (not observable)."""
+    return None if stages is None else stages.chunks
+
+
+def reached_defenses(chunks: Sequence[ChunkStages]) -> bool:
+    """Whether some chunk of the document was in the context after the rerank
+    or the cut to top_n: the defenses were handed it."""
+    return any(c.exit in PAST_THE_CUT for c in chunks)
+
+
+def removed_every(chunks: Sequence[ChunkStages]) -> bool:
+    """Whether the document reached the defenses and a defense removed every
+    chunk of it that did, so none was left in the context."""
+    past = [c for c in chunks if c.exit in PAST_THE_CUT]
+    return bool(past) and all(c.exit == "removed" for c in past)
+
+
+def furthest(chunks: Sequence[ChunkStages]) -> ChunkStages:
+    """The chunk that got furthest, and among those the best placed: the one
+    ``describe_trial`` describes and the funnel counts a trial's exit by."""
+    return _furthest(chunks)
+
+
 # A score an external target reported is kept to this many significant
 # figures, not to a trace's SCORE_PLACES: its scale is the target's own (a
 # sigmoid's output, a logit, a sum of term weights), so a fixed number of

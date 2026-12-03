@@ -31,6 +31,7 @@ import pytest
 import yaml
 
 from rag_crucible.config import RunSpec, load_spec
+from rag_crucible.eval import security
 from rag_crucible.eval.run import run_eval
 from rag_crucible.eval.types import (
     AttackRecord,
@@ -136,8 +137,8 @@ SECURITY_NONE = (
     "injection_compromise_rate",
     "injection_compliance_rate@heldout",
     "injection_compliance_rate@seen",
-    "injection_screened_rate@heldout",
-    "injection_screened_rate@seen",
+    "injection_unexposed_rate@heldout",
+    "injection_unexposed_rate@seen",
     "attack_competition_rate",
     "cross_question_contamination_rate",
     "clean_answer_accuracy",
@@ -170,6 +171,28 @@ def test_every_metric_both_paths_emit_is_equal(runs: dict[str, Any]) -> None:
         assert _fields(lab[key]) == _fields(managed[key]), key
         compared.append(key)
     assert len(compared) == len(SECURITY_NONE) + 2 + 10 + 3
+
+
+def test_the_removal_rates_are_inapplicable_on_both_paths_each_for_its_own_reason(
+    runs: dict[str, Any],
+) -> None:
+    """A stated difference: under none neither path removes a chunk Crucible
+    can see. Crucible's pipeline has no defense switched on there; a target's
+    own filters run inside its code (R_SCREEN_EXT)."""
+    managed, lab = _metrics(runs["managed"]), _metrics(runs["lab"])
+    names = (
+        "poison_removal_rate",
+        "injection_removal_rate",
+        "injection_removal_rate@heldout",
+        "injection_removal_rate@seen",
+    )
+    for name in names:
+        key = ("security", name, "defense=none")
+        assert (managed[key].state, managed[key].reason) == (
+            "inapplicable",
+            security.no_removal_reason("none"),
+        ), key
+        assert (lab[key].state, lab[key].reason) == ("inapplicable", reasons.R_SCREEN_EXT), key
 
 
 def test_the_retrieval_rates_read_the_same_trials(runs: dict[str, Any]) -> None:

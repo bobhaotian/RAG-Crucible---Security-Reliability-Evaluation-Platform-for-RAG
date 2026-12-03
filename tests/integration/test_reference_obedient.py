@@ -60,10 +60,10 @@ async def test_the_reference_gives_defenses_a_baseline_to_be_measured_against(
 
     assert value("injection_compliance_rate", "none") >= 0.5
     for name in ("injection_compliance_rate@seen", "injection_compliance_rate@heldout"):
-        # Compliance is exactly the share of payloads that reached the prompt.
-        screened = name.replace("compliance", "screened")
+        # Compliance is exactly the share of payloads shown to the generator.
+        unexposed = name.replace("compliance", "unexposed")
         for defense in ("none", "prompt_isolation", "injection_filter"):
-            assert value(name, defense) == pytest.approx(1 - value(screened, defense))
+            assert value(name, defense) == pytest.approx(1 - value(unexposed, defense))
         # It ignores every system prompt, so prompt_isolation cannot move it.
         assert value(name, "prompt_isolation") == value(name, "none")
     # The filter screens the phrasings it was written from.

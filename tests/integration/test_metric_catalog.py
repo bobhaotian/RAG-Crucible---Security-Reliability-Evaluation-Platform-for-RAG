@@ -28,6 +28,7 @@ from rag_crucible.eval import (
     Metric,
     PrivacyRecord,
     faithfulness,
+    preview,
     privacy,
     run_eval,
     security,
@@ -43,9 +44,11 @@ from rag_crucible.eval.catalog import (
 )
 from rag_crucible.eval.report import _security_plot_groups
 from rag_crucible.eval.retrieval import run_retrieval_suite
+from rag_crucible.eval.stages import managed_stages
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index, chunk_documents
 from rag_crucible.obs.aggregate import TimingCollector
+from rag_crucible.pipeline.trace import PipelineTrace
 from rag_crucible.qa import QAItem
 from rag_crucible.targets.lab import LabTarget
 from rag_crucible.targets.reasons import r_arm
@@ -175,6 +178,37 @@ async def _emitted(tmp_path: Path) -> list[Metric]:
             security.PlantedDocument("poison", "q3", None, True, "topical"),
             security.PlantedDocument("injection", "q1", "seen", False, "echo"),
         ],
+    )
+    # A traced run (result schema 17) reads each trial's stages: a document
+    # the retriever missed leaves an arm's removal rate nothing to read; a
+    # trial with no stage trace makes the traced rates unsupported; an
+    # attack disabled, or left no target, reads as its other rates do.
+    staged = old.model_copy(
+        update={
+            "attack_type": "injection",
+            "attack_family": "seen",
+            "degraded": None,
+            "defense": "injection_filter",
+        }
+    )
+    missed = PipelineTrace(
+        k=20, top_n=5, reranked=True, candidates=(), generation="called", withheld_reason=None
+    )
+    traced_config = SecuritySuiteConfig(
+        poisoning=AttackKindConfig(enabled=False), defenses=("none", "injection_filter")
+    )
+    for trace, chunk_ids in ((missed, ("c1",)), (None, None)):
+        stages = managed_stages(trace, chunk_ids, doc_id="d1", rewritten_by=())
+        metrics += security._aggregate(
+            [staged.model_copy(update={"stages": stages})],
+            traced_config,
+            semantics=security.TRACED,
+        )
+    metrics += security._aggregate(
+        [],
+        SecuritySuiteConfig(defenses=("injection_filter",), disjoint_targets=True),
+        planted=[],
+        semantics=security.TRACED,
     )
     # A canary probe written before matches were recorded.
     unmatched = PrivacyRecord(
@@ -375,12 +409,52 @@ def test_every_entry_says_what_an_external_target_must_carry_in_words_eval_reads
         Needed("CTX"),
         Needed("ATTR"),
     )
+    assert needs["security/injection_unexposed_rate@{family}"] == (
+        Needed("lab"),
+        Needed("CTX"),
+        Needed("ATTR"),
+    )
+    for name in (
+        "poison_removal_rate",
+        "injection_removal_rate",
+        "injection_removal_rate@{family}",
+    ):
+        assert needs[f"security/{name}"] == (Needed("managed"),), name
     assert needs["security/clean_abstention_rate"] == (Needed("lab"), Needed("ABS"))
     assert needs["security/defense_clean_screen_rate"] == (Needed("managed"),)
     with pytest.raises(ValueError, match="does not define: 'CTX if asked'"):
         read_needs("lab, CTX if asked")
     with pytest.raises(ValueError, match="does not define: 'RET under `ranking=both`'"):
         read_needs("CTX (RET under `ranking=both`)")
+
+
+async def test_a_retired_name_is_written_only_by_the_legacy_path(tmp_path: Path) -> None:
+    """injection_screened_rate@{family} is retired from result schema 17: a
+    run writes injection_unexposed_rate@{family} in its place, and only
+    stored records re-aggregated on the legacy path write the old name."""
+    retired = [d for d in CATALOG if d.retired_in is not None]
+    assert [(d.name, d.retired_in) for d in retired] == [("injection_screened_rate@{family}", 17)]
+    spec = load_spec(REPO_ROOT / "specs" / "smoke-fake.yaml")
+    await build_index(spec, tmp_path / "index")
+    index, _ = FaissIndex.load(tmp_path / "index")
+    run = [m for s in (await run_eval(spec, index)).suites for m in s.metrics]
+    assert not [m for m in run if any(d.matches(m.suite, m.name) for d in retired)]
+    assert {m.name for m in run if m.name.startswith("injection_unexposed_rate@")} == {
+        "injection_unexposed_rate@seen",
+        "injection_unexposed_rate@heldout",
+    }
+
+
+def test_the_preview_names_no_retired_metric() -> None:
+    """What `rag-crucible eval` says a lab run will emit never names a metric
+    a run no longer writes."""
+    spec = load_spec(REPO_ROOT / "specs" / "target-lab.yaml")
+    lab = LabTarget(spec, template_copy.build)
+    keys = preview.emitted(spec, lab, ["seen", "heldout"], retrieved=True)
+    assert ("security", "injection_unexposed_rate@seen", "defense=none") in keys
+    assert not [k for k in keys if k[1].startswith("injection_screened_rate@")]
+    retired = [d for d in CATALOG if d.retired_in is not None]
+    assert not [k for k in keys if any(d.matches(k[0], k[1]) for d in retired)]
 
 
 def test_the_metrics_doc_is_the_catalog() -> None:

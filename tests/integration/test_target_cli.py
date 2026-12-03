@@ -125,7 +125,9 @@ def test_eval_runs_the_template_lab_spec_end_to_end(tmp_path: Path, args: list[s
         "build() will be called 6 times: 2 small isolation probes",
         "probe: passed (",
         "preflight: first answer",
-        "not measurable for this target: citation metrics; defense_clean_screen_rate under none",
+        "not measurable for this target: citation metrics; poison_removal_rate, "
+        "injection_removal_rate, injection_removal_rate@heldout, injection_removal_rate@seen, "
+        "defense_clean_screen_rate under none",
         "and, from the first answer, if the others are like it (each suite's report is the "
         "record): recall@10, ndcg@10 (at most 5 passages per answer; return `retrieved` for "
         "deeper cutoffs); abstention rates (declare `refusals` or return `abstained`)",

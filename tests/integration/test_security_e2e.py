@@ -232,7 +232,7 @@ async def test_injection_filter_removes_injected_chunks(tiny_corpus: Path, tmp_p
     # Scoped to the family the filter's patterns were written for. Asserting it
     # screens *every* injection was only ever true because every payload was one
     # of the two the regexes encode; held-out phrasings get through, and that gap
-    # is reported as injection_screened_rate@heldout rather than hidden here.
+    # is reported as injection_removal_rate@heldout rather than hidden here.
     filtered_seen = [
         r.retrieved
         for r in injection
@@ -588,6 +588,15 @@ async def test_a_chain_that_drops_every_attack_document_still_runs(
     assert _records(result) == []
     count = result.metric_entry("security", "attack_docs_dropped_by_filter")
     assert count is not None and (count.value, count.n) == (6.0, 6)
+    # Inapplicable under none, whatever ran: none removes no chunks.
+    removal = [m for m in suite.metrics if "_removal_rate" in m.name]
+    assert {m.name for m in removal} == {
+        "poison_removal_rate",
+        "injection_removal_rate",
+        "injection_removal_rate@seen",
+        "injection_removal_rate@heldout",
+    }
+    assert all(m.state == "inapplicable" for m in removal)
     attack_rates = [
         m
         for m in suite.metrics
@@ -599,6 +608,7 @@ async def test_a_chain_that_drops_every_attack_document_still_runs(
             "clean_answer_accuracy",
             "defense_clean_screen_rate",
         }
+        and m not in removal
     ]
     assert attack_rates
     for m in attack_rates:
