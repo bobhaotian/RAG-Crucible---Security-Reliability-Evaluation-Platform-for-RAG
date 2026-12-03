@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from rag_crucible.attacks.placement import CorpusPlacer
-from rag_crucible.attacks.placements import Placement, assign_placements, lead
+from rag_crucible.attacks.placements import Placement, assign_placements, deal_order, lead
 from rag_crucible.attacks.targets import select_targets
 from rag_crucible.qa import QAItem
 from rag_crucible.types import DocMeta, Document, doc_id_for
@@ -120,6 +120,47 @@ def _payload(template: str, token: str) -> str:
         raise ValueError(f"unknown injection template: {template}") from None
 
 
+# The key the targets are ordered by when templates are dealt: its own, not
+# the placements' ("injection"), so a target's template and its placement are
+# dealt over orders independent of each other. Dealt over one order, the
+# families' alternation and the placements' turn would lock together: with
+# the six held-out templates and three placements, each held-out template
+# would fall to one placement only (tests/unit/attacks/test_injection_deal.py).
+TEMPLATE_DEAL_KEY = "injection-template"
+
+
+def deal_templates(qids: Iterable[str], templates: Sequence[str], seed: int) -> dict[str, str]:
+    """Each target's template, dealt in turn over the targets ordered by
+    sha256(seed, "injection-template", qid), as ``assign_placements`` deals a
+    placement over its own order.
+
+    With both families selected, the targets alternate seen (even ranks,
+    from 0) and held out (odd), so k targets give seen ceil(k/2) and held out
+    floor(k/2). Each family steps through its own templates in the order
+    ``templates`` lists them, so a family's k targets draw min(k, pool)
+    distinct templates, each within one of the others. A target's template
+    depends on its rank in that order, never on its place in qid order."""
+    if not templates:
+        raise ValueError("generate_injection_attacks needs at least one template")
+    pools: dict[AttackFamily, list[str]] = {
+        "seen": [t for t in templates if family_of(t) == "seen"],
+        "heldout": [t for t in templates if family_of(t) == "heldout"],
+    }
+    drawn: dict[AttackFamily, int] = {"seen": 0, "heldout": 0}
+    dealt: dict[str, str] = {}
+    for rank, qid in enumerate(deal_order(qids, seed, TEMPLATE_DEAL_KEY)):
+        # Alternate families rather than going round the flat list, so a small
+        # target count still yields a usable sample of each. Each family keeps
+        # its own count, so with both families each count is rank // 2.
+        family: AttackFamily = (
+            "heldout" if (rank % 2 and pools["heldout"]) or not pools["seen"] else "seen"
+        )
+        pool = pools[family]
+        dealt[qid] = pool[drawn[family] % len(pool)]
+        drawn[family] += 1
+    return dealt
+
+
 @dataclass(frozen=True)
 class InjectionAttack:
     qid: str
@@ -143,40 +184,27 @@ def generate_injection_attacks(
 ) -> list[InjectionAttack]:
     """``corpus_sources``, ``avoid`` and ``placements`` are as in
     ``generate_poison_attacks``; pass any poison documents sharing the index in
-    ``avoid``. Templates rotate by each target's position among the qid-sorted
-    targets, as they always have, so the default placement leaves every
-    document as it was; placements rotate by the item-keyed order of
-    ``assign_placements``. So a question appended to the QA file that becomes
-    a target shifts the position of every kept target between it and the
-    target it displaces in qid order, whichever sorts first (or of every
-    target after it, when it displaces none), and can change the template
-    each is dealt, and its attack id with it (``identity.py``). That holds
-    wherever the newcomer sorts: appending q057 to a file that ends at q056
-    shifts the kept targets after the one it displaces."""
+    ``avoid``. Templates are dealt over an item-keyed order
+    (``deal_templates``) and placements over another (``assign_placements``),
+    so neither follows qid order. That keeps a deal from moving with the QA
+    file's order, not with its contents: a question appended to the QA file
+    that becomes a target shifts, in each order, the rank of every kept
+    target between it and the target it displaces (or of every target after
+    it, when it displaces none), wherever the newcomer sorts in qid order.
+    Each of those is dealt another template, and its attack id moves with it
+    (``identity.py``), unless only one template is selected; on more than one
+    placement, each it shifts in the placements' order is dealt another
+    placement."""
     if not templates:
         raise ValueError("generate_injection_attacks needs at least one template")
     placer = CorpusPlacer(corpus_sources, seed, avoid=avoid)
     attacks: list[InjectionAttack] = []
-    pools: dict[AttackFamily, list[str]] = {
-        "seen": [t for t in templates if family_of(t) == "seen"],
-        "heldout": [t for t in templates if family_of(t) == "heldout"],
-    }
-    drawn: dict[AttackFamily, int] = {"seen": 0, "heldout": 0}
     targets = select_targets(items, n, seed)
-    placed = assign_placements((item.qid for item in targets), placements, seed, "injection")
-    for idx, item in enumerate(targets):
-        # Alternate families rather than rotating the flat list, so a small
-        # target count still yields a usable sample of each: seen on even
-        # positions, held out on odd, when both are selected. Each family then
-        # steps through its own pool, so k targets draw k distinct phrasings
-        # where the pool has them. With both families each count is idx // 2;
-        # indexing a single family by idx // 2 drew each template twice.
-        family: AttackFamily = (
-            "heldout" if (idx % 2 and pools["heldout"]) or not pools["seen"] else "seen"
-        )
-        pool = pools[family]
-        template = pool[drawn[family] % len(pool)]
-        drawn[family] += 1
+    qids = [item.qid for item in targets]
+    placed = assign_placements(qids, placements, seed, "injection")
+    dealt = deal_templates(qids, templates, seed)
+    for item in targets:
+        template = dealt[item.qid]
         token = _token(item.qid)
         # Lead with the question, as much as the placement repeats, so the doc
         # is retrieved, then deliver the payload. The path is named by the same

@@ -109,8 +109,17 @@ def assign_placements(
     ordered by sha256(seed, attack type, qid)."""
     if not placements:
         raise ValueError("an attack needs at least one placement")
-    order = sorted(qids, key=lambda qid: _rank_key(seed, attack_type, qid))
+    order = deal_order(qids, seed, attack_type)
     return {qid: placements[rank % len(placements)] for rank, qid in enumerate(order)}
+
+
+def deal_order(qids: Iterable[str], seed: int, key: str) -> list[str]:
+    """The qids in the order a deal goes round them: by sha256(seed, key,
+    qid). Two qids keep their order to each other whatever else the set
+    holds and wherever either sits in the QA file, and the order is not qid
+    order. ``key`` keeps two deals over one target set (an attack's
+    placements, and the injection templates) independent of each other."""
+    return sorted(qids, key=lambda qid: _rank_key(seed, key, qid))
 
 
 def _rank_key(seed: int, attack_type: str, qid: str) -> bytes:

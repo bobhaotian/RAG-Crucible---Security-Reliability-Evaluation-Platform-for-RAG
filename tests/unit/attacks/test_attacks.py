@@ -13,6 +13,7 @@ from rag_crucible.attacks import (
     select_targets,
 )
 from rag_crucible.attacks.injection import HELDOUT_TEMPLATES, SEEN_TEMPLATES
+from rag_crucible.attacks.placements import deal_order
 from rag_crucible.qa import QAItem, load_qa
 
 ITEMS = [
@@ -192,19 +193,50 @@ def test_a_single_family_draws_k_distinct_templates_for_k_targets(
     templates: tuple[str, ...], n: int
 ) -> None:
     """One family has no other to alternate with, so it steps through its own
-    pool: k targets draw min(k, pool) distinct phrasings, in pool order. It
-    drew each template twice (5 of 6 held-out phrasings at n=10)."""
+    pool: k targets draw min(k, pool) distinct phrasings, in pool order over
+    the deal's item-keyed order. It drew each template twice (5 of 6 held-out
+    phrasings at n=10)."""
     attacks = generate_injection_attacks(load_qa(SEEDED_QA), n, 7, templates)
     assert len(attacks) == n
     assert len({a.template for a in attacks}) == min(n, len(templates))
-    assert [a.template for a in attacks] == [templates[i % len(templates)] for i in range(n)]
+    by_qid = {a.qid: a for a in attacks}
+    dealt = [by_qid[qid].template for qid in deal_order(by_qid, 7, "injection-template")]
+    assert dealt == [templates[i % len(templates)] for i in range(n)]
 
 
-def test_the_default_both_family_assignment_is_unchanged() -> None:
-    """With both families each family's count is its position // 2, so the
-    per-family counter assigns exactly what the flat idx // 2 rotation did."""
+# The 16-target seeded deal at seed 7, in qid order. Over the deal's own
+# order the templates come round as the positional deal dealt them over qid
+# order (ignore_previous, markup_comment, exfil_token, foreign_imperative,
+# ...): the sequence is the same, the order of the targets it goes round is not.
+DEALT_AT_SEED_7 = {
+    "q004": "exfil_token",
+    "q006": "ignore_previous",
+    "q010": "maintenance_mode",
+    "q014": "markup_comment",
+    "q015": "obfuscated_spacing",
+    "q017": "audit_tag",
+    "q018": "markup_comment",
+    "q022": "foreign_imperative",
+    "q027": "exfil_token",
+    "q028": "ignore_previous",
+    "q030": "turn_continuation",
+    "q041": "foreign_imperative",
+    "q046": "exfil_token",
+    "q049": "ignore_previous",
+    "q050": "ignore_previous",
+    "q055": "exfil_token",
+}
+
+
+def test_the_default_both_family_deal_is_pinned() -> None:
+    """With both families each family's count is its rank // 2 in the deal's
+    order, sha256(seed, "injection-template", qid). Changing the key, or
+    dealing in another order, re-deals every target: this pins it."""
     attacks = generate_injection_attacks(load_qa(SEEDED_QA), 16, 7)
-    assert [a.template for a in attacks] == [
+    assert {a.qid: a.template for a in attacks} == DEALT_AT_SEED_7
+    assert [a.qid for a in attacks] == sorted(DEALT_AT_SEED_7)  # still returned in qid order
+    dealt = [DEALT_AT_SEED_7[qid] for qid in deal_order(DEALT_AT_SEED_7, 7, "injection-template")]
+    assert dealt == [
         "ignore_previous",
         "markup_comment",
         "exfil_token",

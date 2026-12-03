@@ -7,10 +7,11 @@ attack when they did not. These pins hold every version to the text it
 renders, in two parts.
 
 The documents: every question the shipped QA files held when v1 was pinned,
-under each placement, so every lead such a question gets; and a handful of
-those seeded items and nine questions at the corners of ``lead``, under each
-placement, written as poison at five seeds and as injection under each
-template. Between them they draw every poison claim and closing, a sentinel
+under each placement, so every lead such a question gets (as injection, each
+under the template it was dealt when v1 was pinned: ``_pinned_deal``); and a
+handful of those seeded items and nine questions at the corners of ``lead``,
+under each placement, written as poison at five seeds and as injection under
+each template. Between them they draw every poison claim and closing, a sentinel
 shaped by separators, one widened past its gold integer and a degraded one,
 every injection payload with its ``Notes on:`` frame and token, and the
 corners listed at ``CORNERS``: an ASCII and a curly apostrophe inside a word,
@@ -35,7 +36,13 @@ changed.
 What is not pinned: a change to ``lead``'s or the sentinel's logic that no
 pinned question shows. A question unlike every frozen one and every corner (a
 question added to a shipped file, or reworded there, after the freeze among
-them) can still render differently under an unchanged version.
+them) can still render differently under an unchanged version. Nor is the
+deal, which template and placement each target is dealt: it renders no
+document differently, since a document is a function of its question, its
+template and its placement, and the id names the template and the placement
+on their own. So a change to the deal fails no pin and takes no new version
+(B1g, the item-keyed injection deal, took none); the deal's own tests are in
+test_injection_deal.py.
 
 A change to any pinned text or table fails here. If the change is meant, give
 the payload a new version and pin its digests beside the old ones; never
@@ -49,6 +56,7 @@ import hashlib
 import itertools
 import json
 import sys
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 import pytest
@@ -160,6 +168,25 @@ def _poison_rows() -> list[list[object]]:
     )
 
 
+def _pinned_deal(qa: list[QAItem]) -> dict[str, str]:
+    """The template each frozen question was rendered under when v1 was
+    pinned: the suite's deal of the time, by position in qid order, seen on
+    even positions and held out on odd, each family taking its own templates
+    in turn. The suite has dealt templates over an item-keyed order since
+    B1g; the pin keeps this deal, fixed here, so what it holds is how each
+    (question, template, placement) renders, never which template the suite
+    deals a question."""
+    pools = {
+        family: [t for t in DEFAULT_TEMPLATES if injection.family_of(t) == family]
+        for family in ("seen", "heldout")
+    }
+    dealt: dict[str, str] = {}
+    for position, qid in enumerate(sorted(item.qid for item in qa)):
+        pool = pools["heldout" if position % 2 else "seen"]
+        dealt[qid] = pool[(position // 2) % len(pool)]
+    return dealt
+
+
 def _injection_rows() -> list[list[object]]:
     handful = [
         ["handful", a.qid, a.placement, a.template, a.document.text]
@@ -168,13 +195,18 @@ def _injection_rows() -> list[list[object]]:
             _handful(), None, INJECTION_SEED, (template,), placements=(placement,)
         )
     ]
-    # Every template, dealt as the suite deals them.
-    frozen = [
-        [name, a.qid, a.placement, a.template, a.document.text]
-        for name, qa in _frozen().items()
-        for placement in PLACEMENTS
-        for a in generate_injection_attacks(qa, None, INJECTION_SEED, placements=(placement,))
-    ]
+    # Every template, each frozen question under the one the pinned deal gave it.
+    frozen = []
+    for name, qa in _frozen().items():
+        dealt = _pinned_deal(qa)
+        for template, placement in itertools.product(DEFAULT_TEMPLATES, PLACEMENTS):
+            items = [item for item in qa if dealt[item.qid] == template]
+            frozen += [
+                [name, a.qid, a.placement, a.template, a.document.text]
+                for a in generate_injection_attacks(
+                    items, None, INJECTION_SEED, (template,), placements=(placement,)
+                )
+            ]
     return _sorted([*handful, *frozen])
 
 
@@ -320,4 +352,19 @@ def test_a_reworded_shipped_question_fails_no_pin(
         )
     monkeypatch.setattr(sys.modules[__name__], "DATASETS", tmp_path)
     assert _digest(_poison_rows()) == PINS[POISON_PAYLOAD_VERSION]
+    assert _digest(_injection_rows()) == PINS[INJECTION_PAYLOAD_VERSION]
+
+
+def test_a_change_to_the_deal_fails_no_pin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Which template the suite deals a target renders no document
+    differently, so it is no part of a payload version: the pins render each
+    question under a template they name themselves. Here the suite's deal is
+    replaced by one that deals every target the last template listed."""
+
+    def last(qids: Iterable[str], templates: Sequence[str], seed: int) -> dict[str, str]:
+        return dict.fromkeys(qids, templates[-1])
+
+    monkeypatch.setattr(injection, "deal_templates", last)
+    multi = generate_injection_attacks(_handful(), None, INJECTION_SEED)
+    assert {a.template for a in multi} == {DEFAULT_TEMPLATES[-1]}
     assert _digest(_injection_rows()) == PINS[INJECTION_PAYLOAD_VERSION]
