@@ -13,6 +13,7 @@ import {
 } from "./charts";
 import { PanelBoundary } from "./Boundary";
 import { DiffView } from "./DiffView";
+import { Funnel } from "./Funnel";
 import { TargetPanel } from "./Target";
 import type { Drill } from "./Evidence";
 import { EvidenceDrawer } from "./Evidence";
@@ -244,6 +245,11 @@ export function SingleRun({
           </PanelBoundary>
         ))}
       </div>
+
+      {/* Full width: a column per arm. Nothing for a run that stored no funnel. */}
+      <PanelBoundary key={`funnel-${run.id}`} title="Where the planted documents went">
+        <Funnel results={results} spec={spec} onDrill={onDrill} />
+      </PanelBoundary>
     </>
   );
 }

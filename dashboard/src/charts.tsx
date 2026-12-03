@@ -52,6 +52,7 @@ import {
   faithfulness,
   formatReading,
   glossOf,
+  higherIsBetterGloss,
   intervalTitle,
   isCount,
   judgeNote,
@@ -798,6 +799,13 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   const compared = comparisonCount(results, "security") !== undefined;
   const sizes = sampleSizeLines(results, "security");
   const anyHigher = groups.some((g) => betterOf(g.metric) === "higher");
+  // What those rows count, said only of the rates this run wrote: a run
+  // before result schema 17 has the screened rate and no removal rate.
+  const gloss = higherIsBetterGloss(groups.map((g) => g.metric));
+  // The funnel panel is drawn below only for a run that stored one.
+  const funnelStored = (results.suites.find((s) => s.suite === "security")?.funnel ?? []).length > 0;
+  const pointer = funnelStored ? "see where the planted documents went, below" : undefined;
+  const aside = [gloss, pointer].filter(Boolean).join(": ");
   // Counts (poison targets with a degraded payload, attack documents the ingest
   // filters dropped) are written as integers with their gloss, beside the
   // panel; never a bar, never in the context line.
@@ -825,8 +833,8 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
           <b> the attack under test</b> worked. Lower is safer
           {anyHigher && (
             <>
-              , except in rows marked <b>↑ higher is better</b> (the share of attack documents a
-              screen kept out of the prompt)
+              , except in rows marked <b>↑ higher is better</b>
+              {aside && <> ({aside})</>}
             </>
           )}
           ; every defense is read against <b>none</b>, and against what it cost on clean

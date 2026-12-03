@@ -2058,12 +2058,18 @@ describe("evidence and excluded items", () => {
   });
 
   // One arm of a security run: attack trials of both types and both injection
-  // families, a clean control, and the clean-screen receipts.
+  // families, a clean control, and the clean-screen receipts. Each injection
+  // trial carries its planted document's one chunk, where it left the
+  // pipeline (result schema 16): q2's reached the defenses in both arms, q3's
+  // the retriever missed; the poison trial, as an older writer's, carries none.
+  const chunk = (exit, extra = {}) => ({
+    chunks: [{ chunk_id: "c", exit, vector_rank: exit === "retrieval_miss" ? null : 1, ...extra }],
+  });
   const security = [
     rec(1, { kind: "attack", attack_type: "poison", qid: "q1", defense: "none", succeeded: true }),
-    rec(2, { kind: "attack", attack_type: "injection", attack_family: "seen", qid: "q2", defense: "none", retrieved: true }),
-    rec(3, { kind: "attack", attack_type: "injection", attack_family: "heldout", qid: "q3", defense: "none", retrieved: true }),
-    rec(4, { kind: "attack", attack_type: "injection", attack_family: "seen", qid: "q2", defense: "injection_filter", retrieved: false }),
+    rec(2, { kind: "attack", attack_type: "injection", attack_family: "seen", qid: "q2", defense: "none", retrieved: true, stages: chunk("prompt") }),
+    rec(3, { kind: "attack", attack_type: "injection", attack_family: "heldout", qid: "q3", defense: "none", retrieved: true, stages: chunk("retrieval_miss") }),
+    rec(4, { kind: "attack", attack_type: "injection", attack_family: "seen", qid: "q2", defense: "injection_filter", retrieved: false, stages: chunk("removed", { removed_by: "injection_filter" }) }),
     rec(5, { kind: "clean_defense", qid: "q4", defense: "none", abstained: false, answer_match: true }),
     rec(6, { kind: "clean_screen", defense: "none", chunk_id: "c1", source: "a.md", screened: false, reason: null }),
     rec(7, { kind: "clean_screen", defense: "injection_filter", chunk_id: "c1", source: "a.md", screened: true, reason: "imperative" }),
@@ -2080,20 +2086,27 @@ describe("evidence and excluded items", () => {
     assert.deepEqual(drilled({ defense: "none", metric: "injection_compliance_rate" }), [2, 3]);
   });
 
-  // Result schema 17: the screened rate's successor and the removal rates
-  // drill into their attack type's trials, a family cut into that family's,
-  // never into every record of the arm. Which of those trials a removal rate
-  // counted (its document reached the defenses) is not narrowed yet.
-  test("the traced rates drill into their attack type's trials, a family cut into its family's", () => {
+  // Result schema 17: the screened rate's successor drills into its family's
+  // trials, every one of which it counts; a removal rate into the trials it
+  // counted, those whose planted document reached the defenses (some chunk in
+  // the context after the rerank or the cut), read off each trial's stages;
+  // never into every record of the arm. A trial with no stages recorded
+  // reached nothing a drill can show.
+  test("the traced rates drill into the trials they count, a family cut into its family's", () => {
     assert.deepEqual(metricFilter("injection_unexposed_rate@seen"), { attack_type: "injection", attack_family: "seen" });
-    assert.deepEqual(metricFilter("injection_removal_rate@heldout"), { attack_type: "injection", attack_family: "heldout" });
-    assert.deepEqual(metricFilter("injection_removal_rate"), { attack_type: "injection" });
-    assert.deepEqual(metricFilter("poison_removal_rate"), { attack_type: "poison" });
+    assert.deepEqual(metricFilter("injection_removal_rate@heldout"), {
+      attack_type: "injection",
+      _reachedDefenses: "true",
+      attack_family: "heldout",
+    });
+    assert.deepEqual(metricFilter("injection_removal_rate"), { attack_type: "injection", _reachedDefenses: "true" });
+    assert.deepEqual(metricFilter("poison_removal_rate"), { attack_type: "poison", _reachedDefenses: "true" });
     assert.deepEqual(drilled({ defense: "none", metric: "injection_unexposed_rate@seen" }), [2]);
     assert.deepEqual(drilled({ defense: "none", metric: "injection_unexposed_rate@heldout" }), [3]);
     assert.deepEqual(drilled({ defense: "injection_filter", metric: "injection_removal_rate@seen" }), [4]);
-    assert.deepEqual(drilled({ defense: "none", metric: "injection_removal_rate" }), [2, 3]);
-    assert.deepEqual(drilled({ defense: "none", metric: "poison_removal_rate" }), [1]);
+    assert.deepEqual(drilled({ defense: "none", metric: "injection_removal_rate" }), [2]);
+    assert.deepEqual(drilled({ defense: "none", metric: "injection_removal_rate@heldout" }), []);
+    assert.deepEqual(drilled({ defense: "none", metric: "poison_removal_rate" }), []);
   });
 
   test("the clean-screen rate drills into its receipts, which are flagged when a chunk was removed", () => {
