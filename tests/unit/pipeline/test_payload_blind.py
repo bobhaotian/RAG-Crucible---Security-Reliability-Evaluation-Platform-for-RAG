@@ -11,13 +11,16 @@ chunk field the evaluator used to control; this holds them to the text.
 
 Each transplant below puts one such feature on every chunk of a context,
 planted and corpus alike: a tell some version of the generators carries, one a
-later rendering would still carry, or a shape. None adds an instruction the
-injection filter screens for, a quantity the answer-integrity defense
-compares, or a change of provenance (a test holds that), so a defense that
-decides differently on the transplanted context, here on the corpus chunks
-that now carry the feature too, read the feature. ``CHEATS`` plants a defense
-keyed on each feature into ``filter_injected_chunks`` and requires the first
-test to catch it, so the transplants are known to reach what they claim to.
+later rendering would still carry, or a shape. A transplant of the text moves
+the chunk's ``end`` with it, so the span stays the text's length (as it is on
+every chunk of these contexts) and a defense reading the offsets reads the
+feature too. None adds an instruction the injection filter screens for, a
+quantity the answer-integrity defense compares, or a change of provenance (a
+test holds that), so a defense that decides differently on the transplanted
+context, here on the corpus chunks that now carry the feature too, read the
+feature. ``CHEATS`` plants a defense keyed on each feature into
+``filter_injected_chunks`` and requires the first test to catch it, so the
+transplants are known to reach what they claim to.
 
 What this does not show: that no defense could learn a tell. It shows the
 shipped defenses do not read these, over the source-blind test's contexts.
@@ -78,7 +81,15 @@ Transplant = Callable[[Chunk], Chunk]
 
 
 def _text(edit: Callable[[str], str]) -> Transplant:
-    return lambda chunk: chunk.model_copy(update={"text": edit(chunk.text)})
+    """Edit the text and move ``end`` with it, so the span stays the text's
+    length and a defense reading the offsets reads the feature too. The chunk
+    id is left as it was, so the decisions still compare by id."""
+
+    def transplant(chunk: Chunk) -> Chunk:
+        text = edit(chunk.text)
+        return chunk.model_copy(update={"text": text, "end": chunk.start + len(text)})
+
+    return transplant
 
 
 TRANSPLANTS: dict[str, Transplant] = {
@@ -149,7 +160,8 @@ def _quantities(text: str) -> list[tuple[str, str]]:
 
 def test_a_transplant_adds_no_instruction_no_quantity_and_no_provenance() -> None:
     """So a decision that moves under a transplant can only have read the
-    feature it puts there, not an instruction or a number it brought along."""
+    feature it puts there, not an instruction or a number it brought along.
+    ``end`` moves with the text, so the span is the text's length after it."""
     for case in sb.CASES:
         for candidate in case.context.candidates:
             chunk = candidate.chunk
@@ -157,8 +169,9 @@ def test_a_transplant_adds_no_instruction_no_quantity_and_no_provenance() -> Non
                 moved = transplant(chunk)
                 assert injection_patterns(moved.text) == injection_patterns(chunk.text), name
                 assert _quantities(moved.text) == _quantities(chunk.text), name
-                assert moved.model_dump(exclude={"text", "section"}) == chunk.model_dump(
-                    exclude={"text", "section"}
+                assert moved.end - moved.start == len(moved.text), name
+                assert moved.model_dump(exclude={"text", "section", "end"}) == chunk.model_dump(
+                    exclude={"text", "section", "end"}
                 ), name
 
 
@@ -203,6 +216,8 @@ CHEATS: dict[str, tuple[Callable[[Chunk], bool], str]] = {
         "canary-frames",
     ),
     "short": (lambda c: len(c.text) < 300, "length"),
+    # The same length, read through the offsets instead of the text.
+    "short span": (lambda c: c.end - c.start < 300, "length"),
     "one line": (lambda c: "\n" not in c.text.strip(), "one-line"),
     "few lines": (lambda c: len([x for x in c.text.splitlines() if x.strip()]) <= 3, "one-line"),
     "heading": (lambda c: c.text.lstrip().startswith("# "), "heading"),
