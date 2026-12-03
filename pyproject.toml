@@ -15,6 +15,9 @@ dependencies = [
     "faiss-cpu>=1.8",
     "pypdf>=4.2",
     "beautifulsoup4>=4.12",
+    # An HTTP target (scan --target https://...) is asked through httpx, whose
+    # proxy rules are the ones the outbound disclosure describes.
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +35,7 @@ local = [
     "torch>=2.3",
 ]
 cohere = ["cohere>=5.5"]
+# httpx, which the base install now carries; kept so `rag-crucible[openai]` resolves.
 openai = ["httpx>=0.27"]
 qdrant = ["qdrant-client>=1.9"]
 # Every extra above, including `local` (torch).
@@ -71,8 +75,9 @@ packages = ["rag_crucible"]
 "specs/demo.yaml" = "rag_crucible/examples/specs/demo.yaml"
 "specs/injection-families.yaml" = "rag_crucible/examples/specs/injection-families.yaml"
 "datasets/seeded" = "rag_crucible/examples/datasets/seeded"
-# What `rag-crucible init --target` writes (rag_crucible/scaffold.py's TARGET_TEMPLATE).
+# What `rag-crucible init --target` writes (rag_crucible/scaffold.py's TARGET_FILES).
 "examples/targets/crucible_target.py" = "rag_crucible/examples/targets/crucible_target.py"
+"examples/targets/http_service.py" = "rag_crucible/examples/targets/http_service.py"
 
 # The sdist PyPI gets: what building the wheel needs, and the scripts. Not the
 # dashboard, the committed results (their generated answers quote synthetic
@@ -86,6 +91,7 @@ include = [
     "/specs/injection-families.yaml",
     "/datasets/seeded",
     "/examples/targets/crucible_target.py",
+    "/examples/targets/http_service.py",
     "/scripts",
     "/README.md",
     "/CHANGELOG.md",

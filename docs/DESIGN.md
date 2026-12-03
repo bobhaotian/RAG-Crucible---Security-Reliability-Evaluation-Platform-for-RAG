@@ -286,8 +286,16 @@ A small shared taxonomy so the runner can be generic:
 - `ProviderAuthError` — fail fast, never retry, name the env var.
 - `ProviderRateLimitError`, `ProviderTransientError` — retried by a shared wrapper:
   capped exponential backoff + jitter, budget configurable per run, retries counted in
-  run telemetry.
-- `ProviderInvalidRequestError` — bug or bad config; fail the suite item, record it.
+  run telemetry. Once its attempts are spent, the security suite records the attack
+  trial or clean control as a `target_error` of its arm, counted in that arm's
+  `n_errors` (B1f); the suite still fails when every trial and control failed, and on
+  such an error outside them (building the attacked index embeds the attack
+  documents); the other suites fail. Crucible's own pipeline has no breaker: an outage
+  that starts after the warmup costs each remaining trial and control its full retry
+  budget, and on a spec that lists `answer_integrity`, whose withheld answers make no
+  generator call, it can end `succeeded` with a table of `error` states.
+- `ProviderInvalidRequestError` — bug or bad config; fails the suite, as a fault of the
+  configuration.
 
 Hosted SDK/HTTP exceptions are translated at the provider boundary; nothing outside
 `providers/` ever catches a `cohere.*` or `httpx.*` exception.

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,6 +19,7 @@ from rag_crucible.config import (
     InjectionConfig,
     PrivacySuiteConfig,
     RerankerConfig,
+    RunSpec,
     SecuritySuiteConfig,
     SuitesConfig,
     load_spec,
@@ -46,10 +48,11 @@ from rag_crucible.eval.report import _security_plot_groups
 from rag_crucible.eval.retrieval import run_retrieval_suite
 from rag_crucible.eval.stages import managed_stages
 from rag_crucible.index import FaissIndex
-from rag_crucible.ingest import build_index, chunk_documents
+from rag_crucible.ingest import build_index, chunk_documents, load_corpus
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.pipeline.trace import PipelineTrace
 from rag_crucible.qa import QAItem
+from rag_crucible.targets.connected import ConnectedTarget, python_answerer, python_runtime
 from rag_crucible.targets.lab import LabTarget
 from rag_crucible.targets.reasons import r_arm
 from rag_crucible.types import DocMeta, Document
@@ -249,6 +252,24 @@ async def _emitted(tmp_path: Path) -> list[Metric]:
         await run_eval(lab, target=LabTarget(lab, template_copy.build)),
         await run_eval(lab, target=LabTarget(lab, misbehaving.always_raising())),
     ]
+    # A connected target (T4): the template's logic over the seeded corpus, asked
+    # questions only, with every suite: security and privacy skipped (R_LAB);
+    # and one without corpus.documents, whose retrieval suite is skipped (R_LABELS).
+    corpus, _ = load_corpus(lab.corpus.documents_dir)
+    answer = template_copy.build([SimpleNamespace(id=d.source, text=d.text) for d in corpus])
+    raw = lab.model_dump(mode="json")
+    raw["target"] = {"answer": "/abs/live.py:answer"}
+    raw["ingest"] = {"filters": [], "max_filter_drop_rate": None}
+    for documents in (raw["corpus"]["documents"], None):
+        raw["corpus"] = {**raw["corpus"], "documents": documents, "documents_digest": None}
+        connected = RunSpec.model_validate(raw)
+        target = ConnectedTarget(
+            connected,
+            python_answerer(answer, ref="live.py:answer", concurrency=1, input_key=None),
+            runtime=python_runtime(connected, user_roots=()),
+            ref="live.py:answer",
+        )
+        results.append(await run_eval(connected, target=target))
     metrics += [m for result in results for s in result.suites for m in s.metrics]
     return metrics
 

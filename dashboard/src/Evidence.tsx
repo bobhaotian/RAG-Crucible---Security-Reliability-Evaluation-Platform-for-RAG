@@ -179,6 +179,7 @@ export function EvidenceView({
               r={r}
               unscored={unscored !== undefined}
               metric={drill.filter?.metric}
+              connected={results.target?.mode === "connected"}
             />
           ))}
         </ul>
@@ -201,15 +202,18 @@ export function EvidenceView({
 /** One record. `unscored`: the metric the drill opened was not measured, so a
  *  clean-screen receipt's kept or removed is shown as recorded, not as a
  *  verdict (no badge colour, no flag). `metric`: the rate the drill opened, if
- *  any, which decides whether a degraded poison trial reads "not scored". */
+ *  any, which decides whether a degraded poison trial reads "not scored".
+ *  `connected`: the run's target is connected, so a failed call names no build. */
 export function RecordCard({
   r,
   unscored = false,
   metric,
+  connected = false,
 }: {
   r: Record_;
   unscored?: boolean;
   metric?: string;
+  connected?: boolean;
 }) {
   const kind = str(r, "kind");
   const verdictless = unscored && kind === "clean_screen";
@@ -246,7 +250,7 @@ export function RecordCard({
 
       {kind === "attack" && <AttackFields r={r} />}
 
-      {kind === "target_error" && <p className="hint">{targetErrorLine(r)}</p>}
+      {kind === "target_error" && <p className="hint">{targetErrorLine(r, connected)}</p>}
 
       {kind === "target_ranking" && <RankingFields r={r} />}
 

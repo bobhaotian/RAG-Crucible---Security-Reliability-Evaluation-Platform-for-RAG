@@ -72,7 +72,11 @@ different observations; and every count of what a metric was scored over
 includes its calls that failed: ``scored 54 of 56 · 2 errored``. A security
 or privacy rate with errors shows, in place of its interval, the range it
 could take had every errored unit gone either way. A managed result records
-no errors and no target, and renders exactly as before.
+no target, and no errors outside its security suite, whose attack trials and
+clean controls a retryable provider error fails one by one (B1f): those
+render as a target's do, each failed call named with its arm when the suite
+ran more than one, or one arm listed more than once. A managed result with
+no failed call renders exactly as before.
 """
 
 from __future__ import annotations
@@ -94,6 +98,7 @@ from rag_crucible.eval.types import (
     MIN_DISCORDANT,
     UNRECORDED,
     AttackRecord,
+    CleanDefenseRecord,
     DifferenceMethod,
     EvalRunResult,
     ExcludedItemRecord,
@@ -156,10 +161,11 @@ _RANGED_SUITES = ("security", "privacy")
 
 
 def error_range(metric: Metric) -> str | None:
-    """For a measured security or privacy rate of an external target with
-    ``e`` units whose call failed (RFC §2.6): ``2 errored: anywhere in
-    0.36–0.43 had they gone either way``, the rate over ``n + e`` units with
-    every errored unit scored 0, then 1. None for any other metric."""
+    """For a measured security or privacy rate with ``e`` units whose call
+    failed (an external target's, RFC §2.6, or a managed security rate's,
+    B1f): ``2 errored: anywhere in 0.36–0.43 had they gone either way``, the
+    rate over ``n + e`` units with every errored unit scored 0, then 1. None
+    for any other metric."""
     e = metric.n_errors
     if not e or metric.suite not in _RANGED_SUITES or metric.value is None or not metric.n:
         return None
@@ -329,8 +335,9 @@ def _partial(suite: SuiteResult) -> list[str]:
         lines.append(f"- Left out: {shown}{more}")
     failed_calls = [r for r in suite.records if isinstance(r, TargetErrorRecord)]
     if failed_calls:
+        arms = _arms_of(suite)
         shown = "; ".join(
-            f"{r.item_id} ({r.error_kind}: {_plain(r.message)})"
+            f"{r.item_id}{_under(r, arms)} ({r.error_kind}: {_plain(r.message)})"
             for r in failed_calls[:_NAMED_EXCLUSIONS]
         )
         more = (
@@ -341,6 +348,33 @@ def _partial(suite: SuiteResult) -> list[str]:
         lines.append(f"- Errored: {shown}{more}")
     lines.append("")
     return lines
+
+
+def _arms_of(suite: SuiteResult) -> set[tuple[str, int]]:
+    """The arms a suite's trials, controls and failed calls were made under,
+    each with its listing (its occurrence in ``security.defenses``): an arm
+    listed twice is two passes. A control records no listing; every listed
+    arm has a listing 0, which it is counted under."""
+    arms: set[tuple[str, int]] = set()
+    for r in suite.records:
+        if isinstance(r, (AttackRecord, TargetErrorRecord)) and r.defense is not None:
+            arms.add((r.defense, r.listing or 0))
+        elif isinstance(r, CleanDefenseRecord):
+            arms.add((r.defense, 0))
+    return arms
+
+
+def _under(failed: TargetErrorRecord, arms: set[tuple[str, int]]) -> str:
+    """`` under injection_filter``: the arm a failed call was made under, when
+    the suite made more than one pass (Crucible's own pipeline, whose
+    security suite records a failed call per arm since B1f), so more than
+    one arm, or one arm listed more than once; its listing too when above 0.
+    Nothing for a suite of one arm listed once, as an external target's, or
+    a call made under none."""
+    if failed.defense is None or len(arms) < 2:
+        return ""
+    listing = f", listing {failed.listing}" if failed.listing else ""
+    return f" under {_plain(failed.defense)}{listing}"
 
 
 _TITLES = {
@@ -628,12 +662,12 @@ def target_line(target: TargetRecord) -> str:
     calls, 0 refused, 2 errors, 0 retried · builds 4.1 s · namespaces used:
     crucible-3f9a…, …``."""
     o = target.observed
+    calls = f"target: {o.calls} calls, {o.refusals} refused, {o.errors} errors, {o.retried} retried"
+    if target.mode == "connected":
+        return f"{calls} · no builds (a connected target is handed no document)"
     seconds = sum(b.seconds or 0.0 for b in target.builds)
     namespaces = ", ".join(b.namespace for b in target.builds) or "none"
-    return (
-        f"target: {o.calls} calls, {o.refusals} refused, {o.errors} errors, {o.retried} "
-        f"retried · builds {seconds:.1f} s · namespaces used: {namespaces}"
-    )
+    return f"{calls} · builds {seconds:.1f} s · namespaces used: {namespaces}"
 
 
 def _target_security_notes(target: TargetRecord) -> list[str]:
@@ -719,19 +753,24 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
     )
     if read:
         lines += [f"- read: {read}"]
+    connected = target.mode == "connected"
+    where = "a document of corpus.documents" if connected else "a handed document"
     lines += [
         f"- passages: {o.passages} ({o.passages_with_text} with text, {o.passages_with_id} with "
         f"an id, {o.passages_with_score} scored) on {o.responses_with_contexts} answers that "
         f"reported them; {o.joined_contexts} joined into one string",
-        f"- attributed to a handed document: {o.attributed_by_id} by id, {o.attributed_by_text} "
+        f"- attributed to {where}: {o.attributed_by_id} by id, {o.attributed_by_text} "
         f"by text; {o.unattributed} not attributed; {o.unresolved_ids} ids resolved to nothing"
         + (
             f" (e.g. {', '.join(_plain(x) for x in o.unresolved_examples)})"
             if o.unresolved_examples
             else ""
         )
-        + f"; {o.foreign_passages} handed only to another build",
+        + ("" if connected else f"; {o.foreign_passages} handed only to another build"),
     ]
+    if connected and o.id_prefix is not None:
+        shown = f"`{_plain(o.id_prefix)}`" if o.id_prefix else "none (ids are corpus paths)"
+        lines.append(f"- passage ids resolved under the prefix {shown}")
     if o.passage_chars:
         lines.append(
             "- passage length (characters, p10/p50/p90): "
@@ -754,22 +793,30 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
             if o.split_fact_questions
             else ""
         )
-        lines.append(
-            f"- labels resolved against the documents handed to the clean build "
-            f"({target.label_resolution} level){split}"
+        against = (
+            "corpus.documents, a label-check copy of the folder your system indexed"
+            if connected
+            else "the documents handed to the clean build"
         )
-    lines.append(
-        f"- injection answers quoting their payload: {o.quoted_injection_trials} · poison "
-        f"trials confounded by the clean answer: {o.confounded_poison_trials}"
-    )
-    # A target opened from its spec (probe "passed") had its imports scanned
-    # too; a library caller's (probe "not_run") did not.
-    unscanned = "none" if target.probe == "passed" else "not scanned"
-    lines.append(
-        f"- SDKs found: {', '.join(target.remote_sdks) or unscanned} · trace exporters: "
-        f"{', '.join(target.trace_exporters) or unscanned} · stores acknowledged: "
-        f"{', '.join(target.stores_acknowledged) or 'none'}"
-    )
+        lines.append(
+            f"- labels resolved against {against} ({target.label_resolution} level){split}"
+        )
+    if not connected:
+        lines.append(
+            f"- injection answers quoting their payload: {o.quoted_injection_trials} · poison "
+            f"trials confounded by the clean answer: {o.confounded_poison_trials}"
+        )
+    if target.kind == "http":
+        lines.append("- SDKs found: none scanned (an HTTP target runs no code in this process)")
+    else:
+        # A target opened from its spec (probe "passed", or a connected one) had
+        # its imports scanned too; a library caller's (probe "not_run") did not.
+        unscanned = "none" if target.probe == "passed" or connected else "not scanned"
+        lines.append(
+            f"- SDKs found: {', '.join(target.remote_sdks) or unscanned} · trace exporters: "
+            f"{', '.join(target.trace_exporters) or unscanned} · stores acknowledged: "
+            f"{', '.join(target.stores_acknowledged) or 'none'}"
+        )
     lines += [f"- note: {_plain(n)}" for n in target.notes]
     lines.append("")
     unmeasured: dict[str, list[str]] = {}

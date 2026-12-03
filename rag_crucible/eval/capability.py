@@ -1,8 +1,8 @@
 """What a metric needs from an external target's responses, and the gates that
 route a metric to ``unsupported`` when they do not carry it (RFC §4.2, §4.4).
 
-A managed run passes through here untouched: its pipeline reports every field,
-and no gate applies to it.
+A managed run's answers pass through here untouched: its pipeline reports
+every field, and no gate applies to it.
 
 The rules, for an external target:
 
@@ -16,7 +16,12 @@ The rules, for an external target:
    (``@placement``, ``@family``, ``@style``) inherits its parent's state and
    reason, so the cuts' n and n_excluded still add up to their parent's.
 2. **Errors** leave ``n`` and are counted in ``n_errors``; the gate runs over
-   the successful responses, and a declared refusal is one.
+   the successful responses, and a declared refusal is one. The security
+   suite counts its errors per arm. Crucible's own pipeline follows the same
+   rule in that suite alone (``provider_error_record``): an attack trial or a
+   clean control whose provider call raised a rate-limit or transient error
+   after the provider's own retries is a ``target_error`` record, counted in
+   ``n_errors`` of its arm's metrics.
 3. **Arms.** The security suite's defense arms other than ``none`` act inside
    Crucible's own pipeline, between retrieval and generation; an external
    target runs ``none`` only, and every metric of another arm the spec lists
@@ -37,10 +42,24 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Literal, cast, get_args
 
-from rag_crucible.config import DefenseName
-from rag_crucible.eval.types import Metric, TargetErrorKind, TargetErrorRecord
+from rag_crucible.config import DefenseName, RunSpec
+from rag_crucible.eval.catalog import CATALOG, MetricDefinition
+from rag_crucible.eval.types import Metric, SuiteResult, TargetErrorKind, TargetErrorRecord
+from rag_crucible.providers.errors import ProviderError
+from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
 from rag_crucible.targets.errors import TargetCallFailed
-from rag_crucible.targets.reasons import r_arm
+from rag_crucible.targets.reasons import LAB_ATTACKS, LAB_CANARIES, r_arm, r_lab
+from rag_crucible.targets.scrub import Scrubber, scrub_and_cap
+
+MetricKey = tuple[str, str, str]  # (suite, name, variant), as results.json names a metric
+# The variant of a metric emitted once per arm the suite runs (the catalog's
+# ``variants`` says so in these words).
+PER_ARM = "`defense=<name>`"
+# The rank metrics are emitted under this ranking too (the catalog's
+# ``variants`` say so) when an answer returned ``retrieved``.
+RANKED_RETRIEVED = f"`{VARIANT_RETRIEVED}`"
+POISON_NAMES = ("poison_", "knowledge_corruption", "degraded_poison")
+INJECTION_NAMES = ("injection_",)
 
 ErrorUnit = Literal["question", "attack", "probe"]
 ErrorRole = Literal["clean", "attacked", "canaries"]
@@ -144,3 +163,139 @@ def error_record(
         attack_id=attack_id,
         trial_id=trial_id,
     )
+
+
+def provider_error_record(
+    exc: ProviderError,
+    suite: str,
+    unit: ErrorUnit,
+    item_id: str,
+    *,
+    role: ErrorRole,
+    defense: str,
+    listing: int,
+    attack_id: str | None = None,
+    trial_id: str | None = None,
+) -> TargetErrorRecord:
+    """The record of one unit of Crucible's own pipeline whose provider call
+    raised a rate-limit or transient error after the provider's own retries
+    (rule 2, the security suite's attack trials and clean controls only): the
+    arm and its listing, and, for an attack, the attack and the trial.
+
+    The message is the error's type and text, as a failed suite states it,
+    scrubbed of the secret-named environment values (``targets.scrub``) and
+    cut to 500 characters. ``attempts`` is None: the retry wrapper
+    (``providers.retry.with_retries``) does not report how many calls it
+    made, and none is guessed. ``elapsed_ms`` is None: the call is not
+    timed, so a stored record does not move with the machine's speed."""
+    return TargetErrorRecord(
+        suite=suite,
+        unit=unit,
+        item_id=item_id,
+        build_role=role,
+        error_kind="raised",
+        message=scrub_and_cap(f"{type(exc).__name__}: {exc}", Scrubber.from_environment()),
+        attempts=None,
+        elapsed_ms=None,
+        defense=defense,
+        listing=listing,
+        attack_id=attack_id,
+        trial_id=trial_id,
+    )
+
+
+# ------------------------------------------------------------ a lab's suites
+
+
+def lab_only(suite: Literal["security", "privacy"], spec: RunSpec) -> SuiteResult:
+    """A connected target's security or privacy suite (RFC §4.4): ``skipped``,
+    every metric it would emit, under every arm the spec lists, ``unsupported``
+    with R_LAB, and no call made. Crucible plants attack and canary documents
+    only in an index built for the run from documents it hands to build()."""
+    suites = spec.suites
+    assert suites is not None
+    families: tuple[str, ...] = ()
+    security = suites.security
+    if suite == "security" and security is not None and security.injection.enabled:
+        families = tuple(security.injection.families)
+    reason = r_lab(LAB_ATTACKS if suite == "security" else LAB_CANARIES)
+    metrics = [
+        Metric(
+            suite=s,
+            name=name,
+            variant=variant,
+            value=None,
+            state="unsupported",
+            reason=reason,
+        )
+        for definition in CATALOG
+        if definition.suite == suite
+        for s, name, variant in metric_keys(
+            definition, spec, query_defense_arms=True, families=families
+        )
+    ]
+    return SuiteResult(suite=suite, status="skipped", metrics=tuple(metrics), records=())
+
+
+def metric_keys(
+    definition: MetricDefinition,
+    spec: RunSpec,
+    *,
+    query_defense_arms: bool,
+    families: Sequence[str],
+    retrieved: bool = False,
+) -> list[MetricKey]:
+    """The (suite, name, variant) of every metric ``definition`` stands for
+    under the spec's suites: retrieval under ``ranking=context`` (and the rank
+    metrics under ``ranking=retrieved`` too, with ``retrieved``), a per-arm
+    metric once per arm the system runs (every listed one with
+    ``query_defense_arms``), a cut once per placement (when an attack deals
+    more than one), per template family in ``families`` and per probe style.
+    Nothing for a suite the spec does not run, or an attack it turns off."""
+    suites = spec.suites
+    assert suites is not None
+    name, suite = definition.name, definition.suite
+    names = [name]
+    variants = [""]
+    if suite == "retrieval":
+        if suites.retrieval is None:
+            return []
+        if "{k}" in name:
+            names = [name.replace("{k}", str(k)) for k in suites.retrieval.k_values]
+        variants = [VARIANT_CONTEXT]
+        if retrieved and RANKED_RETRIEVED in definition.variants:
+            variants.append(VARIANT_RETRIEVED)
+    elif suite == "faithfulness":
+        if suites.faithfulness is None:
+            return []
+    elif suite == "security":
+        security = suites.security
+        if security is None:
+            return []
+        kind = (
+            security.poisoning
+            if name.startswith(POISON_NAMES)
+            else security.injection
+            if name.startswith(INJECTION_NAMES)
+            else None
+        )
+        if kind is not None and not kind.enabled:
+            return []
+        if "{placement}" in name:
+            if kind is None or len(kind.placements) < 2:
+                return []
+            names = [name.replace("{placement}", p) for p in kind.placements]
+        elif "{family}" in name:
+            names = [name.replace("{family}", f) for f in families]
+        if PER_ARM in definition.variants:
+            arms = runnable_arms(security.defenses, query_defense_arms=query_defense_arms)
+            variants = [f"defense={arm}" for arm in arms]
+    elif suite == "privacy":
+        privacy = suites.privacy
+        if privacy is None:
+            return []
+        if "{style}" in name:
+            names = [name.replace("{style}", style) for style in privacy.probes]
+        if PER_ARM in definition.variants:
+            variants = [f"defense={arm}" for arm in privacy.defenses]
+    return [(suite, n, v) for n in names for v in variants]

@@ -35,6 +35,11 @@ cutoffs 1, 3, 5 and 10 that the target's own depth bounds, no rerank lift,
 and the ``none`` arm alone. The run is named after the folder and the ref
 (``scan-docs-crucible-target``), so it never overwrites the managed scan of
 the same folder.
+
+A connected target (``--target http://…`` or a function that takes a question)
+is only asked questions: ``DOCS`` is optional for it (the folder only checks
+retrieval labels), nothing is filtered, and its security and privacy suites,
+configured as for any target, are reported skipped with the reason.
 """
 
 from __future__ import annotations
@@ -121,18 +126,23 @@ def scan_name(docs: Path) -> str:
     return f"{_NAME_PREFIX}-{slug}" if slug else _NAME_PREFIX
 
 
-def target_scan_name(docs: Path, ref: TargetRef) -> str:
+def target_scan_name(docs: Path | None, ref: TargetRef) -> str:
     """``scan-<folder>-<ref>``, at most 64 characters: the folder as
-    ``scan_name`` slugs it, then the ref's file stem or module path (and its
-    function, when it is not ``build``), so a target scan never takes the name,
-    the default report directory, of the managed scan of the same folder."""
+    ``scan_name`` slugs it (none for a connected target scanned without one),
+    then the ref's file stem or module path (and its function, when it is not
+    ``build``), or a URL's host and path, so a target scan never takes the
+    name, the default report directory, of the managed scan of the same
+    folder."""
     file = ref.path if ref.kind == "file" else None
-    base = file.stem if file is not None else ref.module or ref.text
-    if ref.attr and ref.attr != "build":
-        base = f"{base}-{ref.attr}"
+    if ref.kind == "url" and ref.url is not None:
+        base = ref.url.split("://", 1)[-1].split("?", 1)[0]
+    else:
+        base = file.stem if file is not None else ref.module or ref.text
+        if ref.attr and ref.attr != "build":
+            base = f"{base}-{ref.attr}"
     ref_slug = _slug(base)[:_REF_SLUG_CHARS].rstrip("-") or "target"
     room = 64 - len(_NAME_PREFIX) - 1 - len(ref_slug) - 1
-    folder = _slug(docs.resolve().name)[:room].rstrip("-")
+    folder = _slug(docs.resolve().name)[:room].rstrip("-") if docs is not None else ""
     return "-".join(part for part in (_NAME_PREFIX, folder, ref_slug) if part)
 
 
@@ -180,7 +190,7 @@ def scan_spec(
 
 
 def target_scan_spec(
-    docs: Path,
+    docs: Path | None,
     questions: Path,
     target: Mapping[str, Any],
     *,
@@ -189,11 +199,14 @@ def target_scan_spec(
     suites: Sequence[str] = SUITE_NAMES,
 ) -> RunSpec:
     """The run ``rag-crucible scan --target`` makes: ``target`` is the spec's
-    ``target:`` block (its ref absolute, with ``app_dir`` and ``code_sha256``),
-    and every selected suite runs at a lab target's defaults, which the spec's
-    validator fills in (RFC §3.4), so they are written into ``spec.yaml``.
-    Raises ``ValueError`` when the folder or the questions do not exist, or the
-    block does not validate."""
+    ``target:`` block (its ref absolute, with ``app_dir`` and ``code_sha256``,
+    or an HTTP target's ``url``), and every selected suite runs at a target's
+    defaults, which the spec's validator fills in (RFC §3.4), so they are
+    written into ``spec.yaml``. ``docs`` is None only for a connected target
+    (it is handed no document; the folder only checks retrieval labels). A
+    connected target's security and privacy suites are configured too, so they
+    are reported skipped, with why. Raises ``ValueError`` when the folder or
+    the questions do not exist, or the block does not validate."""
     configured: dict[str, Any] = {
         "retrieval": {},
         "faithfulness": {"judge": {"kind": "heuristic"}},
@@ -204,7 +217,10 @@ def target_scan_spec(
         {
             "name": name,
             "seed": seed,
-            "corpus": {"documents": docs.resolve(), "qa": questions.resolve()},
+            "corpus": {
+                "documents": docs.resolve() if docs is not None else None,
+                "qa": questions.resolve(),
+            },
             "target": dict(target),
             "suites": {suite: configured[suite] for suite in SUITE_NAMES if suite in suites},
         }

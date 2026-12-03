@@ -38,11 +38,15 @@ over 10 trials of 10 targets says so.
 An external target's rate also counts the units whose target call failed
 (``errors``): they leave ``n`` and are recorded in ``n_errors``, never in
 ``n_excluded``; when every eligible unit failed, the metric's state is
-``error`` (R_ERR) rather than the empty sample's. A managed rate passes no
-``errors`` and records no ``n_errors``: a managed provider error fails its
-suite. The mean of per-cluster rates is not
-used: it would move every rate whose clusters hold different numbers of
-units, and k/n would no longer match the value.
+``error`` (R_ERR) rather than the empty sample's, and its reason says every
+call in its scope failed only when it set no unit aside: one with
+``n_excluded`` says every call it could score failed, beside the units it
+set aside, whose calls may have completed. So does a managed security
+rate (B1f), whose trials and controls a retryable provider error fails one
+by one; any other managed rate passes no ``errors`` and records no
+``n_errors``: a managed provider error fails its suite. The mean of
+per-cluster rates is not used: it would move every rate whose clusters hold
+different numbers of units, and k/n would no longer match the value.
 """
 
 from __future__ import annotations
@@ -76,15 +80,16 @@ def rate(
     """The mean of ``values``, scores in [0, 1], over ``n = len(values)``
     units, ``excluded`` more having been set aside as ineligible; ``empty``
     when there are none. ``clusters`` names each unit's cluster, aligned
-    with ``values``. ``errors``: an external target's failed calls in the
-    metric's scope, each by its message (None for a managed metric)."""
+    with ``values``. ``errors``: the failed calls in the metric's scope, each
+    by its message: an external target's, or a managed security suite's;
+    None for any other managed metric, which counts none."""
     if clusters is not None and len(clusters) != len(values):
         raise ValueError(f"{suite}/{name}: {len(clusters)} clusters for {len(values)} units")
     n_errors = None if errors is None else len(errors)
     if not values:
         state, reason = empty
         if errors:
-            state, reason = "error", r_err(len(errors), errors[0])
+            state, reason = "error", r_err(len(errors), errors[0], excluded)
         return not_measured(
             suite,
             name,
@@ -171,8 +176,9 @@ def not_measured(
     excluded: int | None = None,
     errors: int | None = None,
 ) -> Metric:
-    """A metric with no value: what it is instead, and why. ``errors``: an
-    external target's failed calls in its scope (None for a managed one)."""
+    """A metric with no value: what it is instead, and why. ``errors``: the
+    failed calls in its scope, as ``rate`` counts them (None where none are
+    counted)."""
     return Metric(
         suite=suite,
         name=name,

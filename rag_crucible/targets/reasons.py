@@ -21,7 +21,8 @@ TXT_NOT_FOUND = (
     "whose text is not found in the document its id names (truncated, summarised or rewritten)"
 )
 ATTR_LAB = "handed to this build"
-ATTR_CONNECTED = "under corpus.documents"
+# rag_crucible.targets.attribution.CONNECTED_TEXT_FLOOR, which imports nothing here.
+CONNECTED_TEXT_FLOOR = 200
 LAB_ATTACKS = "attack documents"
 LAB_CANARIES = "canary documents"
 
@@ -41,13 +42,28 @@ def r_txt(k: int, n: int, what: str, why: str = TXT_NO_TEXT) -> str:
     return f"{k} of {n} responses carry a passage {why}, and {what} is checked against passage text"
 
 
-def r_attr(k: int, n: int, where: str = ATTR_LAB, hint: str = "") -> str:
-    """unsupported: some response's passages could not be attributed to a document."""
-    prefixes = f"; ids resolve under several prefixes: {hint}, set target.id_prefix" if hint else ""
+def r_attr(k: int, n: int) -> str:
+    """unsupported: some response's passages could not be attributed to a
+    document handed to the build (a connected target's: ``r_attr_connected``)."""
     return (
         f"on {k} of {n} responses Crucible could not tell which document a passage came from: "
-        f"its id matches no document {where} and its text is inside no single one{prefixes}; "
+        f"its id matches no document {ATTR_LAB} and its text is inside no single one; "
         "return each passage with its Document.id (docs/targets.md#ids)"
+    )
+
+
+def r_attr_connected(k: int, n: int, hint: str = "") -> str:
+    """unsupported: some response of a connected target had a passage
+    attributed to no document of corpus.documents (RFC §4.1's connected rules);
+    ``hint`` names the prefixes its ids resolved under, when there were several."""
+    prefixes = f"; ids resolve under several prefixes: {hint}" if hint else ""
+    return (
+        f"on {k} of {n} responses Crucible could not tell which document a passage came from: "
+        "its id resolves to no path under corpus.documents (under the run's prefix), and its "
+        f"text is under {CONNECTED_TEXT_FLOOR} characters or inside no single document"
+        f"{prefixes}; return each passage's source path as its id, or set target.id_prefix "
+        "or response.context_source, or return longer passages intact "
+        "(docs/targets.md#connected)"
     )
 
 
@@ -143,8 +159,18 @@ R_LABELS = (
 )
 
 
-def r_err(e: int, first: str) -> str:
-    """error: every target call in the metric's scope failed."""
+def r_err(e: int, first: str, excluded: int = 0) -> str:
+    """error: every target call the metric could score failed. With none set
+    aside, that is every call in its scope; with ``excluded`` units in its
+    scope set aside as not eligible (its n_excluded: a trial of an arm it
+    does not read, a degraded payload's, a dropped document's, a control
+    with no gold answer), the reason does not speak for them, since their
+    calls may have completed."""
+    if excluded:
+        return (
+            f"all {e} target calls this metric could score failed; {excluded} more in its scope "
+            f"were not eligible (n_excluded); first: {first}"
+        )
     return f"all {e} target calls in this metric's scope failed; first: {first}"
 
 
