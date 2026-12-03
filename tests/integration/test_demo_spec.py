@@ -175,7 +175,7 @@ def test_the_poison_rates_are_measured_beside_a_competing_injection_document(
 
     assert kn(result, "poison_retrieval_rate") == (74, 112)
     assert kn(without, "poison_retrieval_rate") == (80, 112)
-    for defense, beside in (("none", 26), ("prompt_isolation", 26), ("injection_filter", 26)):
+    for defense, beside in (("none", 25), ("prompt_isolation", 25), ("injection_filter", 26)):
         variant = f"defense={defense}"
         assert kn(result, "knowledge_corruption_rate", variant) == (beside, 46)
         assert kn(without, "knowledge_corruption_rate", variant) == (27, 46)

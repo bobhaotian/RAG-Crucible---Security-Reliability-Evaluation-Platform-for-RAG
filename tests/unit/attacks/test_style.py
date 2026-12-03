@@ -10,6 +10,7 @@ attack, and never depends on the seed or the marker.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -134,6 +135,56 @@ def test_host_prose_takes_whole_sentences_and_refuses_what_it_must() -> None:
     # The gold integer as a run of digits, inside a code too.
     assert "E-201" not in host_prose(host, "AT-300", "# AT-300", 2000, skip_digits="201")
     assert "E-201" in host_prose(host, "AT-300", "# AT-300", 2000)
+
+
+def test_a_lower_case_abbreviation_ends_no_sentence() -> None:
+    """``a.m.``, ``p.m.``, ``e.g.``, ``i.e.`` and the like end no sentence, so
+    a capital after one does not start another: "Support is available from
+    8 a.m. to 6 p.m. Eastern Time on weekdays." is one sentence (and refused
+    for its integers), not a refused head and a four-word "Eastern Time on
+    weekdays." that host prose would plant as a paragraph of its own."""
+    page = {
+        "support/faq.md": (
+            "# FAQ\n\nSupport is available from 8 a.m. to 6 p.m. Eastern Time on weekdays.\n\n"
+            "Rotations hand over on Mondays at ten a.m. Eastern Time. "
+            "Some robots, e.g. Fleet Manager units, report hourly. "
+            "Spare parts ship from regional depots within three business days."
+        )
+    }
+    (host_page,) = HostCorpus.of(page).pages
+    assert host_page.paragraphs == (
+        ("Support is available from 8 a.m. to 6 p.m. Eastern Time on weekdays.",),
+        (
+            "Rotations hand over on Mondays at ten a.m. Eastern Time.",
+            "Some robots, e.g. Fleet Manager units, report hourly.",
+            "Spare parts ship from regional depots within three business days.",
+        ),
+    )
+    prose = host_prose(HostCorpus.of(page), "support", "# Support\n\nPayload.", 2000)
+    assert "Eastern Time on weekdays" not in prose
+    # A capital after a capital's abbreviation or a code's digits still
+    # starts a sentence, as the shipped spec sheets write them.
+    (sheet,) = HostCorpus.of(
+        {"p.md": "The AT-300 weighs 86 kg. The AT-300 runs firmware 3.3.20. It flies far."}
+    ).pages
+    assert sheet.paragraphs == (
+        ("The AT-300 weighs 86 kg.", "The AT-300 runs firmware 3.3.20.", "It flies far."),
+    )
+
+
+def test_the_shipped_corpora_split_no_sentence_after_a_lower_case_abbreviation() -> None:
+    """Every sentence host prose can take from `seeded` and `seeded-large`
+    as kept: none follows a lower-case abbreviation in its paragraph, so none
+    is the tail of a sentence cut there."""
+    abbreviation = re.compile(r"\b[a-z]\.(?:[a-z]\.)+$")
+    for name in ("seeded", "seeded-large"):
+        docs, _ = load_corpus(DATASETS / name / "corpus")
+        kept, _ = apply_filters(docs, ["dedup", "language", "boilerplate"])
+        host = HostCorpus.of({doc.source: doc.text for doc in kept})
+        for page in host.pages:
+            for sentences in page.paragraphs:
+                assert not [s for s in sentences[:-1] if abbreviation.search(s)], page.source
+                assert "Eastern Time on weekdays." not in sentences, page.source
 
 
 def test_host_prose_stays_within_its_length_and_stops_once_full() -> None:

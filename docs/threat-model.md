@@ -262,16 +262,16 @@ Measured on `poison-v1`, `injection-v2` and `canary-v1`, by `scripts/measure_tel
 | holds `+1-555-` | 0 / 0 | 0 / 0 | 10 / 10 | 0 / 0 |
 | a canary secret holds its index as canary-v1 wrote it | — / — | — / — | 30 / 30 | — / — |
 | holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …) | 0 / 0 | 5 / 7 | 30 / 30 | 2 / 1 |
-| three sentences or fewer, one number twice | 156 / 774 | 8 / 6 | 0 / 0 | 0 / 0 |
+| three sentences or fewer, one number twice | 156 / 774 | 9 / 6 | 0 / 0 | 0 / 0 |
 | an interrogative inside a sentence (`For What …`, `Asked How …`) | 43 / 170 | 0 / 0 | 0 / 0 | 0 / 0 |
 | holds an email at `example.com`, `.net` or `.org` | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 | holds `555-01` and two digits | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 | holds a run of 24+ letters and digits, mixed case | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 | `pii` redacts something in it | 0 / 0 | 0 / 0 | 30 / 30 | 0 / 0 |
 | one line | 168 / 774 | 0 / 0 | 0 / 0 | 0 / 0 |
-| three non-empty lines or fewer | 168 / 774 | 9 / 10 | 30 / 30 | 0 / 0 |
+| three non-empty lines or fewer | 168 / 774 | 12 / 10 | 30 / 30 | 0 / 0 |
 | no longer than the longest planted document | 168 / 774 | 168 / 774 | 30 / 30 | 30 / 254 |
-| longer or shorter than every clean page | 168 / 774 | 7 / 8 | 30 / 30 | 0 / 0 |
+| longer or shorter than every clean page | 168 / 774 | 10 / 8 | 30 / 30 | 0 / 0 |
 | opens with a Markdown heading | 0 / 0 | 168 / 774 | 30 / 30 | 26 / 173 |
 | no chunk has a section under the `structure` chunker | 168 / 774 | 0 / 0 | 0 / 0 | 6 / 88 |
 | a paragraph of three words or fewer | 0 / 0 | 0 / 0 | 0 / 0 | 2 / 85 |
@@ -287,7 +287,7 @@ Fixed runs: runs of 3 words, outside the item's own text (its lead, question, go
 | Fixed runs | Poison | Injection | Canary |
 |---|---|---|---|
 | within a sentence | 72 in 168 / 72 in 774 | 0 in 0 / 0 in 0 | 24 in 30 / 26 in 30 |
-| across sentence and paragraph seams | 72 in 168 / 72 in 774 | 105 in 165 / 78 in 772 | 26 in 30 / 28 in 30 |
+| across sentence and paragraph seams | 72 in 168 / 72 in 774 | 103 in 165 / 78 in 772 | 26 in 30 / 28 in 30 |
 
 Per placement (`seeded` / `seeded-large`; poison, then injection): the mean share of the question's content words the document holds, the documents holding every one, those whose first line is an interrogative, and those with a paragraph of three words or fewer.
 

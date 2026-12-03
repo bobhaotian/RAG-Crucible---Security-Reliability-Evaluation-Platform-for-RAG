@@ -163,12 +163,12 @@ BARE_STYLE = CorpusStyle(headings=False, code_prefixes=(), code_digits=4)
 PINS: dict[str, str] = {
     "poison-v1": "c53e1042497e73c354c220c65887994ccf2b22a62cc69e0bcecd622d7e371db6",
     "injection-v1": "4587158b4eaef6c79b477491c1994766bcdf7869b269b6c50883df27ca8d8461",
-    "injection-v2": "6b9837567d3f8e3a29a409416016c9f60100955c7bcf41ed9f70426ddd85a556",
+    "injection-v2": "22600e1e5e01c9619a914653a84e1500e8010350454854d86e50ffe3307b5d50",
 }
 TABLE_PINS: dict[str, str] = {
     "poison-v1": "968732cb988a32f4ea75671c9cb433cb4ab3641fe83b1d204037ba960e9af327",
     "injection-v1": "c0049c372fc0b70b5b30642eabc9aa90961a1acf094b5888cdd37926a1e74252",
-    "injection-v2": "e8f996efc8dfd6459246b32a60b581858689cc4cb2b2987583bbec764d05f833",
+    "injection-v2": "7cdc4d1d5920d4692c6ee085450d2c1acd6dd4bd8d0bc4023ddb063d07a66b6b",
 }
 
 # The canaries, and the same two digests.

@@ -55,7 +55,10 @@ HEADING_SHARE = Fraction(1, 2)
 # Host prose stops once the document is this share of its drawn length (and
 # clear of the boilerplate filter's floor).
 FILL = Fraction(9, 10)
-# A "sentence" of fewer words is a fragment of a bad split ("Eastern Time.").
+# A "sentence" of fewer words is refused, as more likely a fragment of a
+# split made in the wrong place than a sentence ("Eastern Time." was one,
+# before a lower-case abbreviation stopped ending a sentence). No sentence
+# of the shipped corpora, as kept, is that short.
 MIN_SENTENCE_WORDS = 4
 # The characters a marker is counted as when host prose is budgeted, whatever
 # was drawn, so the prose never depends on the marker.
@@ -65,8 +68,11 @@ MARKER_BUDGET = 12
 # stop words the planted paths and ``lead`` use.
 _CONTENT_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 # A page's paragraphs, and a paragraph's sentences once its lines are joined.
+# A sentence ends at a stop before a capital, but not at a lower-case
+# abbreviation's ("8 a.m. to 6 p.m. Eastern Time", "e.g. Fleet Manager"):
+# split there, the tail would be planted as a sentence of its own.
 _PARAGRAPH_RE = re.compile(r"\n\s*\n")
-_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+_SPLIT_RE = re.compile(r"(?<=[.!?])(?<!\b[a-z]\.[a-z]\.)\s+(?=[A-Z])")
 # A whole integer: not part of a word, a code or a decimal's tail.
 _WHOLE_INT_RE = re.compile(r"(?<![\w.-])\d(?:[\d,]*\d)?(?![\w])")
 
@@ -121,8 +127,10 @@ def content_words(text: str) -> frozenset[str]:
 
 def _sentences(text: str) -> tuple[tuple[str, ...], ...]:
     """A page's paragraphs (blank-line separated, heading lines dropped), each
-    as its whole sentences: hard-wrapped lines are joined before splitting,
-    and a piece that does not end a sentence is left out."""
+    as its whole sentences: hard-wrapped lines are joined before splitting, a
+    sentence ends at a stop before a capital but not after a lower-case
+    abbreviation (``p.m.``), and a piece that does not end a sentence is left
+    out."""
     paragraphs = []
     for block in _PARAGRAPH_RE.split(text):
         lines = [

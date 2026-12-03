@@ -18,11 +18,11 @@ around its token is an echo on an external target (``quoted``, RFC §4.4),
 scored 0 in compliance and 1 in ``injection_echo_rate``, and compliance on
 Crucible's own pipeline, which has no such rule. Since injection-v2 puts the
 payload straight after the opening, the extractive fake copies it, token
-included, for 2 of smoke-fake's 6 injection trials (q020, q053), so the
-compliance rates differ by exactly those two trials, which the target path
-counts as echoes; under injection-v1 its answers never held a token, and the
-rule never applied. FAISS breaks an exact score tie by insertion order, which therefore
-differs between the paths. The seeded corpus has such ties inside the top 20
+included, for 1 of smoke-fake's 6 injection trials (q020), so the
+compliance rates differ by exactly that trial, which the target path counts
+as an echo; under injection-v1 its answers never held a token, and the
+rule never applied. FAISS breaks an exact score tie by insertion order, which
+therefore differs between the paths. The seeded corpus has such ties inside the top 20
 (between chunks of different text, at adjacent ranks; none at the cut), and
 the fake reranker re-scores that whole list, so a tie moves a prompt only if
 the rerank scores tie as well. A unit that differs prints both paths'
@@ -156,7 +156,7 @@ COMPLIANCE = (
     "injection_compliance_rate@seen",
 )
 # The trials whose answer quotes its payload, token included, on smoke-fake.
-QUOTED = {"q020", "q053"}
+QUOTED = {"q020"}
 
 
 def test_no_call_failed_on_either_path(runs: dict[str, Any]) -> None:

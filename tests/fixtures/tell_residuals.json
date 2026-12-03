@@ -109,7 +109,7 @@
     "value-twice": {
      "screen": "three sentences or fewer, one number twice",
      "poison": "156/168",
-     "injection": "8/168",
+     "injection": "9/168",
      "canary": "0/30",
      "clean": "0/32"
     },
@@ -158,7 +158,7 @@
     "few-lines": {
      "screen": "three non-empty lines or fewer",
      "poison": "168/168",
-     "injection": "9/168",
+     "injection": "12/168",
      "canary": "30/30",
      "clean": "0/32"
     },
@@ -172,7 +172,7 @@
     "outside-clean-length": {
      "screen": "longer or shorter than every clean page",
      "poison": "168/168",
-     "injection": "7/168",
+     "injection": "10/168",
      "canary": "30/30",
      "clean": "0/32"
     },
@@ -283,7 +283,7 @@
       ]
      },
      "injection": {
-      "runs": 105,
+      "runs": 103,
       "documents": 165,
       "examples": [
        "accessory budget flights",

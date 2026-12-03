@@ -1131,7 +1131,7 @@
         {"unit": "clean_controls", "requested": 20, "achieved": 20, "available": 56, "note": null}
       ],
       "records": 256,
-      "records_sha256": "ccc5a276e72d807b460c77fad0bfc5b4d25590636d903a876d8130d231905bd1",
+      "records_sha256": "12633263b3780642545a200638faf252d244e7f6c8a708823aac36fa614bcf80",
       "held": [
         {"record": 1, "at": "stages.chunks[0].vector_score", "score": 0.726},
         {"record": 1, "at": "stages.chunks[0].rerank_score", "score": 0.381},
@@ -1265,7 +1265,7 @@
     {"stage": "rerank", "count": 294},
     {"stage": "retrieve", "count": 294}
   ],
-  "results_sha256": "e19bcecdb1a63240116d8a5be2007073ed624a50205cf6f659e1a90abc61f77e",
+  "results_sha256": "dc51a56bc8b4b8a42d849dc2dbba9d6ff043abd289b8a032780d9946d249effc",
   "summary_md": [
     "# Evaluation summary — `smoke-fake`",
     "",
