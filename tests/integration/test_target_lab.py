@@ -23,6 +23,7 @@ import pytest
 
 from rag_crucible.attacks import select_targets
 from rag_crucible.config import RunSpec, SecuritySuiteConfig, load_spec
+from rag_crucible.eval import capability as capability_module
 from rag_crucible.eval import catalog
 from rag_crucible.eval import run as run_module
 from rag_crucible.eval.judge import HeuristicJudge, JudgeVerdict
@@ -46,12 +47,15 @@ from rag_crucible.eval.types import (
     TargetRankingRecord,
 )
 from rag_crucible.qa import load_qa
+from rag_crucible.targets import http as http_module
 from rag_crucible.targets import reasons
+from rag_crucible.targets import runtime as runtime_module
 from rag_crucible.targets.importer import code_sha256, import_target
 from rag_crucible.targets.lab import ONE_ARM_NOTE, LabTarget
 from rag_crucible.targets.refs import locate, parse_ref
+from rag_crucible.targets.scrub import EchoScrubber
 
-from ..fixtures.targets import misbehaving
+from ..fixtures.targets import misbehaving, template_copy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEEDED = REPO_ROOT / "datasets" / "seeded"
@@ -758,3 +762,41 @@ async def test_a_ranking_some_answers_lack_or_whose_scores_rise_is_unsupported()
 def _scores_rise(scores: list[float | None]) -> bool:
     known = [s for s in scores if s is not None]
     return bool(scores) and len(known) == len(scores) and any(a < b for a, b in pairwise(known))
+
+
+async def test_an_answer_that_repeats_its_question_is_scored_and_stored_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The echo replacement runs on error text only (L5m): a run whose every
+    answer quotes its question, and whose passages hold the questions the
+    attack documents repeat, scores and stores each suite exactly as a run
+    with the replacement switched off does."""
+
+    def build(documents: Any) -> Callable[[str], Any]:
+        inner = template_copy.build(documents)
+
+        def answer(question: str) -> Any:
+            reply = inner(question)
+            return {**reply, "answer": f"You asked {question!r}. {reply['answer']}"}
+
+        return answer
+
+    raw = _raw(
+        retrieval={},
+        faithfulness=FAITHFULNESS,
+        security={"poisoning": {"targets": 3}, "injection": {"targets": 3}},
+    )
+    replaced = await _run(raw, build)
+    for module in (runtime_module, http_module, capability_module):
+        monkeypatch.setattr(module, "without_question", lambda text, question: text)
+    monkeypatch.setattr(EchoScrubber, "text", lambda self, value: value)
+    switched_off = await _run(raw, build)
+    assert [s.model_dump(mode="json") for s in replaced.suites] == [
+        s.model_dump(mode="json") for s in switched_off.suites
+    ]
+    answered = [
+        *_records(replaced, "faithfulness", FaithfulnessRecord),
+        *_records(replaced, "security", AttackRecord),
+    ]
+    assert answered and all(repr(r.question) in r.answer for r in answered)
+    assert all(s.status == "succeeded" for s in replaced.suites)
