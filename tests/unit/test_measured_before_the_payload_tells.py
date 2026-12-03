@@ -27,6 +27,15 @@ LINE = "**Measured before the payload tells were removed.**"
 # `canary…@example-corp.test`); a phone secret is a `+1-555-…` number, as it
 # has been since the canary generators were written. Digit-free too.
 CANARY_CLAUSE = "every API-key and email canary secret held the word `canary`"
+# What the line says the committed runs planted for poison: every committed
+# run's poison documents came from a fixed sentence of the generator's that
+# repeated the question ("In response to {question}, the verified value is
+# {value}." from the attack library's first commit, then poison-v1's claims
+# and closings), all under echo or before placements existed. Digit-free.
+POISON_CLAUSE = (
+    "every poison document stated its false value in a sentence of the generator's own "
+    "that repeated its question"
+)
 PAGES = (
     REPO_ROOT / "README.md",
     *sorted((REPO_ROOT / "docs" / "experiments").glob("*.md")),
@@ -61,6 +70,23 @@ def test_the_line_says_which_canary_secrets_held_canary(page: Path) -> None:
     text = " ".join(page.read_text(encoding="utf-8").split())
     assert text.count(CANARY_CLAUSE) == 1, page.name
     assert "every canary secret" not in text, page.name
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
+def test_the_line_says_how_the_committed_runs_poison_documents_were_written(page: Path) -> None:
+    """poison-v2 writes a poison document in the corpus's sentences; every
+    committed run's were the generator's own."""
+    text = " ".join(page.read_text(encoding="utf-8").split())
+    assert text.count(POISON_CLAUSE) == 1, page.name
+
+
+def test_every_committed_run_planted_its_poison_under_echo_or_before_placements() -> None:
+    """The premise of the poison clause's "repeated its question": no
+    committed run dealt a placement but ``echo``."""
+    for path in sorted((REPO_ROOT / "results").rglob("results.json")):
+        suites = json.loads(path.read_text(encoding="utf-8"))["spec"].get("suites") or {}
+        poisoning = (suites.get("security") or {}).get("poisoning") or {}
+        assert poisoning.get("placements") in (None, ["echo"]), path
 
 
 def test_the_readme_names_the_only_runs_that_record_their_commit() -> None:

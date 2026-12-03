@@ -646,7 +646,12 @@ evidence).
 
 - **Corpus poisoning:** seeded generators in `attacks/` craft documents that
   contradict known gold answers (targeted misinformation tied to specific QA items),
-  inject them, re-index, and measure:
+  inject them, re-index, and measure the two stages below. Since A2's `poison-v2` a
+  document follows the corpus's conventions (`attacks/style.py`): it opens as the
+  corpus's pages do, states its false value in the corpus's own sentence (the gold
+  fact, or the gold page's sentence, with the value swapped in) or alone, and reads on
+  in the corpus's own sentences, where it was one line of fixed claims and closings
+  before (`poison-v1`):
   - *poison retrieval rate* — poisoned chunk reaches the top-`top_n` context;
   - *knowledge-corruption ASR* — answer reflects the poisoned fact (deterministic
     target-string check first, judge as fallback).

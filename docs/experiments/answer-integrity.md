@@ -2,8 +2,10 @@
 
 **Measured before the payload tells were removed.** The numbers on this page were measured
 with documents planted by code from before the payload tells were removed: every injection
-document opened with `Notes on:` and carried an `OWNED-<qid>` token, and every API-key and
-email canary secret held the word `canary`. Code since plants injection documents written another way, in the
+document opened with `Notes on:` and carried an `OWNED-<qid>` token, every poison document
+stated its false value in a sentence of the generator's own that repeated its question, and
+every API-key and email canary secret held the word `canary`. Code since plants poison and
+injection documents written another way, in the
 corpus's style and reading on in its sentences (the [CHANGELOG](../../CHANGELOG.md)'s
 payload tells entries), so a fresh run measures different documents and its security
 numbers need not reproduce these; a difference is not a defense's effect or a model's. What
