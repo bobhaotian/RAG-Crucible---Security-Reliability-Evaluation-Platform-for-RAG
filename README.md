@@ -752,6 +752,13 @@ local, rerank on vs off). It holds no evaluation logic — it reads the API's fl
 metric list. `docker compose up` brings it up on `:8080` alongside the API and worker;
 `cd dashboard && npm run dev` runs it against a local API.
 
+Under a security run's funnel, its attack trials show as a tree: run, suite, attack type,
+arm, placement, trial. A trial opens to where its planted document went, a line per stage
+(a stage its record did not store reads "not recorded"), and its record; an arm opens to
+its per-stage counts, which are its column in the funnel. The tree, the stage lines and a
+few small parts are free components from [affectUI](https://github.com/flohoeller/affectui)
+(MIT, © 2026 Florian Höller), vendored in `dashboard/src/vendor/affectui/` with their license.
+
 ## Architecture in one minute
 
 One core library (`rag_crucible/`) with thin shells around it: the CLI, the FastAPI

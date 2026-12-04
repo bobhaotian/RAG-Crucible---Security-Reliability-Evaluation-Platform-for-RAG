@@ -93,6 +93,18 @@ the fake providers (`test/fixtures/funnel-run.json`) and the lab template
 `tests/fixtures/stage_sentences.json`, the file pytest holds `describe_trial` to. A run
 that stored no funnel shows no section.
 
+Under the funnel, the trial trace draws the security suite's attack trials as a tree (run,
+suite, attack type, arm, placement, trial; `src/Trace.tsx`, mapped by `traceTree` in
+`src/metrics.ts`). A trial opens to a line per stage its planted document went through and
+its record card; an arm or a placement opens to its per-stage counts, tallied from its
+trials' records by the funnel's rules. `test/trace.test.mjs` holds every arm's counts to the
+funnel panel's cells on both fixture runs, and a trial whose record stored no stages to a
+line that reads "not recorded", with no check mark and no number. The tree, the stage lines
+(Tool Call Card), the verdict badges and the loading and empty states are affectUI's free
+components, vendored in `src/vendor/affectui/` with its MIT license; they target React 19,
+which the dashboard runs. The dashboard's palette is dark only, and `index.html` sets
+`data-theme="dark"` so the vendored items follow it whatever the system's setting.
+
 Charts use Recharts; every chart returns null when its suite is absent, so
 partial runs still render. The dashboard holds no evaluation logic — it only
 reads the API's flat metric list (`rag_crucible/eval/types.py` → `metrics` table).
