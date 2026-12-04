@@ -739,7 +739,9 @@ body {
 
 .fields {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  /* minmax(0, …): a wide value (the chunk table) scrolls in its own cell
+     rather than widening the card past a phone's screen. */
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 4px 12px;
   margin: 10px 0 0;
   font-size: 12px;
@@ -753,6 +755,26 @@ body {
 
 .fields dd {
   margin: 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+}
+
+/* A table in a field keeps its words whole and scrolls in the field instead. */
+.fields dd table {
+  overflow-wrap: normal;
+}
+
+/* On a phone each field's name sits above its value. */
+@media (max-width: 560px) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .fields dt {
+    white-space: normal;
+    margin-top: 6px;
+  }
 }
 
 .fields dd.good {
