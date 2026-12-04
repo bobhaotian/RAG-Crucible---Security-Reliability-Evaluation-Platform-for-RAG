@@ -15,6 +15,7 @@ import { PanelBoundary } from "./Boundary";
 import { DiffView } from "./DiffView";
 import { Funnel } from "./Funnel";
 import { TargetPanel } from "./Target";
+import { TrialTrace } from "./Trace";
 import type { Drill } from "./Evidence";
 import { EvidenceDrawer } from "./Evidence";
 import {
@@ -249,6 +250,12 @@ export function SingleRun({
       {/* Full width: a column per arm. Nothing for a run that stored no funnel. */}
       <PanelBoundary key={`funnel-${run.id}`} title="Where the planted documents went">
         <Funnel results={results} spec={spec} onDrill={onDrill} />
+      </PanelBoundary>
+
+      {/* Each attack trial as a tree, under the funnel it adds up to. Nothing for
+          a run whose security suite kept no record. */}
+      <PanelBoundary key={`trace-${run.id}`} title="Trial trace">
+        <TrialTrace results={results} spec={spec} />
       </PanelBoundary>
     </>
   );

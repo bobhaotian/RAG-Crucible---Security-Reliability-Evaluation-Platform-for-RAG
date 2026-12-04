@@ -367,7 +367,8 @@ describe("the funnel", () => {
     };
     const page = (results) => renderQuietly(createElement(SingleRun, { results, spec: probe.spec, onDrill: () => {} }));
     const withFunnel = page(probe.results);
-    const section = /<section class="panel funnel">[\s\S]*<\/section>/.exec(withFunnel);
+    // Up to its own end: the trial trace's section follows it.
+    const section = /<section class="panel funnel">[\s\S]*?<\/section>/.exec(withFunnel);
     assert.ok(section, "no funnel section");
     // The attack panel's note points to the funnel only when there is one.
     const pointer = ": see where the planted documents went, below";

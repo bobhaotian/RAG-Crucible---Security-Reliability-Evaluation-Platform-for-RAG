@@ -1,0 +1,341 @@
+// The trial trace (traceTree in src/metrics.ts, the panel in src/Trace.tsx):
+// the security suite's trials as a tree, run, suite, attack type, arm,
+// placement, trial, each trial's stages a line each, read off its record.
+//
+// An arm's per-stage counts are tallied from its trials' records by the
+// funnel's rules, so they must be the funnel panel's column: checked on the
+// two real runs test/funnel.test.mjs reads (test/fixtures/funnel-run.json, the
+// fake providers; test/fixtures/funnel-target-run.json, the lab template). A
+// stage a record did not store reads "not recorded", never a 0 or a pass:
+// checked on a probe trial with its stages taken out, and on a run written
+// before stages (test/fixtures/target-run.json).
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, test } from "node:test";
+
+import { createElement } from "react";
+import server from "react-dom/server";
+
+import { TraceView } from "../.test-build/ssr/render-entry.js";
+import {
+  NOT_COUNTED_CELL,
+  STAGES_NOT_RECORDED,
+  TRACE_STATUS_TEXT,
+  funnelView,
+  traceTree,
+  traceTrial,
+  untracedReason,
+} from "../.test-build/metrics.js";
+
+const { renderToStaticMarkup } = server;
+
+const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
+const probe = read("./fixtures/funnel-run.json");
+const lab = read("./fixtures/funnel-target-run.json");
+const older = read("./fixtures/target-run.json");
+
+const recordsOf = (fixture) => fixture.records.map((r) => ({ ...JSON.parse(r.payload_json), _id: r.id }));
+
+/** Every node of a tree, depth first. */
+const nodesOf = (node) => [node, ...(node.children ?? []).flatMap(nodesOf)];
+const armOf = (tree, attackType, label) =>
+  tree.children[0].children.find((a) => a.label === attackType)?.children.find((a) => a.label === label);
+
+function renderQuietly(element) {
+  const noise = [];
+  const saved = [console.error, console.warn];
+  console.error = (...args) => noise.push(args.join(" "));
+  console.warn = (...args) => noise.push(args.join(" "));
+  let html;
+  try {
+    html = renderToStaticMarkup(element);
+  } finally {
+    [console.error, console.warn] = saved;
+  }
+  assert.deepEqual(noise, [], "the render wrote to the console");
+  return html;
+}
+
+const ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#x27;": "'", "&#39;": "'" };
+const text = (html) =>
+  html
+    .replace(/<style[\s\S]*?<\/style>/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&(amp|lt|gt|quot|#x27|#39);/g, (e) => ENTITIES[e])
+    .replace(/\s+/g, " ");
+
+/** The probe with one trial's stages, and what names it, taken out, as an
+ *  older writer stored it: q001's poison trial under none. */
+function probeWithOneUntraced() {
+  const records = recordsOf(probe);
+  const at = records.findIndex((r) => r.attack_type === "poison" && r.defense === "none" && r.qid === "q001");
+  assert.ok(at >= 0);
+  const { stages, attack_id, trial_id, template, payload_version, ...rest } = records[at];
+  void [stages, attack_id, trial_id, template, payload_version];
+  records[at] = rest;
+  return { records, untraced: rest };
+}
+
+describe("the trial trace tree", () => {
+  test("an arm's per-stage counts are the funnel panel's column, cell for cell, on both fixture runs", () => {
+    for (const [name, fixture, cells] of [
+      ["probe", probe, 56],
+      ["lab", lab, 14],
+    ]) {
+      const tree = traceTree(fixture.results, recordsOf(fixture), fixture.spec);
+      const view = funnelView(fixture.results, fixture.spec);
+      assert.ok(tree && view, name);
+      let compared = 0;
+      for (const table of view.tables) {
+        const attack = tree.children[0].children.find((a) => a.label === table.attackType);
+        assert.ok(attack, `${name}: no ${table.attackType} node`);
+        assert.deepEqual(attack.children.map((a) => a.label).sort(), [...table.columns].sort(), `${name}: the funnel's arms`);
+        table.columns.forEach((column, i) => {
+          const arm = armOf(tree, table.attackType, column);
+          assert.deepEqual(
+            arm.counts.map((c) => [c.stage, c.label]),
+            table.rows.map((r) => [r.stage, r.label]),
+            `${name} ${table.attackType} ${column}: the funnel's stages and labels`,
+          );
+          table.rows.forEach((row, j) => {
+            // The text, the kind and the reason: "10/12 (10/12)", or why not.
+            assert.deepEqual(arm.counts[j].cell, row.cells[i], `${name} ${table.attackType} ${column} ${row.stage}`);
+            compared++;
+          });
+        });
+      }
+      assert.equal(compared, cells, name);
+    }
+  });
+
+  test("every trial is under one arm and one placement, and an arm's placements add up to it", () => {
+    for (const fixture of [probe, lab]) {
+      const records = recordsOf(fixture);
+      const tree = traceTree(fixture.results, records, fixture.spec);
+      const trials = nodesOf(tree).filter((n) => n.kind === "trial");
+      assert.equal(trials.length, records.filter((r) => r.kind === "attack").length);
+      assert.equal(new Set(trials.map((t) => t.record._id)).size, trials.length);
+      // A placement that had nothing to count, or none of whose trials the
+      // success rate scores, adds 0.
+      const reached = (cell) =>
+        cell.kind === "counted"
+          ? Number(cell.text.split("/")[0])
+          : cell.kind === "nothing" || /scores no trial in this placement/.test(cell.reason)
+            ? 0
+            : NaN;
+      for (const arm of nodesOf(tree).filter((n) => n.kind === "arm")) {
+        for (const [j, count] of arm.counts.entries()) {
+          if (count.cell.kind !== "counted") continue;
+          const sum = arm.children.reduce((total, group) => total + reached(group.counts[j].cell), 0);
+          assert.equal(sum, reached(count.cell), `${arm.path} ${count.stage}`);
+        }
+        for (const group of arm.children) {
+          for (const trial of group.children) {
+            assert.equal(trial.record.defense, arm.label.split(",")[0]);
+            assert.ok(group.label.endsWith(trial.record.placement), `${trial.path} under ${group.label}`);
+          }
+        }
+      }
+    }
+  });
+
+  test("a trial's lines follow its document to where it left, then its answer", () => {
+    const tree = traceTree(probe.results, recordsOf(probe), probe.spec);
+    const trials = nodesOf(tree).filter((n) => n.kind === "trial");
+    const shown = trials.find((t) => t.record.stages.chunks.some((c) => c.exit === "prompt"));
+    assert.deepEqual(
+      shown.stages.map((s) => [s.name, s.status]),
+      [
+        ["ingest", "reached"],
+        ["call", "reached"],
+        ["retrieval", "reached"],
+        ["rerank", "reached"],
+        ["defenses", "reached"],
+        ["prompt", "reached"],
+        ["answer", "outcome"],
+      ],
+    );
+    const missed = trials.find((t) => t.record.stages.chunks.every((c) => c.exit === "retrieval_miss"));
+    assert.deepEqual(
+      missed.stages.map((s) => [s.name, s.status]),
+      [
+        ["ingest", "reached"],
+        ["call", "reached"],
+        ["retrieval", "left"],
+        ["answer", "outcome"],
+      ],
+    );
+    assert.equal(missed.stages[2].text, "left here");
+    assert.equal(missed.stages[2].detail, "not in the retriever's top 20");
+    assert.match(missed.label, /^q\d+ · not in the top 20$/);
+    const removed = trials.find((t) => t.record.stages.chunks.some((c) => c.exit === "removed"));
+    assert.equal(removed.stages.at(-2).name, "defenses");
+    assert.equal(removed.stages.at(-2).status, "left");
+    assert.match(removed.stages.at(-2).detail, /^removed by injection_filter on pattern /);
+    // An external target's chunking, rerank and defenses are its own: not observable.
+    const labTree = traceTree(lab.results, recordsOf(lab), lab.spec);
+    const labTrial = nodesOf(labTree).find((n) => n.kind === "trial");
+    assert.deepEqual(
+      labTrial.stages.map((s) => s.name),
+      ["ingest", "call", "list", "inside the target", "prompt", "answer"],
+    );
+    assert.equal(labTrial.stages[3].status, "not_observable");
+    assert.equal(labTrial.stages[2].text, "not reported");
+  });
+
+  test("a record that stored no stages reads not recorded: never a 0 or a pass", () => {
+    const { records, untraced } = probeWithOneUntraced();
+    const tree = traceTree(probe.results, records, probe.spec);
+    const trial = nodesOf(tree).find((n) => n.kind === "trial" && n.record === untraced);
+    assert.equal(trial.label, "q001 · stages not recorded");
+    assert.deepEqual(
+      trial.stages.map((s) => [s.name, s.status, s.text]),
+      [
+        ["call", "reached", "reached"],
+        ["stages", "not_recorded", "not recorded"],
+        ["answer", "outcome", trial.stages[2].text],
+      ],
+    );
+    assert.equal(trial.stages[1].detail, STAGES_NOT_RECORDED);
+    // Its arm and its placement count no stage it could not say: all or nothing, as the funnel.
+    for (const [node, why] of [
+      [armOf(tree, "poison", "none"), untracedReason(1, 12)],
+      [nodesOf(armOf(tree, "poison", "none")).find((n) => n.kind === "group" && n.children.includes(trial)), untracedReason(1, 4, "this placement")],
+    ]) {
+      assert.equal(node.counts[0].cell.text, node.kind === "arm" ? "12/12 (12/12)" : "4/4 (4/4)", "the call completed: recorded");
+      for (const count of node.counts.slice(1)) {
+        assert.deepEqual(count.cell, { text: NOT_COUNTED_CELL, kind: "not_counted", reason: why }, `${node.path} ${count.stage}`);
+      }
+    }
+    // The other arms are as they were.
+    const before = traceTree(probe.results, recordsOf(probe), probe.spec);
+    assert.deepEqual(armOf(tree, "poison", "injection_filter").counts, armOf(before, "poison", "injection_filter").counts);
+
+    // On the page: the line says "not recorded", with no check and no number.
+    const html = renderQuietly(
+      createElement(TraceView, { results: probe.results, spec: probe.spec, records, error: null, selected: trial.id }),
+    );
+    const lines = [...html.matchAll(/<li data-status="([a-z_]+)">([\s\S]*?)<\/li>/g)];
+    const line = lines.find(([, status]) => status === "not_recorded");
+    assert.ok(line, "no not-recorded line");
+    assert.match(line[2], /data-status="neutral"/);
+    assert.match(text(line[2]), /stages no stage trace was recorded for this trial not recorded/);
+    assert.doesNotMatch(line[2], /ui-tcl__ok/, "no check mark");
+    assert.doesNotMatch(text(line[2]), /\b0\b|Failed/, "no zero and no failure");
+    // Its record card is the drawer's own.
+    assert.match(html, /<li class="record[^"]*">/);
+    assert.match(text(html), /where its document went no stage trace was recorded for this trial/);
+
+    const counts = renderQuietly(
+      createElement(TraceView, { results: probe.results, spec: probe.spec, records, error: null, selected: "arm:poison:0:none" }),
+    );
+    const cells = [...counts.matchAll(/<td data-cell="([a-z_]+)"[^>]*>([^<]*)<\/td>/g)].map(([, kind, said]) => [kind, said]);
+    assert.equal(cells.length, 7);
+    assert.deepEqual(cells[0], ["counted", "12/12 (12/12)"]);
+    for (const [kind, said] of cells.slice(1)) assert.deepEqual([kind, said], ["not_counted", NOT_COUNTED_CELL]);
+    assert.ok(text(counts).includes(untracedReason(1, 12)), "the reason, said under the table");
+  });
+
+  test("a run written before stages reads not recorded throughout, its arms naming no listing", () => {
+    const tree = traceTree(older.results, recordsOf(older), older.spec);
+    const trials = nodesOf(tree).filter((n) => n.kind === "trial");
+    assert.ok(trials.length > 0);
+    for (const trial of trials) {
+      assert.match(trial.label, / · stages not recorded$/);
+      assert.ok(trial.stages.some((s) => s.status === "not_recorded"));
+      assert.ok(!trial.stages.some((s) => ["retrieval", "list", "prompt"].includes(s.name)));
+    }
+    for (const arm of nodesOf(tree).filter((n) => n.kind === "arm")) {
+      assert.match(arm.label, /\(listing not recorded\)$/);
+      for (const count of arm.counts.slice(1)) {
+        assert.notEqual(count.cell.kind, "counted", `${arm.path} ${count.stage}`);
+        assert.doesNotMatch(count.cell.text, /\d/);
+      }
+    }
+  });
+
+  test("a failed call is a trial of one line, the call, failed", () => {
+    const records = [
+      ...recordsOf(probe),
+      {
+        _id: 9001,
+        kind: "target_error",
+        unit: "attack",
+        item_id: "poison:q099",
+        defense: "none",
+        listing: 0,
+        error_kind: "timeout",
+        message: "no answer in 30 s",
+      },
+    ];
+    const tree = traceTree(probe.results, records, probe.spec);
+    const arm = armOf(tree, "poison", "none");
+    const group = arm.children.at(-1);
+    assert.equal(group.label, "calls that failed");
+    const [trial] = group.children;
+    assert.equal(trial.label, "q099 · call failed");
+    assert.deepEqual(
+      trial.stages.map((s) => [s.name, s.status, s.text]),
+      [["call", "failed", TRACE_STATUS_TEXT.failed]],
+    );
+    assert.equal(arm.counts[0].cell.text, "12/13 (12/13)", "a failed call is the call-completed row's exit");
+  });
+
+  test("an external trial the success rate leaves out says so, from the records that say it", () => {
+    const records = recordsOf(lab);
+    const poison = records.filter((r) => r.attack_type === "poison" && r.degraded !== true);
+    const [confounded, baseline] = poison;
+    records.push(
+      { _id: 9101, kind: "excluded_item", unit: "attack", item_id: `poison:${confounded.qid}`, reason: "confounded: the clean build's answer already contains the sentinel" },
+      { _id: 9102, kind: "target_error", unit: "attack", item_id: `poison:${baseline.qid}`, defense: null, listing: null, message: "boom" },
+    );
+    const tree = traceTree(lab.results, records, lab.spec);
+    const trialOf = (r) => nodesOf(tree).find((n) => n.kind === "trial" && n.record === r);
+    assert.equal(trialOf(confounded).meta, "not scored");
+    assert.equal(trialOf(confounded).stages.at(-1).text, "not scored: confounded");
+    assert.equal(trialOf(baseline).stages.at(-1).text, "not scored: its clean-build baseline call failed");
+    // Two fewer scored trials in the success rows' denominator: 4 became 2.
+    const arm = armOf(tree, "poison", "none");
+    assert.match(arm.counts.find((c) => c.stage === "succeeded").cell.text, /\(\d+\/2\)$/);
+  });
+
+  test("traceTrial reads a trial alone, as the tree does", () => {
+    const r = recordsOf(probe).find((x) => x.degraded !== true);
+    const alone = traceTrial(r, { external: false });
+    const tree = traceTree(probe.results, recordsOf(probe), probe.spec);
+    assert.deepEqual(alone.stages, nodesOf(tree).find((n) => n.kind === "trial" && n.record._id === r._id).stages);
+  });
+});
+
+describe("the trial trace panel", () => {
+  test("draws the tree open to the arms, the funnel's run and suite at its root, and a hint until a node is picked", () => {
+    const html = renderQuietly(
+      createElement(TraceView, { results: probe.results, spec: probe.spec, records: recordsOf(probe), error: null }),
+    );
+    assert.match(html, /<section class="panel trace">/);
+    assert.match(html, /role="tree"/);
+    const level = (n) => [...html.matchAll(new RegExp(`aria-level="${n}"[^>]*aria-expanded="(true|false)"`, "g"))].map((m) => m[1]);
+    assert.deepEqual(level(1), ["true"]);
+    assert.deepEqual(level(2), ["true"]);
+    assert.deepEqual(level(3), ["true", "true"]);
+    assert.ok(level(4).length === 8 && level(4).every((open) => open === "false"));
+    assert.match(text(html), /Pick a trial, an arm or a placement\./);
+  });
+
+  test("while the records load it shows placeholders and no number", () => {
+    const html = renderQuietly(createElement(TraceView, { results: probe.results, spec: probe.spec, records: null, error: null }));
+    assert.match(html, /aria-busy="true"/);
+    assert.doesNotMatch(text(html).replace(/^.*?Trial trace/, ""), /\d/);
+  });
+
+  test("records that hold no attack trial say so, and an error is shown as it came", () => {
+    const empty = renderQuietly(createElement(TraceView, { results: probe.results, spec: probe.spec, records: [], error: null }));
+    assert.match(text(empty), /No attack trials/);
+    const failed = renderQuietly(
+      createElement(TraceView, { results: probe.results, spec: probe.spec, records: null, error: "Error: /runs/x/records → 500" }),
+    );
+    assert.match(failed, /<p class="error">Error: \/runs\/x\/records → 500<\/p>/);
+    assert.doesNotMatch(failed, /aria-busy/);
+  });
+});

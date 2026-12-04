@@ -7,3 +7,4 @@ export { getEvidence } from "../src/api";
 export { DiffTable } from "../src/DiffView";
 export { EvidenceView, RecordCard } from "../src/Evidence";
 export { Funnel } from "../src/Funnel";
+export { TraceView } from "../src/Trace";
