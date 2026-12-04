@@ -240,5 +240,13 @@ function TraceDetail({ node, connected, stored }: { node: TraceNode; connected: 
       </>
     );
   }
+  if (node.note) {
+    return (
+      <>
+        <h4>{node.path}</h4>
+        <p className="hint">{node.note}</p>
+      </>
+    );
+  }
   return <p className="hint">Pick a trial, an arm or a placement.</p>;
 }

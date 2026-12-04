@@ -350,6 +350,51 @@ describe("the trial trace tree", () => {
     assert.equal(arm.counts[0].cell.text, "12/13 (12/13)", "a failed call is the call-completed row's exit");
   });
 
+  test("before result schema 16, a failed call that names no arm is shown apart, and no arm says all its calls completed", () => {
+    // Schemas 14 and 15 wrote a trial's failed call and a clean-build baseline's
+    // alike: unit attack, an item_id, no defense and no listing.
+    const lost = { _id: 9999, kind: "target_error", unit: "attack", item_id: "poison:q002", error_kind: "timeout", message: "x" };
+    const records = [...recordsOf(older), lost];
+    const tree = traceTree(older.results, records, older.spec);
+    const [poison, injection] = tree.children[0].children;
+    assert.deepEqual(
+      poison.children.map((c) => [c.kind, c.label]),
+      [
+        ["arm", "none (listing not recorded)"],
+        ["group", "calls that failed (arm not recorded)"],
+      ],
+    );
+    const [arm, apart] = poison.children;
+    for (const [node, scope] of [
+      [arm, "this arm"],
+      [arm.children[0], "this placement"],
+    ]) {
+      assert.deepEqual(node.counts[0].cell, {
+        text: NOT_COUNTED_CELL,
+        kind: "not_counted",
+        reason: `1 failed poison call names no arm (written before result schema 16), so how many of ${scope}'s calls completed was not recorded`,
+      });
+    }
+    assert.deepEqual(apart.children.map((t) => [t.label, t.meta, t.record]), [["q002 · call failed", "call failed", lost]]);
+    assert.equal(apart.counts, undefined);
+    assert.match(apart.note, /^Written before result schema 16, these failed calls name no arm: which arm each was made in was not recorded, nor whether it was a trial's own call or its question's call on the clean build \(its baseline\)/);
+    assert.equal(tree.meta, "2 trials, 1 failed call with no arm");
+    assert.equal(poison.meta, "1 trial, 1 failed call with no arm");
+    // The injection arm's calls are not in question.
+    assert.equal(injection.children[0].counts[0].cell.text, "1/1 (1/1)");
+    // Nor is a poison trial whose qid such a call names read as unscored: the
+    // record does not say the call was its baseline.
+    const onTrial = traceTree(older.results, [...recordsOf(older), { ...lost, item_id: "poison:q001" }], older.spec);
+    const trial = nodesOf(onTrial).find((n) => n.kind === "trial" && n.record.kind === "attack" && n.record.attack_type === "poison");
+    assert.notEqual(trial.meta, "not scored");
+    // On the page, the group says why.
+    const html = text(
+      renderQuietly(createElement(TraceView, { results: older.results, spec: older.spec, records, error: null, selected: apart.id })),
+    );
+    assert.ok(html.includes(apart.note), "the group's note on the page");
+    assert.match(html, /calls that failed \(arm not recorded\) 1 failed call/);
+  });
+
   test("an external trial the success rate leaves out says so, from the records that say it", () => {
     const records = recordsOf(lab);
     const poison = records.filter((r) => r.attack_type === "poison" && r.degraded !== true);

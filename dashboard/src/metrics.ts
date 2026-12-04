@@ -3861,6 +3861,8 @@ export interface TraceNode {
   /** Where they come from: the funnel the run stored (an arm's column), or
    *  its trials' records, tallied by the funnel's rules. */
   countsFrom?: "funnel" | "records";
+  /** What a node with no counts says when picked: why its calls are apart. */
+  note?: string;
   /** A trial's record and its stage lines. */
   record?: Evidence;
   stages?: TraceStage[];
@@ -4233,14 +4235,25 @@ function armName(arm: string, listing: number): string {
  *  the suite: its attack trials, its failed calls, and the excluded items and
  *  failed baseline calls that leave a poison trial unscored); undefined when
  *  they hold no attack trial and no failed attack call. `spec` gives the stage
- *  labels' k and top_n, as the funnel's. */
+ *  labels' k and top_n, as the funnel's.
+ *
+ *  A failed attack call that names no arm is a clean-build baseline's from
+ *  result schema 16 on, when every attack record names its listing. Before
+ *  it (schemas 14 and 15) a trial's failed call named no arm either, so such
+ *  a call is shown under its attack type apart from the arms, and no arm of
+ *  that type counts how many of its calls completed. */
 export function traceTree(results: RunResults, records: Evidence[], spec: Record<string, unknown> | null): TraceNode | undefined {
   const text = (r: Evidence, k: string) => (typeof r[k] === "string" ? (r[k] as string) : undefined);
   const armed = (r: Evidence) => typeof r["defense"] === "string" && typeof r["listing"] === "number";
   const attacks = records.filter((r) => r["kind"] === "attack" && typeof r["attack_type"] === "string");
   const isAttackError = (r: Evidence) => r["kind"] === "target_error" && r["unit"] === "attack";
   const failed = records.filter((r) => isAttackError(r) && armed(r));
-  if (attacks.length + failed.length === 0) return undefined;
+  // From result schema 16 on, which names every trial's listing, an unarmed
+  // failed call is a clean-build baseline's; before it, it may be a trial's.
+  const unarmed = records.filter((r) => isAttackError(r) && !armed(r));
+  const baselines = attacks.length > 0 && attacks.every((r) => typeof r["listing"] === "number");
+  const armless = baselines ? [] : unarmed;
+  if (attacks.length + failed.length + armless.length === 0) return undefined;
   const external = Boolean(results.target);
   const connected = results.target?.mode === "connected";
   const labels = stageLabels(external ? {} : pipelineShape(spec), external);
@@ -4257,7 +4270,7 @@ export function traceTree(results: RunResults, records: Evidence[], spec: Record
   const confounded = new Set(
     records.filter((r) => r["kind"] === "excluded_item" && r["unit"] === "attack" && r["reason"] === CONFOUNDED).map((r) => text(r, "item_id")),
   );
-  const baselineFailed = new Set(records.filter((r) => isAttackError(r) && !armed(r)).map((r) => text(r, "item_id")));
+  const baselineFailed = new Set(baselines ? unarmed.map((r) => text(r, "item_id")) : []);
   const unscored = (r: Evidence): string | undefined => {
     if (r["attack_type"] !== "poison" || r["kind"] !== "attack") return undefined;
     if (r["degraded"] === true) return "not scored: degraded payload";
@@ -4289,11 +4302,31 @@ export function traceTree(results: RunResults, records: Evidence[], spec: Record
   };
   const byQid = (a: Evidence, b: Evidence) => String(a["qid"] ?? a["item_id"]).localeCompare(String(b["qid"] ?? b["item_id"])) || a._id - b._id;
   const all = [...attacks, ...failed];
+  /** "2 trials", and the failed calls that name no arm when there are some. */
+  const tally = (trials: Evidence[], apart: Evidence[]) =>
+    plural(trials.length, "trial") + (apart.length ? `, ${plural(apart.length, "failed call")} with no arm` : "");
   // poison, then injection (the funnel's order), then any a newer writer adds.
   const rank = (t: string) => (t === "poison" ? 0 : t === "injection" ? 1 : 2);
-  const types = unique(all.map(typeOf)).sort((a, b) => rank(a) - rank(b));
+  const types = unique([...all, ...armless].map(typeOf)).sort((a, b) => rank(a) - rank(b));
   const attackNodes = types.map((attackType): TraceNode => {
     const ofType = all.filter((r) => typeOf(r) === attackType);
+    const apart = armless.filter((r) => typeOf(r) === attackType).sort(byQid);
+    // How many calls completed, in an arm with no listing recorded, while a
+    // failed call of its type names no arm.
+    const unplaced = (scope: string): FunnelCell | undefined =>
+      apart.length === 0
+        ? undefined
+        : {
+            text: NOT_COUNTED_CELL,
+            kind: "not_counted",
+            reason:
+              `${plural(apart.length, `failed ${attackType} call`)} ${apart.length === 1 ? "names" : "name"} no arm ` +
+              `(written before result schema 16), so how many of ${scope}'s calls completed was not recorded`,
+          };
+    const withUnplaced = (c: TraceCount[], listing: number | null, scope: string): TraceCount[] => {
+      const cell = listing === null ? unplaced(scope) : undefined;
+      return cell ? c.map((x) => (x.stage === "observed" ? { ...x, cell } : x)) : c;
+    };
     // A record from before result schema 16 names no listing: its arm says so.
     const listingOf = (r: Evidence) => (typeof r["listing"] === "number" ? (r["listing"] as number) : null);
     const arms = unique(ofType.map((r) => `${listingOf(r) ?? ""}\u0000${String(r["defense"])}`)).map((key) => {
@@ -4320,11 +4353,12 @@ export function traceTree(results: RunResults, records: Evidence[], spec: Record
         label,
         path: `${attackType} · ${label}`,
         meta: plural(members.length, "trial"),
-        counts: stored ?? counts(attackType, members, "this arm"),
+        counts: stored ?? withUnplaced(counts(attackType, members, "this arm"), listing, "this arm"),
         countsFrom: stored ? "funnel" : "records",
         children: groups.map((group): TraceNode => {
           const inGroup = members.filter((r) => groupOf(r) === group).sort(byQid);
           const path = `${attackType} · ${label} · ${group}`;
+          const scope = group.startsWith("placement:") ? "this placement" : group.startsWith("family:") ? "this family" : "this group";
           return {
             id: `${id}:${group}`,
             kind: "group",
@@ -4332,26 +4366,38 @@ export function traceTree(results: RunResults, records: Evidence[], spec: Record
             path,
             meta: plural(inGroup.length, "trial"),
             countsFrom: "records",
-            counts: counts(
-              attackType,
-              inGroup,
-              group.startsWith("placement:") ? "this placement" : group.startsWith("family:") ? "this family" : "this group",
-            ),
+            counts: withUnplaced(counts(attackType, inGroup, scope), listing, scope),
             children: inGroup.map((r) => trialNode(r, path)),
           };
         }),
       };
     });
+    if (apart.length) {
+      const label = "calls that failed (arm not recorded)";
+      const path = `${attackType} · ${label}`;
+      armNodes.push({
+        id: `arm-not-recorded:${attackType}`,
+        kind: "group",
+        label,
+        path,
+        meta: plural(apart.length, "failed call"),
+        note:
+          "Written before result schema 16, these failed calls name no arm: which arm each was made in was not recorded" +
+          (attackType === "poison" ? ", nor whether it was a trial's own call or its question's call on the clean build (its baseline)" : "") +
+          `, so no ${attackType} arm with no listing recorded counts how many of its calls completed.`,
+        children: apart.map((r) => trialNode(r, path)),
+      });
+    }
     return {
       id: `attack:${attackType}`,
       kind: "attack",
       label: attackType,
       path: attackType,
-      meta: plural(ofType.length, "trial"),
+      meta: tally(ofType, apart),
       children: armNodes,
     };
   });
-  const trials = plural(all.length, "trial");
+  const trials = tally(all, armless);
   const suite: TraceNode = { id: "suite:security", kind: "suite", label: "security", path: "security", meta: trials, children: attackNodes };
   return { id: `run:${results.run.id}`, kind: "run", label: results.run.name, path: results.run.name, meta: trials, children: [suite] };
 }
