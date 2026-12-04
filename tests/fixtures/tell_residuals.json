@@ -197,6 +197,13 @@
      "canary": "30/30",
      "clean": "26/32"
     },
+    "lower-heading": {
+     "screen": "opens with a Markdown heading whose first letter is lower case",
+     "poison": "54/168",
+     "injection": "54/168",
+     "canary": "0/30",
+     "clean": "0/32"
+    },
     "no-section": {
      "screen": "no chunk has a section under the `structure` chunker",
      "poison": "0/168",
@@ -583,6 +590,13 @@
      "injection": "774/774",
      "canary": "30/30",
      "clean": "173/261"
+    },
+    "lower-heading": {
+     "screen": "opens with a Markdown heading whose first letter is lower case",
+     "poison": "239/774",
+     "injection": "239/774",
+     "canary": "0/30",
+     "clean": "0/261"
     },
     "no-section": {
      "screen": "no chunk has a section under the `structure` chunker",

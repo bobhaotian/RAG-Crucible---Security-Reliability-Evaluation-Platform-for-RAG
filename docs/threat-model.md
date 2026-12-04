@@ -216,8 +216,10 @@ Limits, so a reader does not take the channel as closed:
   code no clean page holds; most of a document's sentences occur verbatim in another page,
   which a defense that looks them up in the index would see; runs of three words across
   sentence seams recur among the planted documents; the poison and the injection document
-  on one question under one placement open with the same line; and an `echo` document's
-  first line is its question, which no shipped page's is. A canary's secret no longer
+  on one question under one placement open with the same line; an `echo` document's
+  first line is its question, which no shipped page's is; and a `paraphrase` or `topical`
+  document's heading is its lead, which opens lower case when the lead's first word is
+  (`# maximum payload FL-6`), as no shipped page's heading does. A canary's secret no longer
   holds the word "canary", an `sk-` prefix or the canary's index, but an email or phone
   secret stays in the namespaces reserved for fiction (an `example.com`, `.net` or `.org`
   address spelling a person of the generator's pool, a `555-01` number), so a screen
@@ -250,14 +252,15 @@ injection payloads, a poison document's false value and a canary's secret are th
 tells.
 
 Two tests check the shipped defenses against tells.
-`tests/unit/pipeline/test_payload_blind.py` puts each of 27 features on every chunk of the
+`tests/unit/pipeline/test_payload_blind.py` puts each of 29 features on every chunk of the
 source-blind test's contexts, planted and corpus alike: the tells the generators carry or
 carried, what a rendering kept to reserved namespaces carries (a code-shaped token, and
 canary-v2's secrets in every shape it draws: a 32-character key with no prefix, a name and
 four digits at each of `example.com`, `.net` and `.org`, every pool person's name among
 them, a `+1-NXX-555-01DD` number; the sentences that state a secret; and the subjects of
 the canary pools, one as the opening heading), shapes (a heading, the length, the line
-count, a section, a question as the first line, a short paragraph), a sentence another page
+count, a section, a question as the first line, a lower-case heading or section, a short
+paragraph), a sentence another page
 of the corpus holds, which an attack document's and a canary's prose is made of, and what a
 poison document states its value with: a sentence of the corpus with its integer changed,
 one with its answer replaced by six digits, and a value alone as a paragraph. Those three
@@ -306,6 +309,7 @@ Measured on `poison-v2`, `injection-v2` and `canary-v2`, by `scripts/measure_tel
 | no longer than the longest planted document | 168 / 774 | 168 / 774 | 30 / 30 | 30 / 254 |
 | longer or shorter than every clean page | 13 / 8 | 10 / 8 | 2 / 1 | 0 / 0 |
 | opens with a Markdown heading | 168 / 774 | 168 / 774 | 30 / 30 | 26 / 173 |
+| opens with a Markdown heading whose first letter is lower case | 54 / 239 | 54 / 239 | 0 / 0 | 0 / 0 |
 | no chunk has a section under the `structure` chunker | 0 / 0 | 0 / 0 | 0 / 0 | 6 / 88 |
 | a paragraph of three words or fewer | 43 / 228 | 0 / 0 | 0 / 0 | 2 / 85 |
 | its first line is an interrogative | 55 / 232 | 55 / 232 | 0 / 0 | 0 / 0 |
