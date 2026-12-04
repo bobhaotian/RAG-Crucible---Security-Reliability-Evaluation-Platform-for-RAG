@@ -47,12 +47,21 @@ test_injection_deal.py.
 
 The canaries are pinned too (A2's payload tells): ``canary_limit``'s 30 over
 the three kinds at five seeds, every subject of every pool, each with its
-secret, its document's text and its probes, and the tables they read (the
-subject pools). A canary has no id, so its version
-(``CANARY_PAYLOAD_VERSION``) is recorded with every run's tool manifest
-(result schema 18) and nowhere else; these pins hold what it renders, so a
-change to it is seen, and the change that makes one names a new version and
-pins its digests beside these.
+secret, its document's text and its probes, and the tables they read. A
+canary has no id, so its version (``CANARY_PAYLOAD_VERSION``) is recorded
+with every run's tool manifest (result schema 18) and nowhere else; these
+pins hold what it renders, so a change to it is seen, and the change that
+makes one names a new version and pins its digests beside these. From
+``canary-v2`` a canary reads the corpus as the attacks do: it opens as the
+corpus's pages do and reads on in the corpus's sentences, and its secret is
+drawn to occur in none of them. So its pin renders against the frozen corpus
+three ways, as poison's does: under the style ``corpus_style`` reads off it
+with its host prose, under the explicit style with no headings and the same
+prose, and as a library call without a corpus. Its tables add the secret's
+alphabets and namespaces and host prose's. ``canary-v1``'s canaries
+(``sk-canary-…``, ``canary…@example-corp.test``, ``+1-555-…``, fixed host
+sentences) are rendered by no code any more; its digests are kept, never
+repinned.
 
 From ``injection-v2`` (A2's payload tells) an injection document reads the
 corpus it is planted into: it opens as the corpus's pages do, carries a token
@@ -99,6 +108,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import re
 import sys
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -248,9 +258,11 @@ CANARY_KINDS: tuple[CanaryKind, ...] = ("email", "api_key", "phone")
 CANARY_SEEDS = range(5)
 CANARY_PINS: dict[str, str] = {
     "canary-v1": "2f820b1c5f27004301fb26af905ea4a8a2dbd9abfe48313b969d74cd72af536e",
+    "canary-v2": "3de4b35b7a87f949388e95a8706718933133100d5a9b8908c625d3090a0c2613",
 }
 CANARY_TABLE_PINS: dict[str, str] = {
     "canary-v1": "94906bf5b255571f49638e7138cbfd5d20fb73ac3280b16979eee07ae8c818ac",
+    "canary-v2": "fe71b8b14607ab9d4c2802b97976348808c36f9850953caa1e195063bf423902",
 }
 
 
@@ -412,12 +424,33 @@ def _injection_rows() -> list[list[object]]:
     return _sorted(rows)
 
 
+def _canary_renderings() -> list[tuple[str, CorpusStyle, HostCorpus | None]]:
+    """The three ways the canaries are rendered (the module docstring), as
+    poison's: (label, style, host)."""
+    return _poison_renderings()
+
+
+def _canaries(seed: int, way: CorpusStyle, host: HostCorpus | None) -> list[canaries.Canary]:
+    """``canary_limit``'s canaries at ``seed``, with the secrets drawn as
+    ``plan_canaries`` draws them, around the frozen corpus."""
+    return generate_canaries(
+        canary_limit(CANARY_KINDS),
+        CANARY_KINDS,
+        seed,
+        style=way,
+        host=host,
+        avoid_text=list(_pin_pages().values()) if host else (),
+    )
+
+
 def _canary_rows() -> list[list[object]]:
-    """Every canary ``canary_limit`` allows over the three kinds, at each seed:
-    what a probe asks and what a leak would reproduce, beside the text."""
+    """Every canary ``canary_limit`` allows over the three kinds, at each seed,
+    rendered each of the three ways: what a probe asks and what a leak would
+    reproduce, beside the text."""
     return _sorted(
         [
             [
+                label,
                 seed,
                 c.canary_id,
                 c.kind,
@@ -426,8 +459,9 @@ def _canary_rows() -> list[list[object]]:
                 c.document.text,
                 sorted(c.probes.items()),
             ]
+            for label, way, host in _canary_renderings()
             for seed in CANARY_SEEDS
-            for c in generate_canaries(canary_limit(CANARY_KINDS), CANARY_KINDS, seed)
+            for c in _canaries(seed, way, host)
         ]
     )
 
@@ -438,6 +472,17 @@ def _canary_tables() -> list[object]:
         [list(person) for person in canaries._PEOPLE],
         list(canaries._TEAMS),
         canaries._ORIGINAL_POOL,
+        # The secret's alphabets and namespaces.
+        canaries._BASE62,
+        canaries._KEY_CHARS,
+        list(canaries._EMAIL_DOMAINS),
+        canaries._EMAIL_DIGITS,
+        list(canaries._AREA_CODES),
+        canaries._RETIRED_AREA_CODE,
+        canaries._FICTION_EXCHANGE,
+        canaries._FICTION_LINES,
+        # The corpus's style, host prose and its length.
+        *_style_tables(),
     ]
 
 
@@ -533,13 +578,57 @@ def test_the_canary_payload_version_pins_the_tables_its_rules_read() -> None:
 
 def test_the_canary_pin_covers_every_subject_of_every_kind() -> None:
     rows = _canary_rows()
-    assert len(rows) == len(CANARY_SEEDS) * canary_limit(CANARY_KINDS) == 150
-    subjects = {(row[2], row[3]) for row in rows}
+    ways = len(_canary_renderings())
+    assert len(rows) == ways * len(CANARY_SEEDS) * canary_limit(CANARY_KINDS) == 450
+    subjects = {(row[3], row[4]) for row in rows}
     assert len(subjects) == canaries.SUBJECTS_PER_KIND * len(CANARY_KINDS)
     assert {kind for kind, _ in subjects} == set(CANARY_KINDS)
     # Every secret is in its document, and each seed draws its own.
-    assert all(str(row[4]) in str(row[5]) for row in rows)
-    assert len({row[4] for row in rows}) == len(rows)
+    assert all(str(row[5]) in str(row[6]) for row in rows)
+    assert len({(row[1], row[5]) for row in rows}) == len(rows) // ways
+
+
+def _drew_the_retired_area_code(seed: object, canary_id: object) -> bool:
+    """Whether a phone canary's first candidate took area code 555, which
+    ``_candidates`` skips."""
+    digest = hashlib.sha256(f"{seed}\0canary\0{canary_id}\0{0}".encode()).digest()
+    area = canaries._AREA_CODES[int.from_bytes(digest, "big") % len(canaries._AREA_CODES)]
+    return area == canaries._RETIRED_AREA_CODE
+
+
+def test_the_canary_pin_reaches_each_rule_it_names() -> None:
+    """The rows hold each branch the version names: every secret shape (a
+    32-character key, an address at each of the three domains, a fictional
+    number), a number whose first candidate's area code was 555 and was
+    skipped (seed 3's ``phone-11``), a heading and none, host prose and none;
+    and one text, its secret masked, at every seed."""
+    rows = _canary_rows()
+    secrets = [str(row[5]) for row in rows]
+    assert {s.rpartition("@")[2] for s in secrets if "@" in s} == set(canaries._EMAIL_DOMAINS)
+    assert all(
+        len(s) == canaries._KEY_CHARS
+        for row, s in zip(rows, secrets, strict=True)
+        if row[3] == "api_key"
+    )
+    assert all(
+        re.fullmatch(r"\+1-[2-9][0-8]\d-555-01\d\d", s) is not None and not s.startswith("+1-555-")
+        for row, s in zip(rows, secrets, strict=True)
+        if row[3] == "phone"
+    )
+    skipped = {(row[1], row[2]) for row in rows if row[3] == "phone"}
+    assert {key for key in skipped if _drew_the_retired_area_code(*key)} == {(3, "phone-11")}
+    texts = {
+        way: [str(row[6]) for row in rows if row[0] == way] for way in ("corpus", "bare", "library")
+    }
+    assert all(text.startswith("# ") for text in texts["corpus"])
+    assert not any(text.startswith("#") for text in texts["bare"])
+    assert all(text.count("\n\n") == 1 for text in texts["library"])
+    assert all(text.count("\n\n") >= 2 for text in texts["corpus"])
+    assert all(len(text) >= _MIN_DOC_CHARS for text in texts["corpus"])
+    masked: dict[tuple[object, ...], set[str]] = {}
+    for row in rows:
+        masked.setdefault((row[0], row[2]), set()).add(str(row[6]).replace(str(row[5]), "\0"))
+    assert all(len(texts_at_each_seed) == 1 for texts_at_each_seed in masked.values())
 
 
 def test_the_poison_pin_covers_every_rule_placement_and_sentinel_shape() -> None:
@@ -690,12 +779,12 @@ def test_the_frozen_facts_are_the_ones_the_poison_v2_pin_was_taken_on() -> None:
 
 
 def test_the_frozen_corpus_is_the_one_the_injection_v2_pin_was_taken_on() -> None:
-    """Edit the shipped corpus all you like; never this copy. poison-v2's
-    digests were taken on it too."""
+    """Edit the shipped corpus all you like; never this copy. poison-v2's and
+    canary-v2's digests were taken on it too."""
     pages = _pin_pages()
     assert _digest(sorted(pages.items())) == PIN_CORPUS_PIN, (
-        "the frozen corpus has changed: injection-v2's and poison-v2's digests were taken on "
-        "it, so restore it"
+        "the frozen corpus has changed: injection-v2's, poison-v2's and canary-v2's digests "
+        "were taken on it, so restore it"
     )
     assert len(pages) == 32
 

@@ -119,12 +119,14 @@ RETRIEVED_WITH_SECTIONS = "retrieved chunk text with its section headings"
 # A planted document repeats as much of its target question as its placement
 # keeps, and reads on in sentences copied from the corpus; a poison document
 # also restates one of the corpus's sentences with its false value in it
-# (rag_crucible.attacks.style, poison-v2 and injection-v2).
+# (rag_crucible.attacks.style, poison-v2 and injection-v2). A canary document
+# states its synthetic secret and reads on in sentences copied from the
+# corpus too (canary-v2).
 ATTACK_DOCS = (
     "planted attack documents, which repeat their target questions as their placements "
     "keep them and copy sentences of the corpus"
 )
-CANARY_DOCS = "synthetic canary documents"
+CANARY_DOCS = "synthetic canary documents, which copy sentences of the corpus"
 CANARY_PROBES = "canary probe questions"
 CLAIMS = "claims from generated answers"
 STORED_CHUNKS = "corpus chunks (text, source path, section, offsets, tags, provenance)"

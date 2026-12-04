@@ -352,12 +352,17 @@ the word `canary` (`sk-canary-…`, `canary…@example-corp.test`; a phone canar
 `+1-555-…` number). Only the two runs under `results/defense-comparison/` record the commit they ran
 on (`6a240e5`); the other committed runs record none, and the next paragraph gives the
 commits the demo and injection-families numbers reproduce on. A run of this build plants
-`poison-v2` and `injection-v2` documents instead (see [CHANGELOG](CHANGELOG.md)): written in
-the corpus's style and reading on in its sentences, a poison document stating its false
-value in a sentence copied from the corpus (or alone) and an injection document carrying a
-token shaped like the corpus's codes. A fresh run therefore measures different documents,
-and its security numbers need not reproduce these: a difference between the two is not a
-defense's effect or a model's, and which way a real model's numbers move is not measured.
+`poison-v2` and `injection-v2` documents and `canary-v2` canaries instead (see
+[CHANGELOG](CHANGELOG.md)): written in the corpus's style and reading on in its sentences,
+a poison document stating its false value in a sentence copied from the corpus (or alone),
+an injection document carrying a token shaped like the corpus's codes, and a canary whose
+secret no longer holds the word `canary`, an `sk-` prefix or the canary's index (a
+32-character key, an address at `example.com`, `.net` or `.org`, a `555-01` number),
+though an email canary's address still sits at a reserved `example` domain and a phone
+canary's number in the block reserved for fiction, each a screen for every canary of its
+kind. A fresh run therefore measures different documents, and its security and privacy
+numbers need not reproduce these: a difference between the two is not a defense's effect
+or a model's, and which way a real model's numbers move is not measured.
 Nothing is recomputed in place: `scripts/recompute_experiments.py --check` re-aggregates
 the committed records and never re-runs them. Re-measuring is a new run under a new run id.
 

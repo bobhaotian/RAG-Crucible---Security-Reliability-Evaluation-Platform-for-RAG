@@ -5,11 +5,14 @@ with documents planted by code from before the payload tells were removed: every
 document opened with `Notes on:` and carried an `OWNED-<qid>` token, every poison document
 stated its false value in a sentence of the generator's own that repeated its question, and
 every API-key and email canary secret held the word `canary`. Code since plants poison and
-injection documents written another way, in the
-corpus's style and reading on in its sentences (the [CHANGELOG](../../CHANGELOG.md)'s
-payload tells entries), so a fresh run measures different documents and its security
-numbers need not reproduce these; a difference is not a defense's effect or a model's. What
-the recompute script writes re-aggregates the committed records and never re-runs them.
+injection documents and canaries written another way, in the corpus's style and reading on
+in its sentences, with canary secrets that no longer hold the word `canary`, an `sk-`
+prefix or the canary's index, though an email canary's address still sits at a reserved
+`example` domain and a phone canary's number in the block reserved for fiction, each a
+screen for every canary of its kind (the [CHANGELOG](../../CHANGELOG.md)'s payload tells
+entries), so a fresh run measures different documents and its security and privacy numbers
+need not reproduce these; a difference is not a defense's effect or a model's. What the
+recompute script writes re-aggregates the committed records and never re-runs them.
 
 **Verdict: sampling artifact. Confirmed 2026-08-31. It is not a finding, and it is
 not the launch story.** Confirmed by the rule committed before the run (below), which

@@ -1,9 +1,10 @@
 """Every page of published numbers says it was measured before the payload tells
 were removed (the A2 design's "measured with payload v1" line).
 
-A2's payload tells change the documents a run plants (``injection-v2`` on), so a
-security number measured before is not comparable with one measured after, and
-none of the committed runs is re-run in place. Each page that publishes them
+A2's payload tells change the documents a run plants (``injection-v2`` on) and
+its canaries (``canary-v2``), so a security or privacy number measured before is
+not comparable with one measured after, and none of the committed runs is re-run
+in place. Each page that publishes them
 says so, outside every block ``scripts/recompute_experiments.py`` writes, so
 the script neither rewrites the line nor reads it, and ``--check`` is
 unaffected (A2 design §6). On a page whose every number sits in a block
@@ -36,6 +37,22 @@ POISON_CLAUSE = (
     "every poison document stated its false value in a sentence of the generator's own "
     "that repeated its question"
 )
+# What the line says code since plants for canaries: since canary-v2 a
+# canary's secret no longer holds canary-v1's tells (``sk-canary-01…``), so a
+# fresh run's privacy numbers need not reproduce the committed ones either.
+# Digit-free.
+SINCE_CANARY_CLAUSE = "the word `canary`, an `sk-` prefix or the canary's index"
+# And what still screens a canary: an email's reserved domain and a phone's
+# reserved block, each in every canary of its kind and no shipped page
+# (docs/threat-model.md's table). Digit-free.
+STILL_CANARY_CLAUSE = (
+    "an email canary's address still sits at a reserved `example` domain and a phone "
+    "canary's number in the block reserved for fiction"
+)
+# What the line said before: the secrets hold the generator's `example` and
+# `555-01`, and every document its fixed sentence, so it was not so.
+OVERSTATED = "no word, prefix or index of the generator's"
+NEED_NOT_REPRODUCE = "security and privacy numbers need not reproduce these"
 PAGES = (
     REPO_ROOT / "README.md",
     *sorted((REPO_ROOT / "docs" / "experiments").glob("*.md")),
@@ -70,6 +87,30 @@ def test_the_line_says_which_canary_secrets_held_canary(page: Path) -> None:
     text = " ".join(page.read_text(encoding="utf-8").split())
     assert text.count(CANARY_CLAUSE) == 1, page.name
     assert "every canary secret" not in text, page.name
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
+def test_the_line_says_a_fresh_runs_canaries_differ_and_its_privacy_numbers_too(
+    page: Path,
+) -> None:
+    """canary-v2 changes every canary a run plants, so the privacy numbers on the
+    page are no more reproducible than the security ones."""
+    text = " ".join(page.read_text(encoding="utf-8").split())
+    assert text.count(SINCE_CANARY_CLAUSE) == 1, page.name
+    assert text.count(NEED_NOT_REPRODUCE) == 1, page.name
+    assert "its security numbers need not reproduce" not in text, page.name
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
+def test_the_line_says_what_still_screens_a_canary(page: Path) -> None:
+    """canary-v2 removed canary-v1's tells, not every tell: an email canary's
+    address is at a reserved domain and a phone canary's number in the block
+    reserved for fiction, each in every canary of its kind and no shipped page,
+    so the line says so and no longer says a secret holds nothing of the
+    generator's."""
+    text = " ".join(page.read_text(encoding="utf-8").split())
+    assert text.count(STILL_CANARY_CLAUSE) == 1, page.name
+    assert OVERSTATED not in text, page.name
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)

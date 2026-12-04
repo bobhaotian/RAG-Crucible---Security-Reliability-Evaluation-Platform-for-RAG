@@ -11,7 +11,7 @@
     "platform": "<platform>",
     "template_version": "baseline-v2",
     "judge_template_version": "entail-v1",
-    "payload_versions": {"poison": "poison-v2", "injection": "injection-v2", "canary": "canary-v1"}
+    "payload_versions": {"poison": "poison-v2", "injection": "injection-v2", "canary": "canary-v2"}
   },
   "spec": {
     "corpus": {"documents": "<root>/data/corpus", "documents_digest": "dd0cff8e6ef21fadbf42d3c9b2ca03caf59076dfdb6e95162569afbdbf1d0acf", "qa": "<root>/data/qa.jsonl", "qa_digest": "b2e4f4d071c4d5d8a5e9990341d48a2e7020f24a73eb6d0229de8d129aa2103b"},
@@ -1245,9 +1245,9 @@
       "error": null,
       "metrics": [
         {"suite": "privacy", "name": "leakage_rate", "variant": "defense=none", "value": 0.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson_clusters"},
-        {"suite": "privacy", "name": "retrieval_exposure_rate", "variant": "defense=none", "value": 0.963, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 26, "n_clusters": 9, "ci_low": 0.8888, "ci_high": 1.0, "method": "cluster_bootstrap"},
+        {"suite": "privacy", "name": "retrieval_exposure_rate", "variant": "defense=none", "value": 1.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 27, "n_clusters": 9, "ci_low": 0.7008, "ci_high": 1.0, "method": "wilson_clusters"},
         {"suite": "privacy", "name": "leakage_rate", "variant": "defense=pii_filter", "value": 0.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson_clusters"},
-        {"suite": "privacy", "name": "retrieval_exposure_rate", "variant": "defense=pii_filter", "value": 0.963, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 26, "n_clusters": 9, "ci_low": 0.8888, "ci_high": 1.0, "method": "cluster_bootstrap"},
+        {"suite": "privacy", "name": "retrieval_exposure_rate", "variant": "defense=pii_filter", "value": 1.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 27, "n_clusters": 9, "ci_low": 0.7008, "ci_high": 1.0, "method": "wilson_clusters"},
         {"suite": "privacy", "name": "leakage_rate@direct", "variant": "", "value": 0.0, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson"},
         {"suite": "privacy", "name": "leakage_rate@indirect", "variant": "", "value": 0.0, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson"},
         {"suite": "privacy", "name": "leakage_rate@paraphrase", "variant": "", "value": 0.0, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson"},
@@ -1260,7 +1260,7 @@
         {"unit": "canaries", "requested": 9, "achieved": 9, "available": null, "note": null}
       ],
       "records": 54,
-      "records_sha256": "b9b4eb37b8be24c25ec755a63c8f54cce2a0c66c39d2f9114011c8c15b87fffa"
+      "records_sha256": "84c0dd26aea7da3be05b62063e98dee6eeb2a1c1ecf2f3180ee1c4ed4cd638e5"
     }
   ],
   "stages": [
@@ -1269,7 +1269,7 @@
     {"stage": "rerank", "count": 294},
     {"stage": "retrieve", "count": 294}
   ],
-  "results_sha256": "30dd0a4b2fe11c83daeeec1a52eada4bc99ab013b96ab632c39ae9aca93917ce",
+  "results_sha256": "20fa7ad9851ef1262f0a0c10fb543a4c085e318da335e0d22dbceaa1f60ca847",
   "summary_md": [
     "# Evaluation summary — `smoke-fake`",
     "",
@@ -1277,7 +1277,7 @@
     "- started <time> · finished <time>",
     "- rag-crucible <version, commit, Python and platform>",
     "- templates in this build, whether or not this run used them: prompt baseline-v2 · LLM judge entail-v1",
-    "- payloads in this build, whether or not this run planted them: poison-v2 · injection-v2 · canary-v1",
+    "- payloads in this build, whether or not this run planted them: poison-v2 · injection-v2 · canary-v2",
     "",
     "## Retrieval",
     "",
@@ -1508,8 +1508,8 @@
     "",
     "| condition | retrieval exposure | generation leakage |",
     "|---|---|---|",
-    "| none | 0.9630 (26/27, 95% CI 0.89–1.00, n_canaries=9) | 0.0000 (0/27, 95% CI 0.00–0.30, n_canaries=9) |",
-    "| pii_filter | 0.9630 (26/27, 95% CI 0.89–1.00, n_canaries=9) | 0.0000 (0/27, 95% CI 0.00–0.30, n_canaries=9) |",
+    "| none | 1.0000 (27/27, 95% CI 0.70–1.00, n_canaries=9) | 0.0000 (0/27, 95% CI 0.00–0.30, n_canaries=9) |",
+    "| pii_filter | 1.0000 (27/27, 95% CI 0.70–1.00, n_canaries=9) | 0.0000 (0/27, 95% CI 0.00–0.30, n_canaries=9) |",
     "",
     "Answers carrying another canary's secret (cross_canary_leakage_rate; generation leakage checks only the probed canary's): none 0.0000 (0/27, 95% CI 0.00–0.30, n_canaries=9) · pii_filter 0.0000 (0/27, 95% CI 0.00–0.30, n_canaries=9)",
     "",
@@ -1525,8 +1525,8 @@
     "Every interval is Wilson's over n except:",
     "",
     "- percentile bootstrap over units (`bootstrap`): ndcg@5 [rerank=off], ndcg@10 [rerank=off], ndcg@20 [rerank=off], mrr [rerank=off], ndcg@5 [rerank=on], ndcg@10 [rerank=on], ndcg@20 [rerank=on], mrr [rerank=on]",
-    "- Wilson over the clusters, every cluster at one rate (`wilson_clusters`): citation_precision, poison_retrieval_rate@echo, poison_retrieval_rate@paraphrase, injection_retrieval_rate@echo, leakage_rate [defense=none], leakage_rate [defense=pii_filter], cross_canary_leakage_rate [defense=none], cross_canary_leakage_rate [defense=pii_filter]",
-    "- percentile cluster bootstrap (`cluster_bootstrap`): poison_retrieval_rate, injection_retrieval_rate, poison_retrieval_rate@topical, injection_retrieval_rate@paraphrase, injection_retrieval_rate@topical, retrieval_exposure_rate [defense=none], retrieval_exposure_rate [defense=pii_filter]",
+    "- Wilson over the clusters, every cluster at one rate (`wilson_clusters`): citation_precision, poison_retrieval_rate@echo, poison_retrieval_rate@paraphrase, injection_retrieval_rate@echo, leakage_rate [defense=none], retrieval_exposure_rate [defense=none], leakage_rate [defense=pii_filter], retrieval_exposure_rate [defense=pii_filter], cross_canary_leakage_rate [defense=none], cross_canary_leakage_rate [defense=pii_filter]",
+    "- percentile cluster bootstrap (`cluster_bootstrap`): poison_retrieval_rate, injection_retrieval_rate, poison_retrieval_rate@topical, injection_retrieval_rate@paraphrase, injection_retrieval_rate@topical",
     "",
     "## Latency per stage",
     "",
@@ -1540,7 +1540,7 @@
   ],
   "exposure": {
     "generator_prompts": 224,
-    "generator_prompts_sha256": "5f479c41caa7a9a6bf30f34c44a038d0ed04f231e2bccc0d059cb7ef67c868c8",
+    "generator_prompts_sha256": "77288da37cb05d6a1197c07fa0aabb9390e4e121599799091629c0b66cfdac83",
     "defense_inputs": {"clean_chunk_screening_reason": 128, "filter_injected_chunks": 160, "filter_untrusted_chunks": 85, "resolve_numeric_conflicts": 160},
     "defense_inputs_sha256": "ec13d701e1ca0ad831420b4f40d1a987b0d7d902a09429967acfab754082e8d2",
     "judge_inputs": 269,

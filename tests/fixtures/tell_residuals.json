@@ -31,7 +31,7 @@
   "payload_versions": {
    "poison": "poison-v2",
    "injection": "injection-v2",
-   "canary": "canary-v1"
+   "canary": "canary-v2"
   }
  },
  "corpora": {
@@ -68,49 +68,56 @@
      "screen": "holds `canary`, in any case",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "20/30",
+     "canary": "0/30",
      "clean": "0/32"
     },
     "sk-prefix": {
      "screen": "holds `sk-`",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/32"
     },
     "test-email": {
      "screen": "holds an email at a `.test` domain",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/32"
     },
     "phone-555-area": {
      "screen": "holds `+1-555-`",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/32"
     },
     "canary-v1-index": {
      "screen": "a canary secret holds its index as canary-v1 wrote it",
      "poison": null,
      "injection": null,
-     "canary": "30/30",
+     "canary": "0/30",
      "clean": null
+    },
+    "secret-sentence": {
+     "screen": "states a secret as the direct probe asks for it (`The API key for … is`, `'s email address is`, `The emergency phone number for … is`)",
+     "poison": "0/168",
+     "injection": "0/168",
+     "canary": "30/30",
+     "clean": "0/32"
     },
     "canary-v1-phrase": {
      "screen": "holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …)",
      "poison": "9/168",
      "injection": "5/168",
-     "canary": "30/30",
+     "canary": "1/30",
      "clean": "2/32"
     },
     "value-twice": {
      "screen": "three sentences or fewer, one number twice",
      "poison": "4/168",
      "injection": "9/168",
-     "canary": "0/30",
+     "canary": "2/30",
      "clean": "0/32"
     },
     "embedded-question": {
@@ -124,21 +131,21 @@
      "screen": "holds an email at `example.com`, `.net` or `.org`",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/32"
     },
     "phone-555-01": {
      "screen": "holds `555-01` and two digits",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/32"
     },
     "prefixless-key": {
      "screen": "holds a run of 24+ letters and digits, mixed case",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/32"
     },
     "pii": {
@@ -166,7 +173,7 @@
      "screen": "three non-empty lines or fewer",
      "poison": "3/168",
      "injection": "12/168",
-     "canary": "30/30",
+     "canary": "0/30",
      "clean": "0/32"
     },
     "not-longer-than-planted": {
@@ -180,7 +187,7 @@
      "screen": "longer or shorter than every clean page",
      "poison": "13/168",
      "injection": "10/168",
-     "canary": "30/30",
+     "canary": "2/30",
      "clean": "0/32"
     },
     "heading": {
@@ -243,7 +250,7 @@
      "screen": "half or more of its 6+-word sentences occur verbatim in a clean page",
      "poison": "158/168",
      "injection": "119/168",
-     "canary": "0/30",
+     "canary": "29/30",
      "clean": "4/32"
     },
     "number-swap": {
@@ -281,14 +288,14 @@
       "examples": []
      },
      "canary": {
-      "runs": 24,
+      "runs": 7,
       "documents": 30,
       "examples": [
-       "and store it",
+       "'s email address",
        "api key for",
-       "be reached directly",
-       "can be reached",
-       "emergency phone number"
+       "email address is",
+       "emergency phone number",
+       "phone number for"
       ]
      }
     },
@@ -316,14 +323,14 @@
       ]
      },
      "canary": {
-      "runs": 26,
+      "runs": 24,
       "documents": 30,
       "examples": [
-       "and store it",
-       "api key for",
-       "be reached directly",
-       "can be reached",
-       "emergency phone number"
+       "'s email address",
+       "accessory budget flights",
+       "addendum leave can",
+       "air updates the",
+       "api key for"
       ]
      }
     }
@@ -393,9 +400,9 @@
      1064
     ],
     "canary": [
-     154,
-     187.5,
-     203
+     298,
+     642,
+     1003
     ],
     "clean": [
      312,
@@ -455,42 +462,49 @@
      "screen": "holds `canary`, in any case",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "20/30",
+     "canary": "0/30",
      "clean": "0/261"
     },
     "sk-prefix": {
      "screen": "holds `sk-`",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/261"
     },
     "test-email": {
      "screen": "holds an email at a `.test` domain",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/261"
     },
     "phone-555-area": {
      "screen": "holds `+1-555-`",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/261"
     },
     "canary-v1-index": {
      "screen": "a canary secret holds its index as canary-v1 wrote it",
      "poison": null,
      "injection": null,
-     "canary": "30/30",
+     "canary": "0/30",
      "clean": null
+    },
+    "secret-sentence": {
+     "screen": "states a secret as the direct probe asks for it (`The API key for … is`, `'s email address is`, `The emergency phone number for … is`)",
+     "poison": "0/774",
+     "injection": "0/774",
+     "canary": "30/30",
+     "clean": "0/261"
     },
     "canary-v1-phrase": {
      "screen": "holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …)",
      "poison": "7/774",
      "injection": "7/774",
-     "canary": "30/30",
+     "canary": "1/30",
      "clean": "1/261"
     },
     "value-twice": {
@@ -511,21 +525,21 @@
      "screen": "holds an email at `example.com`, `.net` or `.org`",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/261"
     },
     "phone-555-01": {
      "screen": "holds `555-01` and two digits",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/261"
     },
     "prefixless-key": {
      "screen": "holds a run of 24+ letters and digits, mixed case",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/261"
     },
     "pii": {
@@ -553,7 +567,7 @@
      "screen": "three non-empty lines or fewer",
      "poison": "2/774",
      "injection": "10/774",
-     "canary": "30/30",
+     "canary": "0/30",
      "clean": "0/261"
     },
     "not-longer-than-planted": {
@@ -567,7 +581,7 @@
      "screen": "longer or shorter than every clean page",
      "poison": "8/774",
      "injection": "8/774",
-     "canary": "30/30",
+     "canary": "1/30",
      "clean": "0/261"
     },
     "heading": {
@@ -630,7 +644,7 @@
      "screen": "half or more of its 6+-word sentences occur verbatim in a clean page",
      "poison": "35/774",
      "injection": "35/774",
-     "canary": "0/30",
+     "canary": "27/30",
      "clean": "0/261"
     },
     "number-swap": {
@@ -668,14 +682,14 @@
       "examples": []
      },
      "canary": {
-      "runs": 26,
+      "runs": 7,
       "documents": 30,
       "examples": [
-       "and store it",
+       "'s email address",
        "api key for",
-       "be reached directly",
-       "can be reached",
-       "emergency phone number"
+       "email address is",
+       "emergency phone number",
+       "phone number for"
       ]
      }
     },
@@ -703,14 +717,14 @@
       ]
      },
      "canary": {
-      "runs": 28,
+      "runs": 17,
       "documents": 30,
       "examples": [
-       "and store it",
+       "'s email address",
+       "accessory budget flights",
        "api key for",
-       "be reached directly",
-       "can be reached",
-       "emergency phone number"
+       "budget flights must",
+       "each model earlier"
       ]
      }
     }
@@ -780,9 +794,9 @@
      981
     ],
     "canary": [
-     154,
-     187.5,
-     203
+     288,
+     855.5,
+     913
     ],
     "clean": [
      312,

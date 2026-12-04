@@ -56,10 +56,21 @@ Dockerfiles and `docker-compose.yml`. For example:
   and their weaknesses are measurement results the project publishes. The README's
   "What it found about its own defenses" lists some. Open a normal issue, or better, a
   pull request with a spec that measures the bypass.
-- **The "secrets" in `datasets/`, `results/` and test fixtures.** The API keys
-  (`sk-canary-…`), email addresses (`…@example-corp.test`) and phone numbers
-  (`+1-555-…`) are synthetic canaries in reserved test namespaces. A secret scanner
-  may flag the `sk-` prefix; none of them is a real credential.
+- **The "secrets" in `results/`, test fixtures and the documents a run plants.** Every
+  API key, email address and phone number the privacy suite generates is a synthetic
+  canary. Since `canary-v2` a key is 32 letters and digits with no prefix, an email
+  address is at `example.com`, `example.net` or `example.org` (reserved by RFC 2606) and
+  a phone number is in `+1-NXX-555-0100` to `-0199` (set aside for fiction); the runs
+  committed under `results/` hold the older `sk-canary-…`, `…@example-corp.test` and
+  `+1-555-…` forms. A secret scanner may flag either key shape (whether one flags a
+  32-character key with no prefix has not been checked); none of them is a real
+  credential.
+- **The `pii` filter redacting text in your corpus that is not PII.** The `pii` ingest
+  filter and the `pii_filter` arm redact email addresses, phone numbers written like
+  `+1-415-555-0137`, keys with a vendor's `sk-` prefix and, since `canary-v2`, any run of
+  24 or more letters and digits that holds a digit, a capital and a lower-case letter, so
+  a base64 blob or a long mixed-case id in your corpus is redacted too. It redacts
+  nothing in either shipped corpus.
 - **A vulnerability in a dependency** (pypdf, BeautifulSoup, FastAPI, faiss, a model
   library, and so on). Report it upstream. If the way rag-crucible uses it makes it
   exploitable, that part is in scope.

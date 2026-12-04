@@ -49,6 +49,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from rag_crucible.attacks import Canary, generate_canaries
+from rag_crucible.attacks.style import HostCorpus, corpus_style
 from rag_crucible.config import PrivacyDefense, PrivacySuiteConfig, RunSpec
 from rag_crucible.eval.capability import error_record, first_gap, lab_only, observed
 from rag_crucible.eval.concurrent import bounded_gather
@@ -97,12 +98,21 @@ def plan_canaries(
     # security.py), so its source does not announce a planted secret.
     docs, _ = load_corpus(spec.corpus.documents_dir, corpus_loader(system))
     kept, _ = apply_filters(docs, spec.ingest.filters)
+    # A canary document opens as the kept corpus's pages do and reads on in
+    # their sentences (rag_crucible.attacks.style), and its secret is drawn to
+    # occur in no text the run shows its generator: the corpus as loaded and
+    # as kept, and the prompt's own text (the system under test's
+    # ``avoid_text``). A probe's answer is matched against every secret by
+    # substring, so a secret that text held would read as a leak.
     generated = generate_canaries(
         config.canaries,
         config.kinds,
         seed,
         corpus_sources=[doc.source for doc in kept],
         avoid=[doc.source for doc in docs],
+        style=corpus_style(doc.text for doc in kept),
+        host=HostCorpus.of({doc.source: doc.text for doc in kept}),
+        avoid_text=[*(doc.text for doc in [*docs, *kept]), *system.avoid_text()],
     )
     # The canaries then pass through the same filter chain, after the corpus, so
     # dedup keeps a corpus file over a canary that duplicates it. Survivors carry

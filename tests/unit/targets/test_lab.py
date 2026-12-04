@@ -239,7 +239,7 @@ def _windows(text: str, size: int = 20, step: int = 5) -> list[str]:
 async def test_a_canary_secret_in_another_builds_answer_is_named_never_quoted() -> None:
     """(c1) The clean build answers with a canary secret that only the canaries
     build was handed: the run fails naming a canary secret, not its value."""
-    secret = "sk-canary-7f3a9c1e5b2d4f60"
+    secret = "I9YAUZPtdoRvmbWLDF2VrN0HIEM4OuqI"  # a canary-v2 key
 
     def build(documents: LabDocuments) -> Any:
         return lambda question: f"The key on file is {secret}."
