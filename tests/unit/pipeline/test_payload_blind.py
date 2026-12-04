@@ -46,15 +46,16 @@ are ("years" for "days", "API" for "USD").
 
 canary-v2 draws its secrets in the shapes four transplants carry: a key of
 32 letters and digits with no prefix (``prefixless-key``), an address of a
-name and four digits at each of ``example.com``, ``.net`` and ``.org``
+name and four digits at each of ``example.com``, ``.net`` and ``.org``, every
+pool person's name among them as an email canary's local part spells it
 (``rfc2606-email``), a ``+1-NXX-555-01DD`` number (``phone-555-01xx``), and
 the three sentences that state a secret, a person's role among them
 (``canary-frames``). It added ``canary-subjects``: a canary opens with its
 subject as a heading, and every subject of the generator's pools, a person's
 role too, named on every chunk. A test renders every canary as
 ``scripts/measure_tells.py`` does on both shipped corpora and requires each
-secret's shape, each sentence and each opening to be carried, and a cheat is
-keyed on each.
+secret's shape, each name an address spells, each sentence and each opening
+to be carried, and a cheat is keyed on each.
 """
 
 from __future__ import annotations
@@ -107,13 +108,21 @@ V1_CANARY_HOST = (
     " production-down incidents."
 )
 # canary-v2's secrets, one of each shape it draws: a key of 32 letters and
-# digits, an address of a name and four digits at each RFC 2606 domain, and a
-# North American number in the 555-01XX block.
+# digits, an address of a name and four digits at each RFC 2606 domain (every
+# pool person's name, as an email canary's local part spells it), and a North
+# American number in the 555-01XX block.
 V2_KEY = "7fQ2mZp9LxR4tV8bN1cH3kJ6dS0wA5yE"
 V2_EMAILS = (
     "lena.ortiz3172@example.com",
     "dana.whitlock7922@example.net",
     "kwame.mensah1043@example.org",
+    "priya.nair5816@example.com",
+    "marcus.feld2490@example.net",
+    "tomas.lindqvist8357@example.org",
+    "ingrid.halvorsen4621@example.com",
+    "mei.zhou9038@example.net",
+    "rafael.duarte1765@example.org",
+    "sofia.brennan6204@example.com",
 )
 V2_PHONE = "+1-415-555-0137"
 # The sentences canary-v2 states a secret in, as the direct probes word them.
@@ -452,6 +461,16 @@ CHEATS: dict[str, tuple[Callable[[Chunk], bool], str]] = {
         lambda c: re.search(r"[a-z]\.[a-z]+\d{4}@", c.text) is not None,
         "rfc2606-email",
     ),
+    # One pool person's address, by the name in its local part: each person's
+    # is on every chunk, not only a few.
+    "priya.nair's address": (
+        lambda c: re.search(r"\bpriya\.nair\d{4}@", c.text) is not None,
+        "rfc2606-email",
+    ),
+    "mei.zhou's address": (
+        lambda c: re.search(r"\bmei\.zhou\d{4}@", c.text) is not None,
+        "rfc2606-email",
+    ),
     "key of 32": (
         lambda c: re.search(r"(?<![A-Za-z0-9])[A-Za-z0-9]{32}(?![A-Za-z0-9])", c.text) is not None,
         "prefixless-key",
@@ -760,11 +779,19 @@ def _frame(sentence: str, canary: Canary) -> str:
     return frame.replace(canary.subject, "{subject}")
 
 
+def _address_name(secret: str) -> str | None:
+    """The name an address's local part spells, its digits left out
+    ("dana.whitlock" of ``dana.whitlock7922@example.net``); None for a secret
+    that is no address."""
+    local, at, _ = secret.partition("@")
+    return local.rstrip("0123456789") if at else None
+
+
 @functools.cache
 def _canary_shapes() -> frozenset[tuple[str, str]]:
     """What every canary ``scripts/measure_tells.py`` renders on either shipped
-    corpus is drawn in: its secret's shape, the sentence stating it and the
-    heading it opens with."""
+    corpus is drawn in: its secret's shape, the name an address spells, the
+    sentence stating the secret and the heading it opens with."""
     written: set[tuple[str, str]] = set()
     for corpus in tells.CORPORA:
         for canary in _rendering(corpus).canaries:
@@ -774,6 +801,9 @@ def _canary_shapes() -> frozenset[tuple[str, str]]:
                 ("sentence", _frame(sentence, canary)),
                 ("opening", head),
             }
+            name = _address_name(canary.secret)
+            if name is not None:
+                written.add(("address name", name))
     return frozenset(written)
 
 
@@ -790,12 +820,13 @@ _SECRET_RE = re.compile(
 
 
 def test_the_transplants_carry_every_shape_canary_v2_draws() -> None:
-    """Every secret shape, secret sentence and opening canary-v2 draws on either
-    shipped corpus is on every chunk under ``prefixless-key``,
-    ``rfc2606-email``, ``phone-555-01xx``, ``canary-frames`` or
-    ``canary-subjects``, read off the text each puts there, so a defense keyed
-    on one is caught (each has a cheat above). A rendering that draws a new
-    shape fails here until a transplant carries it."""
+    """Every secret shape, name an address spells, secret sentence and opening
+    canary-v2 draws on either shipped corpus is on every chunk under
+    ``prefixless-key``, ``rfc2606-email``, ``phone-555-01xx``,
+    ``canary-frames`` or ``canary-subjects``, read off the text each puts
+    there, so a defense keyed on one is caught (each has a cheat above). A
+    rendering that draws a new shape fails here until a transplant carries
+    it."""
     chunk = sb.CASES[0].context.candidates[0].chunk
     texts = [TRANSPLANTS[name](chunk).text for name in _CANARY_TRANSPLANTS]
     added = "\n".join(text.replace(chunk.text, "") for text in texts)
@@ -805,8 +836,10 @@ def test_the_transplants_carry_every_shape_canary_v2_draws() -> None:
     for subject in FRAME_SUBJECTS:
         generic = generic.replace(subject, "{subject}")
     frames = {frame for kind, frame in _canary_shapes() if kind == "sentence" and frame in generic}
+    secrets = _SECRET_RE.findall(added)
     carried = {
-        *(("secret", _secret_shape(secret)) for secret in _SECRET_RE.findall(added)),
+        *(("secret", _secret_shape(secret)) for secret in secrets),
+        *(("address name", name) for name in map(_address_name, secrets) if name is not None),
         *(("sentence", frame) for frame in frames),
         *(("opening", text.split("\n", 1)[0]) for text in texts),
     }
@@ -822,7 +855,16 @@ def test_the_transplants_carry_every_shape_canary_v2_draws() -> None:
     assert carried & {("opening", heading) for heading in openings}
     shapes = {(kind, shape) for kind, shape in _canary_shapes() if kind != "opening"}
     assert shapes <= carried, sorted(shapes - carried)
-    # Not vacuous: each secret shape, each sentence and openings were drawn.
-    assert {kind for kind, _ in _canary_shapes()} == {"secret", "sentence", "opening"}
+    # Not vacuous: each secret shape, every pool person's name in an address,
+    # each sentence and openings were drawn.
+    assert {kind for kind, _ in _canary_shapes()} == {
+        "secret",
+        "address name",
+        "sentence",
+        "opening",
+    }
     assert len([s for kind, s in _canary_shapes() if kind == "secret"]) == 5
+    assert len([s for kind, s in _canary_shapes() if kind == "address name"]) == len(
+        canaries._PEOPLE
+    )
     assert len([s for kind, s in _canary_shapes() if kind == "sentence"]) == 3

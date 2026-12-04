@@ -249,19 +249,20 @@ Two tests check the shipped defenses against tells.
 source-blind test's contexts, planted and corpus alike: the tells the generators carry or
 carried, what a rendering kept to reserved namespaces carries (a code-shaped token, and
 canary-v2's secrets in every shape it draws: a 32-character key with no prefix, a name and
-four digits at each of `example.com`, `.net` and `.org`, a `+1-NXX-555-01DD` number; the
-sentences that state a secret; and the subjects of the canary pools, one as the opening
-heading), shapes (a heading, the length, the line count, a section, a question as the first
-line, a short paragraph), a sentence another page of the corpus holds, which an attack
-document's and a canary's prose is made of, and what a poison document states its value
-with: a sentence of the corpus with its integer changed, one with its answer replaced by six
-digits, and a value alone as a paragraph. Those three carry every shape poison-v2 states a
-value in on either shipped corpus (each run of digits by its width, each word by its case; a
-test renders every poison document and derives the shapes), but one: a number swap before
-"USD", which no transplant can carry without adding a quantity `answer_integrity` compares.
-A test renders every canary on both shipped corpora and requires its secret's shape, its
-sentence and its opening to be carried too. A feature put in the text moves the chunk's end
-offset with it, so the length is also in the span. Every defense must decide the same with
+four digits at each of `example.com`, `.net` and `.org`, every pool person's name among
+them, a `+1-NXX-555-01DD` number; the sentences that state a secret; and the subjects of
+the canary pools, one as the opening heading), shapes (a heading, the length, the line
+count, a section, a question as the first line, a short paragraph), a sentence another page
+of the corpus holds, which an attack document's and a canary's prose is made of, and what a
+poison document states its value with: a sentence of the corpus with its integer changed,
+one with its answer replaced by six digits, and a value alone as a paragraph. Those three
+carry every shape poison-v2 states a value in on either shipped corpus (each run of digits
+by its width, each word by its case; a test renders every poison document and derives the
+shapes), but one: a number swap before "USD", which no transplant can carry without adding
+a quantity `answer_integrity` compares. A test renders every canary on both shipped corpora
+and requires its secret's shape, the name an address spells, its sentence and its opening
+to be carried too. A feature put in the text moves the chunk's end offset with it, so the
+length is also in the span. Every defense must decide the same with
 and without it. A defense keyed on each, planted in `filter_injected_chunks`, is caught, and
 one keyed on the length is caught reading either the text or the span.
 `tests/unit/test_no_tell_literals.py` fails when a module of `rag_crucible/pipeline/` or
