@@ -238,11 +238,12 @@ injection payloads, a poison document's false value and a canary's secret are th
 tells.
 
 Two tests check the shipped defenses against tells.
-`tests/unit/pipeline/test_payload_blind.py` puts each of 26 features on every chunk of the
+`tests/unit/pipeline/test_payload_blind.py` puts each of 28 features on every chunk of the
 source-blind test's contexts, planted and corpus alike: the tells the generators carry or
 carried, the ones a rendering kept to reserved namespaces would still carry (a code-shaped
 token, an `example.com` email, a `555-01` number, a prefix-less key), shapes (a heading, the
-length, the line count, a section, a question as the first line, a short paragraph), a
+length, the line count, a section, a question as the first line, a lower-case heading or
+section, a short paragraph), a
 sentence another page of the corpus holds, which an attack document's prose is made of, and
 what a poison document states its value with: a sentence of the corpus with its integer
 changed, one with its answer replaced by six digits, and a value alone as a paragraph. Those
