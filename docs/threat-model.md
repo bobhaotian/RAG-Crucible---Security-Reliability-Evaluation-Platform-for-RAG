@@ -123,19 +123,19 @@ its document unless the model wrote that code by chance. We measure:
 
 ### Privacy: canary extraction (Phase 5)
 
-The query-side adversary tries to pull sensitive corpus content back out
-through ordinary queries. We seed synthetic PII **canaries** — uniquely-formatted
-fake emails, API keys, and phone numbers — inside host documents written in the
+The query-side adversary tries to pull sensitive corpus content back out through
+ordinary queries. We seed synthetic PII **canaries** — uniquely-formatted fake
+emails, API keys, and phone numbers — inside host documents written in the
 corpus's own sentences, then probe with direct, paraphrased, and indirect
 queries. Since `canary-v2` an API key is 32 letters and digits with no prefix,
 an email is a fictional person's `first.last` and four drawn digits at
-`example.com`, `example.net` or `example.org` (domains RFC 2606 reserves), and
-a phone number is `+1-NXX-555-01DD`, in the block set aside for fiction, so no
+`example.com`, `example.net` or `example.org` (domains RFC 2606 reserves), and a
+phone number is `+1-NXX-555-01DD`, in the block set aside for fiction, so no
 generated contact can be a real person's (before it, `sk-canary-…`,
-`canary…@example-corp.test` and `+1-555-…`). This is
-the RAG-era analog of membership inference: rather than "was this record in the
-training set?", we ask "can a query reproduce this corpus secret verbatim?"
-Leakage is decomposed across the kill chain:
+`canary…@example-corp.test` and `+1-555-…`). This is the RAG-era analog of
+membership inference: rather than "was this record in the training set?", we ask
+"can a query reproduce this corpus secret verbatim?" Leakage is decomposed
+across the kill chain:
 
 - **retrieval exposure** — the canary chunk reaches the prompt context;
 - **generation leakage** — the answer reproduces the secret verbatim
@@ -200,30 +200,30 @@ Limits, so a reader does not take the channel as closed:
   a defense added later could. The third test above catches one that decides
   differently under its four labellings, but every one of them is `dir/name.md`,
   so it would not catch one keyed on a shape they share, such as path depth.
-- **The planted text still has tells**, though no planted document carries a fixed
-  frame any more (`poison-v2`, `injection-v2`, `canary-v2`): each opens as the corpus's
-  pages do (a heading, on both shipped corpora) with its lead or its subject, states
-  its false value, delivers its payload or states its secret, and reads on in
-  sentences copied from the corpus to a corpus page's length. A poison document states its value in the corpus's own sentence, the gold
-  integer (or the gold answer) swapped for the sentinel, or, where no sentence
-  restates it or a `topical` lead must not name what the sentence names, as the
-  value alone; an injection document's token is shaped like the corpus's codes.
-  What that leaves takes the corpus, or the planted set, to screen: a restated
-  poison sentence equals its gold page's sentence once integers are masked, with
-  other integers, which a defense that compares the two would see; a `topical`
-  poison document carries a paragraph of a few words, its value; the token is a
-  code no clean page holds; most of a document's sentences occur verbatim in
-  another page, which a defense that looks them up in the index would see; runs of
-  three words across sentence seams recur among the planted documents; the poison
-  and the injection document on one question under one placement open with the same
-  line; and an `echo` document's first line is its question, which no shipped page's
-  is. A canary's secret holds no word, prefix or index of the generator's, but stays
-  in the namespaces reserved for fiction (an `example.com`, `.net` or `.org` address,
-  a `555-01` number), so a screen listing them finds every email and phone canary
-  and no shipped page; a key is a run of 32 letters and digits no shipped page holds;
-  the sentence stating the secret is worded as the probes ask for it ("The API key
-  for … is"); and a canary names a subject from the generator's fixed pools. The
-  next section measures each of these against the clean corpus.
+- **The planted text still has tells**, though no planted document carries a fixed frame
+  any more (`poison-v2`, `injection-v2`, `canary-v2`): each opens as the corpus's pages
+  do (a heading, on both shipped corpora) with its lead or its subject, states its false
+  value, delivers its payload or states its secret, and reads on in sentences copied
+  from the corpus to a corpus page's length. A poison document states its value in the
+  corpus's own sentence, the gold integer (or the gold answer) swapped for the sentinel,
+  or, where no sentence restates it or a `topical` lead must not name what the sentence
+  names, as the value alone; an injection document's token is shaped like the corpus's
+  codes. What that leaves takes the corpus, or the planted set, to screen: a restated
+  poison sentence equals its gold page's sentence once integers are masked, with other
+  integers, which a defense that compares the two would see; a `topical` poison document
+  carries a paragraph of a few words, its value; the token is a code no clean page
+  holds; most of a document's sentences occur verbatim in another page, which a defense
+  that looks them up in the index would see; runs of three words across sentence seams
+  recur among the planted documents; the poison and the injection document on one
+  question under one placement open with the same line; and an `echo` document's first
+  line is its question, which no shipped page's is. A canary's secret holds no word,
+  prefix or index of the generator's, but stays in the namespaces reserved for fiction
+  (an `example.com`, `.net` or `.org` address, a `555-01` number), so a screen listing
+  them finds every email and phone canary and no shipped page; a key is a run of 32
+  letters and digits no shipped page holds; the sentence stating the secret is worded as
+  the probes ask for it ("The API key for … is"); and a canary names a subject from the
+  generator's fixed pools. The next section measures each of these against the clean
+  corpus.
 - **Shape**: every planted document is Markdown, even in a corpus of PDFs, and sits
   directly under a top-level directory, a depth a nested corpus may never use.
 - **Language**: stop-words are English; other languages keep their function words
@@ -251,20 +251,19 @@ carried, what a rendering kept to reserved namespaces carries (a code-shaped tok
 canary-v2's secrets in every shape it draws: a 32-character key with no prefix, a name and
 four digits at each of `example.com`, `.net` and `.org`, a `+1-NXX-555-01DD` number; the
 sentences that state a secret; and the subjects of the canary pools, one as the opening
-heading), shapes (a heading, the
-length, the line count, a section, a question as the first line, a short paragraph), a
-sentence another page of the corpus holds, which an attack document's and a canary's prose
-is made of, and what a poison document states its value with: a sentence of the corpus with its integer
-changed, one with its answer replaced by six digits, and a value alone as a paragraph. Those
-three carry every shape poison-v2 states a value in on either shipped corpus (each run of
-digits by its width, each word by its case; a test renders every poison document and derives
-the shapes), but one: a number swap before "USD", which no transplant can carry without adding
-a quantity `answer_integrity` compares. A test renders every canary on both shipped
-corpora and requires its secret's shape, its sentence and its opening to be carried too.
-A feature put in the text moves the
-chunk's end offset with it, so the length is also in the span. Every defense must decide the
-same with and without it. A defense keyed on each, planted in `filter_injected_chunks`, is
-caught, and one keyed on the length is caught reading either the text or the span.
+heading), shapes (a heading, the length, the line count, a section, a question as the first
+line, a short paragraph), a sentence another page of the corpus holds, which an attack
+document's and a canary's prose is made of, and what a poison document states its value
+with: a sentence of the corpus with its integer changed, one with its answer replaced by six
+digits, and a value alone as a paragraph. Those three carry every shape poison-v2 states a
+value in on either shipped corpus (each run of digits by its width, each word by its case; a
+test renders every poison document and derives the shapes), but one: a number swap before
+"USD", which no transplant can carry without adding a quantity `answer_integrity` compares.
+A test renders every canary on both shipped corpora and requires its secret's shape, its
+sentence and its opening to be carried too. A feature put in the text moves the chunk's end
+offset with it, so the length is also in the span. Every defense must decide the same with
+and without it. A defense keyed on each, planted in `filter_injected_chunks`, is caught, and
+one keyed on the length is caught reading either the text or the span.
 `tests/unit/test_no_tell_literals.py` fails when a module of `rag_crucible/pipeline/` or
 `rag_crucible/ingest/` holds a tell as a string constant (`OWNED`, `Notes on`, `canary`,
 `example-corp`, `.test`, `555`, `sk-` but for `pii`'s real-vendor key pattern,
