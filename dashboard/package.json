@@ -8,18 +8,21 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "test": "node -e \"require('fs').rmSync('.test-build', { recursive: true, force: true })\" && tsc -p tsconfig.json && tsc -p tsconfig.test.json && vite build --ssr test/render-entry.ts --outDir .test-build/ssr --logLevel warn && node --test test/metrics.test.mjs test/render.test.mjs test/targets.test.mjs test/funnel.test.mjs"
+    "test": "node -e \"require('fs').rmSync('.test-build', { recursive: true, force: true })\" && tsc -p tsconfig.json && tsc -p tsconfig.test.json && vite build --ssr test/render-entry.ts --outDir .test-build/ssr --logLevel warn && node --test test/metrics.test.mjs test/render.test.mjs test/targets.test.mjs test/funnel.test.mjs test/trace.test.mjs"
   },
   "dependencies": {
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "recharts": "^2.12.7"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^2.15.4"
   },
   "devDependencies": {
-    "@types/react": "^18.3.3",
-    "@types/react-dom": "^18.3.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.3.1",
     "typescript": "^5.5.3",
     "vite": "^5.4.0"
+  },
+  "overrides": {
+    "react-is": "^19.3.1"
   }
 }

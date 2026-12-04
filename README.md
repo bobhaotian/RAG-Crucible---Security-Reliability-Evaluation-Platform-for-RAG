@@ -748,9 +748,18 @@ persisted, and multiple workers can share the queue — claims are atomic.
 A read-only Vite + React + TypeScript SPA ([dashboard/](dashboard/)) over the API:
 the four-property trade-off radar, rerank lift, attack success with/without defenses,
 the canary-leakage decomposition, per-stage latency, and a two-run diff (Cohere vs
-local, rerank on vs off). It holds no evaluation logic — it reads the API's flat
-metric list. `docker compose up` brings it up on `:8080` alongside the API and worker;
-`cd dashboard && npm run dev` runs it against a local API.
+local, rerank on vs off). It scores nothing itself — it reads the API's flat metric
+list and records; the one tally it makes is the trial trace's per-stage count for a
+placement (and for an arm, on a run whose results carry no funnel), by
+`rag_crucible.eval.funnel`'s rules. `docker compose up` brings it up on `:8080`
+alongside the API and worker; `cd dashboard && npm run dev` runs it against a local API.
+
+Under a security run's funnel, its attack trials show as a tree: run, suite, attack type,
+arm, placement, trial. A trial opens to where its planted document went, a line per stage
+(a stage its record did not store reads "not recorded"), and its record; an arm opens to
+its per-stage counts, its column of the funnel the run stored. The tree, the stage lines and a
+few small parts are free components from [affectUI](https://github.com/flohoeller/affectui)
+(MIT, © 2026 Florian Höller), vendored in `dashboard/src/vendor/affectui/` with their license.
 
 ## Architecture in one minute
 

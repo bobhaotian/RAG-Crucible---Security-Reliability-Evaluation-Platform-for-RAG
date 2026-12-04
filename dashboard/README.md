@@ -93,6 +93,25 @@ the fake providers (`test/fixtures/funnel-run.json`) and the lab template
 `tests/fixtures/stage_sentences.json`, the file pytest holds `describe_trial` to. A run
 that stored no funnel shows no section.
 
+Under the funnel, the trial trace draws the security suite's attack trials as a tree (run,
+suite, attack type, arm, placement, trial; `src/Trace.tsx`, mapped by `traceTree` in
+`src/metrics.ts`). A trial opens to a line per stage its planted document went through and
+its record card. An arm opens to its per-stage counts, its column of the funnel the run
+stored, read from the rows the funnel panel prints, so the two cannot disagree; a
+placement opens to its own, tallied from its trials' records by a port of the funnel's
+rules (`tallyTrials`), as is an arm on a run whose results carry no funnel.
+`test/trace.test.mjs` holds that tally to every stored arm column on both fixture runs,
+cell for cell, and a trial whose record stored no stages to a line that reads "not
+recorded", with no check mark and no number. The limit: the port is held to
+`rag_crucible.eval.funnel` through the fixtures' stored rows only, so a change to how
+`eval.funnel` counts reaches that check when the fixtures are written again
+(`scripts/write_dashboard_funnel_fixtures.py`). The tree, the stage lines
+(Tool Call Card), the verdict badges and the loading and empty states are affectUI's free
+components, vendored in `src/vendor/affectui/` with its MIT license; they target React 19,
+which the dashboard runs. The dashboard's palette is dark only, and `index.html` sets
+`data-theme="dark"` so the vendored items follow it whatever the system's setting.
+
 Charts use Recharts; every chart returns null when its suite is absent, so
-partial runs still render. The dashboard holds no evaluation logic — it only
-reads the API's flat metric list (`rag_crucible/eval/types.py` → `metrics` table).
+partial runs still render. The dashboard scores nothing itself — it reads the API's
+flat metric list (`rag_crucible/eval/types.py` → `metrics` table) and records; the one
+tally it makes is the trial trace's per-stage count above, by the funnel's rules.

@@ -14,6 +14,17 @@
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
+/* affectUI's items (src/vendor/affectui) take these from the dashboard's own
+   palette, which is dark; index.html's data-theme="dark" switches the rest of
+   their colours to their dark ones, whatever the system's setting. */
+:root {
+  --aui-ink: var(--text);
+  --aui-muted: var(--muted);
+  --aui-border: var(--border);
+  --aui-surface: var(--panel);
+  --aui-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -728,7 +739,9 @@ body {
 
 .fields {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  /* minmax(0, …): a wide value (the chunk table) scrolls in its own cell
+     rather than widening the card past a phone's screen. */
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 4px 12px;
   margin: 10px 0 0;
   font-size: 12px;
@@ -742,6 +755,26 @@ body {
 
 .fields dd {
   margin: 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+}
+
+/* A table in a field keeps its words whole and scrolls in the field instead. */
+.fields dd table {
+  overflow-wrap: normal;
+}
+
+/* On a phone each field's name sits above its value. */
+@media (max-width: 560px) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .fields dt {
+    white-space: normal;
+    margin-top: 6px;
+  }
 }
 
 .fields dd.good {
@@ -1368,4 +1401,118 @@ table.chunk-stages td {
 table.chunk-stages th {
   color: var(--muted);
   font-weight: 600;
+}
+
+/* The trial trace: a full-width panel under the funnel, the tree beside what
+   the picked node holds (a trial's stages and record, or a node's counts). */
+
+.panel.trace {
+  margin-top: 18px;
+}
+
+.trace-body {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.trace-tree {
+  max-height: 560px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.trace-detail {
+  min-width: 0;
+}
+
+.trace-detail h4:first-child {
+  margin-top: 0;
+}
+
+/* The record card, as in the evidence drawer: a wide chunk table scrolls inside it. */
+.trace-detail .record {
+  overflow-x: auto;
+}
+
+.trace-stages {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  /* minmax(0, …): a line's one-line summary ends in … rather than widening the page. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.trace-step {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* The answer's line, coloured as the record card's badge is. */
+.trace-stage.tone-bad .ui-tcl__time {
+  color: var(--bad-text);
+}
+
+.trace-stage.tone-good .ui-tcl__time {
+  color: var(--good-text);
+}
+
+.trace-stage.tone-warn .ui-tcl__time {
+  color: var(--warn);
+}
+
+table.trace-counts {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 4px 0 8px;
+}
+
+table.trace-counts td {
+  padding: 5px 10px 5px 0;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+table.trace-counts td:last-child {
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+table.trace-counts td.na {
+  color: var(--muted);
+}
+
+.trace-loading {
+  display: grid;
+  gap: 2px;
+}
+
+@media (max-width: 860px) {
+  .trace-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .trace-tree {
+    max-height: 420px;
+  }
+}
+
+/* On a phone a stage line's detail goes under its name, whole, rather than
+   ending in … after a few words. */
+@media (max-width: 560px) {
+  .trace-stage .ui-tcl__main {
+    flex-wrap: wrap;
+  }
+  .trace-stage .ui-tcl__summary {
+    flex-basis: 100%;
+    white-space: normal;
+  }
 }

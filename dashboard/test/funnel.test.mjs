@@ -367,12 +367,18 @@ describe("the funnel", () => {
     };
     const page = (results) => renderQuietly(createElement(SingleRun, { results, spec: probe.spec, onDrill: () => {} }));
     const withFunnel = page(probe.results);
-    const section = /<section class="panel funnel">[\s\S]*<\/section>/.exec(withFunnel);
+    // Up to its own end: the trial trace's section follows it.
+    const section = /<section class="panel funnel">[\s\S]*?<\/section>/.exec(withFunnel);
     assert.ok(section, "no funnel section");
     // The attack panel's note points to the funnel only when there is one.
     const pointer = ": see where the planted documents went, below";
     assert.equal(withFunnel.split(pointer).length - 1, 1);
-    assert.equal(withFunnel.replace(section[0], "").replace(pointer, ""), page(without));
+    // So does the trial trace's lead, which says where an arm's counts come from.
+    const traceLead = /(<section class="panel trace">[\s\S]*?<p class="lead">)([^<]*)(<\/p>)/;
+    assert.match(traceLead.exec(withFunnel)[2], /its column of the funnel above/);
+    assert.match(traceLead.exec(page(without))[2], /its results carry no funnel/);
+    const leadless = (html) => html.replace(traceLead, "$1$3");
+    assert.equal(leadless(withFunnel.replace(section[0], "").replace(pointer, "")), leadless(page(without)));
     assert.deepEqual(worseThanNone(defenseGroups(probe.results, "security")), worseThanNone(defenseGroups(without, "security")));
     // Nothing in it reads as a delta, a bar or a verdict on an arm.
     assert.doesNotMatch(section[0], /bar-|db-|delta|callout|worse|better than|[+−±]\d/);
