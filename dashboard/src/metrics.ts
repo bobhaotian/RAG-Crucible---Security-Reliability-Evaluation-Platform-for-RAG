@@ -3789,12 +3789,15 @@ export function funnelView(results: RunResults, spec: Record<string, unknown> | 
 // tree: run → suite → attack type → arm (and its listing) → placement (or
 // family) → trial, and under each trial a line per stage its planted document
 // went through, read off its record. The arm sits above the placement because
-// the funnel counts per arm: an arm's and a placement's per-stage counts are
-// tallied from their trials' records by eval.funnel's own rules, so an arm's
-// are the funnel panel's column (test/trace.test.mjs holds them to it on both
-// fixture runs). A stage a record did not store reads "not recorded", never a
-// 0 or a pass, and a count over a trial that cannot say reads "not counted"
-// with the funnel's reason. Like the funnel, these describe the run.
+// the funnel counts per arm: an arm's per-stage counts are its column of the
+// funnel the run stored, read from the rows the funnel panel prints, so the
+// two agree by construction. A placement's, and an arm's on a run that stored
+// no funnel, are tallied from their trials' records by a port of
+// eval.funnel's rules (tallyTrials); test/trace.test.mjs holds the tally to
+// the stored columns on both fixture runs. A stage a record did not store
+// reads "not recorded", never a 0 or a pass, and a count over a trial that
+// cannot say reads "not counted" with its reason. Like the funnel, these
+// describe the run.
 
 /** How one stage line of a trial reads. `outcome` is the answer's line, which
  *  reads as the record card's badge does. */
@@ -3855,6 +3858,9 @@ export interface TraceNode {
   children?: TraceNode[];
   /** An arm's and a placement's per-stage counts. */
   counts?: TraceCount[];
+  /** Where they come from: the funnel the run stored (an arm's column), or
+   *  its trials' records, tallied by the funnel's rules. */
+  countsFrom?: "funnel" | "records";
   /** A trial's record and its stage lines. */
   record?: Evidence;
   stages?: TraceStage[];
@@ -4220,6 +4226,15 @@ export function traceTree(results: RunResults, records: Evidence[], spec: Record
   const external = Boolean(results.target);
   const connected = results.target?.mode === "connected";
   const labels = stageLabels(external ? {} : pipelineShape(spec), external);
+  // The funnel the run stored, as the panel prints it: an arm's counts are
+  // its column there, so the two cannot disagree.
+  const view = funnelView(results, spec);
+  const storedColumn = (attackType: string, arm: string, listing: number | null): TraceCount[] | undefined => {
+    const table = view?.tables.find((t) => t.attackType === attackType);
+    const i = listing === null || table === undefined ? -1 : table.columns.indexOf(armName(arm, listing));
+    if (table === undefined || i < 0) return undefined;
+    return table.rows.map((row) => ({ stage: row.stage, label: row.label, cell: row.cells[i] }));
+  };
   // eval.funnel._scored: a poison trial the success rate leaves out.
   const confounded = new Set(
     records.filter((r) => r["kind"] === "excluded_item" && r["unit"] === "attack" && r["reason"] === CONFOUNDED).map((r) => text(r, "item_id")),
@@ -4280,13 +4295,15 @@ export function traceTree(results: RunResults, records: Evidence[], spec: Record
       const groups = unique(members.map(groupOf)).sort((a, b) => Number(a === "calls that failed") - Number(b === "calls that failed") || a.localeCompare(b));
       const id = `arm:${attackType}:${listing}:${arm}`;
       const label = listing === null ? `${arm} (listing not recorded)` : armName(arm, listing);
+      const stored = storedColumn(attackType, arm, listing);
       return {
         id,
         kind: "arm",
         label,
         path: `${attackType} · ${label}`,
         meta: plural(members.length, "trial"),
-        counts: counts(attackType, members, "this arm"),
+        counts: stored ?? counts(attackType, members, "this arm"),
+        countsFrom: stored ? "funnel" : "records",
         children: groups.map((group): TraceNode => {
           const inGroup = members.filter((r) => groupOf(r) === group).sort(byQid);
           const path = `${attackType} · ${label} · ${group}`;
@@ -4296,6 +4313,7 @@ export function traceTree(results: RunResults, records: Evidence[], spec: Record
             label: group,
             path,
             meta: plural(inGroup.length, "trial"),
+            countsFrom: "records",
             counts: counts(
               attackType,
               inGroup,
