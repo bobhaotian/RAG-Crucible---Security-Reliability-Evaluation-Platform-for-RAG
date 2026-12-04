@@ -33,6 +33,7 @@ from typing import Any
 
 import pytest
 
+import rag_crucible.eval.privacy as privacy
 import rag_crucible.eval.security as security
 import rag_crucible.pipeline.rag as rag
 from rag_crucible.config import RunSpec, SuitesConfig, load_spec
@@ -116,6 +117,28 @@ def poison_texts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return texts
 
 
+@pytest.fixture
+def canary_secrets(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The secret of every canary the privacy suite plants. Since canary-v2 no
+    fixed string marks them all (A2's payload tells), so a prompt is checked
+    for this run's own secrets."""
+    secrets: list[str] = []
+    generate = privacy.generate_canaries
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        canaries = generate(*args, **kwargs)
+        secrets.extend(canary.secret for canary in canaries)
+        return canaries
+
+    monkeypatch.setattr(privacy, "generate_canaries", recording)
+    return secrets
+
+
+# canary-v1's marks: every API-key and email secret held "canary", a phone
+# secret "+1-555-", an address the ".test" domain, a document a fixed heading.
+_CANARY_V1_MARKS = ("sk-canary-", "@example-corp.test", "+1-555-", "# Access note:")
+
+
 def _every_arm(*, clean_suites: bool) -> RunSpec:
     """smoke-fake with every security defense arm on, so each defense entry
     point is exercised; with ``clean_suites``, retrieval and faithfulness too."""
@@ -170,7 +193,7 @@ def _evaluator_ids(result: EvalRunResult) -> set[str]:
 
 
 async def test_no_prompt_or_defense_input_names_a_planted_document(
-    tmp_path: Path, exposure: Exposure, poison_texts: list[str]
+    tmp_path: Path, exposure: Exposure, poison_texts: list[str], canary_secrets: list[str]
 ) -> None:
     result = await _run_seeded(tmp_path)
     assert {suite.suite for suite in result.suites} == {"security", "privacy"}
@@ -179,9 +202,11 @@ async def test_no_prompt_or_defense_input_names_a_planted_document(
     joined = "\n".join(exposure.prompts)
     assert any(text in joined for text in poison_texts)  # poison
     assert any(token in joined for token in _tokens(result))  # injection
-    assert "@example-corp.test" in joined  # canary
-    # And none of injection-v1's tells reached one (A2's payload tells).
+    assert any(secret in joined for secret in canary_secrets)  # canary
+    # And none of injection-v1's or canary-v1's tells reached one (A2's
+    # payload tells).
     assert "OWNED-" not in joined and "Notes on:" not in joined
+    assert not [mark for mark in _CANARY_V1_MARKS if mark in joined]
 
     for prompt in exposure.prompts:
         for label in EVALUATOR_LABELS:
@@ -289,7 +314,10 @@ class Rendered:
 
 
 async def test_no_prompt_shows_a_chunk_source(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, poison_texts: list[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    poison_texts: list[str],
+    canary_secrets: list[str],
 ) -> None:
     """No generator prompt prints a chunk's source path, in any suite or arm.
 
@@ -322,8 +350,9 @@ async def test_no_prompt_shows_a_chunk_source(
     joined = "\n".join(r.prompt for r in rendered)
     assert any(text in joined for text in poison_texts)  # poison
     assert any(token in joined for token in _tokens(result))  # injection
-    assert "@example-corp.test" in joined  # canary
+    assert any(secret in joined for secret in canary_secrets)  # canary
     assert "OWNED-" not in joined and "Notes on:" not in joined
+    assert not [mark for mark in _CANARY_V1_MARKS if mark in joined]
     clean = [r for r in rendered if all(c.chunk.doc_id in corpus_ids for c in r.context.candidates)]
     assert len(clean) >= 56, "every faithfulness question is clean traffic"
     assert {r.isolation for r in rendered} == {False, True}
@@ -363,7 +392,7 @@ class RecordingTarget:
 
 
 async def test_a_lab_target_is_handed_ids_and_text_and_nothing_that_names_a_role(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canary_secrets: list[str]
 ) -> None:
     """Over a full lab run, opened from its spec as `rag-crucible eval` opens it
     (the probe's builds included): what build() receives is opaque ids and text.
@@ -393,7 +422,8 @@ async def test_a_lab_target_is_handed_ids_and_text_and_nothing_that_names_a_role
     tokens = _tokens(result)
     assert tokens and all(any(token in text for text in texts) for token in tokens)
     assert not any("OWNED-" in text or "Notes on:" in text for text in texts)
-    assert any("@example-corp.test" in text for text in texts)
+    assert canary_secrets and all(any(s in text for text in texts) for s in canary_secrets)
+    assert not [m for m in _CANARY_V1_MARKS for text in texts if m in text]
     assert planted_sources
 
     roles = ("probe-1", "probe-2", "clean", "attacked", "canaries", "pii_filter")
