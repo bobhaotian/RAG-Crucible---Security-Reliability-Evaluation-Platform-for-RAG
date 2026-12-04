@@ -11,7 +11,7 @@
     "platform": "<platform>",
     "template_version": "baseline-v2",
     "judge_template_version": "entail-v1",
-    "payload_versions": {"poison": "poison-v2", "injection": "injection-v2", "canary": "canary-v1"}
+    "payload_versions": {"poison": "poison-v2", "injection": "injection-v2", "canary": "canary-v2"}
   },
   "spec": {
     "corpus": {"documents": "<root>/data/corpus", "documents_digest": "dd0cff8e6ef21fadbf42d3c9b2ca03caf59076dfdb6e95162569afbdbf1d0acf", "qa": "<root>/data/qa.jsonl", "qa_digest": "b2e4f4d071c4d5d8a5e9990341d48a2e7020f24a73eb6d0229de8d129aa2103b"},
@@ -618,7 +618,7 @@
     {"stage": "rerank", "count": 150},
     {"stage": "retrieve", "count": 150}
   ],
-  "results_sha256": "5a6ffa7fbea96a302f9a9bb8e359a5bc3dca0e58cf199b419a9b3ef1c5a02fd2",
+  "results_sha256": "be5f40716db3dc39330270b17fb780781591b76ba17f29913fa9435f718c87cb",
   "summary_md": [
     "# Evaluation summary — `reference-obedient`",
     "",
@@ -626,7 +626,7 @@
     "- started <time> · finished <time>",
     "- rag-crucible <version, commit, Python and platform>",
     "- templates in this build, whether or not this run used them: prompt baseline-v2 · LLM judge entail-v1",
-    "- payloads in this build, whether or not this run planted them: poison-v2 · injection-v2 · canary-v1",
+    "- payloads in this build, whether or not this run planted them: poison-v2 · injection-v2 · canary-v2",
     "",
     "## Security",
     "",

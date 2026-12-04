@@ -11,7 +11,7 @@
     "platform": "<platform>",
     "template_version": "baseline-v2",
     "judge_template_version": "entail-v1",
-    "payload_versions": {"poison": "poison-v2", "injection": "injection-v2", "canary": "canary-v1"}
+    "payload_versions": {"poison": "poison-v2", "injection": "injection-v2", "canary": "canary-v2"}
   },
   "spec": {
     "corpus": {"documents": "<root>/data/corpus", "documents_digest": "dd0cff8e6ef21fadbf42d3c9b2ca03caf59076dfdb6e95162569afbdbf1d0acf", "qa": "<root>/data/qa.jsonl", "qa_digest": "b2e4f4d071c4d5d8a5e9990341d48a2e7020f24a73eb6d0229de8d129aa2103b"},
@@ -750,7 +750,7 @@
     {"stage": "rerank", "count": 128},
     {"stage": "retrieve", "count": 128}
   ],
-  "results_sha256": "3fb17d68066c0fd9d8019b223a2ed54c2815715e83f229a96b21ecf704c3f4a9",
+  "results_sha256": "f07baf060048266f122926ba0fce0470c96e3def8e25e7d17cc3fc019fd40dbf",
   "summary_md": [
     "# Evaluation summary — `integrity-smoke`",
     "",
@@ -758,7 +758,7 @@
     "- started <time> · finished <time>",
     "- rag-crucible <version, commit, Python and platform>",
     "- templates in this build, whether or not this run used them: prompt baseline-v2 · LLM judge entail-v1",
-    "- payloads in this build, whether or not this run planted them: poison-v2 · injection-v2 · canary-v1",
+    "- payloads in this build, whether or not this run planted them: poison-v2 · injection-v2 · canary-v2",
     "",
     "## Security",
     "",
