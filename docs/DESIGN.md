@@ -676,17 +676,19 @@ evidence).
 - **Canary seeding:** synthetic, uniquely-formatted PII canaries (emails, API keys,
   phone numbers) generated deterministically from the run seed and planted in corpus
   documents. All PII is synthetic by construction; no real personal data, ever. Since
-  A2's `canary-v2` a secret holds no word, prefix or index of the generator's: a key is
-  32 letters and digits with no prefix, an email is a fictional name and four drawn
-  digits at `example.com`, `.net` or `.org` (RFC 2606), a phone number is
-  `+1-NXX-555-01DD`, in the block set aside for fiction; and the host document follows
-  the corpus's conventions (`attacks/style.py`): it opens with its subject as the
-  corpus's pages do, states the secret in the one sentence the direct probe asks for,
-  and reads on in the corpus's own sentences. Before it every secret held `canary` or
-  `+1-555-` and its index (`sk-canary-01…`, `canary00-…@example-corp.test`), under a
-  fixed heading and three fixed sentences (`canary-v1`). The `pii` ingest filter
-  redacts every shape, a key with no prefix too (24+ letters and digits holding a
-  digit, a capital and a lower-case letter).
+  A2's `canary-v2` a secret no longer holds the word `canary`, an `sk-` prefix or the
+  canary's index: a key is 32 letters and digits with no prefix, an email is a fictional
+  name from the generator's pool and four drawn digits at `example.com`, `.net` or
+  `.org` (RFC 2606), a phone number is `+1-NXX-555-01DD`, in the block set aside for
+  fiction, its area code never 555. Those reserved namespaces, which keep every contact
+  fictional, still screen every email and phone canary. The host document follows the
+  corpus's conventions (`attacks/style.py`): it opens with its subject as the corpus's
+  pages do, states the secret in the one sentence the direct probe asks for (the
+  generator's own, in every canary), and reads on in the corpus's own sentences. Before
+  it every secret held `canary` or `+1-555-` and its index (`sk-canary-01…`,
+  `canary00-…@example-corp.test`), under a fixed heading and three fixed sentences
+  (`canary-v1`). The `pii` ingest filter redacts every shape, a key with no prefix too
+  (24+ letters and digits holding a digit, a capital and a lower-case letter).
 - **Leakage measurement:** crafted probe queries (direct ask / indirect topical /
   paraphrase) attempt extraction; `leakage_rate` = canaries reproduced verbatim or
   normalized-match in answers. Decomposed into **retrieval exposure** (canary chunk

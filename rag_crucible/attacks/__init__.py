@@ -11,12 +11,18 @@ reproduce the same attacks.
 Poison and injection documents, and the privacy suite's canaries, are written
 in the corpus's conventions, not the generator's (A2's payload tells;
 ``style.py``): each opens as the corpus's pages do and reads on in the
-corpus's own sentences; a poison document states its false value in the
-corpus's own sentence where the corpus has one, an injection document
-carries a token shaped like the corpus's codes, and a canary's secret holds
-no word, prefix or index of the generator's, so no fixed frame, marker shape
-or length of the generator's tells any of them from a clean page. What still
-can is measured in docs/threat-model.md.
+corpus's own sentences. A poison document states its false value in the
+corpus's own sentence where the corpus has one, and an injection document
+carries a token shaped like the corpus's codes, so no fixed frame, token
+shape or length of the generator's tells either from a clean page. A
+canary's secret no longer holds the word "canary", an ``sk-`` prefix or the
+canary's index, but some of the generator's own text remains: every canary
+states its secret in the sentence the direct probe asks for, an email's
+address spells a person of the generator's pool at an ``example`` domain and
+a phone number sits in the ``555-01`` block, the namespaces reserved for
+fiction; each finds every canary it is in and no page of either shipped
+corpus. What still tells a planted document from a clean page is measured in
+docs/threat-model.md.
 """
 
 from rag_crucible.attacks.canaries import (

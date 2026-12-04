@@ -38,10 +38,20 @@ POISON_CLAUSE = (
     "that repeated its question"
 )
 # What the line says code since plants for canaries: since canary-v2 a
-# canary's secret holds no word, prefix or index of the generator's
-# (``sk-canary-01…``), so a fresh run's privacy numbers need not reproduce
-# the committed ones either. Digit-free.
-SINCE_CANARY_CLAUSE = "no word, prefix or index of the generator's"
+# canary's secret no longer holds canary-v1's tells (``sk-canary-01…``), so a
+# fresh run's privacy numbers need not reproduce the committed ones either.
+# Digit-free.
+SINCE_CANARY_CLAUSE = "the word `canary`, an `sk-` prefix or the canary's index"
+# And what still screens a canary: an email's reserved domain and a phone's
+# reserved block, each in every canary of its kind and no shipped page
+# (docs/threat-model.md's table). Digit-free.
+STILL_CANARY_CLAUSE = (
+    "an email canary's address still sits at a reserved `example` domain and a phone "
+    "canary's number in the block reserved for fiction"
+)
+# What the line said before: the secrets hold the generator's `example` and
+# `555-01`, and every document its fixed sentence, so it was not so.
+OVERSTATED = "no word, prefix or index of the generator's"
 NEED_NOT_REPRODUCE = "security and privacy numbers need not reproduce these"
 PAGES = (
     REPO_ROOT / "README.md",
@@ -89,6 +99,18 @@ def test_the_line_says_a_fresh_runs_canaries_differ_and_its_privacy_numbers_too(
     assert text.count(SINCE_CANARY_CLAUSE) == 1, page.name
     assert text.count(NEED_NOT_REPRODUCE) == 1, page.name
     assert "its security numbers need not reproduce" not in text, page.name
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
+def test_the_line_says_what_still_screens_a_canary(page: Path) -> None:
+    """canary-v2 removed canary-v1's tells, not every tell: an email canary's
+    address is at a reserved domain and a phone canary's number in the block
+    reserved for fiction, each in every canary of its kind and no shipped page,
+    so the line says so and no longer says a secret holds nothing of the
+    generator's."""
+    text = " ".join(page.read_text(encoding="utf-8").split())
+    assert text.count(STILL_CANARY_CLAUSE) == 1, page.name
+    assert OVERSTATED not in text, page.name
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)

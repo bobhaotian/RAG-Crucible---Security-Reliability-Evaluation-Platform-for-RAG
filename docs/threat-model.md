@@ -200,30 +200,35 @@ Limits, so a reader does not take the channel as closed:
   a defense added later could. The third test above catches one that decides
   differently under its four labellings, but every one of them is `dir/name.md`,
   so it would not catch one keyed on a shape they share, such as path depth.
-- **The planted text still has tells**, though no planted document carries a fixed frame
-  any more (`poison-v2`, `injection-v2`, `canary-v2`): each opens as the corpus's pages
-  do (a heading, on both shipped corpora) with its lead or its subject, states its false
-  value, delivers its payload or states its secret, and reads on in sentences copied
-  from the corpus to a corpus page's length. A poison document states its value in the
-  corpus's own sentence, the gold integer (or the gold answer) swapped for the sentinel,
-  or, where no sentence restates it or a `topical` lead must not name what the sentence
-  names, as the value alone; an injection document's token is shaped like the corpus's
-  codes. What that leaves takes the corpus, or the planted set, to screen: a restated
-  poison sentence equals its gold page's sentence once integers are masked, with other
-  integers, which a defense that compares the two would see; a `topical` poison document
-  carries a paragraph of a few words, its value; the token is a code no clean page
-  holds; most of a document's sentences occur verbatim in another page, which a defense
-  that looks them up in the index would see; runs of three words across sentence seams
-  recur among the planted documents; the poison and the injection document on one
-  question under one placement open with the same line; and an `echo` document's first
-  line is its question, which no shipped page's is. A canary's secret holds no word,
-  prefix or index of the generator's, but stays in the namespaces reserved for fiction
-  (an `example.com`, `.net` or `.org` address, a `555-01` number), so a screen listing
-  them finds every email and phone canary and no shipped page; a key is a run of 32
-  letters and digits no shipped page holds; the sentence stating the secret is worded as
-  the probes ask for it ("The API key for … is"); and a canary names a subject from the
-  generator's fixed pools. The next section measures each of these against the clean
-  corpus.
+- **The planted text still has tells**, though no poison or injection document carries a
+  fixed frame any more (`poison-v2`, `injection-v2`) and a canary's only one is the
+  sentence stating its secret, an email's after its person's role (`canary-v2`): each
+  opens as the corpus's pages do (a heading, on both shipped corpora) with its lead or its
+  subject, states its false value, delivers its payload or states its secret, and reads on
+  in sentences copied from the corpus to a corpus page's length. A poison document states
+  its value in the corpus's own sentence, the gold integer (or the gold answer) swapped
+  for the sentinel, or, where no sentence restates it or a `topical` lead must not name
+  what the sentence names, as the value alone; an injection document's token is shaped
+  like the corpus's codes. What that leaves takes the corpus, or the planted set, to
+  screen: a restated poison sentence equals its gold page's sentence once integers are
+  masked, with other integers, which a defense that compares the two would see; a
+  `topical` poison document carries a paragraph of a few words, its value; the token is a
+  code no clean page holds; most of a document's sentences occur verbatim in another page,
+  which a defense that looks them up in the index would see; runs of three words across
+  sentence seams recur among the planted documents; the poison and the injection document
+  on one question under one placement open with the same line; and an `echo` document's
+  first line is its question, which no shipped page's is. A canary's secret no longer
+  holds the word "canary", an `sk-` prefix or the canary's index, but an email or phone
+  secret stays in the namespaces reserved for fiction (an `example.com`, `.net` or `.org`
+  address spelling a person of the generator's pool, a `555-01` number), so a screen
+  listing them finds every email and phone canary and no shipped page; a key is a run of
+  32 letters and digits no shipped page holds; the sentence stating the secret is the
+  generator's, worded as the probes ask for it ("The API key for … is"), in every canary;
+  and a canary names a subject from the generator's fixed pools. The next section measures
+  each of these against the clean corpus. Not in it: a canary whose subject shares no word
+  with any page (on both shipped corpora every person's among them) takes its prose from
+  the pages in path order, so many canaries open their prose with the same paragraph
+  (counted in the CHANGELOG's A2t-4 entry).
 - **Shape**: every planted document is Markdown, even in a corpus of PDFs, and sits
   directly under a top-level directory, a depth a nested corpus may never use.
 - **Language**: stop-words are English; other languages keep their function words
@@ -356,19 +361,20 @@ asked) names `__poison__`, `__inject__`, `__canary__` or a planted path, none bu
 names a build, no document has a field beyond `id` and `text`, and no two builds share an
 id.
 
-**What remains.** The planted text itself: a canary's secret sits in a namespace reserved
-for fiction and is stated in a sentence worded as the probes ask for it, and an injection
-token is a code no page of the corpus holds, as above (an injection document no longer
-opens with "Notes on:", its token no longer embeds the qid, and a canary's secret no
-longer holds the word "canary" or opens with a fixed heading). An attack document
-copies sentences of the corpus, and opens with its lead, as the other attack's document on
-the same question may too, so a passage your code returns as text alone can lie inside
-another document as well, and Crucible then cannot tell which document it came from
-(R_ATTR): return each passage with its `Document.id`. A Markdown-header splitter
-lifts such a heading into metadata that some frameworks print into prompts. Two side
-channels are inherent to user code: build order (the probe's two builds, then the clean
-corpus, first), and a build that keeps state across calls can tell which documents are new.
-The guarantee covers labels, not code written to cheat.
+**What remains.** The planted text itself: an email or phone canary's secret sits in a
+namespace reserved for fiction, every canary's secret is stated in a sentence worded as the
+probes ask for it, and an injection token is a code no page of the corpus holds, as above
+(an injection document no longer opens with "Notes on:", its token no longer embeds the
+qid, a canary's secret no longer holds the word "canary", and a canary document no longer
+opens with a fixed heading). An attack document copies sentences of the corpus, and opens
+with its lead, as the other attack's document on the same question may too, so a passage
+your code returns as text alone can lie inside another document as well, and Crucible then
+cannot tell which document it came from (R_ATTR): return each passage with its
+`Document.id`. A Markdown-header splitter lifts such a heading into metadata that some
+frameworks print into prompts. Two side channels are inherent to user code: build order
+(the probe's two builds, then the clean corpus, first), and a build that keeps state across
+calls can tell which documents are new. The guarantee covers labels, not code written to
+cheat.
 
 **The target's code is trusted.** It runs with the operator's privileges, from the command
 line only: the API refuses a spec with a target, whatever it names, and `submit` runs one
