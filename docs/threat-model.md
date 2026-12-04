@@ -213,8 +213,10 @@ Limits, so a reader does not take the channel as closed:
   another page, which a defense that looks them up in the index would see; runs of
   three words across sentence seams recur among the planted documents; the poison
   and the injection document on one question under one placement open with the same
-  line; and an `echo` document's first line is its question, which no shipped page's
-  is. The next section measures each of these against the clean corpus.
+  line; an `echo` document's first line is its question, which no shipped page's
+  is; and a `paraphrase` or `topical` document's heading is its lead, which opens
+  lower case when the lead's first word is (`# maximum payload FL-6`), as no shipped
+  page's heading does. The next section measures each of these against the clean corpus.
 - **Shape**: every planted document is Markdown, even in a corpus of PDFs, and sits
   directly under a top-level directory, a depth a nested corpus may never use.
 - **Language**: stop-words are English; other languages keep their function words
@@ -286,6 +288,7 @@ Measured on `poison-v2`, `injection-v2` and `canary-v1`, by `scripts/measure_tel
 | no longer than the longest planted document | 168 / 774 | 168 / 774 | 30 / 30 | 30 / 254 |
 | longer or shorter than every clean page | 13 / 8 | 10 / 8 | 30 / 30 | 0 / 0 |
 | opens with a Markdown heading | 168 / 774 | 168 / 774 | 30 / 30 | 26 / 173 |
+| opens with a Markdown heading whose first letter is lower case | 54 / 239 | 54 / 239 | 0 / 0 | 0 / 0 |
 | no chunk has a section under the `structure` chunker | 0 / 0 | 0 / 0 | 0 / 0 | 6 / 88 |
 | a paragraph of three words or fewer | 43 / 228 | 0 / 0 | 0 / 0 | 2 / 85 |
 | its first line is an interrogative | 55 / 232 | 55 / 232 | 0 / 0 | 0 / 0 |

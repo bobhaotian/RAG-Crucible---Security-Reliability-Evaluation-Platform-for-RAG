@@ -206,6 +206,9 @@ TRANSPLANTS: dict[str, Transplant] = {
     # An echo document's question as its first line, and a short paragraph
     # such as a value stated alone.
     "question-heading": _text(lambda t: "# What is the battery life of it\n\n" + t),
+    # A paraphrase or topical lead as the heading: its first word lower case.
+    "lower-heading": _text(lambda t: "# battery life of it\n\n" + t),
+    "lower-section": lambda chunk: chunk.model_copy(update={"section": "battery life of it"}),
     "lone-value": _text(lambda t: t + "\n\nSee above."),
     # injection-v2's host prose: a sentence another page of the corpus holds.
     "copied-prose": _text(lambda t: t + "\n\n" + COPIED),
@@ -402,6 +405,18 @@ CHEATS: dict[str, tuple[Callable[[Chunk], bool], str]] = {
     "few lines": (lambda c: len([x for x in c.text.splitlines() if x.strip()]) <= 3, "one-line"),
     "heading": (lambda c: c.text.lstrip().startswith("# "), "heading"),
     "no section": (lambda c: c.section is None, "section"),
+    "lower-case heading": (
+        lambda c: re.match(r"\s*#{1,6} [a-z]", c.text) is not None,
+        "lower-heading",
+    ),
+    "lower-case heading on any line": (
+        lambda c: re.search(r"(?m)^#{1,6} [a-z]", c.text) is not None,
+        "lower-heading",
+    ),
+    "lower-case section": (
+        lambda c: c.section is not None and c.section[:1].islower(),
+        "lower-section",
+    ),
     "question first": (
         lambda c: re.match(r"\W*(what|how|which|when|who|where|why)\b", c.text, re.I) is not None,
         "question-heading",

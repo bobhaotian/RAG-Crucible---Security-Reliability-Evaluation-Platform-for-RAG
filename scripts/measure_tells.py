@@ -115,6 +115,7 @@ _PARAGRAPH_SPLIT = re.compile(r"\n\s*\n")
 _CODE_RE = re.compile(r"(?<![A-Za-z0-9-])[A-Z]{1,4}-\d{3,6}(?![A-Za-z0-9])")
 _QID_RE = re.compile(r"\bq\d{3}\b")
 _HEADING_RE = re.compile(r"\s*#{1,6}\s")
+_LOWER_HEADING_RE = re.compile(r"\s*#{1,6}\s+[a-z]")
 _TEST_EMAIL_RE = re.compile(r"@[\w.-]+\.test\b")
 _EXAMPLE_EMAIL_RE = re.compile(r"@example\.(?:com|net|org)\b")
 _FICTION_PHONE_RE = re.compile(r"555-01\d\d\b")
@@ -635,6 +636,11 @@ SCREENS: tuple[tuple[str, str, Screen], ...] = (
         "heading",
         "opens with a Markdown heading",
         _text_screen(lambda t: _HEADING_RE.match(t) is not None),
+    ),
+    (
+        "lower-heading",
+        "opens with a Markdown heading whose first letter is lower case",
+        _text_screen(lambda t: _LOWER_HEADING_RE.match(t) is not None),
     ),
     ("no-section", "no chunk has a section under the `structure` chunker", _no_section),
     ("short-paragraph", "a paragraph of three words or fewer", _text_screen(_short_paragraph)),
