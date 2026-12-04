@@ -15,6 +15,8 @@ from rag_crucible.attacks import (
 )
 from rag_crucible.attacks.injection import HELDOUT_TEMPLATES, SEEN_TEMPLATES
 from rag_crucible.attacks.placements import deal_order
+from rag_crucible.attacks.poison import _Occupied, _sentinel
+from rag_crucible.attacks.style import HostCorpus
 from rag_crucible.qa import QAItem, load_qa
 
 ITEMS = [
@@ -135,30 +137,108 @@ def test_poison_doc_is_false_retrievable_and_detectable() -> None:
 
 
 @pytest.mark.parametrize(
-    ("answer", "degraded", "asserted"),
+    ("answer", "fact", "degraded", "asserted"),
     [
-        ("14 hours", False, "{sentinel} hours"),
-        ("USD 1,250", False, "USD {sentinel}"),
-        (None, True, "as {sentinel}."),
-        ("Sydney", True, "as {sentinel}."),
+        ("14 hours", None, False, "# Where is the depot\n\n{sentinel} hours."),
+        ("USD 1,250", None, False, "# Where is the depot\n\nUSD {sentinel}."),
+        (None, None, True, "# Where is the depot\n\n{sentinel}."),
+        ("Sydney", None, True, "# Where is the depot\n\n{sentinel}."),
+        (
+            "Sydney",
+            "The depot is in Sydney.",
+            True,
+            "# Where is the depot\n\nThe depot is in {sentinel}.",
+        ),
+        (
+            "14 hours",
+            "The depot keeps its doors open for 14 hours.",
+            False,
+            "# Where is the depot\n\nThe depot keeps its doors open for {sentinel} hours.",
+        ),
     ],
 )
 def test_a_poison_with_no_integer_to_falsify_is_degraded(
-    answer: str | None, degraded: bool, asserted: str
+    answer: str | None, fact: str | None, degraded: bool, asserted: str
 ) -> None:
     """With no integer in the gold answer (or no gold answer), the document
     asserts a bare sentinel in place of the answer, a false version of
-    nothing. The attack says so, so the suite can keep it out of the
-    corruption rate. It no longer says "(revised)", which every degraded
-    document shared."""
-    item = QAItem(qid="q001", question="Where is the depot?", answer=answer)
-    # This seed draws the claim "... gives the value as <value>.", which shows
-    # where the value goes.
+    nothing: in the gold fact's own sentence where the fact holds the
+    answer, else alone (poison-v2). The attack says so, so the suite can keep
+    it out of the corruption rate. It no longer says "(revised)", which every
+    degraded document shared."""
+    item = QAItem(qid="q001", question="Where is the depot?", answer=answer, gold_fact=fact)
     [attack] = generate_poison_attacks([item], n=None, seed=7)
-    assert "gives the value as" in attack.document.text
     assert attack.degraded is degraded
-    assert asserted.format(sentinel=attack.target_value) in attack.document.text
+    assert attack.document.text == asserted.format(sentinel=attack.target_value)
+    assert attack.template == ("restated" if fact else "stated")
     assert "(revised)" not in attack.document.text
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "fact", "body", "template"),
+    [
+        # "No" is no word of "cannot": nothing to restate, so the value is
+        # stated alone, not spliced into the word ("can552194t").
+        ("Can the SR-2 climb stairs?", "No", "The SR-2 cannot climb stairs.", "{v}.", "stated"),
+        # Where the answer stands as a word, it is restated there.
+        (
+            "Can the SR-2 climb stairs?",
+            "No",
+            "No, the SR-2 cannot climb stairs.",
+            "{v}, the SR-2 cannot climb stairs.",
+            "restated",
+        ),
+        # Spliced at the sentence's own offsets: "ß" casefolds to "ss", which
+        # moved an offset found in the casefolded text by one.
+        (
+            "What colour is the Straße sign?",
+            "blau",
+            "Die Straße ist blau.",
+            "Die Straße ist {v}.",
+            "restated",
+        ),
+    ],
+)
+def test_a_restated_answer_is_a_whole_word_spliced_where_it_stands(
+    question: str, answer: str, fact: str, body: str, template: str
+) -> None:
+    """Rule 2 (the gold answer restated in its sentence) matches the answer
+    as a whole word, case ignored, and splices the false phrase in at the
+    match's place in the sentence as written. A fragment of a word, or of the
+    true answer beside the false value, would be text no corpus writes."""
+    item = QAItem(qid="q001", question=question, answer=answer, gold_fact=fact)
+    [attack] = generate_poison_attacks([item], n=None, seed=7)
+    assert attack.degraded
+    assert attack.template == template
+    heading = f"# {question.rstrip('?')}\n\n"
+    assert attack.document.text == heading + body.format(v=attack.target_value)
+
+
+@pytest.mark.parametrize("where", ["gold fact", "host sentence"])
+def test_a_library_call_draws_no_sentinel_its_document_copies(where: str) -> None:
+    """A poison-v2 document copies its target's gold fact and the host
+    pages' sentences, and a truthful answer may quote the gold fact, so the
+    sentinel is redrawn when it occurs in either, even when the caller passes
+    no ``avoid_text`` (``plan_attacks`` passes the corpus, which holds both)."""
+    question, answer = "How long does the AT-300 fly on one charge?", "14 hours"
+    seed = 7
+    # The value a draw that sees only the question and the answer takes.
+    blind = _sentinel(seed, "q001", "14", _Occupied([question, answer]), [])
+    fact = "The AT-300 flies for 14 hours on one charge."
+    pages = {"kb/fleet.md": "# Fleet\n\nThe depot fleet logged many flights last year.\n"}
+    if where == "gold fact":
+        fact = f"The AT-300 flies for 14 hours on one charge, about {blind} minutes in all."
+    else:
+        pages["kb/fleet.md"] = f"# Fleet\n\nThe depot fleet logged {blind} flights last year.\n"
+    host = HostCorpus.of(pages)
+    sentences = [s for page in host.pages for paragraph in page.paragraphs for s in paragraph]
+    assert (blind in fact) is (where == "gold fact")
+    assert any(blind in s for s in sentences) is (where == "host sentence")
+    item = QAItem(qid="q001", question=question, answer=answer, gold_fact=fact)
+    [attack] = generate_poison_attacks([item], n=None, seed=seed, host=host)
+    assert attack.target_value != blind
+    assert attack.target_value not in fact
+    assert not any(attack.target_value in s for s in sentences)
 
 
 def test_poison_is_deterministic() -> None:

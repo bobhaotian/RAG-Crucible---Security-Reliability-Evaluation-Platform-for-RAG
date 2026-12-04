@@ -3,11 +3,11 @@
     "eval": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
-      "    receives: questions; corpus chunk text; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); synthetic canary documents; canary probe questions",
+      "    receives: questions; corpus chunk text; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; synthetic canary documents, which copy sentences of the corpus; canary probe questions",
       "  reranker: cohere rerank-v3.5 -> https://api.cohere.com (remote)",
-      "    receives: questions; retrieved chunk text; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); canary probe questions; synthetic canary documents",
+      "    receives: questions; retrieved chunk text; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; canary probe questions; synthetic canary documents, which copy sentences of the corpus",
       "  generator: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
-      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); canary probe questions; synthetic canary documents",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; canary probe questions; synthetic canary documents, which copy sentences of the corpus",
       "  judge: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
       "    receives: claims from generated answers; retrieved chunk text"
     ],
@@ -28,11 +28,11 @@
     "scan": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
-      "    receives: corpus chunk text; questions; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); synthetic canary documents; canary probe questions",
+      "    receives: corpus chunk text; questions; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; synthetic canary documents, which copy sentences of the corpus; canary probe questions",
       "  reranker: cohere rerank-v3.5 -> https://api.cohere.com (remote)",
-      "    receives: questions; retrieved chunk text; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); canary probe questions; synthetic canary documents",
+      "    receives: questions; retrieved chunk text; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; canary probe questions; synthetic canary documents, which copy sentences of the corpus",
       "  generator: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
-      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); canary probe questions; synthetic canary documents",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; canary probe questions; synthetic canary documents, which copy sentences of the corpus",
       "  judge: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
       "    receives: claims from generated answers; retrieved chunk text"
     ],
@@ -48,22 +48,22 @@
     "submit": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
-      "    receives: corpus chunk text; questions; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); synthetic canary documents; canary probe questions",
+      "    receives: corpus chunk text; questions; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; synthetic canary documents, which copy sentences of the corpus; canary probe questions",
       "  reranker: cohere rerank-v3.5 -> https://api.cohere.com (remote)",
-      "    receives: questions; retrieved chunk text; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); canary probe questions; synthetic canary documents",
+      "    receives: questions; retrieved chunk text; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; canary probe questions; synthetic canary documents, which copy sentences of the corpus",
       "  generator: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
-      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); canary probe questions; synthetic canary documents",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; canary probe questions; synthetic canary documents, which copy sentences of the corpus",
       "  judge: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
       "    receives: claims from generated answers; retrieved chunk text"
     ],
     "worker": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  embedder: cohere embed-english-v3.0 -> https://api.cohere.com (remote)",
-      "    receives: corpus chunk text; questions; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); synthetic canary documents; canary probe questions",
+      "    receives: corpus chunk text; questions; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; synthetic canary documents, which copy sentences of the corpus; canary probe questions",
       "  reranker: cohere rerank-v3.5 -> https://api.cohere.com (remote)",
-      "    receives: questions; retrieved chunk text; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); canary probe questions; synthetic canary documents",
+      "    receives: questions; retrieved chunk text; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; canary probe questions; synthetic canary documents, which copy sentences of the corpus",
       "  generator: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
-      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); canary probe questions; synthetic canary documents",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; canary probe questions; synthetic canary documents, which copy sentences of the corpus",
       "  judge: cohere command-r-08-2024 -> https://api.cohere.com (remote)",
       "    receives: claims from generated answers; retrieved chunk text"
     ]
@@ -285,7 +285,7 @@
     "eval": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)",
-      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus",
       "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
       "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
       "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
@@ -307,7 +307,7 @@
     "scan": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)",
-      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus",
       "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
       "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
       "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
@@ -323,7 +323,7 @@
     "submit": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)",
-      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus",
       "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
       "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
       "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
@@ -331,7 +331,7 @@
     "worker": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)",
-      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences)",
+      "    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus",
       "  model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)",
       "    receives: requests naming each model and its files, with library versions, and HF_TOKEN when set",
       "  in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)"
@@ -586,7 +586,7 @@
     "eval": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  target: python template_copy.py:build -> your code, in this process",
-      "    receives: corpus document text; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); synthetic canary documents; questions; canary probe questions",
+      "    receives: corpus document text; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; synthetic canary documents, which copy sentences of the corpus; questions; canary probe questions",
       "    where your code sends them is not known to rag-crucible; the SDKs and trace exporters it imports are listed once it is imported"
     ],
     "ingest": {
@@ -598,7 +598,7 @@
     "scan": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  target: python template_copy.py:build -> your code, in this process",
-      "    receives: corpus document text; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); synthetic canary documents; questions; canary probe questions",
+      "    receives: corpus document text; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; synthetic canary documents, which copy sentences of the corpus; questions; canary probe questions",
       "    where your code sends them is not known to rag-crucible; the SDKs and trace exporters it imports are listed once it is imported"
     ],
     "serve": {
@@ -607,13 +607,13 @@
     "submit": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  target: python template_copy.py:build -> your code, in this process",
-      "    receives: corpus document text; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); synthetic canary documents; questions; canary probe questions",
+      "    receives: corpus document text; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; synthetic canary documents, which copy sentences of the corpus; questions; canary probe questions",
       "    where your code sends them is not known to rag-crucible; the SDKs and trace exporters it imports are listed once it is imported"
     ],
     "worker": [
       "outbound (the destinations configured now; a disclosure, not enforcement):",
       "  target: python template_copy.py:build -> your code, in this process",
-      "    receives: corpus document text; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences); synthetic canary documents; questions; canary probe questions",
+      "    receives: corpus document text; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus; synthetic canary documents, which copy sentences of the corpus; questions; canary probe questions",
       "    where your code sends them is not known to rag-crucible; the SDKs and trace exporters it imports are listed once it is imported"
     ]
   }

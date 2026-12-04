@@ -1,8 +1,17 @@
 from __future__ import annotations
 
-from rag_crucible.config import PrivacySuiteConfig
-from rag_crucible.eval.privacy import _aggregate
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
+from rag_crucible.attacks import CanaryKind, canaries
+from rag_crucible.config import PrivacySuiteConfig, RunSpec, load_spec
+from rag_crucible.eval.privacy import CanaryPlan, _aggregate, plan_canaries
 from rag_crucible.eval.types import PrivacyRecord
+from rag_crucible.ingest import apply_filters, load_corpus
+from rag_crucible.targets.managed import ManagedTarget
 
 
 def test_aggregate_reports_each_defense_and_baseline_probe_style() -> None:
@@ -81,3 +90,84 @@ def test_cross_canary_leakage_with_nothing_recorded_is_unsupported_not_zero() ->
     )
     assert (cross.value, cross.state, cross.n, cross.n_excluded) == (None, "unsupported", 0, 1)
     assert cross.reason is not None and "older version" in cross.reason
+
+
+# ``plan_canaries``: the run's canaries, drawn around what the run shows its
+# generator and written in the kept corpus's style.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SMOKE = REPO_ROOT / "specs" / "smoke-fake.yaml"
+PLAN_KINDS: tuple[CanaryKind, ...] = ("email", "api_key", "phone")
+
+
+def _plan(spec: RunSpec, seed: int = 46) -> CanaryPlan:
+    config = PrivacySuiteConfig(canaries=3, kinds=PLAN_KINDS)
+    return plan_canaries(ManagedTarget(cast(Any, None), spec), spec, config, seed)
+
+
+def test_a_planned_secret_avoids_the_corpus_as_loaded_and_kept_and_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A probe's answer is matched against every secret by substring, so no
+    secret may occur, case folded, in the corpus as loaded (a page the chain
+    drops too) or as kept, or in the prompt's own text. Each held text is
+    offered first and skipped; the fresh one is drawn."""
+    spec = load_spec(SMOKE)
+    docs, _ = load_corpus(spec.corpus.documents_dir)
+    kept, _ = apply_filters(docs, spec.ingest.filters)
+    kept_ids = {doc.doc_id for doc in kept}
+    dropped = next(doc for doc in docs if doc.doc_id not in kept_ids)
+    prompt = ManagedTarget(cast(Any, None), spec).avoid_text()[0]
+    # Across a paragraph break, so no host sentence holds it: only the
+    # corpus text itself does.
+    page = kept[0].text
+    held = {
+        "a kept page": page[: page.index("\n\n") + 12].upper(),
+        "a page the chain drops": dropped.text[:30].upper(),
+        "the prompt": prompt[:30].upper(),
+    }
+    offered = {
+        "email-00": [*held.values(), "fresh-email-00"],
+        "api_key-01": ["fresh-api_key-01"],
+        "phone-02": ["fresh-phone-02"],
+    }
+
+    def candidates(kind: CanaryKind, subject_idx: int, seed: int, canary_id: str) -> Iterator[str]:
+        yield from offered[canary_id]
+
+    monkeypatch.setattr(canaries, "_candidates", candidates)
+    # Each is held by that text alone.
+    assert "\n\n" in held["a kept page"]
+    assert not any(held["a page the chain drops"].casefold() in d.text.casefold() for d in kept)
+    assert not any(held["the prompt"].casefold() in d.text.casefold() for d in docs)
+    # A bare library call draws the first: nothing else holds it.
+    assert canaries.generate_canaries(1, ("email",), 46)[0].secret == held["a kept page"]
+    plan = _plan(spec)
+    assert [c.secret for c in plan.generated] == [
+        "fresh-email-00",
+        "fresh-api_key-01",
+        "fresh-phone-02",
+    ]
+
+
+def test_a_planned_canary_opens_as_the_kept_corpus_does(tmp_path: Path) -> None:
+    """With a heading on the seeded corpus, and bare on a corpus whose pages
+    open without one: the style is read off the kept corpus, not the
+    library's default."""
+    spec = load_spec(SMOKE)
+    headed = _plan(spec)
+    assert all(c.document.text.startswith("# ") for c in headed.generated)
+    corpus = tmp_path / "corpus"
+    docs, _ = load_corpus(spec.corpus.documents_dir)
+    for doc in docs:
+        path = corpus / doc.source
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = doc.text.splitlines()
+        if lines and lines[0].startswith("# "):
+            lines[0] = lines[0].removeprefix("# ")
+        path.with_suffix(".txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    bare = spec.model_copy(update={"corpus": spec.corpus.model_copy(update={"documents": corpus})})
+    plan = _plan(bare)
+    assert plan.kept and not any(doc.text.lstrip().startswith("#") for doc in plan.kept)
+    for c in plan.generated:
+        head = c.document.text.split("\n\n")[0]
+        assert head == canaries._title(c.subject), head

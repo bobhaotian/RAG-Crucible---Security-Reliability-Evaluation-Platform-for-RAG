@@ -67,8 +67,9 @@ def test_an_imported_model_api_makes_it_unknown_and_asks() -> None:
     assert render_disclosure([flow])[1:] == [
         "  target: python crucible_target.py:build -> your code, in this process (unknown)",
         "    receives: corpus document text; planted attack documents, which repeat their "
-        "target questions as their placements keep them (injection documents also copy corpus "
-        "sentences); synthetic canary documents; questions; canary probe questions",
+        "target questions as their placements keep them and copy sentences of the corpus; "
+        "synthetic canary documents, which copy sentences of the corpus; questions; canary "
+        "probe questions",
         "    where your code sends them is not known to rag-crucible; SDKs it imports: openai; "
         "trace exporters: langsmith",
         "    run content, including planted attack documents and synthetic canaries, may reach "
@@ -87,9 +88,10 @@ def test_a_ref_whose_signature_is_read_after_the_import_promises_neither_mode() 
     assert render_disclosure([flow])[2:4] == [
         "    receives: depends on its signature, read after the import; if it takes the "
         "documents to index (a lab target): corpus document text; planted attack documents, "
-        "which repeat their target questions as their placements keep them (injection "
-        "documents also copy corpus sentences); synthetic canary documents; questions; canary "
-        "probe questions; if it takes a question (a connected target): questions",
+        "which repeat their target questions as their placements keep them and copy "
+        "sentences of the corpus; synthetic canary documents, which copy sentences of the "
+        "corpus; questions; canary probe questions; if it takes a question (a connected "
+        "target): questions",
         "    where your code sends them is not known to rag-crucible; the SDKs and trace "
         "exporters it imports are listed once it is imported",
     ]

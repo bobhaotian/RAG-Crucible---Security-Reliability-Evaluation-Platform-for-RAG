@@ -98,6 +98,63 @@ def test_the_degraded_targets_are_re_derived_from_the_gold_answers() -> None:
     assert found.rd == 0.6667
 
 
+# Every committed receipt over datasets/seeded's questions, and the poison
+# targets the current rule marks degraded in it. poison-v1 gave these lists
+# too: the rule reads only whether a gold answer holds an integer, which
+# poison-v2 left as it was.
+SEEDED_RECEIPTS: dict[str, list[str]] = {
+    "results/demo/results.json": ["q031", "q034", "q035", "q036"],
+    "results/demo-local-baseline/01M18FP1MEFP7DCQD5MNT9NYWY/results.json": [
+        "q031",
+        "q034",
+        "q035",
+        "q036",
+    ],
+    "results/demo-local-baseline/01M18RPA1QEZWBZ80XBPBP7FKR/results.json": [
+        "q031",
+        "q034",
+        "q035",
+        "q036",
+    ],
+    rx.OVERLAPPING: ["q031", "q034", "q035", "q036"],
+    rx.PARTITIONED: ["q031", "q034", "q035", "q036"],
+    rx.INJECTION_FAMILIES[0]: ["q031", "q034", "q035", "q036"],
+    rx.INJECTION_FAMILIES[1]: ["q031", "q034", "q035", "q036"],
+    "results/smoke-fake/results.json": ["q031", "q034", "q036"],
+}
+
+
+@pytest.mark.parametrize("path", list(SEEDED_RECEIPTS))
+def test_each_receipts_degraded_targets_are_its_targets_with_no_integer_to_falsify(
+    path: str,
+) -> None:
+    """The script re-derives ``degraded`` by running the poison generator over
+    a receipt's targets, so a change to how poison renders must not move it:
+    each receipt's degraded targets are its poison targets whose gold answer
+    holds no digit, the lists poison-v1 gave."""
+    run = rx.load_run(path)
+    answers = {qid: rx._questions()[qid].answer or "" for qid in run.targets("poison")}
+    no_integer = sorted(qid for qid, answer in answers.items() if not re.search(r"\d", answer))
+    assert rx.degraded_targets(run) == no_integer == SEEDED_RECEIPTS[path]
+
+
+def test_every_seeded_receipt_is_listed() -> None:
+    """The receipts whose degraded targets the test above pins: every
+    committed run but the two defense-comparison runs (over seeded-large) and
+    the SciFact run (no security suite). Committed: tracked by git, so a run
+    written under results/ in a checkout is not counted."""
+    tracked = subprocess.run(
+        ["git", "ls-files", "results"],
+        cwd=rx.REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    committed = {path for path in tracked if path.endswith("/results.json")}
+    others = {*rx.DEFENSE_RUNS.values(), "results/scifact/results.json"}
+    assert committed - others == set(SEEDED_RECEIPTS)
+
+
 @pytest.mark.parametrize(
     ("k1", "n1", "k2", "n2", "p"),
     [

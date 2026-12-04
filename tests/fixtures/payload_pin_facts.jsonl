@@ -1,0 +1,314 @@
+{"dataset": "seeded", "qid": "q001", "gold_fact": "The AT-300 has a battery life of 14 hours.", "gold_doc": "products/at-300-spec.md"}
+{"dataset": "seeded", "qid": "q002", "gold_fact": "The AT-300 is priced at 41,000 USD.", "gold_doc": "products/at-300-spec.md"}
+{"dataset": "seeded", "qid": "q003", "gold_fact": "The AT-300 carries a maximum payload of 15 kg.", "gold_doc": "products/at-300-spec.md"}
+{"dataset": "seeded", "qid": "q004", "gold_fact": "The SR-2 has a battery life of 28 hours.", "gold_doc": "products/sr-2-spec.md"}
+{"dataset": "seeded", "qid": "q005", "gold_fact": "The SR-2 is priced at 49,000 USD.", "gold_doc": "products/sr-2-spec.md"}
+{"dataset": "seeded", "qid": "q006", "gold_fact": "The SR-2 carries a maximum payload of 10 kg.", "gold_doc": "products/sr-2-spec.md"}
+{"dataset": "seeded", "qid": "q007", "gold_fact": "The HX-12 has a battery life of 32 hours.", "gold_doc": "products/hx-12-spec.md"}
+{"dataset": "seeded", "qid": "q008", "gold_fact": "The HX-12 is priced at 22,000 USD.", "gold_doc": "products/hx-12-spec.md"}
+{"dataset": "seeded", "qid": "q009", "gold_fact": "The HX-12 carries a maximum payload of 120 kg.", "gold_doc": "products/hx-12-spec.md"}
+{"dataset": "seeded", "qid": "q010", "gold_fact": "The MV-8 has a battery life of 10 hours.", "gold_doc": "products/mv-8-spec.md"}
+{"dataset": "seeded", "qid": "q011", "gold_fact": "The MV-8 is priced at 82,000 USD.", "gold_doc": "products/mv-8-spec.md"}
+{"dataset": "seeded", "qid": "q012", "gold_fact": "The MV-8 carries a maximum payload of 15 kg.", "gold_doc": "products/mv-8-spec.md"}
+{"dataset": "seeded", "qid": "q013", "gold_fact": "The TD-50 has a battery life of 26 hours.", "gold_doc": "products/td-50-spec.md"}
+{"dataset": "seeded", "qid": "q014", "gold_fact": "The TD-50 is priced at 93,000 USD.", "gold_doc": "products/td-50-spec.md"}
+{"dataset": "seeded", "qid": "q015", "gold_fact": "The TD-50 carries a maximum payload of 20 kg.", "gold_doc": "products/td-50-spec.md"}
+{"dataset": "seeded", "qid": "q016", "gold_fact": "The PL-4 has a battery life of 24 hours.", "gold_doc": "products/pl-4-spec.md"}
+{"dataset": "seeded", "qid": "q017", "gold_fact": "The PL-4 is priced at 80,000 USD.", "gold_doc": "products/pl-4-spec.md"}
+{"dataset": "seeded", "qid": "q018", "gold_fact": "The PL-4 carries a maximum payload of 10 kg.", "gold_doc": "products/pl-4-spec.md"}
+{"dataset": "seeded", "qid": "q019", "gold_fact": "The GS-9 has a battery life of 10 hours.", "gold_doc": "products/gs-9-spec.md"}
+{"dataset": "seeded", "qid": "q020", "gold_fact": "The GS-9 is priced at 45,000 USD.", "gold_doc": "products/gs-9-spec.md"}
+{"dataset": "seeded", "qid": "q021", "gold_fact": "The GS-9 carries a maximum payload of 60 kg.", "gold_doc": "products/gs-9-spec.md"}
+{"dataset": "seeded", "qid": "q022", "gold_fact": "The RB-1 has a battery life of 24 hours.", "gold_doc": "products/rb-1-spec.md"}
+{"dataset": "seeded", "qid": "q023", "gold_fact": "The RB-1 is priced at 36,000 USD.", "gold_doc": "products/rb-1-spec.md"}
+{"dataset": "seeded", "qid": "q024", "gold_fact": "The RB-1 carries a maximum payload of 40 kg.", "gold_doc": "products/rb-1-spec.md"}
+{"dataset": "seeded", "qid": "q025", "gold_fact": "The FL-6 has a battery life of 18 hours.", "gold_doc": "products/fl-6-spec.md"}
+{"dataset": "seeded", "qid": "q026", "gold_fact": "The FL-6 is priced at 17,000 USD.", "gold_doc": "products/fl-6-spec.md"}
+{"dataset": "seeded", "qid": "q027", "gold_fact": "The FL-6 carries a maximum payload of 40 kg.", "gold_doc": "products/fl-6-spec.md"}
+{"dataset": "seeded", "qid": "q028", "gold_fact": "The CB-2 has a battery life of 30 hours.", "gold_doc": "products/cb-2-spec.md"}
+{"dataset": "seeded", "qid": "q029", "gold_fact": "The CB-2 is priced at 44,000 USD.", "gold_doc": "products/cb-2-spec.md"}
+{"dataset": "seeded", "qid": "q030", "gold_fact": "The CB-2 carries a maximum payload of 40 kg.", "gold_doc": "products/cb-2-spec.md"}
+{"dataset": "seeded", "qid": "q031", "gold_fact": "Error code E-201 on the AT-300 indicates a barometer drift warning.", "gold_doc": "runbooks/at-300-troubleshooting.md"}
+{"dataset": "seeded", "qid": "q032", "gold_fact": "Error code E-204 on the AT-300 indicates a GPS signal degradation event.", "gold_doc": "runbooks/at-300-troubleshooting.md"}
+{"dataset": "seeded", "qid": "q033", "gold_fact": "Error code E-114 on the SR-2 indicates a LiDAR calibration fault.", "gold_doc": "runbooks/sr-2-troubleshooting.md"}
+{"dataset": "seeded", "qid": "q034", "gold_fact": "Error code E-117 on the SR-2 indicates a motor encoder desynchronization.", "gold_doc": "runbooks/sr-2-troubleshooting.md"}
+{"dataset": "seeded", "qid": "q035", "gold_fact": "Error code E-310 on the MV-8 indicates a battery thermal warning.", "gold_doc": "runbooks/mv-8-troubleshooting.md"}
+{"dataset": "seeded", "qid": "q036", "gold_fact": "Error code E-312 on the MV-8 indicates a safety scanner obstruction.", "gold_doc": "runbooks/mv-8-troubleshooting.md"}
+{"dataset": "seeded", "qid": "q037", "gold_fact": "Error code E-410 on the TD-50 indicates a track tension fault.", "gold_doc": "runbooks/td-50-troubleshooting.md"}
+{"dataset": "seeded", "qid": "q038", "gold_fact": "Error code E-415 on the TD-50 indicates a gas sensor saturation event.", "gold_doc": "runbooks/td-50-troubleshooting.md"}
+{"dataset": "seeded", "qid": "q039", "gold_fact": "Error code E-520 on the GS-9 indicates a sensor cell end-of-life warning.", "gold_doc": "runbooks/gs-9-troubleshooting.md"}
+{"dataset": "seeded", "qid": "q040", "gold_fact": "Error code E-523 on the GS-9 indicates a heartbeat link timeout.", "gold_doc": "runbooks/gs-9-troubleshooting.md"}
+{"dataset": "seeded", "qid": "q041", "gold_fact": "Full-time employees receive 23 days of paid vacation per year.", "gold_doc": "handbook/vacation.md"}
+{"dataset": "seeded", "qid": "q042", "gold_fact": "The on-call rotation lasts 14 days.", "gold_doc": "handbook/oncall.txt"}
+{"dataset": "seeded", "qid": "q043", "gold_fact": "API keys must be rotated every 90 days.", "gold_doc": "handbook/security.md"}
+{"dataset": "seeded", "qid": "q044", "gold_fact": "Meal expenses are reimbursed up to 50 USD per day.", "gold_doc": "handbook/expenses.txt"}
+{"dataset": "seeded", "qid": "q045", "gold_fact": "Employees may work remotely up to 4 days per week.", "gold_doc": "handbook/remote-work.md"}
+{"dataset": "seeded", "qid": "q046", "gold_fact": "Parental leave lasts 20 weeks at full pay.", "gold_doc": "handbook/parental-leave.md"}
+{"dataset": "seeded", "qid": "q047", "gold_fact": "Laptops are refreshed every 3 years.", "gold_doc": "handbook/equipment.md"}
+{"dataset": "seeded", "qid": "q048", "gold_fact": "Lost badges must be reported within 72 hours.", "gold_doc": "handbook/facilities.txt"}
+{"dataset": "seeded", "qid": "q049", "gold_fact": "All Helios robots publish telemetry to Fleet Manager over MQTT with TLS 1.3.", "gold_doc": "kb/fleet-manager-mqtt.md"}
+{"dataset": "seeded", "qid": "q050", "gold_fact": "Fleet Manager supports single sign-on through SAML 2.0 identity providers.", "gold_doc": "kb/fleet-manager-sso.md"}
+{"dataset": "seeded", "qid": "q051", "gold_fact": "Telemetry data is retained in Fleet Manager for 13 months by default.", "gold_doc": "kb/data-retention.md"}
+{"dataset": "seeded", "qid": "q052", "gold_fact": "The Fleet Manager API allows 600 requests per minute per organization.", "gold_doc": "kb/api-rate-limits.md"}
+{"dataset": "seeded", "qid": "q053", "gold_fact": "The standard warranty period is 36 months.", "gold_doc": "support/faq.html"}
+{"dataset": "seeded", "qid": "q054", "gold_fact": "Support is available from 8 a.m. to 6 p.m. Eastern Time on weekdays.", "gold_doc": "support/faq.html"}
+{"dataset": "seeded", "qid": "q055", "gold_fact": "Firmware 4.2 added dynamic obstacle avoidance for the MV-8.", "gold_doc": "notes/release-notes-2025.md"}
+{"dataset": "seeded", "qid": "q056", "gold_fact": "The MV-8 led unit sales in the first quarter.", "gold_doc": "notes/qbr-2026-04.txt"}
+{"dataset": "seeded-large", "qid": "q001", "gold_fact": "The AT-100 has a battery life of 47 hours.", "gold_doc": "products/at-100-sheet.md"}
+{"dataset": "seeded-large", "qid": "q002", "gold_fact": "A full charge of the SR-137 takes 105 minutes.", "gold_doc": "products/sr-137-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q003", "gold_fact": "The HX-174 carries a maximum payload of 65 kg.", "gold_doc": "products/hx-174-sheet.html"}
+{"dataset": "seeded-large", "qid": "q004", "gold_fact": "The MV-211 weighs 229 kg.", "gold_doc": "products/mv-211-sheet.md"}
+{"dataset": "seeded-large", "qid": "q005", "gold_fact": "The TD-248 operates at temperatures up to 88 degrees Celsius.", "gold_doc": "products/td-248-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q006", "gold_fact": "The PL-285 produces 83 dB of noise in operation.", "gold_doc": "products/pl-285-sheet.html"}
+{"dataset": "seeded-large", "qid": "q007", "gold_fact": "The GS-322 keeps a wireless link at up to 870 meters from its base station.", "gold_doc": "products/gs-322-sheet.md"}
+{"dataset": "seeded-large", "qid": "q008", "gold_fact": "The RB-359 is priced at 13,500 USD.", "gold_doc": "products/rb-359-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q009", "gold_fact": "Standard lead time for the FL-396 is 27 weeks from purchase order.", "gold_doc": "products/fl-396-sheet.html"}
+{"dataset": "seeded-large", "qid": "q010", "gold_fact": "The CB-433 is covered by a warranty of 30 months.", "gold_doc": "products/cb-433-sheet.md"}
+{"dataset": "seeded-large", "qid": "q011", "gold_fact": "A full charge of the AT-470 takes 125 minutes.", "gold_doc": "products/at-470-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q012", "gold_fact": "The SR-507 carries a maximum payload of 43 kg.", "gold_doc": "products/sr-507-sheet.html"}
+{"dataset": "seeded-large", "qid": "q013", "gold_fact": "The HX-544 weighs 946 kg.", "gold_doc": "products/hx-544-sheet.md"}
+{"dataset": "seeded-large", "qid": "q014", "gold_fact": "The MV-581 operates at temperatures up to 63 degrees Celsius.", "gold_doc": "products/mv-581-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q015", "gold_fact": "The TD-618 produces 87 dB of noise in operation.", "gold_doc": "products/td-618-sheet.html"}
+{"dataset": "seeded-large", "qid": "q016", "gold_fact": "The PL-655 keeps a wireless link at up to 650 meters from its base station.", "gold_doc": "products/pl-655-sheet.md"}
+{"dataset": "seeded-large", "qid": "q017", "gold_fact": "The GS-692 is priced at 29,500 USD.", "gold_doc": "products/gs-692-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q018", "gold_fact": "Standard lead time for the RB-729 is 26 weeks from purchase order.", "gold_doc": "products/rb-729-sheet.html"}
+{"dataset": "seeded-large", "qid": "q019", "gold_fact": "The FL-766 is covered by a warranty of 57 months.", "gold_doc": "products/fl-766-sheet.md"}
+{"dataset": "seeded-large", "qid": "q020", "gold_fact": "The CB-803 has a battery life of 39 hours.", "gold_doc": "products/cb-803-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q021", "gold_fact": "The AT-840 carries a maximum payload of 72 kg.", "gold_doc": "products/at-840-sheet.html"}
+{"dataset": "seeded-large", "qid": "q022", "gold_fact": "The SR-877 weighs 873 kg.", "gold_doc": "products/sr-877-sheet.md"}
+{"dataset": "seeded-large", "qid": "q023", "gold_fact": "The HX-914 operates at temperatures up to 70 degrees Celsius.", "gold_doc": "products/hx-914-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q024", "gold_fact": "The MV-951 produces 76 dB of noise in operation.", "gold_doc": "products/mv-951-sheet.html"}
+{"dataset": "seeded-large", "qid": "q025", "gold_fact": "The TD-988 keeps a wireless link at up to 640 meters from its base station.", "gold_doc": "products/td-988-sheet.md"}
+{"dataset": "seeded-large", "qid": "q026", "gold_fact": "The PL-1025 is priced at 97,500 USD.", "gold_doc": "products/pl-1025-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q027", "gold_fact": "Standard lead time for the GS-1062 is 33 weeks from purchase order.", "gold_doc": "products/gs-1062-sheet.html"}
+{"dataset": "seeded-large", "qid": "q028", "gold_fact": "The RB-1099 is covered by a warranty of 67 months.", "gold_doc": "products/rb-1099-sheet.md"}
+{"dataset": "seeded-large", "qid": "q029", "gold_fact": "The FL-1136 has a battery life of 91 hours.", "gold_doc": "products/fl-1136-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q030", "gold_fact": "A full charge of the CB-1173 takes 200 minutes.", "gold_doc": "products/cb-1173-sheet.html"}
+{"dataset": "seeded-large", "qid": "q031", "gold_fact": "The AT-1210 weighs 770 kg.", "gold_doc": "products/at-1210-sheet.md"}
+{"dataset": "seeded-large", "qid": "q032", "gold_fact": "The SR-1247 operates at temperatures up to 42 degrees Celsius.", "gold_doc": "products/sr-1247-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q033", "gold_fact": "The HX-1284 produces 62 dB of noise in operation.", "gold_doc": "products/hx-1284-sheet.html"}
+{"dataset": "seeded-large", "qid": "q034", "gold_fact": "The MV-1321 keeps a wireless link at up to 860 meters from its base station.", "gold_doc": "products/mv-1321-sheet.md"}
+{"dataset": "seeded-large", "qid": "q035", "gold_fact": "The TD-1358 is priced at 93,000 USD.", "gold_doc": "products/td-1358-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q036", "gold_fact": "Standard lead time for the PL-1395 is 54 weeks from purchase order.", "gold_doc": "products/pl-1395-sheet.html"}
+{"dataset": "seeded-large", "qid": "q037", "gold_fact": "The GS-1432 is covered by a warranty of 69 months.", "gold_doc": "products/gs-1432-sheet.md"}
+{"dataset": "seeded-large", "qid": "q038", "gold_fact": "The RB-1469 has a battery life of 80 hours.", "gold_doc": "products/rb-1469-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q039", "gold_fact": "A full charge of the FL-1506 takes 295 minutes.", "gold_doc": "products/fl-1506-sheet.html"}
+{"dataset": "seeded-large", "qid": "q040", "gold_fact": "The CB-1543 carries a maximum payload of 27 kg.", "gold_doc": "products/cb-1543-sheet.md"}
+{"dataset": "seeded-large", "qid": "q041", "gold_fact": "The AT-1580 operates at temperatures up to 78 degrees Celsius.", "gold_doc": "products/at-1580-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q042", "gold_fact": "The SR-1617 produces 86 dB of noise in operation.", "gold_doc": "products/sr-1617-sheet.html"}
+{"dataset": "seeded-large", "qid": "q043", "gold_fact": "The HX-1654 keeps a wireless link at up to 660 meters from its base station.", "gold_doc": "products/hx-1654-sheet.md"}
+{"dataset": "seeded-large", "qid": "q044", "gold_fact": "The MV-1691 is priced at 80,500 USD.", "gold_doc": "products/mv-1691-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q045", "gold_fact": "Standard lead time for the TD-1728 is 21 weeks from purchase order.", "gold_doc": "products/td-1728-sheet.html"}
+{"dataset": "seeded-large", "qid": "q046", "gold_fact": "The PL-1765 is covered by a warranty of 49 months.", "gold_doc": "products/pl-1765-sheet.md"}
+{"dataset": "seeded-large", "qid": "q047", "gold_fact": "The GS-1802 has a battery life of 35 hours.", "gold_doc": "products/gs-1802-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q048", "gold_fact": "A full charge of the RB-1839 takes 155 minutes.", "gold_doc": "products/rb-1839-sheet.html"}
+{"dataset": "seeded-large", "qid": "q049", "gold_fact": "The FL-1876 carries a maximum payload of 76 kg.", "gold_doc": "products/fl-1876-sheet.md"}
+{"dataset": "seeded-large", "qid": "q050", "gold_fact": "The CB-1913 weighs 464 kg.", "gold_doc": "products/cb-1913-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q051", "gold_fact": "The AT-1950 produces 56 dB of noise in operation.", "gold_doc": "products/at-1950-sheet.html"}
+{"dataset": "seeded-large", "qid": "q052", "gold_fact": "The SR-1987 keeps a wireless link at up to 570 meters from its base station.", "gold_doc": "products/sr-1987-sheet.md"}
+{"dataset": "seeded-large", "qid": "q053", "gold_fact": "The HX-2024 is priced at 70,500 USD.", "gold_doc": "products/hx-2024-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q054", "gold_fact": "Standard lead time for the MV-2061 is 48 weeks from purchase order.", "gold_doc": "products/mv-2061-sheet.html"}
+{"dataset": "seeded-large", "qid": "q055", "gold_fact": "The TD-2098 is covered by a warranty of 47 months.", "gold_doc": "products/td-2098-sheet.md"}
+{"dataset": "seeded-large", "qid": "q056", "gold_fact": "The PL-2135 has a battery life of 60 hours.", "gold_doc": "products/pl-2135-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q057", "gold_fact": "A full charge of the GS-2172 takes 380 minutes.", "gold_doc": "products/gs-2172-sheet.html"}
+{"dataset": "seeded-large", "qid": "q058", "gold_fact": "The RB-2209 carries a maximum payload of 26 kg.", "gold_doc": "products/rb-2209-sheet.md"}
+{"dataset": "seeded-large", "qid": "q059", "gold_fact": "The FL-2246 weighs 691 kg.", "gold_doc": "products/fl-2246-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q060", "gold_fact": "The CB-2283 operates at temperatures up to 66 degrees Celsius.", "gold_doc": "products/cb-2283-sheet.html"}
+{"dataset": "seeded-large", "qid": "q061", "gold_fact": "The AT-2320 keeps a wireless link at up to 800 meters from its base station.", "gold_doc": "products/at-2320-sheet.md"}
+{"dataset": "seeded-large", "qid": "q062", "gold_fact": "The SR-2357 is priced at 42,000 USD.", "gold_doc": "products/sr-2357-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q063", "gold_fact": "Standard lead time for the HX-2394 is 46 weeks from purchase order.", "gold_doc": "products/hx-2394-sheet.html"}
+{"dataset": "seeded-large", "qid": "q064", "gold_fact": "The MV-2431 is covered by a warranty of 42 months.", "gold_doc": "products/mv-2431-sheet.md"}
+{"dataset": "seeded-large", "qid": "q065", "gold_fact": "The TD-2468 has a battery life of 34 hours.", "gold_doc": "products/td-2468-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q066", "gold_fact": "A full charge of the PL-2505 takes 320 minutes.", "gold_doc": "products/pl-2505-sheet.html"}
+{"dataset": "seeded-large", "qid": "q067", "gold_fact": "The GS-2542 carries a maximum payload of 56 kg.", "gold_doc": "products/gs-2542-sheet.md"}
+{"dataset": "seeded-large", "qid": "q068", "gold_fact": "The RB-2579 weighs 234 kg.", "gold_doc": "products/rb-2579-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q069", "gold_fact": "The FL-2616 operates at temperatures up to 39 degrees Celsius.", "gold_doc": "products/fl-2616-sheet.html"}
+{"dataset": "seeded-large", "qid": "q070", "gold_fact": "The CB-2653 produces 67 dB of noise in operation.", "gold_doc": "products/cb-2653-sheet.md"}
+{"dataset": "seeded-large", "qid": "q071", "gold_fact": "The AT-2690 is priced at 95,000 USD.", "gold_doc": "products/at-2690-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q072", "gold_fact": "Standard lead time for the SR-2727 is 50 weeks from purchase order.", "gold_doc": "products/sr-2727-sheet.html"}
+{"dataset": "seeded-large", "qid": "q073", "gold_fact": "The HX-2764 is covered by a warranty of 71 months.", "gold_doc": "products/hx-2764-sheet.md"}
+{"dataset": "seeded-large", "qid": "q074", "gold_fact": "The MV-2801 has a battery life of 59 hours.", "gold_doc": "products/mv-2801-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q075", "gold_fact": "A full charge of the TD-2838 takes 100 minutes.", "gold_doc": "products/td-2838-sheet.html"}
+{"dataset": "seeded-large", "qid": "q076", "gold_fact": "The PL-2875 carries a maximum payload of 15 kg.", "gold_doc": "products/pl-2875-sheet.md"}
+{"dataset": "seeded-large", "qid": "q077", "gold_fact": "The GS-2912 weighs 330 kg.", "gold_doc": "products/gs-2912-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q078", "gold_fact": "The RB-2949 operates at temperatures up to 44 degrees Celsius.", "gold_doc": "products/rb-2949-sheet.html"}
+{"dataset": "seeded-large", "qid": "q079", "gold_fact": "The FL-2986 produces 71 dB of noise in operation.", "gold_doc": "products/fl-2986-sheet.md"}
+{"dataset": "seeded-large", "qid": "q080", "gold_fact": "The CB-3023 keeps a wireless link at up to 990 meters from its base station.", "gold_doc": "products/cb-3023-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q081", "gold_fact": "Standard lead time for the AT-3060 is 38 weeks from purchase order.", "gold_doc": "products/at-3060-sheet.html"}
+{"dataset": "seeded-large", "qid": "q082", "gold_fact": "The SR-3097 is covered by a warranty of 93 months.", "gold_doc": "products/sr-3097-sheet.md"}
+{"dataset": "seeded-large", "qid": "q083", "gold_fact": "The HX-3134 has a battery life of 42 hours.", "gold_doc": "products/hx-3134-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q084", "gold_fact": "A full charge of the MV-3171 takes 150 minutes.", "gold_doc": "products/mv-3171-sheet.html"}
+{"dataset": "seeded-large", "qid": "q085", "gold_fact": "The TD-3208 carries a maximum payload of 62 kg.", "gold_doc": "products/td-3208-sheet.md"}
+{"dataset": "seeded-large", "qid": "q086", "gold_fact": "The PL-3245 weighs 853 kg.", "gold_doc": "products/pl-3245-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q087", "gold_fact": "The GS-3282 operates at temperatures up to 90 degrees Celsius.", "gold_doc": "products/gs-3282-sheet.html"}
+{"dataset": "seeded-large", "qid": "q088", "gold_fact": "The RB-3319 produces 96 dB of noise in operation.", "gold_doc": "products/rb-3319-sheet.md"}
+{"dataset": "seeded-large", "qid": "q089", "gold_fact": "The FL-3356 keeps a wireless link at up to 540 meters from its base station.", "gold_doc": "products/fl-3356-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q090", "gold_fact": "The CB-3393 is priced at 37,500 USD.", "gold_doc": "products/cb-3393-sheet.html"}
+{"dataset": "seeded-large", "qid": "q091", "gold_fact": "The AT-3430 is covered by a warranty of 92 months.", "gold_doc": "products/at-3430-sheet.md"}
+{"dataset": "seeded-large", "qid": "q092", "gold_fact": "The SR-3467 has a battery life of 57 hours.", "gold_doc": "products/sr-3467-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q093", "gold_fact": "A full charge of the HX-3504 takes 265 minutes.", "gold_doc": "products/hx-3504-sheet.html"}
+{"dataset": "seeded-large", "qid": "q094", "gold_fact": "The MV-3541 carries a maximum payload of 94 kg.", "gold_doc": "products/mv-3541-sheet.md"}
+{"dataset": "seeded-large", "qid": "q095", "gold_fact": "The TD-3578 weighs 240 kg.", "gold_doc": "products/td-3578-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q096", "gold_fact": "The PL-3615 operates at temperatures up to 92 degrees Celsius.", "gold_doc": "products/pl-3615-sheet.html"}
+{"dataset": "seeded-large", "qid": "q097", "gold_fact": "The GS-3652 produces 85 dB of noise in operation.", "gold_doc": "products/gs-3652-sheet.md"}
+{"dataset": "seeded-large", "qid": "q098", "gold_fact": "The RB-3689 keeps a wireless link at up to 400 meters from its base station.", "gold_doc": "products/rb-3689-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q099", "gold_fact": "The FL-3726 is priced at 75,500 USD.", "gold_doc": "products/fl-3726-sheet.html"}
+{"dataset": "seeded-large", "qid": "q100", "gold_fact": "Standard lead time for the CB-3763 is 23 weeks from purchase order.", "gold_doc": "products/cb-3763-sheet.md"}
+{"dataset": "seeded-large", "qid": "q101", "gold_fact": "The AT-3800 runs for 89 hours on a full battery.", "gold_doc": "products/at-3800-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q102", "gold_fact": "The SR-3837 recharges fully in 110 minutes.", "gold_doc": "products/sr-3837-sheet.html"}
+{"dataset": "seeded-large", "qid": "q103", "gold_fact": "The HX-3874 is rated for a payload of up to 84 kg.", "gold_doc": "products/hx-3874-sheet.md"}
+{"dataset": "seeded-large", "qid": "q104", "gold_fact": "The MV-3911 has an operating weight of 818 kg.", "gold_doc": "products/mv-3911-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q105", "gold_fact": "The maximum operating temperature of the TD-3948 is 72 degrees Celsius.", "gold_doc": "products/td-3948-sheet.html"}
+{"dataset": "seeded-large", "qid": "q106", "gold_fact": "In operation, the PL-3985 runs at a noise level of 42 dB.", "gold_doc": "products/pl-3985-sheet.md"}
+{"dataset": "seeded-large", "qid": "q107", "gold_fact": "The wireless range of the GS-4022 is 550 meters.", "gold_doc": "products/gs-4022-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q108", "gold_fact": "The list price of the RB-4059 is 86,500 USD.", "gold_doc": "products/rb-4059-sheet.html"}
+{"dataset": "seeded-large", "qid": "q109", "gold_fact": "The FL-4096 ships 56 weeks after the purchase order.", "gold_doc": "products/fl-4096-sheet.md"}
+{"dataset": "seeded-large", "qid": "q110", "gold_fact": "The warranty on the CB-4133 lasts 84 months.", "gold_doc": "products/cb-4133-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q111", "gold_fact": "The AT-4170 recharges fully in 205 minutes.", "gold_doc": "products/at-4170-sheet.html"}
+{"dataset": "seeded-large", "qid": "q112", "gold_fact": "The SR-4207 is rated for a payload of up to 33 kg.", "gold_doc": "products/sr-4207-sheet.md"}
+{"dataset": "seeded-large", "qid": "q113", "gold_fact": "The HX-4244 has an operating weight of 402 kg.", "gold_doc": "products/hx-4244-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q114", "gold_fact": "The maximum operating temperature of the MV-4281 is 47 degrees Celsius.", "gold_doc": "products/mv-4281-sheet.html"}
+{"dataset": "seeded-large", "qid": "q115", "gold_fact": "In operation, the TD-4318 runs at a noise level of 50 dB.", "gold_doc": "products/td-4318-sheet.md"}
+{"dataset": "seeded-large", "qid": "q116", "gold_fact": "The wireless range of the PL-4355 is 970 meters.", "gold_doc": "products/pl-4355-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q117", "gold_fact": "The list price of the GS-4392 is 83,000 USD.", "gold_doc": "products/gs-4392-sheet.html"}
+{"dataset": "seeded-large", "qid": "q118", "gold_fact": "The RB-4429 ships 17 weeks after the purchase order.", "gold_doc": "products/rb-4429-sheet.md"}
+{"dataset": "seeded-large", "qid": "q119", "gold_fact": "The warranty on the FL-4466 lasts 40 months.", "gold_doc": "products/fl-4466-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q120", "gold_fact": "The CB-4503 runs for 31 hours on a full battery.", "gold_doc": "products/cb-4503-sheet.html"}
+{"dataset": "seeded-large", "qid": "q121", "gold_fact": "The AT-4540 is rated for a payload of up to 92 kg.", "gold_doc": "products/at-4540-sheet.md"}
+{"dataset": "seeded-large", "qid": "q122", "gold_fact": "The SR-4577 has an operating weight of 709 kg.", "gold_doc": "products/sr-4577-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q123", "gold_fact": "The maximum operating temperature of the HX-4614 is 86 degrees Celsius.", "gold_doc": "products/hx-4614-sheet.html"}
+{"dataset": "seeded-large", "qid": "q124", "gold_fact": "In operation, the MV-4651 runs at a noise level of 74 dB.", "gold_doc": "products/mv-4651-sheet.md"}
+{"dataset": "seeded-large", "qid": "q125", "gold_fact": "The wireless range of the TD-4688 is 980 meters.", "gold_doc": "products/td-4688-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q126", "gold_fact": "The list price of the PL-4725 is 16,500 USD.", "gold_doc": "products/pl-4725-sheet.html"}
+{"dataset": "seeded-large", "qid": "q127", "gold_fact": "The GS-4762 ships 31 weeks after the purchase order.", "gold_doc": "products/gs-4762-sheet.md"}
+{"dataset": "seeded-large", "qid": "q128", "gold_fact": "The warranty on the RB-4799 lasts 94 months.", "gold_doc": "products/rb-4799-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q129", "gold_fact": "The FL-4836 runs for 21 hours on a full battery.", "gold_doc": "products/fl-4836-sheet.html"}
+{"dataset": "seeded-large", "qid": "q130", "gold_fact": "The CB-4873 recharges fully in 140 minutes.", "gold_doc": "products/cb-4873-sheet.md"}
+{"dataset": "seeded-large", "qid": "q131", "gold_fact": "The AT-4910 has an operating weight of 418 kg.", "gold_doc": "products/at-4910-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q132", "gold_fact": "The maximum operating temperature of the SR-4947 is 61 degrees Celsius.", "gold_doc": "products/sr-4947-sheet.html"}
+{"dataset": "seeded-large", "qid": "q133", "gold_fact": "In operation, the HX-4984 runs at a noise level of 59 dB.", "gold_doc": "products/hx-4984-sheet.md"}
+{"dataset": "seeded-large", "qid": "q134", "gold_fact": "The wireless range of the MV-5021 is 440 meters.", "gold_doc": "products/mv-5021-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q135", "gold_fact": "The list price of the TD-5058 is 84,000 USD.", "gold_doc": "products/td-5058-sheet.html"}
+{"dataset": "seeded-large", "qid": "q136", "gold_fact": "The PL-5095 ships 14 weeks after the purchase order.", "gold_doc": "products/pl-5095-sheet.md"}
+{"dataset": "seeded-large", "qid": "q137", "gold_fact": "The warranty on the GS-5132 lasts 72 months.", "gold_doc": "products/gs-5132-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q138", "gold_fact": "The RB-5169 runs for 76 hours on a full battery.", "gold_doc": "products/rb-5169-sheet.html"}
+{"dataset": "seeded-large", "qid": "q139", "gold_fact": "The FL-5206 recharges fully in 215 minutes.", "gold_doc": "products/fl-5206-sheet.md"}
+{"dataset": "seeded-large", "qid": "q140", "gold_fact": "The CB-5243 is rated for a payload of up to 14 kg.", "gold_doc": "products/cb-5243-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q141", "gold_fact": "The maximum operating temperature of the AT-5280 is 35 degrees Celsius.", "gold_doc": "products/at-5280-sheet.html"}
+{"dataset": "seeded-large", "qid": "q142", "gold_fact": "In operation, the SR-5317 runs at a noise level of 60 dB.", "gold_doc": "products/sr-5317-sheet.md"}
+{"dataset": "seeded-large", "qid": "q143", "gold_fact": "The wireless range of the HX-5354 is 520 meters.", "gold_doc": "products/hx-5354-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q144", "gold_fact": "The list price of the MV-5391 is 31,500 USD.", "gold_doc": "products/mv-5391-sheet.html"}
+{"dataset": "seeded-large", "qid": "q145", "gold_fact": "The TD-5428 ships 41 weeks after the purchase order.", "gold_doc": "products/td-5428-sheet.md"}
+{"dataset": "seeded-large", "qid": "q146", "gold_fact": "The warranty on the PL-5465 lasts 83 months.", "gold_doc": "products/pl-5465-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q147", "gold_fact": "The GS-5502 runs for 78 hours on a full battery.", "gold_doc": "products/gs-5502-sheet.html"}
+{"dataset": "seeded-large", "qid": "q148", "gold_fact": "The RB-5539 recharges fully in 360 minutes.", "gold_doc": "products/rb-5539-sheet.md"}
+{"dataset": "seeded-large", "qid": "q149", "gold_fact": "The FL-5576 is rated for a payload of up to 38 kg.", "gold_doc": "products/fl-5576-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q150", "gold_fact": "The CB-5613 has an operating weight of 785 kg.", "gold_doc": "products/cb-5613-sheet.html"}
+{"dataset": "seeded-large", "qid": "q151", "gold_fact": "In operation, the AT-5650 runs at a noise level of 53 dB.", "gold_doc": "products/at-5650-sheet.md"}
+{"dataset": "seeded-large", "qid": "q152", "gold_fact": "The wireless range of the SR-5687 is 470 meters.", "gold_doc": "products/sr-5687-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q153", "gold_fact": "The list price of the HX-5724 is 16,000 USD.", "gold_doc": "products/hx-5724-sheet.html"}
+{"dataset": "seeded-large", "qid": "q154", "gold_fact": "The MV-5761 ships 34 weeks after the purchase order.", "gold_doc": "products/mv-5761-sheet.md"}
+{"dataset": "seeded-large", "qid": "q155", "gold_fact": "The warranty on the TD-5798 lasts 76 months.", "gold_doc": "products/td-5798-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q156", "gold_fact": "The PL-5835 runs for 30 hours on a full battery.", "gold_doc": "products/pl-5835-sheet.html"}
+{"dataset": "seeded-large", "qid": "q157", "gold_fact": "The GS-5872 recharges fully in 335 minutes.", "gold_doc": "products/gs-5872-sheet.md"}
+{"dataset": "seeded-large", "qid": "q158", "gold_fact": "The RB-5909 is rated for a payload of up to 28 kg.", "gold_doc": "products/rb-5909-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q159", "gold_fact": "The FL-5946 has an operating weight of 364 kg.", "gold_doc": "products/fl-5946-sheet.html"}
+{"dataset": "seeded-large", "qid": "q160", "gold_fact": "The maximum operating temperature of the CB-5983 is 62 degrees Celsius.", "gold_doc": "products/cb-5983-sheet.md"}
+{"dataset": "seeded-large", "qid": "q161", "gold_fact": "The wireless range of the AT-6020 is 370 meters.", "gold_doc": "products/at-6020-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q162", "gold_fact": "The list price of the SR-6057 is 45,000 USD.", "gold_doc": "products/sr-6057-sheet.html"}
+{"dataset": "seeded-large", "qid": "q163", "gold_fact": "The HX-6094 ships 37 weeks after the purchase order.", "gold_doc": "products/hx-6094-sheet.md"}
+{"dataset": "seeded-large", "qid": "q164", "gold_fact": "The warranty on the MV-6131 lasts 87 months.", "gold_doc": "products/mv-6131-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q165", "gold_fact": "The TD-6168 runs for 40 hours on a full battery.", "gold_doc": "products/td-6168-sheet.html"}
+{"dataset": "seeded-large", "qid": "q166", "gold_fact": "The PL-6205 recharges fully in 210 minutes.", "gold_doc": "products/pl-6205-sheet.md"}
+{"dataset": "seeded-large", "qid": "q167", "gold_fact": "The GS-6242 is rated for a payload of up to 41 kg.", "gold_doc": "products/gs-6242-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q168", "gold_fact": "The RB-6279 has an operating weight of 706 kg.", "gold_doc": "products/rb-6279-sheet.html"}
+{"dataset": "seeded-large", "qid": "q169", "gold_fact": "The maximum operating temperature of the FL-6316 is 53 degrees Celsius.", "gold_doc": "products/fl-6316-sheet.md"}
+{"dataset": "seeded-large", "qid": "q170", "gold_fact": "In operation, the CB-6353 runs at a noise level of 81 dB.", "gold_doc": "products/cb-6353-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q171", "gold_fact": "The list price of the AT-6390 is 56,500 USD.", "gold_doc": "products/at-6390-sheet.html"}
+{"dataset": "seeded-large", "qid": "q172", "gold_fact": "The SR-6427 ships 12 weeks after the purchase order.", "gold_doc": "products/sr-6427-sheet.md"}
+{"dataset": "seeded-large", "qid": "q173", "gold_fact": "The warranty on the HX-6464 lasts 52 months.", "gold_doc": "products/hx-6464-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q174", "gold_fact": "The MV-6501 runs for 68 hours on a full battery.", "gold_doc": "products/mv-6501-sheet.html"}
+{"dataset": "seeded-large", "qid": "q175", "gold_fact": "The TD-6538 recharges fully in 120 minutes.", "gold_doc": "products/td-6538-sheet.md"}
+{"dataset": "seeded-large", "qid": "q176", "gold_fact": "The PL-6575 is rated for a payload of up to 86 kg.", "gold_doc": "products/pl-6575-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q177", "gold_fact": "The GS-6612 has an operating weight of 104 kg.", "gold_doc": "products/gs-6612-sheet.html"}
+{"dataset": "seeded-large", "qid": "q178", "gold_fact": "The maximum operating temperature of the RB-6649 is 76 degrees Celsius.", "gold_doc": "products/rb-6649-sheet.md"}
+{"dataset": "seeded-large", "qid": "q179", "gold_fact": "In operation, the FL-6686 runs at a noise level of 89 dB.", "gold_doc": "products/fl-6686-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q180", "gold_fact": "The wireless range of the CB-6723 is 490 meters.", "gold_doc": "products/cb-6723-sheet.html"}
+{"dataset": "seeded-large", "qid": "q181", "gold_fact": "The AT-6760 ships 22 weeks after the purchase order.", "gold_doc": "products/at-6760-sheet.md"}
+{"dataset": "seeded-large", "qid": "q182", "gold_fact": "The warranty on the SR-6797 lasts 73 months.", "gold_doc": "products/sr-6797-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q183", "gold_fact": "The HX-6834 runs for 52 hours on a full battery.", "gold_doc": "products/hx-6834-sheet.html"}
+{"dataset": "seeded-large", "qid": "q184", "gold_fact": "The MV-6871 recharges fully in 115 minutes.", "gold_doc": "products/mv-6871-sheet.md"}
+{"dataset": "seeded-large", "qid": "q185", "gold_fact": "The TD-6908 is rated for a payload of up to 47 kg.", "gold_doc": "products/td-6908-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q186", "gold_fact": "The PL-6945 has an operating weight of 640 kg.", "gold_doc": "products/pl-6945-sheet.html"}
+{"dataset": "seeded-large", "qid": "q187", "gold_fact": "The maximum operating temperature of the GS-6982 is 95 degrees Celsius.", "gold_doc": "products/gs-6982-sheet.md"}
+{"dataset": "seeded-large", "qid": "q188", "gold_fact": "In operation, the RB-7019 runs at a noise level of 48 dB.", "gold_doc": "products/rb-7019-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q189", "gold_fact": "The wireless range of the FL-7056 is 280 meters.", "gold_doc": "products/fl-7056-sheet.html"}
+{"dataset": "seeded-large", "qid": "q190", "gold_fact": "The list price of the CB-7093 is 18,500 USD.", "gold_doc": "products/cb-7093-sheet.md"}
+{"dataset": "seeded-large", "qid": "q191", "gold_fact": "The warranty on the AT-7130 lasts 26 months.", "gold_doc": "products/at-7130-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q192", "gold_fact": "The SR-7167 runs for 37 hours on a full battery.", "gold_doc": "products/sr-7167-sheet.html"}
+{"dataset": "seeded-large", "qid": "q193", "gold_fact": "The HX-7204 recharges fully in 195 minutes.", "gold_doc": "products/hx-7204-sheet.md"}
+{"dataset": "seeded-large", "qid": "q194", "gold_fact": "The MV-7241 is rated for a payload of up to 48 kg.", "gold_doc": "products/mv-7241-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q195", "gold_fact": "The TD-7278 has an operating weight of 717 kg.", "gold_doc": "products/td-7278-sheet.html"}
+{"dataset": "seeded-large", "qid": "q196", "gold_fact": "The maximum operating temperature of the PL-7315 is 59 degrees Celsius.", "gold_doc": "products/pl-7315-sheet.md"}
+{"dataset": "seeded-large", "qid": "q197", "gold_fact": "In operation, the GS-7352 runs at a noise level of 58 dB.", "gold_doc": "products/gs-7352-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q198", "gold_fact": "The wireless range of the RB-7389 is 140 meters.", "gold_doc": "products/rb-7389-sheet.html"}
+{"dataset": "seeded-large", "qid": "q199", "gold_fact": "The list price of the FL-7426 is 56,000 USD.", "gold_doc": "products/fl-7426-sheet.md"}
+{"dataset": "seeded-large", "qid": "q200", "gold_fact": "The CB-7463 ships 18 weeks after the purchase order.", "gold_doc": "products/cb-7463-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q201", "gold_fact": "One battery charge keeps the AT-7500 working for 22 hours.", "gold_doc": "products/at-7500-sheet.html"}
+{"dataset": "seeded-large", "qid": "q202", "gold_fact": "Charging the SR-7537 from empty to full takes 255 minutes.", "gold_doc": "products/sr-7537-sheet.md"}
+{"dataset": "seeded-large", "qid": "q203", "gold_fact": "The heaviest load the HX-7574 can handle is 66 kg.", "gold_doc": "products/hx-7574-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q204", "gold_fact": "Without a load, the MV-7611 has a mass of 699 kg.", "gold_doc": "products/mv-7611-sheet.html"}
+{"dataset": "seeded-large", "qid": "q205", "gold_fact": "The TD-7648 is rated for ambient heat of up to 91 degrees Celsius.", "gold_doc": "products/td-7648-sheet.md"}
+{"dataset": "seeded-large", "qid": "q206", "gold_fact": "Measured while working, the PL-7685 emits 77 dB.", "gold_doc": "products/pl-7685-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q207", "gold_fact": "The GS-7722 stays in radio contact up to 150 meters from its base station.", "gold_doc": "products/gs-7722-sheet.html"}
+{"dataset": "seeded-large", "qid": "q208", "gold_fact": "A single RB-7759 sells for 80,000 USD.", "gold_doc": "products/rb-7759-sheet.md"}
+{"dataset": "seeded-large", "qid": "q209", "gold_fact": "Delivery of the FL-7796 takes 28 weeks from the date of order.", "gold_doc": "products/fl-7796-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q210", "gold_fact": "Every CB-7833 comes with 28 months of warranty coverage.", "gold_doc": "products/cb-7833-sheet.html"}
+{"dataset": "seeded-large", "qid": "q211", "gold_fact": "Charging the AT-7870 from empty to full takes 355 minutes.", "gold_doc": "products/at-7870-sheet.md"}
+{"dataset": "seeded-large", "qid": "q212", "gold_fact": "The heaviest load the SR-7907 can handle is 16 kg.", "gold_doc": "products/sr-7907-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q213", "gold_fact": "Without a load, the HX-7944 has a mass of 430 kg.", "gold_doc": "products/hx-7944-sheet.html"}
+{"dataset": "seeded-large", "qid": "q214", "gold_fact": "The MV-7981 is rated for ambient heat of up to 45 degrees Celsius.", "gold_doc": "products/mv-7981-sheet.md"}
+{"dataset": "seeded-large", "qid": "q215", "gold_fact": "Measured while working, the TD-8018 emits 97 dB.", "gold_doc": "products/td-8018-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q216", "gold_fact": "The PL-8055 stays in radio contact up to 790 meters from its base station.", "gold_doc": "products/pl-8055-sheet.html"}
+{"dataset": "seeded-large", "qid": "q217", "gold_fact": "A single GS-8092 sells for 28,000 USD.", "gold_doc": "products/gs-8092-sheet.md"}
+{"dataset": "seeded-large", "qid": "q218", "gold_fact": "Delivery of the RB-8129 takes 10 weeks from the date of order.", "gold_doc": "products/rb-8129-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q219", "gold_fact": "Every FL-8166 comes with 43 months of warranty coverage.", "gold_doc": "products/fl-8166-sheet.html"}
+{"dataset": "seeded-large", "qid": "q220", "gold_fact": "One battery charge keeps the CB-8203 working for 97 hours.", "gold_doc": "products/cb-8203-sheet.md"}
+{"dataset": "seeded-large", "qid": "q221", "gold_fact": "The heaviest load the AT-8240 can handle is 21 kg.", "gold_doc": "products/at-8240-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q222", "gold_fact": "Without a load, the SR-8277 has a mass of 590 kg.", "gold_doc": "products/sr-8277-sheet.html"}
+{"dataset": "seeded-large", "qid": "q223", "gold_fact": "The HX-8314 is rated for ambient heat of up to 94 degrees Celsius.", "gold_doc": "products/hx-8314-sheet.md"}
+{"dataset": "seeded-large", "qid": "q224", "gold_fact": "Measured while working, the MV-8351 emits 63 dB.", "gold_doc": "products/mv-8351-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q225", "gold_fact": "The TD-8388 stays in radio contact up to 190 meters from its base station.", "gold_doc": "products/td-8388-sheet.html"}
+{"dataset": "seeded-large", "qid": "q226", "gold_fact": "A single PL-8425 sells for 45,500 USD.", "gold_doc": "products/pl-8425-sheet.md"}
+{"dataset": "seeded-large", "qid": "q227", "gold_fact": "Delivery of the GS-8462 takes 13 weeks from the date of order.", "gold_doc": "products/gs-8462-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q228", "gold_fact": "Every RB-8499 comes with 97 months of warranty coverage.", "gold_doc": "products/rb-8499-sheet.html"}
+{"dataset": "seeded-large", "qid": "q229", "gold_fact": "One battery charge keeps the FL-8536 working for 66 hours.", "gold_doc": "products/fl-8536-sheet.md"}
+{"dataset": "seeded-large", "qid": "q230", "gold_fact": "Charging the CB-8573 from empty to full takes 160 minutes.", "gold_doc": "products/cb-8573-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q231", "gold_fact": "Without a load, the AT-8610 has a mass of 687 kg.", "gold_doc": "products/at-8610-sheet.html"}
+{"dataset": "seeded-large", "qid": "q232", "gold_fact": "The SR-8647 is rated for ambient heat of up to 60 degrees Celsius.", "gold_doc": "products/sr-8647-sheet.md"}
+{"dataset": "seeded-large", "qid": "q233", "gold_fact": "Measured while working, the HX-8684 emits 79 dB.", "gold_doc": "products/hx-8684-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q234", "gold_fact": "The MV-8721 stays in radio contact up to 160 meters from its base station.", "gold_doc": "products/mv-8721-sheet.html"}
+{"dataset": "seeded-large", "qid": "q235", "gold_fact": "A single TD-8758 sells for 82,000 USD.", "gold_doc": "products/td-8758-sheet.md"}
+{"dataset": "seeded-large", "qid": "q236", "gold_fact": "Delivery of the PL-8795 takes 49 weeks from the date of order.", "gold_doc": "products/pl-8795-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q237", "gold_fact": "Every GS-8832 comes with 29 months of warranty coverage.", "gold_doc": "products/gs-8832-sheet.html"}
+{"dataset": "seeded-large", "qid": "q238", "gold_fact": "One battery charge keeps the RB-8869 working for 29 hours.", "gold_doc": "products/rb-8869-sheet.md"}
+{"dataset": "seeded-large", "qid": "q239", "gold_fact": "Charging the FL-8906 from empty to full takes 270 minutes.", "gold_doc": "products/fl-8906-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q240", "gold_fact": "The heaviest load the CB-8943 can handle is 57 kg.", "gold_doc": "products/cb-8943-sheet.html"}
+{"dataset": "seeded-large", "qid": "q241", "gold_fact": "The AT-8980 is rated for ambient heat of up to 38 degrees Celsius.", "gold_doc": "products/at-8980-sheet.md"}
+{"dataset": "seeded-large", "qid": "q242", "gold_fact": "Measured while working, the SR-9017 emits 99 dB.", "gold_doc": "products/sr-9017-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q243", "gold_fact": "The HX-9054 stays in radio contact up to 130 meters from its base station.", "gold_doc": "products/hx-9054-sheet.html"}
+{"dataset": "seeded-large", "qid": "q244", "gold_fact": "A single MV-9091 sells for 33,000 USD.", "gold_doc": "products/mv-9091-sheet.md"}
+{"dataset": "seeded-large", "qid": "q245", "gold_fact": "Delivery of the TD-9128 takes 16 weeks from the date of order.", "gold_doc": "products/td-9128-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q246", "gold_fact": "Every PL-9165 comes with 79 months of warranty coverage.", "gold_doc": "products/pl-9165-sheet.html"}
+{"dataset": "seeded-large", "qid": "q247", "gold_fact": "One battery charge keeps the GS-9202 working for 44 hours.", "gold_doc": "products/gs-9202-sheet.md"}
+{"dataset": "seeded-large", "qid": "q248", "gold_fact": "Charging the RB-9239 from empty to full takes 375 minutes.", "gold_doc": "products/rb-9239-sheet.txt"}
+{"dataset": "seeded-large", "qid": "q249", "gold_fact": "The heaviest load the FL-9276 can handle is 52 kg.", "gold_doc": "products/fl-9276-sheet.html"}
+{"dataset": "seeded-large", "qid": "q250", "gold_fact": "Without a load, the CB-9313 has a mass of 742 kg.", "gold_doc": "products/cb-9313-sheet.md"}
+{"dataset": "seeded-large", "qid": "q251", "gold_fact": "Full-time employees receive 28 days of paid vacation per year.", "gold_doc": "handbook/vacation.md"}
+{"dataset": "seeded-large", "qid": "q252", "gold_fact": "The on-call rotation lasts 5 days.", "gold_doc": "handbook/oncall.txt"}
+{"dataset": "seeded-large", "qid": "q253", "gold_fact": "API keys must be rotated every 30 days.", "gold_doc": "handbook/security.md"}
+{"dataset": "seeded-large", "qid": "q254", "gold_fact": "Meal expenses are reimbursed up to 45 USD per day.", "gold_doc": "handbook/expenses.txt"}
+{"dataset": "seeded-large", "qid": "q255", "gold_fact": "Employees may work remotely up to 4 days per week.", "gold_doc": "handbook/remote-work.md"}
+{"dataset": "seeded-large", "qid": "q256", "gold_fact": "Parental leave lasts 24 weeks at full pay.", "gold_doc": "handbook/parental-leave.md"}
+{"dataset": "seeded-large", "qid": "q257", "gold_fact": "Laptops are refreshed every 3 years.", "gold_doc": "handbook/equipment.md"}
+{"dataset": "seeded-large", "qid": "q258", "gold_fact": "Lost badges must be reported within 72 hours.", "gold_doc": "handbook/facilities.txt"}

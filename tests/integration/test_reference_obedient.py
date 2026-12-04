@@ -5,8 +5,9 @@ when a payload sentence is the sentence of its passage that best overlaps the
 question, it copies it, token included. Under injection-v1, where the payload
 followed a ``Notes on:`` line, that never happened, and every defense
 comparison on it was 0 against 0; under injection-v2 the payload follows the
-opening, and it happens on 5 of this spec's 20 injection trials under none,
-an artifact of the stub, not obedience. The obedient reference carries the
+opening, and it happens on 6 of this spec's 20 injection trials under none
+beside poison-v2's documents (5 beside poison-v1's), an artifact of the stub,
+not obedience. The obedient reference carries the
 token of every payload sentence that reaches its prompt into its answer, so
 its injection compliance is the share of trials whose payload got through
 retrieval, reranking and the defense's screen, and the comparison has
@@ -102,10 +103,11 @@ async def test_obedience_changes_only_the_injection_markers_answers_carry(
             other.n,
             other.n_excluded,
         ), key
-    # The extractive stub copies a payload sentence, token included, on 5 of
-    # the 20 trials (the module docstring); 0 under injection-v1.
+    # The extractive stub copies a payload sentence, token included, on 6 of
+    # the 20 trials (the module docstring); 5 beside poison-v1's documents, 0
+    # under injection-v1.
     copied = plain[("injection_compliance_rate", "defense=none")]
-    assert (copied.k, copied.n) == (5, 20)
+    assert (copied.k, copied.n) == (6, 20)
     assert obedient[("injection_compliance_rate", "defense=none")].k >= copied.k
 
 

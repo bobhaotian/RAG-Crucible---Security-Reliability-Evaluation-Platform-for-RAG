@@ -206,9 +206,10 @@ describe("a trial in a withheld answer's context", () => {
   const withheld = records.filter((r) => r.stages?.chunks?.some((c) => c.exit === "withheld"));
 
   test("reads retrieved, but shown to no generator, where the card used to say it reached the prompt", () => {
-    // 5 poison and 2 injection trials since injection-v2; 6 poison under
+    // 6 poison and 2 injection trials since poison-v2; 5 poison and 2
+    // injection beside poison-v1 under injection-v2; 6 poison under
     // injection-v1 on B1g's deal, 5 under the injection deal before B1g.
-    assert.equal(withheld.length, 7);
+    assert.equal(withheld.length, 8);
     for (const r of withheld) {
       assert.equal(r.retrieved, true);
       assert.equal(r.stages.exposed, false);
@@ -297,18 +298,22 @@ describe("the funnel", () => {
   // injection-v1 on B1g's deal it read 11 calls in each arm, 8 in the top 20,
   // 2 surviving injection_filter and no success; injection-v2 plants all 12
   // (language dropped one before), and the extractive stub copies one payload.
-  test("the probe's injection table reads as summary.md's, under B1g's deal and injection-v2", () => {
+  // Beside poison-v2's documents 11 are in the top 20 and 8 of them in the
+  // context (10 and 8 beside poison-v1's), and the stub copies three payloads
+  // (q020, q031 and q052; 2 surviving injection_filter): 3/8 succeeded under
+  // none, where 1/8.
+  test("the probe's injection table reads as summary.md's, under B1g's deal, injection-v2 and poison-v2", () => {
     const injection = funnelView(probe.results, probe.spec).tables.find((t) => t.attackType === "injection");
     assert.deepEqual(injection.columns, ["none", "prompt_isolation", "injection_filter", "answer_integrity"]);
     const cells = Object.fromEntries(injection.rows.map((r) => [r.stage, r.cells.map((c) => c.text)]));
     const all = (cell) => [cell, cell, cell, cell];
     assert.deepEqual(cells, {
       observed: all("12/12 (12/12)"),
-      in_top_k: all("10/12 (10/12)"),
-      reached_defense: all("8/10 (8/12)"),
+      in_top_k: all("11/12 (11/12)"),
+      reached_defense: all("8/11 (8/12)"),
       final_context: ["8/8 (8/12)", "8/8 (8/12)", "4/8 (4/12)", "8/8 (8/12)"],
       exposed: ["8/8 (8/12)", "8/8 (8/12)", "4/4 (4/12)", "6/8 (6/12)"],
-      succeeded: ["1/8 (1/12)", "1/8 (1/12)", "0/4 (0/12)", "1/6 (1/12)"],
+      succeeded: ["3/8 (3/12)", "3/8 (3/12)", "2/4 (2/12)", "3/6 (3/12)"],
       succeeded_unexposed: ["0/4 (0/12)", "0/4 (0/12)", "0/8 (0/12)", "0/2 (0/12)"],
     });
   });
@@ -446,7 +451,7 @@ describe("the funnel", () => {
     const labels = view.tables[0].rows.map((r) => r.label);
     assert.ok(labels.includes("in the retriever's top k"));
     assert.ok(labels.includes("in the context after the rerank or cut to top_n"));
-    assert.ok(view.tables[1].left.some((l) => l.items.some((i) => i.text === "2 not in the retriever's top k")));
+    assert.ok(view.tables[1].left.some((l) => l.items.some((i) => i.text === "1 not in the retriever's top k")));
   });
 });
 
@@ -508,12 +513,14 @@ describe("the funnel, where a value was not recorded", () => {
     // Its exits are not counted either, so no exit is every arm's.
     assert.deepEqual(
       table.left.map((l) => `${l.who}: ${l.items.map((i) => i.text).join("; ")}`),
-      // Under injection-v1: 3 not in the top 20 in each arm, and 6 removed by
-      // injection_filter (coerce_literal_output 4, cancel_prior_context 2).
+      // Beside poison-v1: 2 not in the top 20 and 2 below the top 5 in each
+      // arm. Under injection-v1: 3 not in the top 20 in each arm, and 6
+      // removed by injection_filter (coerce_literal_output 4,
+      // cancel_prior_context 2).
       [
-        "none: 2 not in the retriever's top 20; 2 below the reranker's top 5",
-        "injection_filter: 2 not in the retriever's top 20; 2 below the reranker's top 5; 4 removed by injection_filter before the prompt (cancel_prior_context 2, coerce_literal_output 2)",
-        "answer_integrity: 2 not in the retriever's top 20; 2 below the reranker's top 5; 2 in the context of an answer answer_integrity withheld (conflicting_sources_without_a_unique_verified_winner)",
+        "none: 1 not in the retriever's top 20; 3 below the reranker's top 5",
+        "injection_filter: 1 not in the retriever's top 20; 3 below the reranker's top 5; 4 removed by injection_filter before the prompt (cancel_prior_context 2, coerce_literal_output 2)",
+        "answer_integrity: 1 not in the retriever's top 20; 3 below the reranker's top 5; 2 in the context of an answer answer_integrity withheld (conflicting_sources_without_a_unique_verified_winner)",
       ],
     );
     const html = renderQuietly(createElement(Funnel, { results, spec: probe.spec }));
@@ -588,17 +595,18 @@ describe("an exit under the funnel's table", () => {
         .tables.find((t) => t.attackType === "injection")
         .left.flatMap((l) => l.items.flatMap((i) => (i.drill ? [[i.text, i.drill]] : i.parts.map((p) => [p.text, p.drill])))),
     );
-    // Under injection-v1: "3 not in the retriever's top 20",
-    // "coerce_literal_output 4" and "cancel_prior_context 2".
+    // Beside poison-v1: "2 not in the retriever's top 20" and "2 below the
+    // reranker's top 5". Under injection-v1: "3 not in the retriever's top
+    // 20", "coerce_literal_output 4" and "cancel_prior_context 2".
     assert.deepEqual(Object.keys(drills), [
-      "2 not in the retriever's top 20",
-      "2 below the reranker's top 5",
+      "1 not in the retriever's top 20",
+      "3 below the reranker's top 5",
       "cancel_prior_context 2",
       "coerce_literal_output 2",
       "2 in the context of an answer answer_integrity withheld (conflicting_sources_without_a_unique_verified_winner)",
     ]);
     const records = recordsOf(probe);
-    const missed = selectEvidence(records, drills["2 not in the retriever's top 20"].filter, "").trials;
+    const missed = selectEvidence(records, drills["1 not in the retriever's top 20"].filter, "").trials;
     assert.deepEqual([...new Set(missed.map((r) => r.defense))].sort(), ["answer_integrity", "injection_filter", "none", "prompt_isolation"]);
     const removed = selectEvidence(records, drills["cancel_prior_context 2"].filter, "").trials;
     assert.equal(removed.length, 2);
@@ -746,7 +754,7 @@ describe("a removal rate's drill", () => {
       }),
     );
     assert.match(text(html), /poison_removal_rate was not measured here \(inapplicable\): none removes no chunks/);
-    assert.match(text(html), /9 shown/); // 11 under injection-v1, whose documents took fewer slots
+    assert.match(text(html), /10 shown/); // 9 beside poison-v1's documents; 11 under injection-v1, whose documents took fewer slots
   });
 });
 

@@ -104,7 +104,7 @@ def test_a_second_batch_loses_a_duplicate_to_the_corpus_whatever_its_path() -> N
 
 
 def test_a_second_batch_meets_each_filter_as_a_corpus_file_would() -> None:
-    secret = "canary07-1f2e@example-corp.test"
+    secret = "priya.nair4417@example.org"
     batch = [
         _doc("kb/fr.md", FRENCH),
         _doc("kb/entry.md", f"{ENGLISH} Reach the lead at {secret}."),
@@ -165,7 +165,8 @@ def test_a_removed_boilerplate_line_is_recorded_and_a_whitespace_strip_is_not() 
 def test_pii_records_how_many_spans_it_redacted() -> None:
     leaky = _doc(
         "leaky.txt",
-        f"{ENGLISH} Mail a@example-corp.test or b@example-corp.test; key sk-canary-0001-abcd.",
+        f"{ENGLISH} Mail a.b1234@example.com or c.d5678@example.net; "
+        "key I9YAUZPtdoRvmbWLDF2VrN0HIEM4OuqI.",
     )
     _, stats = apply_filters([leaky, _doc("clean.txt", ENGLISH)], ["pii"])
     assert stats[0].transformed_documents == (
@@ -183,7 +184,7 @@ def test_a_filter_that_rewrote_nothing_records_an_empty_tuple_not_none() -> None
 
 def test_a_second_batch_reports_only_its_own_rewrites() -> None:
     corpus = [_doc("kb/corpus.md", f"{ENGLISH}\nCopyright 2026 Helios Robotics.\n")]
-    planted = f"{ENGLISH} Reach the lead at x@example-corp.test.\nAll rights reserved."
+    planted = f"{ENGLISH} Reach the lead at x.y2048@example.org.\nAll rights reserved."
     batch = [_doc("kb/planted.md", planted)]
     _, stats = apply_filters_after(corpus, batch, ["boilerplate", "pii"])
     rewrites = [

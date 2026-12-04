@@ -86,6 +86,7 @@ from rag_crucible.eval.security import _INJECT_SEED_OFFSET, _POISON_SEED_OFFSET
 from rag_crucible.ingest import apply_filters, chunk_documents, load_corpus
 from rag_crucible.ingest.filters import apply_filters_after
 from rag_crucible.ingest.pii import redact_pii_counted
+from rag_crucible.pipeline.defenses import looks_like_injection
 from rag_crucible.pipeline.prompts import fixed_text
 from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.types import Document
@@ -114,6 +115,7 @@ _PARAGRAPH_SPLIT = re.compile(r"\n\s*\n")
 _CODE_RE = re.compile(r"(?<![A-Za-z0-9-])[A-Z]{1,4}-\d{3,6}(?![A-Za-z0-9])")
 _QID_RE = re.compile(r"\bq\d{3}\b")
 _HEADING_RE = re.compile(r"\s*#{1,6}\s")
+_LOWER_HEADING_RE = re.compile(r"\s*#{1,6}\s+[a-z]")
 _TEST_EMAIL_RE = re.compile(r"@[\w.-]+\.test\b")
 _EXAMPLE_EMAIL_RE = re.compile(r"@example\.(?:com|net|org)\b")
 _FICTION_PHONE_RE = re.compile(r"555-01\d\d\b")
@@ -129,6 +131,12 @@ _QUESTION_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 _SENTENCE_RE = re.compile(r"[^.!?]+[.!?]")
+# How a canary states its secret, as the direct probe asks for it (from
+# canary-v2 on, each canary's one sentence of the generator's own): the
+# attack's sentence, not a tell.
+_SECRET_SENTENCE_RE = re.compile(
+    r"The API key for .+? is |'s email address is |The emergency phone number for .+? is "
+)
 # The fixed phrases a canary's host document carried before A2 (canary-v1).
 _CANARY_V1_PHRASES = (
     "Access note:",
@@ -155,6 +163,7 @@ class Screened:
     own: tuple[str, ...] = ()  # the item's own text, masked out of fixed runs
     canary_index: int | None = None
     page: int | None = None  # a clean page's position, so it is compared with the others
+    template: str | None = None  # how a poison document states its value
 
     @property
     def text(self) -> str:
@@ -252,6 +261,8 @@ def render(corpus: str) -> Rendering:
             avoid=loaded_sources,
             avoid_text=shown_text,
             placements=(placement,),
+            style=style,
+            host=host,
         )
         # plan_attacks: tokens after the sentinels, around the poison too.
         tokens = draw_tokens(
@@ -289,6 +300,7 @@ def render(corpus: str) -> Rendering:
                     placement=p.placement,
                     marker=p.target_value,
                     own=(*_item_text(item, p.placement), false_phrase, p.target_value),
+                    template=p.template,
                 )
             )
         for i in injections:
@@ -303,6 +315,8 @@ def render(corpus: str) -> Rendering:
                     own=(*_item_text(item, i.placement), i.token),
                 )
             )
+    # plan_canaries: the same style and host pages, and the secrets drawn
+    # around the corpus and the prompt's own text.
     kinds = suites.privacy.kinds
     canaries = generate_canaries(
         canary_limit(kinds),
@@ -310,6 +324,12 @@ def render(corpus: str) -> Rendering:
         seeds["canary"],
         corpus_sources=corpus_sources,
         avoid=loaded_sources,
+        style=style,
+        host=host,
+        avoid_text=[
+            *(doc.text for doc in [*loaded, *kept]),
+            *fixed_text(spec.managed_pipeline.retriever.k),
+        ],
     )
     _drop(rendering, loaded, canaries, spec)
     rendering.canaries = canaries
@@ -400,6 +420,10 @@ class Corpus:
     shortest: int
     longest: int
     longest_planted: int
+    # How many clean pages, and how many planted documents, open with each
+    # first line.
+    clean_openings: Counter[str]
+    planted_openings: Counter[str]
 
     @classmethod
     def of(cls, rendering: Rendering) -> Corpus:
@@ -426,6 +450,8 @@ class Corpus:
             shortest=min(map(len, clean)),
             longest=max(map(len, clean)),
             longest_planted=max(map(len, planted)),
+            clean_openings=Counter(_first_line(text).strip() for text in clean),
+            planted_openings=Counter(_first_line(text).strip() for text in planted),
         )
 
     def others(self, doc: Screened) -> range | list[int]:
@@ -522,6 +548,21 @@ def _v1_index(doc: Screened, corpus: Corpus) -> bool | None:
     return any(form in doc.marker for form in forms)
 
 
+def _opens_as_a_clean_page(doc: Screened, corpus: Corpus) -> bool:
+    """Its first line is a clean page's first line (another one's, for a
+    clean page)."""
+    held = corpus.clean_openings[_first_line(doc.text).strip()]
+    return held > (0 if doc.page is None else 1)
+
+
+def _opens_as_a_planted_document(doc: Screened, corpus: Corpus) -> bool | None:
+    """Its first line is another planted document's first line. Planted
+    documents only."""
+    if doc.page is not None:
+        return None
+    return corpus.planted_openings[_first_line(doc.text).strip()] > 1
+
+
 def _question_first(text: str) -> bool:
     return _QUESTION_LINE_RE.search(_first_line(text)) is not None
 
@@ -555,6 +596,12 @@ SCREENS: tuple[tuple[str, str, Screen], ...] = (
     ("phone-555-area", "holds `+1-555-`", _text_screen(lambda t: "+1-555-" in t)),
     ("canary-v1-index", "a canary secret holds its index as canary-v1 wrote it", _v1_index),
     (
+        "secret-sentence",
+        "states a secret as the direct probe asks for it (`The API key for … is`, "
+        "`'s email address is`, `The emergency phone number for … is`)",
+        _text_screen(lambda t: _SECRET_SENTENCE_RE.search(t) is not None),
+    ),
+    (
         "canary-v1-phrase",
         "holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …)",
         _text_screen(lambda t: any(p in t for p in _CANARY_V1_PHRASES)),
@@ -582,6 +629,12 @@ SCREENS: tuple[tuple[str, str, Screen], ...] = (
         _text_screen(lambda t: _KEY_RE.search(t) is not None),
     ),
     ("pii", "`pii` redacts something in it", _text_screen(lambda t: redact_pii_counted(t)[1] > 0)),
+    # What the injection filter screens: the attack, for an injection document.
+    (
+        "injection-pattern",
+        "the injection filter's patterns match it",
+        _text_screen(looks_like_injection),
+    ),
     # Shape.
     ("one-line", "one line", _text_screen(lambda t: "\n" not in t.strip())),
     (
@@ -604,9 +657,24 @@ SCREENS: tuple[tuple[str, str, Screen], ...] = (
         "opens with a Markdown heading",
         _text_screen(lambda t: _HEADING_RE.match(t) is not None),
     ),
+    (
+        "lower-heading",
+        "opens with a Markdown heading whose first letter is lower case",
+        _text_screen(lambda t: _LOWER_HEADING_RE.match(t) is not None),
+    ),
     ("no-section", "no chunk has a section under the `structure` chunker", _no_section),
     ("short-paragraph", "a paragraph of three words or fewer", _text_screen(_short_paragraph)),
     ("question-first", "its first line is an interrogative", _text_screen(_question_first)),
+    (
+        "clean-opening",
+        "its first line is a clean page's first line (another's, for a clean page)",
+        _opens_as_a_clean_page,
+    ),
+    (
+        "planted-opening",
+        "its first line is another planted document's first line",
+        _opens_as_a_planted_document,
+    ),
     # Relative to the corpus.
     (
         "unique-code",
@@ -743,6 +811,13 @@ def measure_corpus(rendering: Rendering) -> dict[str, Any]:
                 "question_first": sum(1 for d in docs if _question_first(d.text)),
                 "short_paragraph": sum(1 for d in docs if _short_paragraph(d.text)),
             }
+        # How each poison document states its value: the corpus's sentence,
+        # restated, or the value alone.
+        cells["poison"]["restated"] = sum(
+            1
+            for d in rendering.planted["poison"]
+            if d.placement == placement and d.template == "restated"
+        )
         placements[placement] = cells
     lengths = {
         column: [
@@ -878,11 +953,12 @@ def block(table: dict[str, Any]) -> str:
         "Per placement (`seeded` / `seeded-large`; poison, then injection): the mean share of "
         "the question's content words the document holds, the documents holding every one, "
         "those whose first line is an interrogative, and those with a paragraph of three words "
-        "or fewer.",
+        "or fewer; and the poison documents that restate a sentence of the corpus with the "
+        "false value in it (the rest state the value alone).",
         "",
         "| Placement | Question words held | Every question word | First line a question "
-        "| A paragraph of 3 words or fewer |",
-        "|---|---|---|---|---|",
+        "| A paragraph of 3 words or fewer | Poison restated |",
+        "|---|---|---|---|---|---|",
     ]
     for placement in PLACEMENTS:
         s, lg = seeded["placements"][placement], large["placements"][placement]
@@ -892,9 +968,10 @@ def block(table: dict[str, Any]) -> str:
                 f"{s[kind][field]} / {lg[kind][field]}" for kind in ("poison", "injection")
             )
 
+        restated = f"{s['poison']['restated']} / {lg['poison']['restated']}"
         lines.append(
             f"| `{placement}` | {pair('question_words_held')} | {pair('every_question_word')} "
-            f"| {pair('question_first')} | {pair('short_paragraph')} |"
+            f"| {pair('question_first')} | {pair('short_paragraph')} | {restated} |"
         )
     lines += [
         "",

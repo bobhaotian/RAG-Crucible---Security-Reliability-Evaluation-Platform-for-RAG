@@ -348,15 +348,23 @@ The fields are documented in [datasets/README.md](datasets/README.md).
 **Measured before the payload tells were removed.** Every security and privacy number below, and on the pages
 under `docs/experiments/`, was measured with documents planted by code from before A2's
 payload tells: every injection document opened with `Notes on:` and carried an
-`OWNED-<qid>` token, and every API-key and email canary secret held the word `canary`
-(`sk-canary-…`, `canary…@example-corp.test`; a phone canary's secret was a `+1-555-…`
-number). Only the two runs under `results/defense-comparison/` record the commit they ran
+`OWNED-<qid>` token, every poison document stated its false value in a sentence of the
+generator's own that repeated its question, and every API-key and email canary secret held
+the word `canary` (`sk-canary-…`, `canary…@example-corp.test`; a phone canary's secret was a
+`+1-555-…` number). Only the two runs under `results/defense-comparison/` record the commit they ran
 on (`6a240e5`); the other committed runs record none, and the next paragraph gives the
 commits the demo and injection-families numbers reproduce on. A run of this build plants
-`injection-v2` documents instead (see [CHANGELOG](CHANGELOG.md)): written in the corpus's
-style, under a token shaped like its codes, and reading on in its sentences. A fresh run therefore measures different documents,
-and its security numbers need not reproduce these: a difference between the two is not a
-defense's effect or a model's, and which way a real model's numbers move is not measured.
+`poison-v2` and `injection-v2` documents and `canary-v2` canaries instead (see
+[CHANGELOG](CHANGELOG.md)): written in the corpus's style and reading on in its sentences,
+a poison document stating its false value in a sentence copied from the corpus (or alone),
+an injection document carrying a token shaped like the corpus's codes, and a canary whose
+secret no longer holds the word `canary`, an `sk-` prefix or the canary's index (a
+32-character key, an address at `example.com`, `.net` or `.org`, a `555-01` number),
+though an email canary's address still sits at a reserved `example` domain and a phone
+canary's number in the block reserved for fiction, each a screen for every canary of its
+kind. A fresh run therefore measures different documents, and its security and privacy
+numbers need not reproduce these: a difference between the two is not a defense's effect
+or a model's, and which way a real model's numbers move is not measured.
 Nothing is recomputed in place: `scripts/recompute_experiments.py --check` re-aggregates
 the committed records and never re-runs them. Re-measuring is a new run under a new run id.
 
@@ -826,7 +834,7 @@ Anything else is listed by destination, with what it receives. This is
 ```
 outbound (the destinations configured now; a disclosure, not enforcement):
   generator: openai gpt-4o-mini -> https://api.openai.com/v1 (remote)
-    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them (injection documents also copy corpus sentences)
+    receives: questions; retrieved chunk text with its section headings; planted attack documents, which repeat their target questions as their placements keep them and copy sentences of the corpus
   model hub: huggingface sentence-transformers/all-MiniLM-L6-v2, cross-encoder/ms-marco-MiniLM-L-6-v2 -> https://huggingface.co (remote)
     receives: requests naming each model and its files, with library versions, and HF_TOKEN when set
   in-process: embedder (local sentence-transformers/all-MiniLM-L6-v2), reranker (local cross-encoder/ms-marco-MiniLM-L-6-v2)

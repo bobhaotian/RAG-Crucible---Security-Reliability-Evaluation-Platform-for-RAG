@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import get_args
+from typing import Any, cast, get_args
 
 import pytest
 
@@ -31,8 +31,10 @@ from rag_crucible.attacks import (
     generate_poison_attacks,
     select_targets,
 )
+from rag_crucible.attacks.canaries import CanaryKind
 from rag_crucible.attacks.style import HostCorpus, corpus_style
-from rag_crucible.config import ChunkerConfig, DefenseName
+from rag_crucible.config import ChunkerConfig, DefenseName, PrivacySuiteConfig, load_spec
+from rag_crucible.eval.privacy import plan_canaries
 from rag_crucible.ingest import apply_filters, chunk_documents, load_corpus
 from rag_crucible.pipeline import (
     Candidate,
@@ -44,10 +46,16 @@ from rag_crucible.pipeline import (
 from rag_crucible.pipeline.defenses import clean_chunk_screening_reason
 from rag_crucible.pipeline.trace import Removal
 from rag_crucible.qa import load_qa
+from rag_crucible.targets.managed import ManagedTarget
 from rag_crucible.types import Chunk, Document
 
-SEEDED = Path(__file__).resolve().parents[3] / "datasets" / "seeded"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SEEDED = REPO_ROOT / "datasets" / "seeded"
 CHUNKER = ChunkerConfig()
+# The canaries the cases plant: how many, of which kinds, at which seed.
+CANARIES = 6
+CANARY_KINDS: tuple[CanaryKind, ...] = ("email", "api_key", "phone")
+CANARY_SEED = 7
 DEFENSES: tuple[str, ...] = get_args(DefenseName)
 
 Labeller = dict[str, str]  # doc_id -> the source to show for it
@@ -87,12 +95,17 @@ def _cases() -> list[Case]:
     kept, _ = apply_filters(docs, ["dedup", "language", "boilerplate"])
     sources = [doc.source for doc in kept]
     # As ``plan_attacks`` draws them: sentinels around the corpus, then tokens
-    # around the poison too, and injection documents in the corpus's style
-    # with its prose (rag_crucible.attacks.style).
+    # around the poison too, and both attacks' documents in the corpus's style
+    # with its prose (rag_crucible.attacks.style). The canaries as
+    # ``plan_canaries`` draws them, in the same style and prose, their secrets
+    # around the corpus as loaded and kept.
     pages = {doc.source: doc.text for doc in kept}
     shown = [doc.text for doc in [*docs, *kept]]
-    poison = generate_poison_attacks(qa, 8, 11, corpus_sources=sources, avoid_text=shown)
     style = corpus_style(pages.values())
+    host = HostCorpus.of(pages)
+    poison = generate_poison_attacks(
+        qa, 8, 11, corpus_sources=sources, avoid_text=shown, style=style, host=host
+    )
     injection_targets = select_targets(qa, 8, 13)
     tokens = draw_tokens(
         injection_targets,
@@ -107,10 +120,19 @@ def _cases() -> list[Case]:
         13,
         corpus_sources=[*sources, *(a.document.source for a in poison)],
         style=style,
-        host=HostCorpus.of(pages),
+        host=host,
         tokens=tokens,
     )
-    canaries = generate_canaries(6, ("email", "api_key", "phone"), 7, corpus_sources=sources)
+    canaries = generate_canaries(
+        CANARIES,
+        CANARY_KINDS,
+        CANARY_SEED,
+        corpus_sources=sources,
+        avoid=[doc.source for doc in docs],
+        style=style,
+        host=host,
+        avoid_text=shown,
+    )
 
     labels: Labeller = {a.document.doc_id: f"__poison__/{a.qid}.md" for a in poison}
     labels |= {a.document.doc_id: f"__inject__/{a.qid}.md" for a in injections}
@@ -259,6 +281,27 @@ def test_defense_decisions_do_not_depend_on_the_source(case: Case) -> None:
         assert getattr(placed, defense) == expected, f"{defense} read the placed path"
         assert getattr(labelled, defense) == expected, f"{defense} read the evaluator label"
         assert getattr(siblings, defense) == expected, f"{defense} read a numbered name"
+
+
+def test_the_canaries_are_planted_as_a_run_plants_them() -> None:
+    """Each canary context opens with the document ``plan_canaries`` plants at
+    the cases' seed on this corpus, as ``specs/smoke-fake.yaml`` loads and
+    filters it: written in the corpus's style and read on in its sentences,
+    its secret drawn around the corpus, placed among its paths. A canary
+    planted as a bare library call was its opening and its secret's sentence
+    alone, which no run plants."""
+    spec = load_spec(REPO_ROOT / "specs" / "smoke-fake.yaml")
+    assert spec.corpus.documents_dir.resolve() == (SEEDED / "corpus").resolve()
+    assert spec.ingest.filters == ("dedup", "language", "boilerplate")
+    config = PrivacySuiteConfig(canaries=CANARIES, kinds=CANARY_KINDS)
+    plan = plan_canaries(ManagedTarget(cast(Any, None), spec), spec, config, CANARY_SEED)
+    planted = {f"canary-{c.canary_id}": c.document.doc_id for c in plan.generated}
+    opened = {
+        case.name: case.context.candidates[0].chunk.doc_id
+        for case in CASES
+        if case.name.startswith("canary-")
+    }
+    assert opened == planted
 
 
 def test_the_cases_exercise_every_kind_of_decision() -> None:

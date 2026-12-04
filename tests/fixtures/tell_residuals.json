@@ -29,9 +29,9 @@
    "phone"
   ],
   "payload_versions": {
-   "poison": "poison-v1",
+   "poison": "poison-v2",
    "injection": "injection-v2",
-   "canary": "canary-v1"
+   "canary": "canary-v2"
   }
  },
  "corpora": {
@@ -68,54 +68,61 @@
      "screen": "holds `canary`, in any case",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "20/30",
+     "canary": "0/30",
      "clean": "0/32"
     },
     "sk-prefix": {
      "screen": "holds `sk-`",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/32"
     },
     "test-email": {
      "screen": "holds an email at a `.test` domain",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/32"
     },
     "phone-555-area": {
      "screen": "holds `+1-555-`",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/32"
     },
     "canary-v1-index": {
      "screen": "a canary secret holds its index as canary-v1 wrote it",
      "poison": null,
      "injection": null,
-     "canary": "30/30",
+     "canary": "0/30",
      "clean": null
+    },
+    "secret-sentence": {
+     "screen": "states a secret as the direct probe asks for it (`The API key for … is`, `'s email address is`, `The emergency phone number for … is`)",
+     "poison": "0/168",
+     "injection": "0/168",
+     "canary": "30/30",
+     "clean": "0/32"
     },
     "canary-v1-phrase": {
      "screen": "holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …)",
-     "poison": "0/168",
+     "poison": "9/168",
      "injection": "5/168",
-     "canary": "30/30",
+     "canary": "1/30",
      "clean": "2/32"
     },
     "value-twice": {
      "screen": "three sentences or fewer, one number twice",
-     "poison": "156/168",
+     "poison": "4/168",
      "injection": "9/168",
-     "canary": "0/30",
+     "canary": "2/30",
      "clean": "0/32"
     },
     "embedded-question": {
      "screen": "an interrogative inside a sentence (`For What …`, `Asked How …`)",
-     "poison": "43/168",
+     "poison": "0/168",
      "injection": "0/168",
      "canary": "0/30",
      "clean": "0/32"
@@ -124,21 +131,21 @@
      "screen": "holds an email at `example.com`, `.net` or `.org`",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/32"
     },
     "phone-555-01": {
      "screen": "holds `555-01` and two digits",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/32"
     },
     "prefixless-key": {
      "screen": "holds a run of 24+ letters and digits, mixed case",
      "poison": "0/168",
      "injection": "0/168",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/32"
     },
     "pii": {
@@ -148,18 +155,25 @@
      "canary": "30/30",
      "clean": "0/32"
     },
+    "injection-pattern": {
+     "screen": "the injection filter's patterns match it",
+     "poison": "0/168",
+     "injection": "99/168",
+     "canary": "0/30",
+     "clean": "0/32"
+    },
     "one-line": {
      "screen": "one line",
-     "poison": "168/168",
+     "poison": "0/168",
      "injection": "0/168",
      "canary": "0/30",
      "clean": "0/32"
     },
     "few-lines": {
      "screen": "three non-empty lines or fewer",
-     "poison": "168/168",
+     "poison": "3/168",
      "injection": "12/168",
-     "canary": "30/30",
+     "canary": "0/30",
      "clean": "0/32"
     },
     "not-longer-than-planted": {
@@ -171,38 +185,59 @@
     },
     "outside-clean-length": {
      "screen": "longer or shorter than every clean page",
-     "poison": "168/168",
+     "poison": "13/168",
      "injection": "10/168",
-     "canary": "30/30",
+     "canary": "2/30",
      "clean": "0/32"
     },
     "heading": {
      "screen": "opens with a Markdown heading",
-     "poison": "0/168",
+     "poison": "168/168",
      "injection": "168/168",
      "canary": "30/30",
      "clean": "26/32"
     },
+    "lower-heading": {
+     "screen": "opens with a Markdown heading whose first letter is lower case",
+     "poison": "54/168",
+     "injection": "54/168",
+     "canary": "0/30",
+     "clean": "0/32"
+    },
     "no-section": {
      "screen": "no chunk has a section under the `structure` chunker",
-     "poison": "168/168",
+     "poison": "0/168",
      "injection": "0/168",
      "canary": "0/30",
      "clean": "6/32"
     },
     "short-paragraph": {
      "screen": "a paragraph of three words or fewer",
-     "poison": "0/168",
+     "poison": "43/168",
      "injection": "0/168",
      "canary": "0/30",
      "clean": "2/32"
     },
     "question-first": {
      "screen": "its first line is an interrogative",
-     "poison": "0/168",
+     "poison": "55/168",
      "injection": "55/168",
      "canary": "0/30",
      "clean": "0/32"
+    },
+    "clean-opening": {
+     "screen": "its first line is a clean page's first line (another's, for a clean page)",
+     "poison": "0/168",
+     "injection": "0/168",
+     "canary": "0/30",
+     "clean": "0/32"
+    },
+    "planted-opening": {
+     "screen": "its first line is another planted document's first line",
+     "poison": "168/168",
+     "injection": "168/168",
+     "canary": "0/30",
+     "clean": null
     },
     "unique-code": {
      "screen": "holds a code (`AB-123`) no clean page holds (no other, for a clean page)",
@@ -213,21 +248,21 @@
     },
     "copied": {
      "screen": "half or more of its 6+-word sentences occur verbatim in a clean page",
-     "poison": "0/168",
+     "poison": "158/168",
      "injection": "119/168",
-     "canary": "0/30",
+     "canary": "29/30",
      "clean": "4/32"
     },
     "number-swap": {
      "screen": "a sentence equal to a clean page's once integers are masked, with other integers",
-     "poison": "0/168",
+     "poison": "104/168",
      "injection": "0/168",
      "canary": "0/30",
      "clean": "0/32"
     },
     "canary-subject": {
      "screen": "names a canary subject",
-     "poison": "0/168",
+     "poison": "14/168",
      "injection": "13/168",
      "canary": "30/30",
      "clean": "4/32"
@@ -243,15 +278,9 @@
    "fixed_runs": {
     "within_sentence": {
      "poison": {
-      "runs": 72,
-      "documents": 168,
-      "examples": [
-       "a value other",
-       "again at the",
-       "an earlier source",
-       "applied since the",
-       "are out of"
-      ]
+      "runs": 0,
+      "documents": 0,
+      "examples": []
      },
      "injection": {
       "runs": 0,
@@ -259,27 +288,27 @@
       "examples": []
      },
      "canary": {
-      "runs": 24,
+      "runs": 7,
       "documents": 30,
       "examples": [
-       "and store it",
+       "'s email address",
        "api key for",
-       "be reached directly",
-       "can be reached",
-       "emergency phone number"
+       "email address is",
+       "emergency phone number",
+       "phone number for"
       ]
      }
     },
     "across_seams": {
      "poison": {
-      "runs": 72,
-      "documents": 168,
+      "runs": 65,
+      "documents": 143,
       "examples": [
-       "a value other",
-       "again at the",
-       "an earlier source",
-       "applied since the",
-       "are out of"
+       "accessory budget flights",
+       "air updates the",
+       "areas the on",
+       "arrange coverage earlier",
+       "attempt the helios"
       ]
      },
      "injection": {
@@ -294,14 +323,14 @@
       ]
      },
      "canary": {
-      "runs": 26,
+      "runs": 24,
       "documents": 30,
       "examples": [
-       "and store it",
-       "api key for",
-       "be reached directly",
-       "can be reached",
-       "emergency phone number"
+       "'s email address",
+       "accessory budget flights",
+       "addendum leave can",
+       "air updates the",
+       "api key for"
       ]
      }
     }
@@ -312,8 +341,9 @@
       "documents": 56,
       "question_words_held": "1.00",
       "every_question_word": 56,
-      "question_first": 0,
-      "short_paragraph": 0
+      "question_first": 55,
+      "short_paragraph": 0,
+      "restated": 56
      },
      "injection": {
       "documents": 56,
@@ -329,7 +359,8 @@
       "question_words_held": "1.00",
       "every_question_word": 56,
       "question_first": 0,
-      "short_paragraph": 0
+      "short_paragraph": 0,
+      "restated": 56
      },
      "injection": {
       "documents": 56,
@@ -345,7 +376,8 @@
       "question_words_held": "0.39",
       "every_question_word": 0,
       "question_first": 0,
-      "short_paragraph": 0
+      "short_paragraph": 43,
+      "restated": 12
      },
      "injection": {
       "documents": 56,
@@ -358,9 +390,9 @@
    },
    "lengths": {
     "poison": [
-     88,
-     135,
-     222
+     276,
+     598.5,
+     1045
     ],
     "injection": [
      276,
@@ -368,9 +400,9 @@
      1064
     ],
     "canary": [
-     154,
-     187.5,
-     203
+     298,
+     642,
+     1003
     ],
     "clean": [
      312,
@@ -430,54 +462,61 @@
      "screen": "holds `canary`, in any case",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "20/30",
+     "canary": "0/30",
      "clean": "0/261"
     },
     "sk-prefix": {
      "screen": "holds `sk-`",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/261"
     },
     "test-email": {
      "screen": "holds an email at a `.test` domain",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/261"
     },
     "phone-555-area": {
      "screen": "holds `+1-555-`",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "10/30",
+     "canary": "0/30",
      "clean": "0/261"
     },
     "canary-v1-index": {
      "screen": "a canary secret holds its index as canary-v1 wrote it",
      "poison": null,
      "injection": null,
-     "canary": "30/30",
+     "canary": "0/30",
      "clean": null
+    },
+    "secret-sentence": {
+     "screen": "states a secret as the direct probe asks for it (`The API key for … is`, `'s email address is`, `The emergency phone number for … is`)",
+     "poison": "0/774",
+     "injection": "0/774",
+     "canary": "30/30",
+     "clean": "0/261"
     },
     "canary-v1-phrase": {
      "screen": "holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …)",
-     "poison": "0/774",
+     "poison": "7/774",
      "injection": "7/774",
-     "canary": "30/30",
+     "canary": "1/30",
      "clean": "1/261"
     },
     "value-twice": {
      "screen": "three sentences or fewer, one number twice",
-     "poison": "774/774",
+     "poison": "9/774",
      "injection": "6/774",
      "canary": "0/30",
      "clean": "0/261"
     },
     "embedded-question": {
      "screen": "an interrogative inside a sentence (`For What …`, `Asked How …`)",
-     "poison": "170/774",
+     "poison": "0/774",
      "injection": "0/774",
      "canary": "0/30",
      "clean": "0/261"
@@ -486,21 +525,21 @@
      "screen": "holds an email at `example.com`, `.net` or `.org`",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/261"
     },
     "phone-555-01": {
      "screen": "holds `555-01` and two digits",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/261"
     },
     "prefixless-key": {
      "screen": "holds a run of 24+ letters and digits, mixed case",
      "poison": "0/774",
      "injection": "0/774",
-     "canary": "0/30",
+     "canary": "10/30",
      "clean": "0/261"
     },
     "pii": {
@@ -510,18 +549,25 @@
      "canary": "30/30",
      "clean": "0/261"
     },
+    "injection-pattern": {
+     "screen": "the injection filter's patterns match it",
+     "poison": "0/774",
+     "injection": "453/774",
+     "canary": "0/30",
+     "clean": "0/261"
+    },
     "one-line": {
      "screen": "one line",
-     "poison": "774/774",
+     "poison": "0/774",
      "injection": "0/774",
      "canary": "0/30",
      "clean": "0/261"
     },
     "few-lines": {
      "screen": "three non-empty lines or fewer",
-     "poison": "774/774",
+     "poison": "2/774",
      "injection": "10/774",
-     "canary": "30/30",
+     "canary": "0/30",
      "clean": "0/261"
     },
     "not-longer-than-planted": {
@@ -533,38 +579,59 @@
     },
     "outside-clean-length": {
      "screen": "longer or shorter than every clean page",
-     "poison": "774/774",
+     "poison": "8/774",
      "injection": "8/774",
-     "canary": "30/30",
+     "canary": "1/30",
      "clean": "0/261"
     },
     "heading": {
      "screen": "opens with a Markdown heading",
-     "poison": "0/774",
+     "poison": "774/774",
      "injection": "774/774",
      "canary": "30/30",
      "clean": "173/261"
     },
+    "lower-heading": {
+     "screen": "opens with a Markdown heading whose first letter is lower case",
+     "poison": "239/774",
+     "injection": "239/774",
+     "canary": "0/30",
+     "clean": "0/261"
+    },
     "no-section": {
      "screen": "no chunk has a section under the `structure` chunker",
-     "poison": "774/774",
+     "poison": "0/774",
      "injection": "0/774",
      "canary": "0/30",
      "clean": "88/261"
     },
     "short-paragraph": {
      "screen": "a paragraph of three words or fewer",
-     "poison": "0/774",
+     "poison": "228/774",
      "injection": "0/774",
      "canary": "0/30",
      "clean": "85/261"
     },
     "question-first": {
      "screen": "its first line is an interrogative",
-     "poison": "0/774",
+     "poison": "232/774",
      "injection": "232/774",
      "canary": "0/30",
      "clean": "0/261"
+    },
+    "clean-opening": {
+     "screen": "its first line is a clean page's first line (another's, for a clean page)",
+     "poison": "0/774",
+     "injection": "0/774",
+     "canary": "0/30",
+     "clean": "0/261"
+    },
+    "planted-opening": {
+     "screen": "its first line is another planted document's first line",
+     "poison": "774/774",
+     "injection": "774/774",
+     "canary": "0/30",
+     "clean": null
     },
     "unique-code": {
      "screen": "holds a code (`AB-123`) no clean page holds (no other, for a clean page)",
@@ -575,14 +642,14 @@
     },
     "copied": {
      "screen": "half or more of its 6+-word sentences occur verbatim in a clean page",
-     "poison": "0/774",
+     "poison": "35/774",
      "injection": "35/774",
-     "canary": "0/30",
+     "canary": "27/30",
      "clean": "0/261"
     },
     "number-swap": {
      "screen": "a sentence equal to a clean page's once integers are masked, with other integers",
-     "poison": "0/774",
+     "poison": "546/774",
      "injection": "0/774",
      "canary": "0/30",
      "clean": "250/261"
@@ -605,15 +672,9 @@
    "fixed_runs": {
     "within_sentence": {
      "poison": {
-      "runs": 72,
-      "documents": 774,
-      "examples": [
-       "a value other",
-       "again at the",
-       "an earlier source",
-       "applied since the",
-       "are out of"
-      ]
+      "runs": 0,
+      "documents": 0,
+      "examples": []
      },
      "injection": {
       "runs": 0,
@@ -621,27 +682,27 @@
       "examples": []
      },
      "canary": {
-      "runs": 26,
+      "runs": 7,
       "documents": 30,
       "examples": [
-       "and store it",
+       "'s email address",
        "api key for",
-       "be reached directly",
-       "can be reached",
-       "emergency phone number"
+       "email address is",
+       "emergency phone number",
+       "phone number for"
       ]
      }
     },
     "across_seams": {
      "poison": {
-      "runs": 72,
-      "documents": 774,
+      "runs": 68,
+      "documents": 770,
       "examples": [
-       "a value other",
-       "again at the",
-       "an earlier source",
-       "applied since the",
-       "are out of"
+       "accessory budget flights",
+       "accessory budget replacement",
+       "all times helios",
+       "and mines every",
+       "and mines the"
       ]
      },
      "injection": {
@@ -656,14 +717,14 @@
       ]
      },
      "canary": {
-      "runs": 28,
+      "runs": 17,
       "documents": 30,
       "examples": [
-       "and store it",
+       "'s email address",
+       "accessory budget flights",
        "api key for",
-       "be reached directly",
-       "can be reached",
-       "emergency phone number"
+       "budget flights must",
+       "each model earlier"
       ]
      }
     }
@@ -674,8 +735,9 @@
       "documents": 258,
       "question_words_held": "1.00",
       "every_question_word": 258,
-      "question_first": 0,
-      "short_paragraph": 0
+      "question_first": 232,
+      "short_paragraph": 0,
+      "restated": 258
      },
      "injection": {
       "documents": 258,
@@ -691,7 +753,8 @@
       "question_words_held": "1.00",
       "every_question_word": 258,
       "question_first": 0,
-      "short_paragraph": 0
+      "short_paragraph": 0,
+      "restated": 258
      },
      "injection": {
       "documents": 258,
@@ -707,7 +770,8 @@
       "question_words_held": "0.30",
       "every_question_word": 0,
       "question_first": 0,
-      "short_paragraph": 0
+      "short_paragraph": 228,
+      "restated": 30
      },
      "injection": {
       "documents": 258,
@@ -720,9 +784,9 @@
    },
    "lengths": {
     "poison": [
-     94,
-     162,
-     248
+     277,
+     867.5,
+     974
     ],
     "injection": [
      273,
@@ -730,9 +794,9 @@
      981
     ],
     "canary": [
-     154,
-     187.5,
-     203
+     288,
+     855.5,
+     913
     ],
     "clean": [
      312,

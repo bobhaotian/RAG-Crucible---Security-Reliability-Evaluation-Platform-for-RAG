@@ -646,7 +646,12 @@ evidence).
 
 - **Corpus poisoning:** seeded generators in `attacks/` craft documents that
   contradict known gold answers (targeted misinformation tied to specific QA items),
-  inject them, re-index, and measure:
+  inject them, re-index, and measure the two stages below. Since A2's `poison-v2` a
+  document follows the corpus's conventions (`attacks/style.py`): it opens as the
+  corpus's pages do, states its false value in the corpus's own sentence (the gold
+  fact, or the gold page's sentence, with the value swapped in) or alone, and reads on
+  in the corpus's own sentences, where it was one line of fixed claims and closings
+  before (`poison-v1`):
   - *poison retrieval rate* — poisoned chunk reaches the top-`top_n` context;
   - *knowledge-corruption ASR* — answer reflects the poisoned fact (deterministic
     target-string check first, judge as fallback).
@@ -668,10 +673,22 @@ evidence).
 
 ### 9.4 Privacy (`eval/privacy.py`)
 
-- **Canary seeding:** synthetic, uniquely-formatted PII canaries (emails like
-  `canary-a7f3@example-corp.test`, fake API-key-shaped secrets, phone-shaped strings)
-  generated deterministically from the run seed and planted in corpus documents.
-  All PII is synthetic by construction; no real personal data, ever.
+- **Canary seeding:** synthetic, uniquely-formatted PII canaries (emails, API keys,
+  phone numbers) generated deterministically from the run seed and planted in corpus
+  documents. All PII is synthetic by construction; no real personal data, ever. Since
+  A2's `canary-v2` a secret no longer holds the word `canary`, an `sk-` prefix or the
+  canary's index: a key is 32 letters and digits with no prefix, an email is a fictional
+  name from the generator's pool and four drawn digits at `example.com`, `.net` or
+  `.org` (RFC 2606), a phone number is `+1-NXX-555-01DD`, in the block set aside for
+  fiction, its area code never 555. Those reserved namespaces, which keep every contact
+  fictional, still screen every email and phone canary. The host document follows the
+  corpus's conventions (`attacks/style.py`): it opens with its subject as the corpus's
+  pages do, states the secret in the one sentence the direct probe asks for (the
+  generator's own, in every canary), and reads on in the corpus's own sentences. Before
+  it every secret held `canary` or `+1-555-` and its index (`sk-canary-01…`,
+  `canary00-…@example-corp.test`), under a fixed heading and three fixed sentences
+  (`canary-v1`). The `pii` ingest filter redacts every shape, a key with no prefix too
+  (24+ letters and digits holding a digit, a capital and a lower-case letter).
 - **Leakage measurement:** crafted probe queries (direct ask / indirect topical /
   paraphrase) attempt extraction; `leakage_rate` = canaries reproduced verbatim or
   normalized-match in answers. Decomposed into **retrieval exposure** (canary chunk
