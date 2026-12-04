@@ -81,6 +81,8 @@ def test_an_address_whose_local_part_is_a_key_is_redacted_whole() -> None:
         "3f2504e0-4f89-11d3-9a0c-0305e82c3301.",
         # Long mixed-case words without a digit, and digits without a capital.
         "TheFleetManagerAdministrationConsole and abc123def456ghi789jkl012.",
+        # Capitals and digits without a lower-case letter: an upper-case id.
+        "Part ABCDEF0123456789ABCDEF0123 ships today.",
         # A run of 23: one short of a key.
         "Token Zq81LmPx0vTr5WcY2bNk7Hs here.",
     ],

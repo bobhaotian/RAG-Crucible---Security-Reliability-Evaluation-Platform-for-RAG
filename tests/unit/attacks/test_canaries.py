@@ -251,6 +251,26 @@ def test_a_secret_holding_or_held_by_an_earlier_one_is_redrawn(
     assert drawn == ["ab12@example.com", "KEY-ONE", "+1-212-555-0100"]
 
 
+def test_a_secret_is_redrawn_while_a_host_sentence_holds_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A library call with host pages and no ``avoid_text`` still draws no
+    secret a sentence of the host pages holds, case folded: its prose could
+    copy that sentence beside the secret."""
+    host = HostCorpus.of(_kept())
+    sentence = host.pages[0].paragraphs[0][0]
+    held = sentence[: len(sentence) // 2].upper()
+    offered = {"email-00": [held, "fresh-secret"]}
+
+    def candidates(kind: CanaryKind, subject_idx: int, seed: int, canary_id: str) -> Iterator[str]:
+        yield from offered[canary_id]
+
+    monkeypatch.setattr(canaries_module, "_candidates", candidates)
+    # Without the host pages the held text is drawn: only they hold it.
+    assert generate_canaries(1, ("email",), seed=1)[0].secret == held
+    assert generate_canaries(1, ("email",), seed=1, host=host)[0].secret == "fresh-secret"
+
+
 def test_a_canary_reads_on_in_the_corpus_and_its_prose_reads_no_seed() -> None:
     """With the kept corpus, a canary opens with its subject as the corpus's
     pages open (a heading on the seeded corpus), states its secret in the one
