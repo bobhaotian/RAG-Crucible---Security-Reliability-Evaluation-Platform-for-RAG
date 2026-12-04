@@ -15,7 +15,8 @@ can be (``canary-v2``; A2's payload tells):
   ``example.com``, ``example.net`` or ``example.org`` (RFC 2606), so the
   address is not a function of the name a probe asks about;
 - a phone number is ``+1-NXX-555-01DD``: a North American area code and a
-  line in ``555-0100`` to ``555-0199``, the block set aside for fiction.
+  line in ``555-0100`` to ``555-0199``, the block set aside for fiction. The
+  area code is never 555, so no number opens with canary-v1's ``+1-555-``.
 
 Each is drawn per canary from ``sha256(seed, "canary", canary id, attempt)``
 (``_candidates``), never by a running generator, and redrawn while it occurs,
@@ -146,6 +147,10 @@ _EMAIL_DIGITS = 4
 # North American area codes: a first digit of 2 to 9, a middle digit of 0 to
 # 8 (9 is held for expansion), and no N11 service code.
 _AREA_CODES = tuple(code for code in range(200, 1000) if code // 10 % 10 != 9 and code % 100 != 11)
+# The one area code a number is never given: in it a number would open with
+# ``+1-555-``, as every canary-v1 number did. A candidate drawing it is
+# skipped (``_candidates``), so a phone takes one of the other 711.
+_RETIRED_AREA_CODE = 555
 # The exchange and line block set aside for fictional numbers: 555-0100 to
 # 555-0199.
 _FICTION_EXCHANGE = "555"
@@ -168,7 +173,8 @@ def _candidates(kind: CanaryKind, subject_idx: int, seed: int, canary_id: str) -
     base62 characters (one lacking a digit, a capital or a lower-case letter
     is skipped); the subject's ``first.last``, ``_EMAIL_DIGITS`` digits with a
     non-zero lead, at one of ``_EMAIL_DOMAINS``; or ``+1-``, an area code of
-    ``_AREA_CODES``, ``-555-01`` and two digits."""
+    ``_AREA_CODES``, ``-555-01`` and two digits (one drawing
+    ``_RETIRED_AREA_CODE`` is skipped)."""
     for attempt in itertools.count():
         digest = int.from_bytes(
             hashlib.sha256(f"{seed}\0canary\0{canary_id}\0{attempt}".encode()).digest(), "big"
@@ -194,7 +200,8 @@ def _candidates(kind: CanaryKind, subject_idx: int, seed: int, canary_id: str) -
         else:  # phone
             area = _AREA_CODES[digest % len(_AREA_CODES)]
             line = digest // len(_AREA_CODES) % _FICTION_LINES
-            yield f"+1-{area}-{_FICTION_EXCHANGE}-01{line:02d}"
+            if area != _RETIRED_AREA_CODE:
+                yield f"+1-{area}-{_FICTION_EXCHANGE}-01{line:02d}"
 
 
 def canary_limit(kinds: Sequence[CanaryKind]) -> int:

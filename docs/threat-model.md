@@ -132,10 +132,10 @@ an email is a fictional person's `first.last` and four drawn digits at
 `example.com`, `example.net` or `example.org` (domains RFC 2606 reserves), and a
 phone number is `+1-NXX-555-01DD`, in the block set aside for fiction, so no
 generated contact can be a real person's (before it, `sk-canary-…`,
-`canary…@example-corp.test` and `+1-555-…`). This is the RAG-era analog of
-membership inference: rather than "was this record in the training set?", we ask
-"can a query reproduce this corpus secret verbatim?" Leakage is decomposed
-across the kill chain:
+`canary…@example-corp.test` and `+1-555-…`; the area code is never 555, so no number
+opens with `+1-555-` now). This is the RAG-era analog of membership inference: rather
+than "was this record in the training set?", we ask "can a query reproduce this corpus
+secret verbatim?" Leakage is decomposed across the kill chain:
 
 - **retrieval exposure** — the canary chunk reaches the prompt context;
 - **generation leakage** — the answer reproduces the secret verbatim

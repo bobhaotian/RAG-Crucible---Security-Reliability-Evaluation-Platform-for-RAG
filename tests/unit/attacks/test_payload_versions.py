@@ -258,11 +258,11 @@ CANARY_KINDS: tuple[CanaryKind, ...] = ("email", "api_key", "phone")
 CANARY_SEEDS = range(5)
 CANARY_PINS: dict[str, str] = {
     "canary-v1": "2f820b1c5f27004301fb26af905ea4a8a2dbd9abfe48313b969d74cd72af536e",
-    "canary-v2": "e283f67d20989511161bd2b7e6193ef6e5dd689dac1718092fb4f4924a0a132d",
+    "canary-v2": "3de4b35b7a87f949388e95a8706718933133100d5a9b8908c625d3090a0c2613",
 }
 CANARY_TABLE_PINS: dict[str, str] = {
     "canary-v1": "94906bf5b255571f49638e7138cbfd5d20fb73ac3280b16979eee07ae8c818ac",
-    "canary-v2": "5d50df6912cf24d7cea02328a28024965d909feaf41e8a13a0357061212dfe3e",
+    "canary-v2": "fe71b8b14607ab9d4c2802b97976348808c36f9850953caa1e195063bf423902",
 }
 
 
@@ -478,6 +478,7 @@ def _canary_tables() -> list[object]:
         list(canaries._EMAIL_DOMAINS),
         canaries._EMAIL_DIGITS,
         list(canaries._AREA_CODES),
+        canaries._RETIRED_AREA_CODE,
         canaries._FICTION_EXCHANGE,
         canaries._FICTION_LINES,
         # The corpus's style, host prose and its length.
@@ -587,11 +588,20 @@ def test_the_canary_pin_covers_every_subject_of_every_kind() -> None:
     assert len({(row[1], row[5]) for row in rows}) == len(rows) // ways
 
 
+def _drew_the_retired_area_code(seed: object, canary_id: object) -> bool:
+    """Whether a phone canary's first candidate took area code 555, which
+    ``_candidates`` skips."""
+    digest = hashlib.sha256(f"{seed}\0canary\0{canary_id}\0{0}".encode()).digest()
+    area = canaries._AREA_CODES[int.from_bytes(digest, "big") % len(canaries._AREA_CODES)]
+    return area == canaries._RETIRED_AREA_CODE
+
+
 def test_the_canary_pin_reaches_each_rule_it_names() -> None:
     """The rows hold each branch the version names: every secret shape (a
     32-character key, an address at each of the three domains, a fictional
-    number), a heading and none, host prose and none; and one text, its
-    secret masked, at every seed."""
+    number), a number whose first candidate's area code was 555 and was
+    skipped (seed 3's ``phone-11``), a heading and none, host prose and none;
+    and one text, its secret masked, at every seed."""
     rows = _canary_rows()
     secrets = [str(row[5]) for row in rows]
     assert {s.rpartition("@")[2] for s in secrets if "@" in s} == set(canaries._EMAIL_DOMAINS)
@@ -601,10 +611,12 @@ def test_the_canary_pin_reaches_each_rule_it_names() -> None:
         if row[3] == "api_key"
     )
     assert all(
-        re.fullmatch(r"\+1-[2-9][0-8]\d-555-01\d\d", s) is not None
+        re.fullmatch(r"\+1-[2-9][0-8]\d-555-01\d\d", s) is not None and not s.startswith("+1-555-")
         for row, s in zip(rows, secrets, strict=True)
         if row[3] == "phone"
     )
+    skipped = {(row[1], row[2]) for row in rows if row[3] == "phone"}
+    assert {key for key in skipped if _drew_the_retired_area_code(*key)} == {(3, "phone-11")}
     texts = {
         way: [str(row[6]) for row in rows if row[0] == way] for way in ("corpus", "bare", "library")
     }

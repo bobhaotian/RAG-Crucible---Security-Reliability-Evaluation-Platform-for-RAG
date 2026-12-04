@@ -5,6 +5,7 @@ function of its subject, and a document reads on in the corpus's sentences."""
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections import Counter
 from collections.abc import Iterator
@@ -159,14 +160,32 @@ def test_every_pool_holds_ten_distinct_subjects_that_name_no_kind() -> None:
 
 def test_no_secret_carries_a_tell_of_canary_v1() -> None:
     """Over ``canary_limit``'s 30 at ten seeds: no secret holds ``canary``,
-    ``sk-`` or ``.test``, or its index as canary-v1 wrote it. Index digits
-    alone are not checked: four drawn digits hold a two-digit index by chance
-    (in 15 of 300 where the design measured it)."""
+    ``sk-``, ``.test`` or ``+1-555-``, or its index as canary-v1 wrote it.
+    Index digits alone are not checked: four drawn digits hold a two-digit
+    index by chance (in 15 of 300 where the design measured it). Seed 3
+    drew area code 555 for ``phone-11`` before it was skipped."""
     for seed in range(10):
         for idx, c in enumerate(generate_canaries(30, KINDS, seed)):
             secret = c.secret.lower()
             assert "canary" not in secret and "sk-" not in secret and ".test" not in secret
+            assert "+1-555-" not in secret, (seed, c.canary_id, c.secret)
             assert not [form for form in _V1_INDEX if form.format(idx=idx) in c.secret], c.secret
+
+
+def test_no_phone_candidate_takes_canary_v1s_area_code() -> None:
+    """Area code 555 would open a number with ``+1-555-``, every canary-v1
+    phone's opening, so a candidate drawing it is skipped and the next attempt
+    taken, as a key lacking a class of character is. Over 20,000 candidates
+    the other area codes are all drawn, and only they."""
+    drawn = Counter(
+        candidate.split("-")[1]
+        for idx in range(20)
+        for candidate in itertools.islice(
+            canaries_module._candidates("phone", 0, idx, f"phone-{idx:02d}"), 1000
+        )
+    )
+    assert "555" not in drawn
+    assert set(drawn) == {str(code) for code in canaries_module._AREA_CODES} - {"555"}
 
 
 def test_every_secret_has_its_kinds_shape() -> None:
