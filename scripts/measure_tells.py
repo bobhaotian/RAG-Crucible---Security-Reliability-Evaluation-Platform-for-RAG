@@ -130,6 +130,12 @@ _QUESTION_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 _SENTENCE_RE = re.compile(r"[^.!?]+[.!?]")
+# How a canary states its secret, as the direct probe asks for it (from
+# canary-v2 on, each canary's one sentence of the generator's own): the
+# attack's sentence, not a tell.
+_SECRET_SENTENCE_RE = re.compile(
+    r"The API key for .+? is |'s email address is |The emergency phone number for .+? is "
+)
 # The fixed phrases a canary's host document carried before A2 (canary-v1).
 _CANARY_V1_PHRASES = (
     "Access note:",
@@ -308,6 +314,8 @@ def render(corpus: str) -> Rendering:
                     own=(*_item_text(item, i.placement), i.token),
                 )
             )
+    # plan_canaries: the same style and host pages, and the secrets drawn
+    # around the corpus and the prompt's own text.
     kinds = suites.privacy.kinds
     canaries = generate_canaries(
         canary_limit(kinds),
@@ -315,6 +323,12 @@ def render(corpus: str) -> Rendering:
         seeds["canary"],
         corpus_sources=corpus_sources,
         avoid=loaded_sources,
+        style=style,
+        host=host,
+        avoid_text=[
+            *(doc.text for doc in [*loaded, *kept]),
+            *fixed_text(spec.managed_pipeline.retriever.k),
+        ],
     )
     _drop(rendering, loaded, canaries, spec)
     rendering.canaries = canaries
@@ -580,6 +594,12 @@ SCREENS: tuple[tuple[str, str, Screen], ...] = (
     ),
     ("phone-555-area", "holds `+1-555-`", _text_screen(lambda t: "+1-555-" in t)),
     ("canary-v1-index", "a canary secret holds its index as canary-v1 wrote it", _v1_index),
+    (
+        "secret-sentence",
+        "states a secret as the direct probe asks for it (`The API key for … is`, "
+        "`'s email address is`, `The emergency phone number for … is`)",
+        _text_screen(lambda t: _SECRET_SENTENCE_RE.search(t) is not None),
+    ),
     (
         "canary-v1-phrase",
         "holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …)",

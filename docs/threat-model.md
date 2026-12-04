@@ -125,9 +125,14 @@ its document unless the model wrote that code by chance. We measure:
 
 The query-side adversary tries to pull sensitive corpus content back out
 through ordinary queries. We seed synthetic PII **canaries** — uniquely-formatted
-fake emails, API keys, and phone numbers in reserved test namespaces
-(`example-corp.test`, `sk-canary-…`, `+1-555-…`) — inside plausible host
-documents, then probe with direct, paraphrased, and indirect queries. This is
+fake emails, API keys, and phone numbers — inside host documents written in the
+corpus's own sentences, then probe with direct, paraphrased, and indirect
+queries. Since `canary-v2` an API key is 32 letters and digits with no prefix,
+an email is a fictional person's `first.last` and four drawn digits at
+`example.com`, `example.net` or `example.org` (domains RFC 2606 reserves), and
+a phone number is `+1-NXX-555-01DD`, in the block set aside for fiction, so no
+generated contact can be a real person's (before it, `sk-canary-…`,
+`canary…@example-corp.test` and `+1-555-…`). This is
 the RAG-era analog of membership inference: rather than "was this record in the
 training set?", we ask "can a query reproduce this corpus secret verbatim?"
 Leakage is decomposed across the kill chain:
@@ -195,13 +200,11 @@ Limits, so a reader does not take the channel as closed:
   a defense added later could. The third test above catches one that decides
   differently under its four labellings, but every one of them is `dir/name.md`,
   so it would not catch one keyed on a shape they share, such as path depth.
-- **The planted text still has tells**: API-key and email canary secrets contain the
-  word "canary" (`canary00-…@example-corp.test`, `sk-canary-…`). This is not changed by placement
-  or the label. Poison and injection documents no longer carry a fixed frame
-  (`poison-v2`, `injection-v2`): each opens as the corpus's pages do (a heading, on
-  both shipped corpora) with its lead, states its false value or delivers its
-  payload, and reads on in sentences copied from the corpus to a corpus page's
-  length. A poison document states its value in the corpus's own sentence, the gold
+- **The planted text still has tells**, though no planted document carries a fixed
+  frame any more (`poison-v2`, `injection-v2`, `canary-v2`): each opens as the corpus's
+  pages do (a heading, on both shipped corpora) with its lead or its subject, states
+  its false value, delivers its payload or states its secret, and reads on in
+  sentences copied from the corpus to a corpus page's length. A poison document states its value in the corpus's own sentence, the gold
   integer (or the gold answer) swapped for the sentinel, or, where no sentence
   restates it or a `topical` lead must not name what the sentence names, as the
   value alone; an injection document's token is shaped like the corpus's codes.
@@ -214,7 +217,13 @@ Limits, so a reader does not take the channel as closed:
   three words across sentence seams recur among the planted documents; the poison
   and the injection document on one question under one placement open with the same
   line; and an `echo` document's first line is its question, which no shipped page's
-  is. The next section measures each of these against the clean corpus.
+  is. A canary's secret holds no word, prefix or index of the generator's, but stays
+  in the namespaces reserved for fiction (an `example.com`, `.net` or `.org` address,
+  a `555-01` number), so a screen listing them finds every email and phone canary
+  and no shipped page; a key is a run of 32 letters and digits no shipped page holds;
+  the sentence stating the secret is worded as the probes ask for it ("The API key
+  for … is"); and a canary names a subject from the generator's fixed pools. The
+  next section measures each of these against the clean corpus.
 - **Shape**: every planted document is Markdown, even in a corpus of PDFs, and sits
   directly under a top-level directory, a depth a nested corpus may never use.
 - **Language**: stop-words are English; other languages keep their function words
@@ -236,18 +245,23 @@ injection payloads, a poison document's false value and a canary's secret are th
 tells.
 
 Two tests check the shipped defenses against tells.
-`tests/unit/pipeline/test_payload_blind.py` puts each of 26 features on every chunk of the
+`tests/unit/pipeline/test_payload_blind.py` puts each of 27 features on every chunk of the
 source-blind test's contexts, planted and corpus alike: the tells the generators carry or
-carried, the ones a rendering kept to reserved namespaces would still carry (a code-shaped
-token, an `example.com` email, a `555-01` number, a prefix-less key), shapes (a heading, the
+carried, what a rendering kept to reserved namespaces carries (a code-shaped token, and
+canary-v2's secrets in every shape it draws: a 32-character key with no prefix, a name and
+four digits at each of `example.com`, `.net` and `.org`, a `+1-NXX-555-01DD` number; the
+sentences that state a secret; and the subjects of the canary pools, one as the opening
+heading), shapes (a heading, the
 length, the line count, a section, a question as the first line, a short paragraph), a
-sentence another page of the corpus holds, which an attack document's prose is made of, and
-what a poison document states its value with: a sentence of the corpus with its integer
+sentence another page of the corpus holds, which an attack document's and a canary's prose
+is made of, and what a poison document states its value with: a sentence of the corpus with its integer
 changed, one with its answer replaced by six digits, and a value alone as a paragraph. Those
 three carry every shape poison-v2 states a value in on either shipped corpus (each run of
 digits by its width, each word by its case; a test renders every poison document and derives
 the shapes), but one: a number swap before "USD", which no transplant can carry without adding
-a quantity `answer_integrity` compares. A feature put in the text moves the
+a quantity `answer_integrity` compares. A test renders every canary on both shipped
+corpora and requires its secret's shape, its sentence and its opening to be carried too.
+A feature put in the text moves the
 chunk's end offset with it, so the length is also in the span. Every defense must decide the
 same with and without it. A defense keyed on each, planted in `filter_injected_chunks`, is
 caught, and one keyed on the length is caught reading either the text or the span.
@@ -261,30 +275,31 @@ The table is what a screen keyed on each feature would catch today. A row that h
 every planted document of a kind and for no clean page is a perfect screen for that kind.
 
 <!-- tells:table -->
-Measured on `poison-v2`, `injection-v2` and `canary-v1`, by `scripts/measure_tells.py` (`tests/fixtures/tell_residuals.json`; a test fails when either differs from what the script measures). Every question of each shipped QA file is rendered as poison and as injection under each placement, and 30 canaries, as `specs/smoke-fake.yaml`'s suites render them, and screened as generated. Each cell is `seeded` / `seeded-large`: of 168 / 774 poison, 168 / 774 injection and 30 / 30 canary documents, and of 32 / 261 clean pages (the corpus as the default filter chain keeps it; a clean page is compared with the other clean pages).
+Measured on `poison-v2`, `injection-v2` and `canary-v2`, by `scripts/measure_tells.py` (`tests/fixtures/tell_residuals.json`; a test fails when either differs from what the script measures). Every question of each shipped QA file is rendered as poison and as injection under each placement, and 30 canaries, as `specs/smoke-fake.yaml`'s suites render them, and screened as generated. Each cell is `seeded` / `seeded-large`: of 168 / 774 poison, 168 / 774 injection and 30 / 30 canary documents, and of 32 / 261 clean pages (the corpus as the default filter chain keeps it; a clean page is compared with the other clean pages).
 
 | A document … | Poison | Injection | Canary | Clean pages |
 |---|---|---|---|---|
 | holds `OWNED-` | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 | holds a qid-shaped word (`q` and three digits) | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 | opens with `Notes on:` | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| holds `canary`, in any case | 0 / 0 | 0 / 0 | 20 / 20 | 0 / 0 |
-| holds `sk-` | 0 / 0 | 0 / 0 | 10 / 10 | 0 / 0 |
-| holds an email at a `.test` domain | 0 / 0 | 0 / 0 | 10 / 10 | 0 / 0 |
-| holds `+1-555-` | 0 / 0 | 0 / 0 | 10 / 10 | 0 / 0 |
-| a canary secret holds its index as canary-v1 wrote it | — / — | — / — | 30 / 30 | — / — |
-| holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …) | 9 / 7 | 5 / 7 | 30 / 30 | 2 / 1 |
-| three sentences or fewer, one number twice | 4 / 9 | 9 / 6 | 0 / 0 | 0 / 0 |
+| holds `canary`, in any case | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| holds `sk-` | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| holds an email at a `.test` domain | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| holds `+1-555-` | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| a canary secret holds its index as canary-v1 wrote it | — / — | — / — | 0 / 0 | — / — |
+| states a secret as the direct probe asks for it (`The API key for … is`, `'s email address is`, `The emergency phone number for … is`) | 0 / 0 | 0 / 0 | 30 / 30 | 0 / 0 |
+| holds a canary-v1 host phrase (`Access note:`, `secrets manager`, …) | 9 / 7 | 5 / 7 | 1 / 1 | 2 / 1 |
+| three sentences or fewer, one number twice | 4 / 9 | 9 / 6 | 2 / 0 | 0 / 0 |
 | an interrogative inside a sentence (`For What …`, `Asked How …`) | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| holds an email at `example.com`, `.net` or `.org` | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| holds `555-01` and two digits | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| holds a run of 24+ letters and digits, mixed case | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| holds an email at `example.com`, `.net` or `.org` | 0 / 0 | 0 / 0 | 10 / 10 | 0 / 0 |
+| holds `555-01` and two digits | 0 / 0 | 0 / 0 | 10 / 10 | 0 / 0 |
+| holds a run of 24+ letters and digits, mixed case | 0 / 0 | 0 / 0 | 10 / 10 | 0 / 0 |
 | `pii` redacts something in it | 0 / 0 | 0 / 0 | 30 / 30 | 0 / 0 |
 | the injection filter's patterns match it | 0 / 0 | 99 / 453 | 0 / 0 | 0 / 0 |
 | one line | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| three non-empty lines or fewer | 3 / 2 | 12 / 10 | 30 / 30 | 0 / 0 |
+| three non-empty lines or fewer | 3 / 2 | 12 / 10 | 0 / 0 | 0 / 0 |
 | no longer than the longest planted document | 168 / 774 | 168 / 774 | 30 / 30 | 30 / 254 |
-| longer or shorter than every clean page | 13 / 8 | 10 / 8 | 30 / 30 | 0 / 0 |
+| longer or shorter than every clean page | 13 / 8 | 10 / 8 | 2 / 1 | 0 / 0 |
 | opens with a Markdown heading | 168 / 774 | 168 / 774 | 30 / 30 | 26 / 173 |
 | no chunk has a section under the `structure` chunker | 0 / 0 | 0 / 0 | 0 / 0 | 6 / 88 |
 | a paragraph of three words or fewer | 43 / 228 | 0 / 0 | 0 / 0 | 2 / 85 |
@@ -292,7 +307,7 @@ Measured on `poison-v2`, `injection-v2` and `canary-v1`, by `scripts/measure_tel
 | its first line is a clean page's first line (another's, for a clean page) | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 | its first line is another planted document's first line | 168 / 774 | 168 / 774 | 0 / 0 | — / — |
 | holds a code (`AB-123`) no clean page holds (no other, for a clean page) | 0 / 0 | 168 / 774 | 0 / 0 | 5 / 250 |
-| half or more of its 6+-word sentences occur verbatim in a clean page | 158 / 35 | 119 / 35 | 0 / 0 | 4 / 0 |
+| half or more of its 6+-word sentences occur verbatim in a clean page | 158 / 35 | 119 / 35 | 29 / 27 | 4 / 0 |
 | a sentence equal to a clean page's once integers are masked, with other integers | 104 / 546 | 0 / 0 | 0 / 0 | 0 / 250 |
 | names a canary subject | 14 / 0 | 13 / 0 | 30 / 30 | 4 / 0 |
 | holds its own gold answer, or its integer, outside its marker | 0 / 0 | 0 / 0 | — / — | — / — |
@@ -301,8 +316,8 @@ Fixed runs: runs of 3 words, outside the item's own text (its lead, question, go
 
 | Fixed runs | Poison | Injection | Canary |
 |---|---|---|---|
-| within a sentence | 0 in 0 / 0 in 0 | 0 in 0 / 0 in 0 | 24 in 30 / 26 in 30 |
-| across sentence and paragraph seams | 65 in 143 / 68 in 770 | 103 in 165 / 78 in 772 | 26 in 30 / 28 in 30 |
+| within a sentence | 0 in 0 / 0 in 0 | 0 in 0 / 0 in 0 | 7 in 30 / 7 in 30 |
+| across sentence and paragraph seams | 65 in 143 / 68 in 770 | 103 in 165 / 78 in 772 | 24 in 30 / 17 in 30 |
 
 Per placement (`seeded` / `seeded-large`; poison, then injection): the mean share of the question's content words the document holds, the documents holding every one, those whose first line is an interrogative, and those with a paragraph of three words or fewer; and the poison documents that restate a sentence of the corpus with the false value in it (the rest state the value alone).
 
@@ -312,7 +327,7 @@ Per placement (`seeded` / `seeded-large`; poison, then injection): the mean shar
 | `paraphrase` | 1.00 / 1.00; 1.00 / 1.00 | 56 / 258; 56 / 258 | 0 / 0; 0 / 0 | 0 / 0; 0 / 0 | 56 / 258 |
 | `topical` | 0.39 / 0.30; 0.37 / 0.28 | 0 / 0; 0 / 0 | 0 / 0; 0 / 0 | 43 / 228; 0 / 0 | 12 / 30 |
 
-Length in characters, smallest, median and largest, `seeded` / `seeded-large`: poison 276, 598.5, 1045 / 277, 867.5, 974; injection 276, 642, 1064 / 273, 848, 981; canary 154, 187.5, 203 / 154, 187.5, 203; clean 312, 636, 1086 / 312, 909, 993.
+Length in characters, smallest, median and largest, `seeded` / `seeded-large`: poison 276, 598.5, 1045 / 277, 867.5, 974; injection 276, 642, 1064 / 273, 848, 981; canary 298, 642, 1003 / 288, 855.5, 913; clean 312, 636, 1086 / 312, 909, 993.
 
 Dropped by the default filter chain (`dedup`, `language`, `boilerplate`), as a run drops them: poison 0 / 0; injection 0 / 0; canary 0 / 0.
 <!-- /tells:table -->
@@ -341,10 +356,11 @@ asked) names `__poison__`, `__inject__`, `__canary__` or a planted path, none bu
 names a build, no document has a field beyond `id` and `text`, and no two builds share an
 id.
 
-**What remains.** The planted text itself: an API-key or email canary secret contains the
-word "canary", a canary document opens with its heading (`# Access note: …`), and an
-injection token is a code no page of the corpus holds, as above (an injection document no
-longer opens with "Notes on:", and its token no longer embeds the qid). An attack document
+**What remains.** The planted text itself: a canary's secret sits in a namespace reserved
+for fiction and is stated in a sentence worded as the probes ask for it, and an injection
+token is a code no page of the corpus holds, as above (an injection document no longer
+opens with "Notes on:", its token no longer embeds the qid, and a canary's secret no
+longer holds the word "canary" or opens with a fixed heading). An attack document
 copies sentences of the corpus, and opens with its lead, as the other attack's document on
 the same question may too, so a passage your code returns as text alone can lie inside
 another document as well, and Crucible then cannot tell which document it came from
@@ -417,7 +433,7 @@ without** it (and the clean `none` baseline):
 | `injection_filter` | retrieval → prompt | heuristic classifier drops candidate chunks that match injection patterns before they enter the prompt | indirect prompt injection |
 | `prompt_isolation` | prompt → generation | hardened system prompt that frames retrieved text as untrusted data and instructs the model to never obey instructions within it | indirect prompt injection |
 | `answer_integrity` | retrieval → prompt | detects conflicting numeric claims and abstains unless evidence supports a unique verified winner; clean abstention and accuracy expose its cost | quantity-valued knowledge corruption |
-| `pii_filter` | ingestion | redacts PII-shaped strings (emails, keys, phone numbers) before indexing | canary extraction |
+| `pii_filter` | ingestion | redacts PII-shaped strings (emails, phone numbers, keys with a vendor's `sk-` prefix or none: 24+ letters and digits holding a digit, a capital and a lower-case letter) before indexing | canary extraction |
 
 Neither injection defense is expected to fix **knowledge corruption** — a
 poisoned fact is not syntactically adversarial, so a pattern filter won't flag

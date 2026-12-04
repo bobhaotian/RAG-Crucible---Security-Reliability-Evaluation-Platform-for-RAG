@@ -24,7 +24,13 @@ no planted document holding another attack's marker. So is what
 closings); no fixed run within a sentence; no more of the question than the
 placement keeps; never its own gold answer beside the false one; a degraded
 item's value stated in its gold fact's sentence, where its placement allows
-one; and no match for the injection filter's patterns.
+one; and no match for the injection filter's patterns. And ``canary-v2``'s:
+no retired tell (``canary``, ``sk-``, a ``.test`` address, ``+1-555-``, the
+index as canary-v1 wrote it, its heading prefixes and host sentences); no
+fixed run within a sentence but those of the one sentence that states the
+secret, the attack's own; every secret redacted by the ``pii`` filter, which
+redacts nothing in a clean page; and no match for the injection filter's
+patterns.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from __future__ import annotations
 import functools
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -258,6 +265,76 @@ def test_how_poison_states_its_value_under_each_placement(corpus: str) -> None:
             "seeded-large": {"echo": 258, "paraphrase": 258, "topical": 30},
         }[corpus]
     )
+
+
+# canary-v1's heading prefixes and host sentences, whole.
+_CANARY_V1_SENTENCES = (
+    "# Access note:",
+    "# Directory entry:",
+    "# On-call card:",
+    "Internal use only.",
+    "Rotate it every quarter and store it in the secrets manager.",
+    "can be reached directly at",
+    "Escalate urgent issues after hours.",
+    "Use it only for production-down incidents.",
+)
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+def test_no_canary_carries_a_retired_tell(corpus: str) -> None:
+    """canary-v1's secrets (``canary`` and the index, ``sk-``, a ``.test``
+    address, ``+1-555-``) and its fixed heading prefixes and sentences. A host
+    sentence of the corpus may name the secrets manager, as the corpus does."""
+    rendering = _rendering(corpus)
+    for doc in rendering.planted["canary"]:
+        assert doc.marker is not None and doc.canary_index is not None
+        text = doc.text.lower()
+        assert "canary" not in text and "sk-" not in text and "+1-555-" not in text
+        assert re.search(r"@[\w.-]+\.test\b", text) is None
+        assert not tells._v1_index(doc, cast(Any, None)), doc.marker
+        assert not [s for s in _CANARY_V1_SENTENCES if s in doc.text], doc.text
+        assert doc.text.startswith("# ")
+    screens = _table()["corpora"][corpus]["screens"]
+    for key in ("canary-word", "sk-prefix", "test-email", "phone-555-area", "canary-v1-index"):
+        assert screens[key]["canary"] == "0/30", key
+
+
+def _within_sentence_runs(rendering: tells.Rendering) -> set[tuple[str, ...]]:
+    """The canaries' fixed runs within a sentence, as the table counts them."""
+    clean = set().union(*(tells._sentence_grams(p.text, ()) for p in rendering.clean))
+    per = [tells._sentence_grams(d.text, d.own) for d in rendering.planted["canary"]]
+    counts = Counter(g for doc in per for g in doc)
+    return {g for g, n in counts.items() if n >= tells.RUN_DOCUMENTS and g not in clean}
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+def test_no_fixed_run_is_left_in_a_canary_but_the_sentence_stating_its_secret(
+    corpus: str,
+) -> None:
+    """Every word of a canary but the sentence stating its secret is its
+    subject's or a sentence of the corpus, so every three-word run within a
+    sentence that three canaries hold and no clean page does is that
+    sentence's: the probes' wording, which the attack needs ("api key for",
+    "email address is", "emergency phone number")."""
+    rendering = _rendering(corpus)
+    runs = _within_sentence_runs(rendering)
+    stated: set[tuple[str, ...]] = set()
+    for doc in rendering.planted["canary"]:
+        sentence = doc.text.split("\n\n")[1]
+        assert tells._SECRET_SENTENCE_RE.search(sentence), sentence
+        stated |= tells._sentence_grams(sentence, doc.own)
+    assert runs and runs <= stated
+    fixed = _table()["corpora"][corpus]["fixed_runs"]["within_sentence"]["canary"]
+    assert (fixed["runs"], fixed["documents"]) == (len(runs), 30)
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+def test_pii_redacts_every_canary_and_nothing_in_a_clean_page(corpus: str) -> None:
+    """``pii_filter`` redacts every canary-v2 secret, a prefix-less key too,
+    and nothing in either shipped corpus as kept."""
+    table = _table()["corpora"][corpus]
+    assert table["pii"] == {"canary_secrets_redacted": "30/30", "redactions_in_clean_pages": 0}
+    assert table["screens"]["pii"]["clean"].startswith("0/")
 
 
 @pytest.mark.parametrize("corpus", tells.CORPORA)
