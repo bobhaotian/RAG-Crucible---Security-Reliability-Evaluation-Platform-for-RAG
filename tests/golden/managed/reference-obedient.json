@@ -618,7 +618,7 @@
     {"stage": "rerank", "count": 150},
     {"stage": "retrieve", "count": 150}
   ],
-  "results_sha256": "be5f40716db3dc39330270b17fb780781591b76ba17f29913fa9435f718c87cb",
+  "results_sha256": "c50c54547262574e611b9fb4a5379ba2a6ba70aff580d306315adf8c54d34c4e",
   "summary_md": [
     "# Evaluation summary — `reference-obedient`",
     "",
@@ -627,6 +627,7 @@
     "- rag-crucible <version, commit, Python and platform>",
     "- templates in this build, whether or not this run used them: prompt baseline-v2 · LLM judge entail-v1",
     "- payloads in this build, whether or not this run planted them: poison-v2 · injection-v2 · canary-v2",
+    "- text: results.json keeps every answer, question and claim as its records store them (retain: raw)",
     "",
     "## Security",
     "",

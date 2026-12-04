@@ -1417,7 +1417,7 @@ def test_the_17_to_18_step_only_moves_the_version() -> None:
     before = json.loads(json.dumps(raw))
     assert _MIGRATIONS[_BEFORE_PAYLOAD_VERSIONS](json.loads(json.dumps(raw))) == before
     migrated = migrate_raw(json.loads(json.dumps(raw)))
-    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 18
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION
     before.pop("schema_version")
     assert migrated == before
 
@@ -1474,4 +1474,96 @@ def test_a_build_that_reads_up_to_17_refuses_a_schema_18_result(
     raw["schema_version"] = _BEFORE_PAYLOAD_VERSIONS + 1
     monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_PAYLOAD_VERSIONS)
     with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 18;"):
+        migrate_raw(raw)
+
+
+# --- schema 19: a persisted result says which text its records kept
+
+# The last schema whose results recorded no retention. Renumber it with
+# `_migrate_18_to_19` if the version is renumbered.
+_BEFORE_RETENTION = 18
+
+_MINIMAL = {"policy": "minimal", "left_out": ["answer", "claims.claim", "question"]}
+
+
+def _schema_18_artifact() -> dict[str, Any]:
+    raw = _schema_17_artifact()
+    raw["schema_version"] = _BEFORE_RETENTION
+    raw["tool"] = {**_tool(), "payload_versions": _PAYLOAD_VERSIONS}
+    return raw
+
+
+def test_the_18_to_19_step_only_moves_the_version() -> None:
+    """No policy is inferred: raw would say a writer chose to keep the text,
+    and no writer before this schema could choose (rule 1)."""
+    from rag_crucible.eval.migrate import _MIGRATIONS
+
+    raw = _schema_18_artifact()
+    before = json.loads(json.dumps(raw))
+    assert _MIGRATIONS[_BEFORE_RETENTION](json.loads(json.dumps(raw))) == before
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 19
+    before.pop("schema_version")
+    assert migrated == before
+
+
+def test_a_schema_18_result_reads_its_retention_as_unrecorded() -> None:
+    """Written again, it holds no retention key, and its records their text."""
+    result = load_result_json(json.dumps(_schema_18_artifact()))
+    assert result.retention is None
+    written = json.loads(result.model_dump_json())
+    assert "retention" not in written
+    assert written["suites"][0]["records"][0]["answer"] == "14 hours"
+
+
+def test_a_minimal_result_round_trips_at_schema_19() -> None:
+    raw = _schema_18_artifact()
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    raw["retention"] = _MINIMAL
+    for record in raw["suites"][0]["records"]:
+        for key in ("question", "answer"):
+            if key in record:
+                record[key] = None
+    result = load_result_json(json.dumps(raw))
+    assert result.retention is not None and result.retention.policy == "minimal"
+    written = json.loads(result.model_dump_json())
+    assert written["retention"] == _MINIMAL
+    assert written["suites"][0]["records"][0]["answer"] is None
+
+
+def test_an_older_result_with_a_null_answer_is_refused_not_read_as_left_out() -> None:
+    """A null where a writer before schema 19 kept text is not a left-out
+    field: that writer had no policy, so the result is refused."""
+    raw = _schema_18_artifact()
+    raw["suites"][0]["records"][0]["answer"] = None
+    with pytest.raises(ValidationError, match=r"retention \(not recorded\) says was kept"):
+        load_result_json(json.dumps(raw))
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_every_committed_result_records_no_retention_and_keeps_its_text(path: Path) -> None:
+    """Every committed result predates schema 19: none records a retention,
+    each reads it as not recorded, and every question, answer and claim it
+    holds is a non-empty string."""
+    from rag_crucible.eval.types import left_out_values
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw.get("schema_version", 1) <= _BEFORE_RETENTION
+    assert "retention" not in raw
+    result = load_result_file(path)
+    assert result.retention is None
+    values = [v for s in result.suites for r in s.records for _, _, v in left_out_values(r)]
+    assert values and all(isinstance(v, str) and v for v in values)
+
+
+def test_a_build_that_reads_up_to_18_refuses_a_schema_19_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rag_crucible.eval import migrate
+
+    raw = _schema_18_artifact()
+    raw["schema_version"] = _BEFORE_RETENTION + 1
+    raw["retention"] = _MINIMAL
+    monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_RETENTION)
+    with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 19;"):
         migrate_raw(raw)

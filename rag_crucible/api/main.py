@@ -26,6 +26,11 @@ claims the run (``rag_crucible.targets.urlpolicy.api_refusal``).
 Trusted-local only: there is no authentication. Any client that reaches the
 API can make the worker read any directory the worker can read, get its text
 back in the run's records, and spend the server's provider credentials.
+
+The result store keeps every answer and question in full, which
+``GET /runs/{id}/records`` returns; the report folder a worker writes for a run
+(``results/<spec>/<run id>/``) leaves them out (``--retain minimal``,
+``rag_crucible.eval.retention``).
 """
 
 from __future__ import annotations

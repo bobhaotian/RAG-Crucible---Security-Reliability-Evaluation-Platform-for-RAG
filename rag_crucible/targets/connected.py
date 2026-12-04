@@ -129,11 +129,14 @@ MIXED_PREFIX_NOTE = (
     "resolutions, so no passage was attributed by its id; set target.id_prefix to the one "
     "your corpus sits under"
 )
-CUT_NOTE = "{answers} answer(s) stored cut at {chars} characters{claims}; each was scored whole"
-CLAIMS_CUT = (
-    ", and {claims} claim(s) read from them cut so an answer's claims keep {chars} characters "
-    "together"
+# A record keeps at most ANSWER_CHARS of an answer, and of its claims
+# together. Worded as what a record keeps, not as what was stored: a copy
+# written minimal (result schema 19) stores no answer at all.
+CUT_NOTE = (
+    "{answers} answer(s) longer than {chars} characters{claims}: a record keeps at most "
+    "{chars} characters of one; each was scored whole"
 )
+CLAIMS_CUT = ", and {claims} claim(s) read from them that run past {chars} characters together"
 
 
 class ConnectedTarget:

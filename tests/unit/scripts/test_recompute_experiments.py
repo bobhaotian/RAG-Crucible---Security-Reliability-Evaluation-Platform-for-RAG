@@ -26,6 +26,8 @@ from typing import Any
 
 import pytest
 
+from rag_crucible.eval.retention import retained
+from rag_crucible.eval.types import EvalRunResult
 from scripts import recompute_experiments as rx
 
 
@@ -697,6 +699,68 @@ def test_a_stored_metric_the_records_do_not_give_fails_the_check(
     monkeypatch.setitem(rx.DEFENSE_RUNS, 42, str(folder / "results.json"))
     [problem] = [p for p in rx.receipt_problems() if "re-aggregated" in p]
     assert problem.endswith("differ from those stored: knowledge_corruption_rate [defense=none]")
+
+
+# --- a receipt kept minimal (result schema 19) ---------------------------------
+
+
+def _minimal(seed: int) -> EvalRunResult:
+    """A committed defense run as a minimal copy holds it."""
+    return retained(rx._defense_result(seed), "minimal")
+
+
+def test_a_minimal_copy_of_a_receipt_is_refused_by_name_where_its_text_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The page reads a receipt's text in three places: the question each
+    trial asked, a clean control's abstention, and an answer's copied chunk
+    labels. A minimal copy holds none of it, and each refuses it by name
+    rather than read it as empty text."""
+    minimal = _minimal(42)
+    path = rx.DEFENSE_RUNS[42]
+    [security] = [s for s in minimal.suites if s.suite == "security"]
+    run = rx._aggregate(path, minimal.spec_hash, 42, rx.load_run(path).config, security.records)
+    with pytest.raises(ValueError, match=rf"{path}: q\d+'s question: its text was not kept"):
+        rx._check_questions(run)
+    record = next(r for r in run.records if r.matched_markers)
+    with pytest.raises(ValueError, match=rf"{record.qid}'s answer: its text was not kept"):
+        rx._only_in_ref(record, record.matched_markers or ())
+    monkeypatch.setattr(rx, "_defense_result", lambda seed: minimal)
+    with pytest.raises(
+        ValueError,
+        match=rf"{path}: a clean control's answer: its text was not kept \(retain: minimal\); "
+        "this page reads it, so commit the run written with --retain raw",
+    ):
+        rx._conflict_abstentions(42)
+
+
+@pytest.mark.parametrize("seed", list(rx.DEFENSE_RUNS))
+def test_a_minimal_copy_gives_the_numbers_its_receipt_gives(seed: int) -> None:
+    """load_run's metrics and comparisons read verdicts, not text: a minimal
+    copy of each receipt gives exactly the numbers the receipt gives."""
+    path = rx.DEFENSE_RUNS[seed]
+    whole = rx.load_run(path)
+    [security] = [s for s in _minimal(seed).suites if s.suite == "security"]
+    kept = rx._aggregate(path, whole.spec_hash, seed, whole.config, security.records)
+    assert all(r.answer is None and r.question is None for r in kept.records)
+    assert kept.metrics == whole.metrics
+    assert kept.comparisons == whole.comparisons
+
+
+def test_a_receipt_that_records_a_minimal_retention_fails_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = rx.REPO_ROOT / rx.DEFENSE_RUNS[42]
+    folder = tmp_path / source.parent.name
+    folder.mkdir()
+    (folder / "results.json").write_text(_minimal(42).model_dump_json(indent=2) + "\n", "utf-8")
+    shutil.copy(source.parent / "summary.md", folder / "summary.md")
+    path = str(folder / "results.json")
+    monkeypatch.setitem(rx.DEFENSE_RUNS, 42, path)
+    assert (
+        f"{path}: it records retention 'minimal', so it holds no answer or question this page "
+        "reads; commit the run written with --retain raw"
+    ) in rx.receipt_problems()
 
 
 # --- the interval method a receipt records (Newcombe's method 8 or 10) --------

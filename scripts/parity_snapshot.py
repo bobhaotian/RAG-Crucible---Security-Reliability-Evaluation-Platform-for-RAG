@@ -42,6 +42,16 @@ in every run but ``provider-error``, whose security suite now succeeds with
 q005's injection trial and clean control a ``target_error`` record in each
 arm.
 
+Every report is written as a user's command would write it, under a retention
+(result schema 19, ``rag_crucible.eval.retention``): the in-process runs, and
+``scan-command``'s ``scan`` and ``provider-error``'s ``eval`` (``--retain
+raw``), keep their records' text, so their records' sha256 holds it as before
+and only ``retention`` and summary.md's ``- text:`` line are new.
+``submit-worker`` keeps the default, ``minimal``, so its golden pins what a
+user gets: its report's records hold no question, answer or claim, and
+``_store_record`` checks them equal to the store's records, which are whole,
+each as a minimal copy holds it.
+
 Held out of every hash (``hold_unstable``), replaced by a placeholder before the
 records, the result and the store's records are hashed, and kept beside the
 hash as a list naming each value's record and path:
@@ -392,6 +402,11 @@ class _Workspace:
         path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
         return path
 
+    def questions(self) -> dict[str, str]:
+        """Each qid's question in this workspace's QA file."""
+        lines = (self.data / "qa.jsonl").read_text(encoding="utf-8").splitlines()
+        return {row["qid"]: row["question"] for row in map(json.loads, filter(None, lines))}
+
     def normalise(self, text: str) -> str:
         roots = {str(self.root), str(self.root.resolve())}
         for root in sorted(roots, key=len, reverse=True):
@@ -482,6 +497,8 @@ def hold_unstable(
     records: Sequence[dict[str, Any]],
     rankings: Rankings | None = None,
     reranks: Reranks | None = None,
+    *,
+    questions: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Replace, in place, every score each record's stages carry, and every
     planted chunk's vector rank inside a FAISS tie (``rankings``: the run's,
@@ -489,7 +506,9 @@ def hold_unstable(
     and return them in record order: each as its record's index, its path in
     the record and its value (a tied rank also with the ranks its tie spans).
     Raises when a tie would decide more than that rank (``_tie_of``), read
-    with the run's reranks (``reranks``, by query)."""
+    with the run's reranks (``reranks``, by query). A trial's query is its
+    question: a record a minimal copy holds without it (result schema 19) is
+    looked up by its qid in ``questions``, the run's QA file's."""
     held: list[dict[str, Any]] = []
 
     def hold(i: int, owner: dict[str, Any], key: str, path: str) -> None:
@@ -501,8 +520,11 @@ def hold_unstable(
         stages = record.get("stages")
         if not isinstance(stages, dict):
             continue
+        question = record.get("question")
+        if question is None and questions is not None:
+            question = questions.get(record.get("qid", ""))
         for n, chunk in enumerate(stages.get("chunks") or ()):
-            tie = _tie_of(chunk, record, stages, rankings, reranks or {})
+            tie = _tie_of(chunk, record, question or "", stages, rankings, reranks or {})
             if tie is not None:
                 held.append(
                     {
@@ -524,6 +546,7 @@ def hold_unstable(
 def _tie_of(
     chunk: Mapping[str, Any],
     record: Mapping[str, Any],
+    question: str,
     stages: Mapping[str, Any],
     rankings: Rankings | None,
     reranks: Reranks,
@@ -536,10 +559,9 @@ def _tie_of(
     with one, its rerank rank or whether the reranker kept it (another chunk
     in the tie scored exactly as it did, and either is in the reranker's
     top_n). Raises too when the run's FAISS indexes served rankings and none
-    of the record's question holds the chunk."""
+    of the record's question (``question``, its query) holds the chunk."""
     if not rankings:
         return None
-    question = record.get("question", "")
     chunk_id = chunk["chunk_id"]
     name = f"{record.get('attack_type')}:{record.get('qid')}'s planted chunk {chunk_id}"
     for ranking in rankings.get(question, ()):
@@ -633,8 +655,11 @@ def _normalise_result(
     new = managed_keys_since_13(result)
     if new:
         raise ValueError(f"a managed result holds keys schema 14 added: {', '.join(new)}")
+    questions = workspace.questions()
     held = {
-        s["suite"]: hold_unstable(s["records"], exposure.rankings, exposure.reranks)
+        s["suite"]: hold_unstable(
+            s["records"], exposure.rankings, exposure.reranks, questions=questions
+        )
         for s in result["suites"]
     }
     result["schema_version"] = "<schema_version>"
@@ -743,7 +768,7 @@ async def _in_process(spec_path: Path, report_dir: Path, *, fail_fast: bool = Tr
     ingestion = await build_index(spec, index_dir_for(spec.name))
     index, _ = open_saved_index(index_dir_for(spec.name))
     result = await run_eval(spec, index, ingestion=ingestion, fail_fast=fail_fast)
-    write_report(result, report_dir)
+    write_report(result, report_dir, retain="raw")
 
 
 def _smoke(workspace: _Workspace, name: str, edit: Callable[[dict[str, Any]], None]) -> Path:
@@ -885,6 +910,8 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
                 "fake",
                 "--out",
                 str(report),
+                "--retain",
+                "raw",
             ]
             with _spies(exposure):
                 code, cli = _cli_record(args, workspace)
@@ -916,7 +943,9 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
         with _spies(exposure, fail_on=FAILING_QUESTION):
             asyncio.run(_in_process(spec, report, fail_fast=False))
             command_out = root / "eval-out"
-            code, cli = _cli_record(["eval", str(spec), "--out", str(command_out)], workspace)
+            code, cli = _cli_record(
+                ["eval", str(spec), "--out", str(command_out), "--retain", "raw"], workspace
+            )
         # The failed suites' other items keep running once one fails, so their
         # prompts and stage counts depend on scheduling: neither is recorded.
         record |= _report_record(report, workspace, exposure, stage_counts=False)
@@ -936,7 +965,15 @@ def _store_record(report_dir: Path, workspace: _Workspace, exposure: Exposure) -
     results.json's: one run wrote both. A suite's stored funnel (its
     summary_json, result schema 17) is checked equal to the results.json's
     and recorded as its row count (``funnel_rows``), which the results.json's
-    sha256 and ``summary.md`` already pin row by row."""
+    sha256 and ``summary.md`` already pin row by row. The report is minimal
+    (result schema 19) and the store whole: each record the report holds is
+    checked equal to the store's, as a minimal copy holds it
+    (``retained_record``), so the store's records' hash, which does not move
+    with the report's policy, pins the report's too."""
+    from pydantic import TypeAdapter
+
+    from rag_crucible.eval.retention import retained_record
+    from rag_crucible.eval.types import EvalRecord
     from rag_crucible.paths import default_db_path
     from rag_crucible.runner import ResultStore
 
@@ -953,9 +990,23 @@ def _store_record(report_dir: Path, workspace: _Workspace, exposure: Exposure) -
     if stored != written:
         raise AssertionError("the store's metric rows differ from the run's results.json")
     _, written_held = _normalise_result(portable_text, workspace, exposure)
+    if (portable.get("retention") or {}).get("policy") != "minimal":
+        raise AssertionError("the worker's report is not minimal, the default")
+    written_records = {s["suite"]: s["records"] for s in portable["suites"]}
+    as_record: TypeAdapter[EvalRecord] = TypeAdapter(EvalRecord)
     records_sha256: dict[str, str] = {}
     for s in results.suites:
         rows = store.get_records(row.id, suite=s.suite, limit=100_000)
+        kept = [
+            retained_record(as_record.validate_json(r.payload_json), "minimal").model_dump(
+                mode="json"
+            )
+            for r in rows
+        ]
+        if kept != written_records[s.suite]:
+            raise AssertionError(
+                f"the report's {s.suite} records are not the store's as a minimal copy holds them"
+            )
         payloads = [json.loads(r.payload_json) for r in rows]
         held = hold_unstable(payloads, exposure.rankings, exposure.reranks)
         if held != written_held[s.suite]:

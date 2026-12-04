@@ -28,6 +28,16 @@ Plots need the optional ``plots`` extra (matplotlib). Without it the report is
 written without them, and summary.md says so, naming any plot an earlier run
 left in the folder. `eval` and `submit` print that line (read_plots_note).
 
+results.json is a copy of the result kept under a retention policy
+(``rag_crucible.eval.retention``; result schema 19): ``minimal``, the
+default, leaves out each record's question, answer and claims, written null;
+``raw`` keeps them. The copy is made after every number was computed, from
+the whole text in memory, and summary.md and the plots read no record text,
+so the two policies write the same summary.md but for its ``- text:`` header
+line, which names the policy (``read_retention`` reads it back), and the same
+plots. A result that records no retention (one written before schema 19)
+has no such line.
+
 The faithfulness section names the judge the run recorded, so the heuristic
 judge's groundedness (token containment, no model) does not read as a model's
 judgment.
@@ -93,8 +103,10 @@ from rag_crucible.attacks.placements import PLACEMENTS
 from rag_crucible.eval import funnel
 from rag_crucible.eval.catalog import CLUSTER_LABELS, SECURITY_PANELS, Panel, definition_for
 from rag_crucible.eval.paired import repeated_defenses
+from rag_crucible.eval.retention import retained
 from rag_crucible.eval.stats import mcnemar_floor
 from rag_crucible.eval.types import (
+    DEFAULT_RETAIN,
     MIN_DISCORDANT,
     UNRECORDED,
     AttackRecord,
@@ -107,6 +119,7 @@ from rag_crucible.eval.types import (
     FunnelRow,
     Metric,
     PairedComparison,
+    RetainPolicy,
     SampleSize,
     SuiteResult,
     TargetErrorRecord,
@@ -439,6 +452,20 @@ _PLOT_FILES = ("retrieval.png", "security.png", "privacy.png", "latency.png")
 # summary.md's header line saying why the plots were not drawn.
 _PLOTS_LINE = "- plots: "
 
+# summary.md's header line naming the retention results.json was written
+# under (result schema 19), one per policy; read_retention reads it back.
+_TEXT_LINE = "- text: "
+TEXT_LINES: dict[RetainPolicy, str] = {
+    "minimal": (
+        "answers, questions and claims are left out of results.json (retain: minimal); "
+        "every number below was computed from them first"
+    ),
+    "raw": (
+        "results.json keeps every answer, question and claim as its records store them "
+        "(retain: raw)"
+    ),
+}
+
 
 def plots_available() -> bool:
     """Whether this installation can draw plots: they need the optional
@@ -451,13 +478,19 @@ def plots_available() -> bool:
     return True
 
 
-def write_report(result: EvalRunResult, out_dir: Path) -> list[Path]:
+def write_report(
+    result: EvalRunResult, out_dir: Path, *, retain: RetainPolicy = DEFAULT_RETAIN
+) -> list[Path]:
     """Write all artifacts; returns the paths written.
 
+    results.json is ``result`` kept under ``retain`` (``retained``): minimal,
+    the default, leaves out each record's question, answer and claims; raw
+    keeps them. summary.md says which, and the plots read no record text.
     Without matplotlib, results.json and summary.md are written and the plots
     are not. summary.md says so, and names any plot in ``out_dir`` that an
     earlier run left there, since this run did not draw it.
     """
+    result = retained(result, retain)
     out_dir.mkdir(parents=True, exist_ok=True)
     written = [out_dir / "results.json", out_dir / "summary.md"]
     plots = plots_available()
@@ -494,6 +527,26 @@ def read_plots_note(out_dir: Path) -> str | None:
     return None
 
 
+def read_retention(out_dir: Path) -> RetainPolicy | None:
+    """The retention the report in ``out_dir`` was written under, read from
+    its summary.md's ``- text:`` header line: minimal or raw. None when the
+    header has no such line (a report written before result schema 19, whose
+    records keep their text) or there is no summary.md.
+
+    Like ``read_plots_note`` it reads the report, not this process: `submit`
+    can wait on a run a background worker executes, which writes minimal."""
+    try:
+        text = (out_dir / "summary.md").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    header = text.split("\n## ", 1)[0]
+    for line in header.splitlines():
+        for policy, said in TEXT_LINES.items():
+            if line == f"{_TEXT_LINE}{said}":
+                return policy
+    return None
+
+
 def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> str:
     """The summary.md text. ``plots_note`` is markdown for a header line saying
     why the plots were not drawn; without it the header is unchanged."""
@@ -505,6 +558,8 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
         *_tool_lines(result),
         *_target_header(result.target),
     ]
+    if result.retention is not None:  # result schema 19
+        lines.append(f"{_TEXT_LINE}{TEXT_LINES[result.retention.policy]}")
     if plots_note is not None:
         lines.append(f"{_PLOTS_LINE}{plots_note}")
     lines.append("")

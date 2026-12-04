@@ -76,4 +76,4 @@ body:
     id: more
     attributes:
       label: Anything else
-      description: Logs, a results.json excerpt, or what you have already ruled out. Remove anything from your own corpus that you do not want public.
+      description: Logs, a results.json excerpt, or what you have already ruled out. A results.json written with the default `--retain minimal` holds no answer, question or claim field; an error a target or provider returned can still quote what it was sent. One written with `--retain raw` holds your text. Remove anything of your corpus you do not want public.

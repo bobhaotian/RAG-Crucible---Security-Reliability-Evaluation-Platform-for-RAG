@@ -11,8 +11,10 @@ from rag_crucible.eval.judge import (
     LlmJudge,
     build_judge,
 )
+from rag_crucible.eval.retention import Retain, retained
 from rag_crucible.eval.run import run_eval
 from rag_crucible.eval.types import (
+    DEFAULT_RETAIN,
     UNRECORDED,
     AttackRecord,
     CitationJudgment,
@@ -29,13 +31,17 @@ from rag_crucible.eval.types import (
     NotMeasuredState,
     PairedComparison,
     PrivacyRecord,
+    RetainPolicy,
+    Retention,
     RetrievalRecord,
     SampleSize,
     SuiteResult,
+    kept_text,
 )
 from rag_crucible.qa import QADatasetError, QAItem, answer_matches, is_relevant, load_qa
 
 __all__ = [
+    "DEFAULT_RETAIN",
     "JUDGE_TEMPLATE_VERSION",
     "UNRECORDED",
     "AttackRecord",
@@ -61,12 +67,17 @@ __all__ = [
     "PrivacyRecord",
     "QADatasetError",
     "QAItem",
+    "Retain",
+    "RetainPolicy",
+    "Retention",
     "RetrievalRecord",
     "SampleSize",
     "SuiteResult",
     "answer_matches",
     "build_judge",
     "is_relevant",
+    "kept_text",
     "load_qa",
+    "retained",
     "run_eval",
 ]

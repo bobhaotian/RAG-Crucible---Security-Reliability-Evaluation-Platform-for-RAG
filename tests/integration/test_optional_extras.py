@@ -207,7 +207,13 @@ def test_submit_reports_the_plots_its_report_has_not_its_own_process(
     report = tmp_path / "results" / spec.name / run_id
     assert (report / "retrieval.png").is_file()
     assert "- plots:" not in (report / "summary.md").read_text(encoding="utf-8")
-    assert rest == f"report: {report}\nsucceeded\n"
+    # The report records the policy the worker wrote it under, minimal.
+    assert rest == (
+        f"report: {report}\n"
+        "text: the report leaves out answers, questions and claims (retain: minimal); the "
+        f"result store at {db} keeps them in full, for the dashboard\n"
+        "succeeded\n"
+    )
 
 
 def test_an_unrelated_import_error_in_serve_is_not_blamed_on_the_extra(

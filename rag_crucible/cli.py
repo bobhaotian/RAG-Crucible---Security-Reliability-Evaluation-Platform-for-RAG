@@ -43,6 +43,16 @@ indexed, is optional for one: it only checks retrieval labels. Security and
 privacy are skipped for it. An HTTP target's URL is disclosed and classified as
 any destination is: a remote one needs ``--yes`` (or a yes at a terminal), a
 loopback one does not. ``submit`` queues an HTTP target's spec as any other.
+
+What a written ``results.json`` keeps of each record's text is ``--retain``
+(``rag_crucible.eval.retention``): ``minimal``, the default, leaves out every
+answer, question and claim after every number was computed from them; ``raw``
+keeps them. ``eval``, ``scan`` and ``submit`` print a ``text:`` line saying
+which (``submit`` reads it back from the report it wrote, and names the result
+store, which keeps every record whole), and a ``note:`` when a raw report, the
+index or the result store sits in a git checkout that does not ignore it.
+``submit --retain raw`` runs only in this process: it is refused with
+``--queue-only`` and when the spec matches a run already queued.
 """
 
 from __future__ import annotations
@@ -52,6 +62,7 @@ import contextlib
 import os
 import shlex
 import signal
+import subprocess
 import sys
 import threading
 from collections.abc import Callable, Collection, Iterator, Sequence
@@ -79,10 +90,12 @@ from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
 from rag_crucible.eval.report import (
     describe_suite,
     read_plots_note,
+    read_retention,
     short_samples,
     target_line,
     write_report,
 )
+from rag_crucible.eval.retention import Retain
 from rag_crucible.eval.run import TargetAcknowledgements, namespaces_line, open_target
 from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.extras import install_hint
@@ -131,7 +144,7 @@ from rag_crucible.scan import (
     target_scan_name,
     target_scan_spec,
 )
-from rag_crucible.targets.connected import ConnectedTarget
+from rag_crucible.targets.connected import ANSWER_CHARS, ConnectedTarget
 from rag_crucible.targets.errors import TargetError, TargetLoadError
 from rag_crucible.targets.importer import code_sha256
 from rag_crucible.targets.lab import LabTarget
@@ -164,10 +177,114 @@ YesOption = Annotated[
 
 def _store(db: Path | None) -> ResultStore:
     try:
-        return ResultStore(db if db is not None else default_db_path())
+        return ResultStore(_db_path(db))
     except StoreSchemaError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
+
+
+def _db_path(db: Path | None) -> Path:
+    """The result store ``_store(db)`` opens: ``--db``, else ``default_db_path()``."""
+    return db if db is not None else default_db_path()
+
+
+_RETAIN_HELP = (
+    "What results.json keeps of each record's text. minimal (the default) leaves out "
+    "answers, questions and claims after every number is computed from them; raw keeps them. "
+    "The numbers are the same either way."
+)
+RetainOption = Annotated[Retain, typer.Option("--retain", help=_RETAIN_HELP)]
+SubmitRetainOption = Annotated[
+    Retain,
+    typer.Option(
+        "--retain",
+        help=_RETAIN_HELP
+        + " raw applies only to a run this command executes: not with --queue-only, nor to a "
+        "run already queued that it would attach to. The result store keeps every record "
+        "whole either way.",
+    ),
+]
+
+# What eval and scan print after "wrote:", by the policy results.json was
+# written under.
+_TEXT_LINES = {
+    Retain.minimal: (
+        "text: left out of results.json: answers, questions and claims (retain: minimal); "
+        "every number was computed from them first. --retain raw keeps them"
+    ),
+    Retain.raw: (
+        "text: results.json keeps every answer, question and claim as its records store them "
+        "(retain: raw), so it holds text from your documents"
+    ),
+}
+
+_GIT_TIMEOUT_S = 10.0
+
+
+def _git_exposure(path: Path) -> Path | None:
+    """The git checkout ``path`` sits in when git would not ignore it there,
+    so ``git add`` would take it in; None when it is in no checkout, is
+    ignored there, or git cannot say (no git, an error, a hang). ``path`` need
+    not exist yet. Read-only: as ``rag_crucible.eval.manifest`` runs git, with
+    ``GIT_OPTIONAL_LOCKS=0`` and a timeout."""
+    absolute = _absolute(path)
+    probe = absolute
+    while not probe.is_dir():
+        if probe.parent == probe:
+            return None
+        probe = probe.parent
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(probe), *args],
+            capture_output=True,
+            text=True,
+            timeout=_GIT_TIMEOUT_S,
+            check=False,
+            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+        )
+
+    try:
+        top = git("rev-parse", "--show-toplevel")
+        if top.returncode != 0 or not top.stdout.strip():
+            return None
+        # check-ignore exits 0 when the path is ignored, 1 when it is not, and
+        # 128 on an error (a path outside the checkout, say): only 1 is noted.
+        ignored = git("check-ignore", "-q", "--", str(absolute))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(top.stdout.strip()) if ignored.returncode == 1 else None
+
+
+def _note_exposure(path: Path, holds: str) -> None:
+    """``note:`` on stderr when ``path`` sits in a git checkout that does not
+    ignore it; ``holds`` says what it holds."""
+    checkout = _git_exposure(path)
+    if checkout is not None:
+        typer.echo(
+            f"note: {_absolute(path)} {holds} and is inside the git checkout {checkout}, not "
+            "ignored there, so `git add` would commit it",
+            err=True,
+        )
+
+
+def _say_index_exposure(spec: RunSpec) -> None:
+    """The managed run's FAISS index folder holds every chunk's text, under
+    either policy. A target builds no index of Crucible's, and a Qdrant
+    index's chunks sit in its server, not the folder."""
+    if spec.target is None and spec.managed_index.store == "faiss":
+        _note_exposure(index_dir_for(spec.name), "is the index, which holds every chunk's text,")
+
+
+def _say_retention(result: EvalRunResult, retain: Retain, out_dir: Path) -> None:
+    """The ``text:`` line ``eval`` and ``scan`` print after ``wrote:``, and,
+    for a raw report in a checkout that would commit it, a ``note:``."""
+    line = _TEXT_LINES[retain]
+    if retain is Retain.raw and result.target is not None and result.target.kind == "http":
+        line += f"; an HTTP target's answers are kept up to {ANSWER_CHARS} characters"
+    typer.echo(line)
+    if retain is Retain.raw:
+        _note_exposure(out_dir, "holds every answer, question and claim (retain: raw)")
 
 
 AllowStoreOption = Annotated[
@@ -440,9 +557,12 @@ def eval_command(
     ] = None,
     yes: YesOption = False,
     allow_store: AllowStoreOption = None,
+    retain: RetainOption = Retain.minimal,
 ) -> None:
     """Run the spec's evaluation suites; write results.json, summary.md, plots.
 
+    results.json leaves out every answer, question and claim unless
+    ``--retain raw``; every number is computed from them first either way.
     A spec with a target (your own RAG): prints the code notice and the
     disclosure, imports your code, checks what it imports, runs the isolation
     probe, and then the suites on your own system."""
@@ -450,7 +570,9 @@ def eval_command(
     _require_runnable_suites_or_exit(spec)
     if spec.target is not None:
         _refuse_allow_store_for_connected(spec, allow_store)
-        _eval_target(spec, spec_path, out, yes=yes, allow_store=_store_names(allow_store))
+        _eval_target(
+            spec, spec_path, out, yes=yes, allow_store=_store_names(allow_store), retain=retain
+        )
         return
     _refuse_allow_store_without_target(spec, allow_store)
     _disclose_or_exit(spec, "eval", yes=yes)
@@ -463,9 +585,11 @@ def eval_command(
     out_dir = out if out is not None else Path("results") / spec.name
 
     result = _evaluate_or_exit(spec, index, ingestion)
-    written = write_report(result, out_dir)
+    written = write_report(result, out_dir, retain=retain.value)
     _print_suites(result)
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
+    _say_retention(result, retain, out_dir)
+    _say_index_exposure(spec)
     _say_why_no_plots(out_dir)
 
 
@@ -529,7 +653,13 @@ def _say(line: str) -> None:
 
 
 def _eval_target(
-    spec: RunSpec, spec_path: Path, out: Path | None, *, yes: bool, allow_store: frozenset[str]
+    spec: RunSpec,
+    spec_path: Path,
+    out: Path | None,
+    *,
+    yes: bool,
+    allow_store: frozenset[str],
+    retain: Retain,
 ) -> None:
     """Run a spec with a target: open it (``open_target``: the code notice, the
     disclosure, the import, the SDK scan and the store gate, the isolation probe,
@@ -541,9 +671,10 @@ def _eval_target(
         outbound=_outbound_answered(yes), allow_store=allow_store, say=_say
     )
     result, _ = _run_target_or_exit(spec, spec_path.parent, acks)
-    written = write_report(result, out_dir)
+    written = write_report(result, out_dir, retain=retain.value)
     _print_suites(result)
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
+    _say_retention(result, retain, out_dir)
     _say_why_no_plots(out_dir)
 
 
@@ -756,12 +887,14 @@ def scan(
         ),
     ] = None,
     allow_store: AllowStoreOption = None,
+    retain: RetainOption = Retain.minimal,
 ) -> None:
     """Scan a folder of documents with a file of questions: no spec to write.
 
     Builds the run in memory (rag_crucible/scan.py), indexes DOCS, runs every
     suite, and writes results.json, summary.md, the plots and the spec.yaml it
-    ran to --out. A suite or metric the questions cannot support, such as
+    ran to --out; results.json leaves out every answer, question and claim
+    unless --retain raw. A suite or metric the questions cannot support, such as
     retrieval with no labels, is reported with the reason, not left out.
     Before it opens or builds the index it prints its outbound disclosure, as
     submit does.
@@ -798,6 +931,7 @@ def scan(
             input_key=input_key,
             concurrency=concurrency,
             allow_store=_store_names(allow_store),
+            retain=retain,
         )
         return
     target_only = [
@@ -856,7 +990,7 @@ def scan(
         _print_ingest(spec, _build_index_or_exit(spec, index_dir, hint), index_dir)
     index, _ = _load_index_or_exit(spec)
     result = _evaluate_or_exit(spec, index, load_ingest_report(index_dir), hint)
-    _write_scan(result, spec, out_dir, _SCAN_SPEC_HEADER)
+    _write_scan(result, spec, out_dir, _SCAN_SPEC_HEADER, retain)
 
 
 def _questions_or_exit(questions: Path) -> list[QAItem]:
@@ -867,9 +1001,12 @@ def _questions_or_exit(questions: Path) -> list[QAItem]:
         raise typer.Exit(code=2) from exc
 
 
-def _write_scan(result: EvalRunResult, spec: RunSpec, out_dir: Path, header: str) -> None:
-    """A scan's report, the spec.yaml it ran, and how to run it again."""
-    written = write_report(result, out_dir)
+def _write_scan(
+    result: EvalRunResult, spec: RunSpec, out_dir: Path, header: str, retain: Retain
+) -> None:
+    """A scan's report, the spec.yaml it ran, and how to run it again, with
+    the ``--retain`` it ran with."""
+    written = write_report(result, out_dir, retain=retain.value)
     spec_path = out_dir / "spec.yaml"
     spec_path.write_text(
         header + yaml.safe_dump(spec.model_dump(mode="json"), sort_keys=False),
@@ -877,8 +1014,11 @@ def _write_scan(result: EvalRunResult, spec: RunSpec, out_dir: Path, header: str
     )
     _print_suites(result)
     typer.echo("wrote: " + ", ".join(str(p) for p in [*written, spec_path]))
+    _say_retention(result, retain, out_dir)
+    _say_index_exposure(spec)
     _say_why_no_plots(out_dir)
-    typer.echo(f"to run it again: rag-crucible eval {spec_path}")
+    again = "" if retain is Retain.minimal else f" --retain {retain.value}"
+    typer.echo(f"to run it again: rag-crucible eval {spec_path}{again}")
 
 
 # Heads the spec.yaml a target scan writes beside its report.
@@ -1020,6 +1160,7 @@ def _scan_target(
     input_key: str | None,
     concurrency: int | None,
     allow_store: frozenset[str],
+    retain: Retain,
 ) -> None:
     """``scan --target``: the spec built for your code (``target_scan_spec``),
     then the code notice, the disclosure, the import, the probe, the first
@@ -1098,7 +1239,7 @@ def _scan_target(
     result, ran = _run_target_or_exit(spec, Path.cwd(), acks, mode_from_signature=by_signature)
     connected = ran.target is not None and ran.target.mode == "connected"
     header = _CONNECTED_SCAN_SPEC_HEADER if connected else _TARGET_SCAN_SPEC_HEADER
-    _write_scan(result, ran, out_dir, header)
+    _write_scan(result, ran, out_dir, header, retain)
 
 
 def _check_target(
@@ -1227,6 +1368,7 @@ def submit(
     db: DbOption = None,
     yes: YesOption = False,
     allow_store: AllowStoreOption = None,
+    retain: SubmitRetainOption = Retain.minimal,
 ) -> None:
     """Submit and complete an evaluation run; persist DB rows and reports.
 
@@ -1234,6 +1376,14 @@ def submit(
     run reaches a terminal state. Use ``--queue-only`` when a long-running
     worker service should execute the job asynchronously: the worker that runs
     it applies its own outbound policy, with its own environment.
+
+    The report's results.json leaves out every answer, question and claim
+    unless ``--retain raw``; the result store keeps every record whole either
+    way, for the dashboard. ``--retain raw`` is refused (exit 2, nothing
+    queued) with ``--queue-only``, since a background worker writes minimal,
+    and when the spec matches a pending or running run this command would
+    attach to; it exits 1 when a background worker won the run and wrote its
+    report minimal.
 
     A spec with a Python target (your own RAG) runs inline only, in this
     process, as ``eval`` runs it, and is stored like any run; ``--queue-only``
@@ -1246,10 +1396,17 @@ def submit(
     _require_runnable_suites_or_exit(spec)
     if spec.target is not None:
         _submit_target(
-            spec, spec_path, queue_only=queue_only, db=db, yes=yes, allow_store=allow_store
+            spec,
+            spec_path,
+            queue_only=queue_only,
+            db=db,
+            yes=yes,
+            allow_store=allow_store,
+            retain=retain,
         )
         return
     _refuse_allow_store_without_target(spec, allow_store)
+    _refuse_queued_raw(queue_only, retain)
     if queue_only:
         flows = describe_flows(spec, "submit")
         for line in render_disclosure(flows):
@@ -1270,6 +1427,17 @@ def submit(
         if queue_only or existing.status not in ("pending", "running"):
             typer.echo(f"error: {exc.with_hint('pass --force')}", err=True)
             raise typer.Exit(code=1) from exc
+        if retain is Retain.raw:
+            # Whoever runs that run writes its report: a background worker
+            # writes it minimal, and which of the two claims it cannot be
+            # known before the claim. Nothing was queued.
+            typer.echo(
+                f"error: --retain raw: this spec matches the {existing.status} run "
+                f"{existing.id}, and its report is written by whoever runs it; pass --force "
+                "for a new run",
+                err=True,
+            )
+            raise typer.Exit(code=2) from exc
         # A matching active job may be left from an earlier queue-only
         # submission or already owned by a background worker. Attach to it so
         # the default command still fulfills its submit-and-complete contract.
@@ -1282,12 +1450,13 @@ def submit(
 
     typer.echo("running evaluation…")
     # Acknowledged above. A background worker that claims the run first
-    # applies its own policy instead.
-    row = asyncio.run(execute_or_wait_for_run(store, run_id, assume_yes=True))
+    # applies its own policy instead, and writes its report minimal.
+    row = asyncio.run(execute_or_wait_for_run(store, run_id, assume_yes=True, retain=retain.value))
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
         _say_why_no_plots(report_dir)
+    _say_submitted_retention(spec, run_id, report_dir, _db_path(db), retain)
     if row.status != "succeeded":
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
@@ -1302,6 +1471,7 @@ def _submit_target(
     db: Path | None,
     yes: bool,
     allow_store: list[str] | None,
+    retain: Retain,
 ) -> None:
     """Queue a target spec and run it here (RFC §6.4): the code notice, the
     disclosure, the import, the probe and the suites, as ``eval`` does, with the
@@ -1312,13 +1482,16 @@ def _submit_target(
     the target cannot be loaded or an acknowledgement is
     missing (the run is kept, failed, with why); 1 when the isolation probe, a
     build or the first question stopped it (kept the same way), or the run did
-    not succeed. ``--queue-only`` with an HTTP target queues it for a worker."""
+    not succeed. ``--queue-only`` with an HTTP target queues it for a worker,
+    and with ``--retain raw`` is refused (exit 2): a background worker writes
+    minimal."""
     assert spec.target is not None
     python = spec.target.kind == "python"
     if queue_only and python:
         typer.echo(f"error: {spec_path}: {TARGET_SPEC_QUEUE_ONLY_REFUSAL}", err=True)
         raise typer.Exit(code=2)
     _refuse_allow_store_for_connected(spec, allow_store)
+    _refuse_queued_raw(queue_only, retain)
     store = _store(db)
     if queue_only:
         for line in render_disclosure(describe_flows(spec, "submit")):
@@ -1355,6 +1528,7 @@ def _submit_target(
                 assume_yes=yes or assume_yes_from_env(),
                 target_acks=acks,
                 spec_dir=spec_path.parent,
+                retain=retain.value,
             )
         )
     except TargetError as exc:  # not loaded or acknowledged (2); probe, build, first answer (1)
@@ -1371,10 +1545,66 @@ def _submit_target(
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
         _say_why_no_plots(report_dir)
+    _say_submitted_retention(spec, run_id, report_dir, _db_path(db), retain)
     if row.status != "succeeded":
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
     typer.echo("succeeded")
+
+
+QUEUED_RAW_REFUSAL = (
+    "--retain raw: a background worker writes the report minimal until the store records a "
+    "run's policy; run it inline (without --queue-only)"
+)
+
+
+def _refuse_queued_raw(queue_only: bool, retain: Retain) -> None:
+    """Exit 2, before anything is queued, for ``--queue-only --retain raw``."""
+    if queue_only and retain is Retain.raw:
+        typer.echo(f"error: {QUEUED_RAW_REFUSAL}", err=True)
+        raise typer.Exit(code=2)
+
+
+def _say_submitted_retention(
+    spec: RunSpec, run_id: str, report_dir: Path, db_path: Path, retain: Retain
+) -> None:
+    """After ``report:``, the ``text:`` line for the policy the report records
+    (``read_retention``), which a background worker that won the run decided,
+    not the one asked for, and the result store, which keeps every record
+    whole; then a ``note:`` for each of the report (when raw), the index and
+    the store that a git checkout would commit. Exits 1 when ``--retain raw``
+    was asked and the report was written minimal. Nothing when no report was
+    written."""
+    if not (report_dir / "summary.md").is_file():
+        return
+    store = _absolute(db_path)
+    written = read_retention(report_dir)
+    if written == "minimal":
+        typer.echo(
+            "text: the report leaves out answers, questions and claims (retain: minimal); "
+            f"the result store at {store} keeps them in full, for the dashboard"
+        )
+    elif written == "raw":
+        typer.echo(
+            "text: the report keeps every answer, question and claim (retain: raw), as does "
+            f"the result store at {store}"
+        )
+    else:
+        typer.echo(
+            "text: the report records no retention (written before result schema 19); its "
+            "records hold their text"
+        )
+    if written == "raw":
+        _note_exposure(report_dir, "holds every answer, question and claim (retain: raw)")
+    _say_index_exposure(spec)
+    _note_exposure(db_path, "is the result store, which holds every answer and question in full,")
+    if retain is Retain.raw and written == "minimal":
+        typer.echo(
+            f"error: run {run_id} was claimed by a background worker, which wrote its report "
+            "minimal; --retain raw applies only to a run this command executes",
+            err=True,
+        )
+        raise typer.Exit(code=1)
 
 
 @app.command()

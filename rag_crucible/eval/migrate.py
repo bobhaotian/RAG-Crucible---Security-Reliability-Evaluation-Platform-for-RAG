@@ -361,6 +361,23 @@ def _migrate_17_to_18(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_18_to_19(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 18 → 19: a persisted result says which text its records kept.
+
+    Nothing to fill in. The key schema 19 adds, ``EvalRunResult.retention``,
+    is optional and reads as ``None`` when absent, "not recorded": every
+    writer before this version kept each record's question, answer and claims
+    whole, and an older result's records still hold them, so none is null and
+    the result's validator passes. No policy is inferred (rule 1): ``raw``
+    would say a writer chose to keep the text, and no writer before this
+    version could choose. The step only moves the version, so a build that
+    reads up to 18 refuses a result written at 19 as written by a newer
+    version, rather than failing on a key it does not know or on a null where
+    it expects text.
+    """
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -381,6 +398,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     15: _migrate_15_to_16,
     16: _migrate_16_to_17,
     17: _migrate_17_to_18,
+    18: _migrate_18_to_19,
 }
 
 

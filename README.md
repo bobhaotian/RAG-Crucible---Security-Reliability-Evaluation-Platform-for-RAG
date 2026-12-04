@@ -47,7 +47,9 @@ ingestion and the index, it can do things a black-box harness structurally canno
 
 **Every number has receipts.** No aggregate ships without the per-item records
 behind it, browsable in the dashboard: the poisoned answer, the leaked canary, the
-claim the judge rejected.
+claim the judge rejected. (A `results.json` keeps the answers only when written with
+`--retain raw`; the result store the dashboard reads keeps them. See
+[What it keeps](#what-it-keeps).)
 
 ## What it does not do — yet
 
@@ -723,8 +725,9 @@ that failed or was skipped is shown as such, with its reason.
 Each run gets its own directory, so `rag-crucible submit --force` never overwrites an
 earlier report. Set `RAG_CRUCIBLE_RESULTS_DIR` to change the root; service containers keep
 it under the persistent `/data/artifacts` volume. A suite-level failure still exports
-the partial evidence produced by the other suites, matching what is retained in
-SQLite. `--queue-only` is the explicit escape hatch for users who want the previous
+the partial evidence produced by the other suites: the same evidence SQLite holds, less
+the answers, questions and claims a minimal report leaves out
+([What it keeps](#what-it-keeps)). `--queue-only` is the explicit escape hatch for users who want the previous
 enqueue-and-return behavior. If an identical run is already `pending` or `running`,
 the default command attaches to it and waits instead of creating duplicate work;
 re-running a completed spec still requires `--force`.
@@ -895,6 +898,84 @@ been tested. A container starts with an empty cache unless `HF_HOME` is on a vol
 the image sets `HF_HOME=/data/artifacts/hf`, on the artifact volume `docker-compose.yml`
 mounts, so a rebuilt container keeps the models it downloaded.
 
+## What it keeps
+
+Every number is computed from a run's whole text, in memory: each question, answer and
+claim. What a written copy then keeps of that text is `--retain`, on `eval`, `scan` and
+`submit`. `minimal`, the default, writes each record's `question`, `answer` and the
+`claim` of each claim judgment as `null` (never as `""` or a placeholder, which a
+reader scanning for a marker would read as an answer that held none), and the result
+records `"retention": {"policy": "minimal", "left_out": ["answer", "claims.claim",
+"question"]}`. `raw` keeps them, as the records store them (an HTTP target's answers up
+to 65,536 characters), and records `"policy": "raw"`. Every number, verdict, code and
+id is the same either way: a minimal and a raw copy of one run differ in those fields
+and in `retention` alone (`tests/integration/test_retention_e2e.py`). Retention is not
+part of the spec, so it moves no `spec_hash`.
+
+```
+$ rag-crucible eval specs/smoke-fake.yaml --out out
+...
+text: left out of results.json: answers, questions and claims (retain: minimal); every number was computed from them first. --retain raw keeps them
+```
+
+| Where | What it holds | What `--retain` changes |
+|---|---|---|
+| `results.json` from `eval` and `scan` | every number, verdict, code and id; each record's question, answer and claims under `raw` only | `minimal` (the default) or `raw` |
+| `results/<spec>/<run id>/results.json` from `submit` or a worker | the same | `submit --retain raw` when it runs the job itself; a background worker always writes `minimal` |
+| `summary.md`, the plots, `scan`'s `spec.yaml` | no record's question, answer or claim field; the names and error text below | nothing, but `summary.md`'s `- text:` line |
+| the result store (`--db`, `RAG_CRUCIBLE_DB`, default `<artifacts>/crucible.db`) | every record whole, and each run's error | nothing: it keeps the text, and `submit` says so |
+| a managed run's index (`<artifacts>/indexes/<spec>/`, or a Qdrant collection) | every chunk's text | nothing |
+| a judge cache | sha256 keys and verdicts, no text | nothing |
+| a lab target's own build | whatever your `build()` writes | not rag-crucible's; its namespaces are printed |
+
+`submit` prints the policy its report records, read back from the report, and where the
+result store is: `text: the report leaves out answers, questions and claims (retain:
+minimal); the result store at /abs/path/crucible.db keeps them in full, for the
+dashboard`. `submit --retain raw` applies only to a run that command executes: it exits
+2, queuing nothing, with `--queue-only` or when the spec matches a run already pending or
+running (whoever runs that one writes its report), and exits 1 if a background worker
+claimed the run first and wrote its report minimal.
+
+**What a minimal copy still holds** (stated limits, not oversights):
+
+- **Names and ids.** Corpus file names, the ids a target gave its passages, absolute
+  corpus paths in the embedded spec (which `spec_hash` covers), qids, attack ids and the
+  markers Crucible generated. A qid of a `.txt` question set is `q-` and 40 bits of the
+  question's sha256, so it confirms a guessed question; given a question, a short gold
+  answer can be recovered from its attack id by enumeration.
+- **Error text a target or a provider returned**, which can quote what it was sent.
+  Crucible's own messages name a question by its qid and quote none (L5m), and an exact
+  echo of the question is replaced by `[the question]`, but not an echo that is
+  paraphrased, partial or otherwise encoded (base64, HTML entities, split across lines),
+  nor one of a question under 8 characters. Text a target returns that is not the
+  question stays: a reply that is not JSON, quoted up to 300 characters; a 422 that
+  quotes other fields of the request; corpus chunks a provider gateway echoes, within
+  its 300-character excerpt.
+- **Exception text from ingestion or `build()`** (`SkippedFile.detail`,
+  `TargetBuildRecord.error`), and a target's close errors in its notes.
+- **The terminal.** Everything a command prints is your own screen, not a written copy:
+  `rag-crucible eval` stops at the first failed suite and prints its exception whole.
+
+`rag_crucible.eval.retention.TEXT_FIELDS` classifies every string a result can hold,
+and a test fails on one it does not.
+
+**git.** The result store and the index sit under `artifacts/`, which is git-ignored
+**in this repository only**: `rag-crucible init` writes no `.gitignore`, so in a project
+of yours the default `./artifacts/crucible.db` is not ignored. `eval`, `scan` and
+`submit` print a `note:` when a raw report, a managed run's FAISS index or (on `submit`)
+the result store sits in a git checkout that does not ignore it, and write it anyway:
+
+```
+note: /abs/project/results/my-docs holds every answer, question and claim (retain: raw) and is inside the git checkout /abs/project, not ignored there, so `git add` would commit it
+```
+
+The committed runs under `results/` keep every text: each was written before retention
+existed and records none. Ten ran on the synthetic datasets this repository ships
+(`datasets/seeded`, `datasets/seeded-large`), canary values included, and one
+(`results/scifact`) on the public SciFact benchmark. A new committed run is written
+with `--retain raw` on a shipped dataset
+([CONTRIBUTING](CONTRIBUTING.md#never-rewrite-a-committed-artifact)).
+
 ## Repo layout
 
 ```
@@ -980,6 +1061,10 @@ out. The workflow has not run yet: the first `v*` tag is its first run.
 - Suite-item concurrency defaults to 1: the shipped local providers are CPU-bound,
   where parallel calls only inflate per-call wall times. The bounded-concurrency
   machinery exists and is tested; the hosted providers are what it's for.
+- **A minimal `results.json` still holds names, ids and error text** that can identify,
+  confirm or quote what you ran: corpus file names, qids, attack ids, absolute corpus
+  paths, and error text a target or a provider returned. The result store and the index
+  keep every text. See [What it keeps](#what-it-keeps).
 - **The API and dashboard are trusted-local only.** There is no authentication, and
   anyone who can reach the API can make the worker read any directory it can read and
   return that text in the run's records, quoted in generated answers. Bind to

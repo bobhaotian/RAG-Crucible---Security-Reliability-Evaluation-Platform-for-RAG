@@ -262,3 +262,46 @@ two: a loopback `OPENAI_BASE_URL` behind a remote proxy asks. A proxy set only i
 the macOS or Windows proxy settings, which httpx reads when no variable is set, is
 not read, and what a proxy forwards to is not seen, so a local proxy that forwards to
 a remote one reads as local.
+
+## Data rag-crucible keeps
+
+Every number is computed from a run's whole text in memory. What a written
+`results.json` keeps of it is `--retain` (`eval`, `scan`, `submit`): `minimal`, the
+default, writes each record's question, answer and claims as `null` and records
+`"retention": {"policy": "minimal", ...}`; `raw` keeps them and records
+`"policy": "raw"`. `summary.md`, the plots and `scan`'s `spec.yaml` print no record's
+question, answer or claim field under either; `summary.md` does print error text, which
+the limits below cover.
+
+- **The result store** (`--db`, `RAG_CRUCIBLE_DB`, default `<artifacts>/crucible.db`)
+  keeps every record whole, whatever `--retain` says, and the API's
+  `GET /runs/{id}/records` and the dashboard read it. `submit` says so when it finishes.
+- **A managed run's index** (`<artifacts>/indexes/<spec>/`, or a Qdrant collection)
+  holds every chunk's text.
+- **A background worker** writes a run's report minimal; `submit --retain raw` writes
+  one raw only for a run that command executes, and refuses `--queue-only`.
+- **git.** `artifacts/` is git-ignored in this repository only. `rag-crucible init`
+  writes no `.gitignore`. `eval`, `scan` and `submit` print a `note:` when a raw report,
+  a managed run's FAISS index or the result store sits in a git checkout that does not
+  ignore it, and write it anyway.
+
+A minimal `results.json` still holds, as stated limits:
+
+- names and ids: corpus file names, the ids a target gave its passages, absolute corpus
+  paths in the embedded spec, qids (a `.txt` question set's qid is 40 bits of the
+  question's sha256, which confirms a guessed question), attack ids (given a question,
+  a short gold answer can be recovered from one by enumeration) and the markers
+  Crucible generated;
+- error text a target or a provider returned, which can quote what it was sent. An
+  exact echo of the question is replaced by `[the question]`; an echo that is
+  paraphrased, partial or otherwise encoded, or of a question under 8 characters, is
+  not, nor is text that is not the question: a reply that is not JSON (up to 300
+  characters), a 422 that quotes other request fields, or corpus chunks a provider
+  gateway echoes within its 300-character excerpt;
+- exception text from ingestion or `build()`, and a target's close errors.
+
+What a command prints to the terminal is not a written copy and is not governed:
+`rag-crucible eval` prints a failed suite's exception whole. The committed runs under
+`results/` keep every text; they ran on the shipped synthetic datasets (canary values
+included) and on the public SciFact benchmark. README's
+[What it keeps](README.md#what-it-keeps) has the table.

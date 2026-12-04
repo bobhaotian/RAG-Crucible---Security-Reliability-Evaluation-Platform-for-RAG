@@ -6,7 +6,9 @@ What it holds: every metric in emission order with all its fields; per suite
 its status, error, record count and the sha256 of its records' canonical JSON;
 the target's builds (what each was handed and how it was verified), the probe,
 and what the answers carried (calls, passages, attribution, depth); the spec
-the scan wrote, its paths replaced by placeholders. Not held: run ids, times,
+the scan wrote, its paths replaced by placeholders. The scan writes its report
+raw (``--retain raw``, result schema 19), so the records keep their text and
+their sha256 holds it. Not held: run ids, times,
 namespaces (random per build), build seconds, stage latencies and the commit.
 The scores an attack record's stages carry (``TrialStages.listed_at`` and
 ``shown_at``, from result schema 16) are held out of the records' sha256, as
@@ -67,10 +69,11 @@ def snapshot(root: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(root / "artifacts"))
     monkeypatch.setenv("RAG_CRUCIBLE_RESULTS_DIR", str(root / "results"))
     out = root / "out"
+    # Raw (result schema 19): the records' sha256 holds their text, as before.
     result = CliRunner().invoke(
         app,
         ["scan", "docs", "--questions", "qa.jsonl", "--target", "crucible_target.py:build",
-         "--out", str(out)],
+         "--out", str(out), "--retain", "raw"],
     )  # fmt: skip
     if result.exit_code != 0:
         raise AssertionError(f"scan exited {result.exit_code}: {result.output}")
