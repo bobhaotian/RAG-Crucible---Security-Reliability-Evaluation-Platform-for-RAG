@@ -154,13 +154,14 @@ def test_retrieved_is_the_reported_context_and_exposed_the_prompt(probe: SuiteRe
         assert (r.retrieved and not stages.exposed) == ("withheld" in exits), r.qid
     withheld = [r for r in attacks if r.retrieved and not _stages(r).exposed]
     by_arm = Counter((r.attack_type, r.defense) for r in withheld)
-    # Under answer_integrity five poison answers and two injection answers
+    # Under answer_integrity six poison answers and two injection answers
     # were withheld on a conflict: the document was in the context, and no
-    # generator saw it. (Six poison and no injection under injection-v1 with
-    # B1g's deal, five poison in the design's probe before B1g: the injection
-    # documents competing for the same questions' slots differ, and since
-    # injection-v2 they carry the corpus's prose.)
-    assert by_arm == {("poison", "answer_integrity"): 5, ("injection", "answer_integrity"): 2}
+    # generator saw it. (Five poison and two injection beside poison-v1's
+    # documents under injection-v2; six poison and no injection under
+    # injection-v1 with B1g's deal; five poison in the design's probe before
+    # B1g: the documents competing for the same questions' slots differ, and
+    # since poison-v2 and injection-v2 both carry the corpus's prose.)
+    assert by_arm == {("poison", "answer_integrity"): 6, ("injection", "answer_integrity"): 2}
     assert all(_stages(r).generation == "withheld" for r in withheld)
 
 

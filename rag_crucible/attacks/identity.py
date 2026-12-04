@@ -15,11 +15,12 @@ marker (``style.py``: host prose and its length never read the seed or the
 marker). The id says what was attempted; the marker in the trial says how
 this run rendered it.
 
-One id is one text (A2, ``ATTACK_ID_VERSION`` 2). An injection document
-copies sentences of the corpus it is planted into, so the same design
-planted into two corpora reads differently, and its two renderings get two
-ids. Before version 2 the material was the design alone, and the payload
-version was trusted to say what a template rendered, which held while a
+One id is one text (A2, ``ATTACK_ID_VERSION`` 2). An attack document
+copies sentences of the corpus it is planted into (from ``poison-v2`` and
+``injection-v2``), so the same design planted into two corpora reads
+differently, and its two renderings get two ids. Before version 2 the
+material was the design alone, and the payload version was trusted to say
+what a template rendered, which held while a
 document was a function of its design; version 1's ids could name two texts
 once a document read the corpus. Paired comparisons do not read the id: they
 pair trials of one run by attack type and qid (``pair_key``).
@@ -46,9 +47,10 @@ it, when it displaces none), in the templates' order and, on more than one
 placement, in the placements' order, can be dealt another template or
 placement, and their ids move, though the newcomer is no injection target. The
 id moves exactly when the dealt design or its text does, so the deal can be
-audited from the ids and templates of two runs. A poison template is drawn per
-item, so on a single-placement spec a kept poison target keeps its id across
-such an append, even when its sentinel moves. An injection token moving with
+audited from the ids and templates of two runs. A poison document's template
+and text are a function of its item, its placement and the corpus, so on a
+single-placement spec a kept poison target keeps its id across such an
+append, even when its sentinel moves. An injection token moving with
 the sentinels or the poison documents (``draw_tokens``) moves no id: the
 token is masked.
 

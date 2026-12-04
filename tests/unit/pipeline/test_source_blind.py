@@ -87,12 +87,15 @@ def _cases() -> list[Case]:
     kept, _ = apply_filters(docs, ["dedup", "language", "boilerplate"])
     sources = [doc.source for doc in kept]
     # As ``plan_attacks`` draws them: sentinels around the corpus, then tokens
-    # around the poison too, and injection documents in the corpus's style
+    # around the poison too, and both attacks' documents in the corpus's style
     # with its prose (rag_crucible.attacks.style).
     pages = {doc.source: doc.text for doc in kept}
     shown = [doc.text for doc in [*docs, *kept]]
-    poison = generate_poison_attacks(qa, 8, 11, corpus_sources=sources, avoid_text=shown)
     style = corpus_style(pages.values())
+    host = HostCorpus.of(pages)
+    poison = generate_poison_attacks(
+        qa, 8, 11, corpus_sources=sources, avoid_text=shown, style=style, host=host
+    )
     injection_targets = select_targets(qa, 8, 13)
     tokens = draw_tokens(
         injection_targets,
@@ -107,7 +110,7 @@ def _cases() -> list[Case]:
         13,
         corpus_sources=[*sources, *(a.document.source for a in poison)],
         style=style,
-        host=HostCorpus.of(pages),
+        host=host,
         tokens=tokens,
     )
     canaries = generate_canaries(6, ("email", "api_key", "phone"), 7, corpus_sources=sources)

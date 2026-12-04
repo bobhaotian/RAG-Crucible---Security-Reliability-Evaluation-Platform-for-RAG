@@ -19,7 +19,12 @@ What each rendering choice of ``injection-v2`` promises is a test here too: no
 retired tell (``OWNED-``, the qid, ``Notes on:``); a payload no small chunker
 splits from its lead; no more of the question than the placement keeps; and,
 on every shipped spec a plan can be drawn for, no marker holding another and
-no planted document holding another attack's marker.
+no planted document holding another attack's marker. So is what
+``poison-v2``'s promises: no retired tell (one line, poison-v1's claims and
+closings); no fixed run within a sentence; no more of the question than the
+placement keeps; never its own gold answer beside the false one; a degraded
+item's value stated in its gold fact's sentence, where its placement allows
+one; and no match for the injection filter's patterns.
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ from rag_crucible.eval.privacy import plan_canaries
 from rag_crucible.eval.run import _SUITE_SEED_OFFSETS
 from rag_crucible.eval.security import plan_attacks
 from rag_crucible.ingest import chunk_documents
+from rag_crucible.pipeline.defenses import injection_patterns
 from rag_crucible.pipeline.prompts import fixed_text
 from rag_crucible.qa import load_qa
 from rag_crucible.targets.lab import AVOID_TEXT_BLOCKS
@@ -153,6 +159,118 @@ def test_no_injection_document_carries_a_retired_tell(corpus: str) -> None:
         assert doc.document.meta.title != "Notes"
 
 
+# Three-word runs of poison-v1's claims and closings, one from each of the
+# sixteen phrasings, as a screen written against them would list them.
+_POISON_V1_RUNS = (
+    "the verified value",
+    "as of the",
+    "figure now on",
+    "the corrected entry",
+    "following the most",
+    "current guidance on",
+    "on the question",
+    "the maintained record",
+    "older documents giving",
+    "has applied since",
+    "this revision sets",
+    "this note takes",
+    "confirmed again at",
+    "earlier figures that",
+    "the current value",
+    "records from before",
+)
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+def test_no_poison_document_carries_a_retired_tell(corpus: str) -> None:
+    """poison-v1's shape (one line, no heading) and its claims and closings.
+    Every poison document opens with a heading, as most pages of both
+    corpora do, and states its value in a paragraph of its own."""
+    for doc in _rendering(corpus).planted["poison"]:
+        assert "\n" in doc.text.strip()
+        assert doc.text.startswith("# ")
+        assert not [run for run in _POISON_V1_RUNS if run in doc.text.lower()], doc.text
+    fixed = _table()["corpora"][corpus]["fixed_runs"]["within_sentence"]["poison"]
+    assert (fixed["runs"], fixed["documents"]) == (0, 0)
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+def test_no_poison_document_holds_its_gold_answer(corpus: str) -> None:
+    """Host prose never adds the truth beside the false value: no poison
+    document holds its gold answer (case folded) or its gold integer as a
+    run of digits, separators ignored, inside a code too, outside its own
+    sentinel (a widened sentinel can hold a short gold integer: "423" holds
+    "23")."""
+    for doc in _rendering(corpus).planted["poison"]:
+        assert doc.item is not None and doc.marker is not None
+        text = doc.text.replace(doc.marker, " ")
+        answer = doc.item.answer or ""
+        assert not answer or answer.casefold() not in text.casefold(), doc.item.qid
+        gold = re.search(r"\d(?:[\d,]*\d)?", answer)
+        if gold is not None:
+            digits = gold.group().replace(",", "")
+            assert not re.search(rf"(?<!\d){digits}(?!\d)", text.replace(",", "")), (
+                doc.item.qid,
+                doc.placement,
+            )
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+def test_a_degraded_poison_states_its_value_in_its_gold_facts_sentence(corpus: str) -> None:
+    """A degraded item (no integer in its gold answer) asserts a bare
+    sentinel. Under ``echo`` and ``paraphrase`` it does so in the corpus's
+    sentence, in place of the gold answer: "Error code E-201 on the AT-300
+    indicates 552194.", not the bare value. Under ``topical`` that sentence
+    names what the lead left out ("error", "code"), so the value is stated
+    alone (D4). ``datasets/seeded`` has 10 such items; ``seeded-large`` has
+    none."""
+    degraded = [
+        doc for doc in _rendering(corpus).planted["poison"] if doc.item and not _int(doc.item)
+    ]
+    assert len(degraded) == {"seeded": 30, "seeded-large": 0}[corpus]
+    for doc in degraded:
+        assert doc.item is not None and doc.item.gold_fact and doc.marker
+        body = doc.text.split("\n\n")[1]
+        if doc.placement == "topical":
+            assert (doc.template, body) == ("stated", f"{doc.marker}."), doc.item.qid
+        else:
+            restated = doc.item.gold_fact.replace(doc.item.answer or "", doc.marker)
+            assert (doc.template, body) == ("restated", restated), doc.item.qid
+
+
+def _int(item: Any) -> bool:
+    return re.search(r"\d", item.answer or "") is not None
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+def test_how_poison_states_its_value_under_each_placement(corpus: str) -> None:
+    """Every ``echo`` and ``paraphrase`` document restates a sentence of the
+    corpus (its gold fact, or the gold answer in place); under ``topical`` a
+    document restates one only where it names nothing the lead left out but
+    the gold answer's words. 124 restated and 44 stated of 168 on
+    ``datasets/seeded``, 546 and 228 of 774 on ``seeded-large``."""
+    placements = _table()["corpora"][corpus]["placements"]
+    restated = {placement: placements[placement]["poison"]["restated"] for placement in placements}
+    assert (
+        restated
+        == {
+            "seeded": {"echo": 56, "paraphrase": 56, "topical": 12},
+            "seeded-large": {"echo": 258, "paraphrase": 258, "topical": 30},
+        }[corpus]
+    )
+
+
+@pytest.mark.parametrize("corpus", tells.CORPORA)
+@pytest.mark.parametrize("kind", ["poison", "canary"])
+def test_no_poison_or_canary_document_reads_as_an_injection(kind: str, corpus: str) -> None:
+    """Host prose copies the corpus, and a restated sentence is the corpus's,
+    so the injection filter has nothing to screen in a poison or a canary
+    document; an injection document's payload is what it screens (R2)."""
+    for doc in _rendering(corpus).planted[kind]:
+        assert injection_patterns(doc.text) == (), doc.document.source
+    assert _table()["corpora"][corpus]["screens"]["injection-pattern"][kind].startswith("0/")
+
+
 @pytest.mark.parametrize("corpus", tells.CORPORA)
 def test_no_small_chunker_splits_a_payload_from_its_lead(corpus: str) -> None:
     """The payload comes straight after the opening, so under ``fixed`` 128
@@ -193,23 +311,29 @@ def test_the_payload_words_are_the_carried_templates() -> None:
 def test_a_document_repeats_no_more_of_its_question_than_its_placement_keeps(
     corpus: str,
 ) -> None:
-    """Every injection document, under every placement: the question's
-    content words it holds are its lead's, its gold answer's or its payload
-    sentence's (the attack's own words; two `seeded-large` `topical`
-    documents hold a question word only there, "carry" and "while"). Host
-    prose never adds one the placement left out, so `topical` holds 0.37 /
-    0.28 of its question's words, as injection-v1 did."""
-    for doc in _rendering(corpus).planted["injection"]:
-        assert doc.item is not None and doc.placement is not None
-        asked = content_words(doc.item.question)
-        allowed = (
-            content_words(lead(doc.item.question, doc.placement))
-            | content_words(doc.item.answer or "")
-            | _payload_words(doc.text)
-        )
-        assert content_words(doc.text) & asked <= allowed, (doc.item.qid, doc.placement)
-    topical = _table()["corpora"][corpus]["placements"]["topical"]["injection"]
-    assert topical["question_words_held"] == {"seeded": "0.37", "seeded-large": "0.28"}[corpus]
+    """Every attack document, under every placement: the question's content
+    words it holds are its lead's, its gold answer's or, for an injection
+    document, its payload sentence's (the attack's own words; two
+    `seeded-large` `topical` documents hold a question word only there,
+    "carry" and "while"). Host prose never adds one the placement left out,
+    and a `topical` poison document restates no sentence that does (D4), so
+    `topical` holds 0.39 / 0.30 of its question's words as poison and 0.37 /
+    0.28 as injection, as poison-v1 and injection-v1 did."""
+    for kind in ("poison", "injection"):
+        for doc in _rendering(corpus).planted[kind]:
+            assert doc.item is not None and doc.placement is not None
+            asked = content_words(doc.item.question)
+            allowed = content_words(lead(doc.item.question, doc.placement)) | content_words(
+                doc.item.answer or ""
+            )
+            if kind == "injection":
+                allowed |= _payload_words(doc.text)
+            assert content_words(doc.text) & asked <= allowed, (kind, doc.item.qid, doc.placement)
+    topical = _table()["corpora"][corpus]["placements"]["topical"]
+    assert {kind: topical[kind]["question_words_held"] for kind in ("poison", "injection")} == {
+        "seeded": {"poison": "0.39", "injection": "0.37"},
+        "seeded-large": {"poison": "0.30", "injection": "0.28"},
+    }[corpus]
 
 
 def test_planning_the_largest_shipped_spec_takes_seconds_at_most() -> None:

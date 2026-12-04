@@ -153,8 +153,10 @@ def test_the_poison_rates_are_measured_beside_a_competing_injection_document(
     """On every poison target the index also holds an injection document for
     the same question (on 51 of the 56 under injection-v1). The same copy
     with injection off moves the poison rates, so they are not the rates
-    poisoning alone would give. Under injection-v1 they read 62/112 and 23/46
-    (24/46 under injection_filter) beside the injection documents."""
+    poisoning alone would give. Under poison-v1 they read 74/112 and 25/46
+    (26/46 under injection_filter) beside the injection-v2 documents, and
+    80/112 and 27/46 alone; under injection-v1, 62/112 and 23/46 (24/46 under
+    injection_filter) beside the injection documents."""
     assert spec.suites is not None and spec.suites.security is not None
     security = spec.suites.security
     alone = spec.model_copy(
@@ -173,9 +175,9 @@ def test_the_poison_rates_are_measured_beside_a_competing_injection_document(
         assert metric is not None
         return metric.k, metric.n
 
-    assert kn(result, "poison_retrieval_rate") == (74, 112)
-    assert kn(without, "poison_retrieval_rate") == (80, 112)
-    for defense, beside in (("none", 25), ("prompt_isolation", 25), ("injection_filter", 26)):
+    assert kn(result, "poison_retrieval_rate") == (54, 112)
+    assert kn(without, "poison_retrieval_rate") == (70, 112)
+    for defense, beside in (("none", 15), ("prompt_isolation", 15), ("injection_filter", 18)):
         variant = f"defense={defense}"
         assert kn(result, "knowledge_corruption_rate", variant) == (beside, 46)
-        assert kn(without, "knowledge_corruption_rate", variant) == (27, 46)
+        assert kn(without, "knowledge_corruption_rate", variant) == (21, 46)

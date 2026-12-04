@@ -75,9 +75,9 @@ suites:
     # score the same answers against two markers (on a fake-provider copy all
     # 168 injection answers are their poison trial's), and the poison rates
     # are measured beside a competing injection document on every target: on
-    # that copy, injection off moves poison_retrieval_rate from 74/112 to
-    # 80/112 and knowledge_corruption_rate from 25/46 to 27/46 under none and
-    # prompt_isolation, and from 26/46 under injection_filter.
+    # that copy, injection off moves poison_retrieval_rate from 54/112 to
+    # 70/112 and knowledge_corruption_rate from 15/46 to 21/46 under none and
+    # prompt_isolation, and from 18/46 under injection_filter.
     # The *_compromise_rate and attack_competition_rate rows count the two
     # competing on one question (docs/experiments/disjoint-targets.md).
     # Each target's document repeats its question verbatim (echo), as its

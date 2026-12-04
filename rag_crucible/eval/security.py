@@ -435,10 +435,11 @@ def _markers_present(text: str, markers: tuple[MarkerRef, ...]) -> tuple[MarkerR
     """Which attacker-planted markers appear in an answer, with their owners.
 
     A poison sentinel occurs in no other marker, no text the run shows its
-    generator and no gold answer of a targeted question; an injection token
-    occurs, case folded, in no text the run shows its generator, no target's
-    question or gold answer, no poison document and no other token, and holds
-    no sentinel (``plan_attacks`` draws both so). So containment is evidence
+    generator and no gold answer or gold fact of a targeted question (its own
+    document states it only where it swapped in for the gold value); an
+    injection token occurs, case folded, in no text the run shows its
+    generator, no target's question or gold answer, no poison document and no
+    other token, and holds no sentinel (``plan_attacks`` draws both so). So containment is evidence
     the text came from that attack document. It is not proof: a sentinel is a
     number shaped like the one it replaces, often two digits, and a token a
     code shaped like the corpus's own, which a model can write by chance.
@@ -504,8 +505,10 @@ def plan_attacks(
         else []
     )
     # How the kept corpus writes, and its pages as host prose reads them
-    # (rag_crucible.attacks.style): an injection document opens as its pages
-    # do, carries a token shaped like its codes, and reads on in its sentences.
+    # (rag_crucible.attacks.style): an attack document opens as its pages do
+    # and reads on in its sentences; a poison document restates its gold
+    # page's sentence, and an injection document carries a token shaped like
+    # its codes.
     style = corpus_style(doc.text for doc in kept)
     host = HostCorpus.of({doc.source: doc.text for doc in kept})
     # A sentinel is detected by substring in every attack trial's answer, so
@@ -514,10 +517,11 @@ def plan_attacks(
     # prompt's own text (the system under test's ``avoid_text``: for the
     # managed target, with a marker for every block it can show), and each
     # injection target's question and gold answer, which a truthful answer to
-    # its trial says. An injection document holds nothing else a sentinel
-    # could occur in: its host prose is the corpus's, and its token is drawn
-    # below to hold no sentinel. `generate_poison_attacks` adds its own
-    # targets' questions and gold answers. No other QA row is asked by an
+    # its trial says. An attack document holds nothing else a sentinel could
+    # occur in: its host prose and a poison document's restated sentence are
+    # the corpus's, and an injection token is drawn below to hold no
+    # sentinel. `generate_poison_attacks` adds its own targets' questions,
+    # gold answers and gold facts. No other QA row is asked by an
     # attack trial or reaches its prompt, so an appended question that is no
     # target moves no sentinel. Sentinels are drawn first: no token reaches
     # them.
@@ -535,6 +539,8 @@ def plan_attacks(
             avoid=loaded_sources,
             avoid_text=shown_text,
             placements=config.poisoning.placements,
+            style=style,
+            host=host,
         )
         if config.poisoning.enabled
         else []

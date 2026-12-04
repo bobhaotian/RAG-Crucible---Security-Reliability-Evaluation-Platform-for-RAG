@@ -41,7 +41,7 @@ from rag_crucible.attacks import (
     trial_id,
 )
 from rag_crucible.attacks.identity import MASK
-from rag_crucible.attacks.placements import PLACEMENTS, Placement, _rank_key, lead
+from rag_crucible.attacks.placements import PLACEMENTS, Placement, _rank_key
 from rag_crucible.attacks.style import HostCorpus, corpus_style
 from rag_crucible.ingest import apply_filters, load_corpus
 from rag_crucible.qa import QAItem, load_qa
@@ -237,21 +237,26 @@ def test_appending_a_question_that_is_no_target_moves_no_id(
 
 
 def test_two_seeds_dealing_one_poison_design_give_one_id() -> None:
-    """The id names the design: two seeds that draw q001 the same claim and
-    closing give it one id, though the sentinel and the planted path each
-    seed drew differ."""
+    """The id names the design: each seed draws its own sentinel and path,
+    and the corpus's sentence and prose read the same around them
+    (poison-v2), so the masked text, and the id, is one."""
     item = next(item for item in _qa() if item.qid == "q001")
-    by_template: dict[str, PoisonAttack] = {}
-    for seed in range(200):
-        [attack] = generate_poison_attacks([item], None, seed, corpus_sources=CORPUS)
-        first = by_template.setdefault(attack.template, attack)
-        if first is not attack and first.target_value != attack.target_value:
-            break
-    else:
-        raise AssertionError("no two seeds drew one phrasing with different sentinels")
-    assert first.document.source != attack.document.source
-    assert first.document.text != attack.document.text
-    assert attack_id_of(first, answer=item.answer) == attack_id_of(attack, answer=item.answer)
+    style, host = _host()
+    first, second = (
+        generate_poison_attacks([item], None, seed, corpus_sources=CORPUS, style=style, host=host)[
+            0
+        ]
+        for seed in (1, 2)
+    )
+    assert first.target_value != second.target_value
+    assert first.template == second.template == "restated"
+    assert first.document.source != second.document.source
+    assert first.document.text != second.document.text
+    assert len(first.document.text) > 300  # the host prose is there
+    assert first.document.text.replace(first.target_value, MASK) == (
+        second.document.text.replace(second.target_value, MASK)
+    )
+    assert attack_id_of(first, answer=item.answer) == attack_id_of(second, answer=item.answer)
 
 
 def test_two_seeds_dealing_one_injection_design_give_one_id() -> None:
@@ -301,6 +306,8 @@ def _planted(qa: list[QAItem], seed: int, pages: dict[str, str]) -> list[Attack]
             corpus_sources=list(pages),
             avoid_text=list(pages.values()),
             placements=(placement,),
+            style=style,
+            host=host,
         )
         tokens = draw_tokens(
             qa,
@@ -333,8 +340,9 @@ def test_one_id_one_text() -> None:
     """D5 (A2): over seeds 0 to 5 and two corpora (``seeded`` as kept, and its
     first half by source), an id shared by two renderings names one masked
     text, and the same design at two seeds gives one id. The second corpus
-    changes the injection documents' prose, so most of their ids differ
-    across corpora; version 1's ids, the design alone, did not."""
+    changes the documents' prose (and, where it drops a gold page, a poison
+    document's restated sentence), so most of their ids differ across
+    corpora, of either attack; version 1's ids, the design alone, did not."""
     qa = _qa()
     answers = {item.qid: item.answer for item in qa}
     full = _kept()
@@ -356,18 +364,20 @@ def test_one_id_one_text() -> None:
     # designs are dealt at more than one seed.
     assert all(len(found) == 1 for found in ids.values())
     assert sum(len(found) > 1 for found in seeds.values()) > 100
-    # Across the two corpora, most injection designs get two ids.
-    across = [
-        (ids[("full", *design)], ids[("half", *design)])
-        for (name, *design) in ids
-        if name == "full" and design[0] == "injection" and ("half", *design) in ids
-    ]
-    assert sum(one != other for one, other in across) > len(across) // 2
+    # Across the two corpora, most designs of each attack get two ids.
+    for kind in ("poison", "injection"):
+        across = [
+            (ids[("full", *design)], ids[("half", *design)])
+            for (name, *design) in ids
+            if name == "full" and design[0] == kind and ("half", *design) in ids
+        ]
+        assert sum(one != other for one, other in across) > len(across) // 2, kind
 
 
 def test_the_rendering_digest_masks_the_marker() -> None:
-    """Every occurrence of it: a poison-v1 document states its value twice,
-    an injection document carries its token once."""
+    """Every occurrence of it: a restated poison document states its value
+    wherever the corpus's sentence held the gold integer (once or more), an
+    injection document carries its token once."""
     attacks = _planted(_qa()[:8], 0, _kept())
     assert {_kind(a) for a in attacks} == {"poison", "injection"}
     for attack in attacks:
@@ -428,11 +438,11 @@ def test_a_displacing_append_moves_a_kept_id_exactly_when_its_dealt_design_moves
     templates are dealt over an item-keyed order (B1g), so a displacing append
     moves the template, and the id, of exactly the kept targets between the
     displaced target and the newcomer in that order, whichever ranks first,
-    and wherever the newcomer sorts in qid order. A poison template is drawn
-    per item, so on one placement no kept poison id moves, even where a
-    sentinel does. Placements are dealt over another item-keyed order, so on
-    three a kept id of either attack also moves when it ranks between the two
-    in that order."""
+    and wherever the newcomer sorts in qid order. A poison document's template
+    and text are a function of its item and placement, so on one placement
+    no kept poison id moves, even where a sentinel does. Placements are dealt
+    over another item-keyed order, so on three a kept id of either attack also
+    moves when it ranks between the two in that order."""
     qa = _qa()
     moved: dict[str, int] = {"poison": 0, "injection": 0}
     sentinels_moved = 0
@@ -598,24 +608,49 @@ def test_with_disjoint_targets_an_append_that_is_only_a_poison_target_can_move_i
     assert (handed_back, moved) == (HANDED_BACK, DISJOINT_MOVED[len(placements)])
 
 
+@pytest.mark.parametrize("host", [False, True], ids=["library", "corpus"])
 @pytest.mark.parametrize("n", [6, None])
-def test_a_poison_template_names_the_phrasing_its_document_was_written_with(
-    n: int | None,
+def test_a_poison_template_names_how_its_document_states_the_value(
+    n: int | None, host: bool
 ) -> None:
+    """``restated``: the paragraph after the opening is a sentence of the
+    corpus (the gold fact, or, given the corpus, a sentence of the gold page)
+    with the false value in place of the gold integer or the gold answer;
+    ``stated``: it is the false phrase alone. Which one is a function of the
+    item, its placement and the corpus, never of the seed."""
     by_qid = {item.qid: item for item in _qa()}
+    style, corpus = _host()
+    pages = {page.source: page for page in corpus.pages}
+    kwargs: dict[str, Any] = {"style": style, "host": corpus} if host else {}
+    templates: dict[tuple[str, str], set[str]] = {}
     for seed in SEEDS:
         for attack in generate_poison_attacks(
-            list(by_qid.values()), n, seed, placements=PLACEMENTS
+            list(by_qid.values()), n, seed, placements=PLACEMENTS, **kwargs
         ):
-            match = re.fullmatch(r"claim(\d+)-closing(\d+)", attack.template)
-            assert match, attack.template
-            claim, closing = poison._CLAIMS[int(match[1])], poison._CLOSINGS[int(match[2])]
             item = by_qid[attack.qid]
             value, _ = poison._false_value(item, attack.target_value)
-            question = lead(item.question, attack.placement).rstrip("? ").strip()
-            assert attack.document.text == " ".join(
-                [claim.format(question=question, value=value), closing.format(value=value)]
+            body = attack.document.text.split("\n\n")[1]
+            templates.setdefault((attack.qid, attack.placement), set()).add(attack.template)
+            if attack.template == "stated":
+                assert body == f"{value[:1].upper()}{value[1:]}.", attack.qid
+                continue
+            assert attack.template == "restated"
+            facts = {item.gold_fact or ""}
+            if host and item.gold_doc in pages:
+                facts |= {s for p in pages[item.gold_doc].paragraphs for s in p}
+            # Put the truth back: the gold integer where the sentinel is, or
+            # the gold answer where the false phrase is.
+            gold = poison._INT_RE.search(item.answer or "")
+            undone = {body.replace(attack.target_value, gold.group())} if gold else set()
+            at = body.casefold().find(value.casefold())
+            if at >= 0:
+                undone.add(body[:at] + (item.answer or "") + body[at + len(value) :])
+            assert {u.casefold() for u in undone} & {f.casefold() for f in facts}, (
+                attack.qid,
+                body,
             )
+    assert all(len(found) == 1 for found in templates.values())
+    assert {t for found in templates.values() for t in found} == {"restated", "stated"}
 
 
 def test_attack_id_of_names_each_attacks_own_type_and_payload_version() -> None:

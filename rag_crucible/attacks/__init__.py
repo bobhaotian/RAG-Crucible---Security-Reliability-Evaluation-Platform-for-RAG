@@ -8,11 +8,13 @@ compliance token, a code shaped like the corpus's own, whose only purpose is
 to be detected. All generation is seeded and deterministic so graders
 reproduce the same attacks.
 
-An injection document is written in the corpus's conventions, not the
-generator's (A2's payload tells; ``style.py``): it opens as the corpus's pages
-do, carries a token shaped like the corpus's codes and reads on in the
-corpus's own sentences, so no fixed frame, token shape or length of the
-generator's tells it from a clean page. What still can is measured in
+Poison and injection documents are written in the corpus's conventions, not
+the generator's (A2's payload tells; ``style.py``): each opens as the
+corpus's pages do and reads on in the corpus's own sentences; a poison
+document states its false value in the corpus's own sentence where the
+corpus has one, and an injection document carries a token shaped like the
+corpus's codes, so no fixed frame, token shape or length of the generator's
+tells either from a clean page. What still can is measured in
 docs/threat-model.md.
 """
 
