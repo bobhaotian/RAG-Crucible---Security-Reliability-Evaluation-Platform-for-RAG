@@ -23,12 +23,14 @@ import server from "react-dom/server";
 import { RecordCard, TraceView } from "../.test-build/ssr/render-entry.js";
 import {
   NOT_COUNTED_CELL,
+  STAGES_NOT_OBSERVABLE,
   STAGES_NOT_RECORDED,
   TRACE_STATUS_TEXT,
   funnelView,
   traceTree,
   traceTrial,
   untracedReason,
+  writtenBeforeStagesReason,
 } from "../.test-build/metrics.js";
 
 const { renderToStaticMarkup } = server;
@@ -74,14 +76,16 @@ const text = (html) =>
     .replace(/&(amp|lt|gt|quot|#x27|#39);/g, (e) => ENTITIES[e])
     .replace(/\s+/g, " ");
 
-/** The probe with one trial's stages, and what names it, taken out, as an
- *  older writer stored it: q001's poison trial under none. */
+/** The probe with one trial's stages taken out, as a build that reported no
+ *  trace for it stores it (its trial_id and listing kept, as every record
+ *  from result schema 16 on has them): q001's poison trial under none. */
 function probeWithOneUntraced() {
   const records = recordsOf(probe);
   const at = records.findIndex((r) => r.attack_type === "poison" && r.defense === "none" && r.qid === "q001");
   assert.ok(at >= 0);
-  const { stages, attack_id, trial_id, template, payload_version, ...rest } = records[at];
-  void [stages, attack_id, trial_id, template, payload_version];
+  const { stages, ...rest } = records[at];
+  void stages;
+  assert.equal(typeof rest.trial_id, "string");
   records[at] = rest;
   return { records, untraced: rest };
 }
@@ -278,13 +282,45 @@ describe("the trial trace tree", () => {
       assert.ok(trial.stages.some((s) => s.status === "not_recorded"));
       assert.ok(!trial.stages.some((s) => ["retrieval", "list", "prompt"].includes(s.name)));
     }
-    for (const arm of nodesOf(tree).filter((n) => n.kind === "arm")) {
-      assert.match(arm.label, /\(listing not recorded\)$/);
-      for (const count of arm.counts.slice(1)) {
-        assert.notEqual(count.cell.kind, "counted", `${arm.path} ${count.stage}`);
+    for (const node of nodesOf(tree).filter((n) => n.kind === "arm" || n.kind === "group")) {
+      if (node.kind === "arm") assert.match(node.label, /\(listing not recorded\)$/);
+      // Why, as the data shows it: written before result schema 16, which
+      // recorded no stage trace and no listing; not a build that reported none.
+      const scope = node.kind === "arm" ? "this arm" : "this placement";
+      const before = writtenBeforeStagesReason(1, 1, scope);
+      assert.equal(
+        before,
+        `1 of 1 trials in ${scope} were written before stage traces were recorded (result schema 16), ` +
+          "so where their planted document went was not recorded; this stage needs every one",
+      );
+      assert.equal(node.countsFrom, "records");
+      for (const count of node.counts.slice(1)) {
+        assert.notEqual(count.cell.kind, "counted", `${node.path} ${count.stage}`);
         assert.doesNotMatch(count.cell.text, /\d/);
+        assert.ok([before, STAGES_NOT_OBSERVABLE].includes(count.cell.reason), `${node.path} ${count.stage}: ${count.cell.reason}`);
       }
     }
+    // No funnel was stored: the panel says its counts are counted here, and
+    // points to no funnel above.
+    const arm = nodesOf(tree).find((n) => n.kind === "arm");
+    const html = text(
+      renderQuietly(createElement(TraceView, { results: older.results, spec: older.spec, records: recordsOf(older), error: null, selected: arm.id })),
+    );
+    assert.doesNotMatch(html, /above/);
+    assert.match(html, /counted here from the run's records by the funnel's rules: its results carry no funnel/);
+    assert.match(html, /Counted from these trials' records by the funnel's rules, each cell reached\/given \(reached\/of\); this run's results carry no funnel\./);
+    assert.doesNotMatch(html, /carry no stage trace|did not report the chunks/);
+  });
+
+  test("with a stored funnel an arm's note points to its column above, a placement's to how it was counted", () => {
+    const tree = traceTree(probe.results, recordsOf(probe), probe.spec);
+    const arm = armOf(tree, "poison", "none");
+    const panel = (selected) =>
+      text(renderQuietly(createElement(TraceView, { results: probe.results, spec: probe.spec, records: recordsOf(probe), error: null, selected })));
+    const lead = /pick an arm for its column of the funnel above, or a placement for its per-stage counts, counted from its trials' records by the funnel's rules\./;
+    assert.match(panel(arm.id), lead);
+    assert.match(panel(arm.id), /Its column of the funnel above, as the run stored it, each cell reached\/given \(reached\/of\)\./);
+    assert.match(panel(arm.children[0].id), /Counted from these trials' records by the funnel's rules, each cell reached\/given \(reached\/of\) as in the funnel above\./);
   });
 
   test("a failed call is a trial of one line, the call, failed", () => {

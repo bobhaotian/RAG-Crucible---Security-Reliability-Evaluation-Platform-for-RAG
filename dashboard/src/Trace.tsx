@@ -24,15 +24,29 @@ import { TreeView } from "./vendor/affectui/tree-view";
 
 export const TRACE_TITLE = "Trial trace";
 
-const LEAD =
-  "Every attack trial of the security suite, by attack type, arm and placement, read off its " +
-  "record. Pick a trial for where its planted document went, a line per stage, and its record; " +
-  "pick an arm or a placement for its per-stage counts, counted by the funnel's rules, so an " +
-  "arm's are its column above. A stage a record did not store reads not recorded.";
+/** The panel's lead; `stored`: the run's results carry a funnel, drawn above. */
+function lead(stored: boolean): string {
+  return (
+    "Every attack trial of the security suite, by attack type, arm and placement, read off its " +
+    "record. Pick a trial for where its planted document went, a line per stage, and its record; " +
+    (stored
+      ? "pick an arm for its column of the funnel above, or a placement for its per-stage counts, " +
+        "counted from its trials' records by the funnel's rules."
+      : "pick an arm or a placement for its per-stage counts, counted here from the run's records " +
+        "by the funnel's rules: its results carry no funnel.") +
+    " A stage a record did not store reads not recorded."
+  );
+}
 
-const COUNTS_NOTE =
-  "Counted from these trials' records, each cell reached/given (reached/of) as in the funnel " +
-  "above. They describe the run and compare nothing.";
+/** What a node's counts are, said above its table. */
+function countsNote(from: TraceNode["countsFrom"], stored: boolean): string {
+  const said =
+    from === "funnel"
+      ? "Its column of the funnel above, as the run stored it, each cell reached/given (reached/of)."
+      : "Counted from these trials' records by the funnel's rules, each cell reached/given " +
+        `(reached/of)${stored ? " as in the funnel above" : "; this run's results carry no funnel"}.`;
+  return `${said} They describe the run and compare nothing.`;
+}
 
 const TONE: Record<TraceTone, BadgeTone> = { good: "success", bad: "danger", warn: "warning", neutral: "neutral" };
 
@@ -104,6 +118,9 @@ export function TraceView({
   selected?: string | null;
 }) {
   const root = useMemo(() => (records ? traceTree(results, records, spec) : undefined), [results, records, spec]);
+  // funnelView's test: the funnel panel draws only a funnel the results carry.
+  const funnel = results.suites.find((s) => s.suite === "security")?.funnel;
+  const stored = Array.isArray(funnel) && funnel.length > 0;
   const [selected, setSelected] = useState<string | null>(initial);
   const nodes = useMemo(() => {
     const byId = new Map<string, TraceNode>();
@@ -128,7 +145,7 @@ export function TraceView({
       <div className="panel-head">
         <h3>{TRACE_TITLE}</h3>
       </div>
-      <p className="lead">{LEAD}</p>
+      <p className="lead">{lead(stored)}</p>
       {error && <p className="error">{error}</p>}
       {!error && records === null && (
         <Loading label="Loading the trials" className="trace-loading">
@@ -152,7 +169,11 @@ export function TraceView({
             />
           </div>
           <div className="trace-detail" data-kind={node?.kind}>
-            {node ? <TraceDetail node={node} connected={results.target?.mode === "connected"} /> : <p className="hint">Pick a trial, an arm or a placement.</p>}
+            {node ? (
+              <TraceDetail node={node} connected={results.target?.mode === "connected"} stored={stored} />
+            ) : (
+              <p className="hint">Pick a trial, an arm or a placement.</p>
+            )}
           </div>
         </div>
       )}
@@ -160,7 +181,7 @@ export function TraceView({
   );
 }
 
-function TraceDetail({ node, connected }: { node: TraceNode; connected: boolean }) {
+function TraceDetail({ node, connected, stored }: { node: TraceNode; connected: boolean; stored: boolean }) {
   if (node.kind === "trial" && node.record && node.stages) {
     return (
       <>
@@ -193,7 +214,7 @@ function TraceDetail({ node, connected }: { node: TraceNode; connected: boolean 
     return (
       <>
         <h4>{node.path}: per-stage counts</h4>
-        <p className="hint">{COUNTS_NOTE}</p>
+        <p className="hint">{countsNote(node.countsFrom, stored)}</p>
         <table className="trace-counts">
           <tbody>
             {node.counts.map((c) => (

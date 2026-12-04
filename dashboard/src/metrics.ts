@@ -3881,6 +3881,20 @@ export function untracedReason(k: number, n: number, scope = "this arm"): string
   );
 }
 
+/** Why a count over trials written before result schema 16 is not made: such
+ *  a record stored no stage trace (and no trial_id or listing), so the reason
+ *  is when it was written, not a build that reported none. */
+export function writtenBeforeStagesReason(k: number, n: number, scope = "this arm"): string {
+  return (
+    `${k} of ${n} trials in ${scope} were written before stage traces were recorded (result ` +
+    "schema 16), so where their planted document went was not recorded; this stage needs every one"
+  );
+}
+
+/** A record written before result schema 16, which added trial_id, listing
+ *  and the stage trace together. */
+const writtenBeforeStages = (r: Evidence) => typeof r["trial_id"] !== "string" || typeof r["listing"] !== "number";
+
 /** targets.reasons.r_list, r_ctx and r_attr, as the funnel gives them. */
 const rList = (k: number, n: number) =>
   `the target returned no retrieval list (retrieved) on ${k} of ${n} responses; this stage ` +
@@ -3944,11 +3958,15 @@ function tallyTrials(
   let exposure: (r: Evidence) => boolean = () => false;
   let called: (r: Evidence) => boolean = () => false;
   let gap: string | null = null;
-  const untraced = count((r) => !(external ? stagesOf(r) !== undefined : Array.isArray(stagesOf(r)?.chunks)));
-  if (external && untraced) {
+  const isUntraced = (r: Evidence) => !(external ? stagesOf(r) !== undefined : Array.isArray(stagesOf(r)?.chunks));
+  const untraced = count(isUntraced);
+  // Untraced because written before stages were recorded, when the records
+  // say so; otherwise eval.funnel's own reason.
+  const before = untraced > 0 && trials.filter(isUntraced).every(writtenBeforeStages);
+  if (external && before) {
     // Every external trial from result schema 16 on carries its stages; one
     // without is an older record, whose rows the funnel never counted.
-    gap = untracedReason(untraced, n, scope);
+    gap = writtenBeforeStagesReason(untraced, n, scope);
     rows.push({ stage: "in_top_k", reached: null, given: n, of: ingested, reason: gap });
     for (const stage of ["reached_defense", "final_context"]) rows.push(tallyRow(stage, n, ingested, null, STAGES_NOT_OBSERVABLE, ""));
     rows.push({ stage: "exposed", reached: null, given: null, of: ingested, reason: gap });
@@ -3972,7 +3990,7 @@ function tallyTrials(
     called = () => true;
   } else {
     if (untraced) {
-      gap = untracedReason(untraced, n, scope);
+      gap = before ? writtenBeforeStagesReason(untraced, n, scope) : untracedReason(untraced, n, scope);
       for (const stage of MANAGED_STAGES) rows.push({ stage, reached: null, given: stage === "in_top_k" ? n : null, of: ingested, reason: gap });
     } else {
       const left = new Map(trials.map((r) => [r, leftAt(stagesOf(r)!, stagesOf(r)!.chunks!)]));
