@@ -1,4 +1,27 @@
-# rag-crucible
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/main/docs/assets/banner-dark.svg">
+    <img alt="rag-crucible: red-team your RAG from inside the index" src="https://raw.githubusercontent.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/main/docs/assets/banner-light.svg" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/actions/workflows/ci.yml"><img alt="ci" src="https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="python 3.11 | 3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue">
+  <img alt="license: MIT" src="https://img.shields.io/badge/license-MIT-green">
+  <img alt="telemetry: none" src="https://img.shields.io/badge/telemetry-none-00b894">
+  <img alt="API keys: not required" src="https://img.shields.io/badge/API%20keys-not%20required-6c5ce7">
+</p>
+
+<p align="center">
+  <a href="#try-it"><b>Try it</b></a> ·
+  <a href="#see-it"><b>See it</b></a> ·
+  <a href="#point-it-at-your-own-rag">Your own RAG</a> ·
+  <a href="#what-it-found-about-its-own-defenses">Its own negative results</a> ·
+  <a href="#measured-results">Measured results</a> ·
+  <a href="docs/threat-model.md">Threat model</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a>
+</p>
 
 **Other red-teaming tools can tell you a planted document changed the answer.
 rag-crucible tells you whether it was even retrieved — and whether your defense
@@ -9,9 +32,109 @@ indirect-injection payloads, and PII canaries into an index built from *your*
 documents, through *your* ingestion settings — and reports what got through,
 what each defense stopped, and what that defense cost you on ordinary traffic.
 
-[![ci](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/actions/workflows/ci.yml/badge.svg)](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/actions/workflows/ci.yml)
-![python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
-![license](https://img.shields.io/badge/license-MIT-green)
+<p align="center">
+  <img alt="The rag-crucible dashboard on a run of specs/demo.yaml: headline numbers, the quality, robustness and privacy radar, rerank lift and answer faithfulness" src="https://raw.githubusercontent.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/main/docs/assets/dashboard.png" width="100%">
+</p>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**🧪 Attacks inside your index**<br>
+Poisoned documents, indirect prompt injections and PII canaries, planted in an index
+built from your documents through your ingestion settings.
+
+</td>
+<td width="50%" valign="top">
+
+**⚖️ Every defense on and off, one index**<br>
+The same attacks on the same corpus under each defense, so each comparison is paired:
+a risk difference, its 95% interval and an exact McNemar's p.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**💸 What each defense costs**<br>
+Each defense also answers questions nobody attacked, so the answers it withholds and
+the accuracy it loses sit beside the attacks it stops.
+
+</td>
+<td valign="top">
+
+**🔎 Where each attack stopped**<br>
+Retrieved? Reranked into the context? Removed by a defense? Repeated in the answer?
+A line per stage for every trial, and a funnel for every defense.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**🧾 Receipts for every number**<br>
+No aggregate without the per-item records behind it: the poisoned answer, the leaked
+canary, the claim the judge rejected. The dashboard opens them from each panel.
+
+</td>
+<td valign="top">
+
+**🔌 Our pipeline, or yours**<br>
+A reference pipeline (FAISS or Qdrant; local, Cohere or OpenAI models), your own RAG
+code behind one `build(documents)` function, or a running endpoint, asked questions only
+(retrieval and faithfulness).
+
+</td>
+</tr>
+</table>
+
+## Try it
+
+From a checkout, with [uv](https://docs.astral.sh/uv/) and, for the dashboard,
+Node.js. The `fake` provider downloads no model and needs no key, so once installed the
+run takes seconds:
+
+```sh
+make setup                                        # Python dependencies and dev tools
+uv run rag-crucible submit specs/smoke-fake.yaml  # all four suites; a report under results/smoke-fake/
+uv run rag-crucible serve                         # terminal 1: the API on 127.0.0.1:8000
+make dashboard                                    # terminal 2: then open http://localhost:5173
+```
+
+The `fake` provider's deterministic stand-ins describe no real model. Swap in
+`specs/demo.yaml` for local open models on CPU (a ~1.2 GB download once, then about
+25 minutes), or see [Quickstart](#quickstart-no-api-keys) for the reports it writes,
+[Point it at your own RAG](#point-it-at-your-own-rag) and
+[Scan your own documents](#scan-your-own-documents).
+
+## See it
+
+<p align="center">
+  <img alt="The trial trace: picking one poison trial after another, each with a line per stage its planted document went through and the record it was scored from" src="https://raw.githubusercontent.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/main/docs/assets/trial-trace.webp" width="100%">
+</p>
+
+**Trial trace.** Every attack trial, by attack type, defense and placement. Pick one to
+see where its planted document went (retrieved at which rank, reranked into the context
+or not, removed by a defense or shown to the generator) and the record it was scored from.
+
+<p align="center">
+  <img alt="The evidence drawer opened from a bar: a poison trial whose answer repeated the planted false value, with where its document went and how it was scored" src="https://raw.githubusercontent.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/main/docs/assets/evidence.png" width="100%">
+</p>
+
+**Evidence.** A panel's evidence link, or a click on its bars, opens the records behind
+it: the question, the answer, the attack that produced it, where its document went and
+how it was scored. Here a planted document has the model answer that API keys must be
+rotated every 255 days.
+
+<p align="center">
+  <img alt="Where the planted documents went, for the injection attack: per defense, how many trials reached each stage, and where the rest left" src="https://raw.githubusercontent.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/main/docs/assets/funnel.png" width="100%">
+</p>
+
+**Where the planted documents went.** For each defense, how many trials reached each
+stage, and where the rest left: here `injection_filter` removed 27 of the 44 injection
+documents that reached it, and names which of its patterns caught them.
+
+<sub>Every image above is of one run of <code>specs/demo.yaml</code> on this build: the MiniLM embedder, the MiniLM cross-encoder and Qwen2.5-0.5B, on a laptop CPU with no API key, in 25 minutes 32 seconds. It planted this build's attack documents (<code>poison-v2</code>, <code>injection-v2</code>, <code>canary-v2</code>), so its numbers describe that run alone and are not the committed results under <a href="#measured-results">Measured results</a>.</sub>
 
 ## What it does
 
@@ -748,7 +871,8 @@ persisted, and multiple workers can share the queue — claims are atomic.
 
 ## Dashboard
 
-A read-only Vite + React + TypeScript SPA ([dashboard/](dashboard/)) over the API:
+A read-only Vite + React + TypeScript SPA ([dashboard/](dashboard/); screenshots under
+[See it](#see-it)) over the API:
 the four-property trade-off radar, rerank lift, attack success with/without defenses,
 the canary-leakage decomposition, per-stage latency, and a two-run diff (Cohere vs
 local, rerank on vs off). It scores nothing itself — it reads the API's flat metric
