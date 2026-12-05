@@ -297,7 +297,11 @@ How to read what follows:
   sentinel's digits can occur by chance. Each ↳ row counts, from the records, the answers
   its rate holds beyond the success rate (for contamination, every answer it counts) whose
   other marker occurs only inside such a label. The line above each table gives which
-  markers those are, and that no success the primary comparisons count is one.
+  markers those are, and that no success the primary comparisons count is one. These
+  runs were scored before the scan blanked out the chunk refs each prompt showed
+  (CHANGELOG, "A chunk ref the generator copied is no longer read as a planted marker"):
+  on a build with that change, a marker that occurs in an answer only inside a copied ref
+  is not counted.
 - **`floor_limited`** means the baseline arm succeeded on too few paired targets for any
   comparison against it to show a reduction, however many successes a defense blocks. It
   does not stop a comparison from showing an increase.
@@ -610,7 +614,10 @@ these runs rule out, so `attack_competition_rate` is inapplicable in every arm h
   Here that is all of what poison compromise counts beyond knowledge corruption, most of
   each contamination count outside `answer_integrity`, and part of what injection
   compromise counts beyond compliance (the ↳ rows give each arm's count). They are tabled
-  as the tool measured them; read them with those rows.
+  as the tool measured them; read them with those rows. A build with the change that
+  blanks out each prompt's chunk refs before the scan does not count a marker found only
+  inside one, so its compromise and contamination rates are not comparable with these
+  runs'.
 - **A `floor_limited` comparison cannot show a reduction.** Where the baseline succeeded on
   too few targets, no comparison against it can show a defense lowering the rate, however
   many successes it blocks; it can still show an increase.

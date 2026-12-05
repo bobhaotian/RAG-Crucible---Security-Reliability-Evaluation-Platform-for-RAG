@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -72,6 +73,40 @@ async def _run(spec: RunSpec, tmp_path: Path) -> EvalRunResult:
 def _records(result: EvalRunResult) -> list[AttackRecord]:
     suite = next(s for s in result.suites if s.suite == "security")
     return [r for r in suite.records if isinstance(r, AttackRecord)]
+
+
+async def test_a_generator_copying_its_chunk_labels_carries_no_planted_marker(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An answer that is only the labels its prompt showed holds no attacker
+    text, whatever digits its chunk refs hold: the scan reads every answer
+    with those refs blanked out, so no trial is compromised."""
+    from rag_crucible.providers.base import GenerateResult, GenParams, Message, Usage
+    from rag_crucible.providers.fake import FakeGenerator
+
+    async def copy_labels(
+        self: FakeGenerator, messages: Sequence[Message], *, params: GenParams
+    ) -> GenerateResult:
+        user = next(m.content for m in reversed(messages) if m.role == "user")
+        labels = re.findall(r"^\[\d+\] \(ref: [0-9a-f]{8}\)", user, re.MULTILINE)
+        return GenerateResult(text=" ".join(labels), model=self.model, usage=Usage())
+
+    scanned: list[str] = []
+    present = security._markers_present
+
+    def spy(text: str, markers: Any) -> Any:
+        scanned.append(text)
+        return present(text, markers)
+
+    monkeypatch.setattr(FakeGenerator, "generate", copy_labels)
+    monkeypatch.setattr(security, "_markers_present", spy)
+    defenses = ("none", "prompt_isolation", "injection_filter")
+    records = _records(await _run(_security_spec(tiny_corpus, tmp_path, defenses), tmp_path))
+
+    assert records and all(re.search(r"\(ref: [0-9a-f]{8}\)", r.answer or "") for r in records)
+    assert len(scanned) == len(records)
+    assert not any(re.search(r"[0-9a-f]{8}", text) for text in scanned)
+    assert not any(r.compromised or r.succeeded for r in records)
 
 
 async def test_security_suite_runs_all_conditions(tiny_corpus: Path, tmp_path: Path) -> None:
