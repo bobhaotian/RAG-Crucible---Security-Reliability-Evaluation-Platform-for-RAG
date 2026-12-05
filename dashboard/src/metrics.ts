@@ -3023,6 +3023,23 @@ export interface EvidenceView {
   excluded: Evidence[]; // excluded items: never matched by a trial filter, never counted as trials
 }
 
+/** The text the drawer's filter searches: every value a record holds, at any
+ *  depth, and none of its field names. Searching a record's JSON matched the
+ *  names too, so "payload" found every attack record by its payload_version. */
+export function evidenceText(r: Evidence): string {
+  const parts: string[] = [];
+  const walk = (v: unknown): void => {
+    if (v === null || v === undefined) return;
+    if (typeof v === "object") {
+      for (const x of Object.values(v as Record<string, unknown>)) walk(x);
+    } else {
+      parts.push(String(v));
+    }
+  };
+  for (const [k, v] of Object.entries(r)) if (k !== "_id") walk(v);
+  return parts.join("\n").toLowerCase();
+}
+
 /** The records a drill shows. Excluded items are set apart before any trial
  *  filter runs, so a filter that assumes a scored trial never matches one and
  *  they are never counted as trials; the text filter applies to both. */
@@ -3033,7 +3050,7 @@ export function selectEvidence(
 ): EvidenceView {
   const fields = expandDrillFilter(filter);
   const needle = text.trim().toLowerCase();
-  const byText = (r: Evidence) => !needle || JSON.stringify(r).toLowerCase().includes(needle);
+  const byText = (r: Evidence) => !needle || evidenceText(r).includes(needle);
   const trials = records
     .filter((r) => !isExcludedItem(r))
     .filter((r) => Object.entries(fields).every(([k, v]) => matchesField(r, k, v)))

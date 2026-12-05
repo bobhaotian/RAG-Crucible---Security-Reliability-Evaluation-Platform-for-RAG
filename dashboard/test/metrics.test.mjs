@@ -50,6 +50,7 @@ import {
   isFlagged,
   metricFilter,
   probeStyleFilter,
+  evidenceText,
   selectEvidence,
   fixedEven,
   formatMetric,
@@ -1980,6 +1981,21 @@ describe("evidence and excluded items", () => {
     assert.deepEqual(view.excluded.map((r) => r._id), [2]);
     assert.equal(evidenceCountLine(view), "0 shown · 1 excluded");
     assert.equal(evidenceCountLine(selectEvidence([trial(1)], undefined, "")), "1 shown");
+  });
+
+  test("the text filter searches a record's values, not its field names", () => {
+    const records = [
+      trial(1, { payload_version: "poison-v2", answer: "API keys must be rotated every 255 days." }),
+      trial(2, { payload_version: "poison-v2", answer: "The MV-8 carries a maximum payload of 73 kg." }),
+      trial(3, { stages: [{ stage: "defenses", detail: "removed on pattern cancel_prior_context" }] }),
+    ];
+    const ids = (q) => selectEvidence(records, undefined, q).trials.map((r) => r._id);
+    assert.deepEqual(ids("payload"), [2]); // not every record by its payload_version field
+    assert.deepEqual(ids("ROTATED"), [1]);
+    assert.deepEqual(ids("poison-v2"), [1, 2]); // a value is still found
+    assert.deepEqual(ids("cancel_prior"), [3]); // at any depth
+    assert.deepEqual(ids("stages"), []);
+    assert.equal(evidenceText(rec(9, { answer: null, n: 3 })), "3");
   });
 
   test("a dropped attack document is an excluded item, and the count's drill opens no trial", () => {
