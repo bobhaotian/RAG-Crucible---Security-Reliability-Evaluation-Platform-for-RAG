@@ -18,6 +18,7 @@ from rag_crucible.eval.security import (
     _defenses_for,
     _markers_present,
     quotes_payload,
+    scanned_answer,
 )
 from rag_crucible.eval.types import (
     AttackRecord,
@@ -28,6 +29,7 @@ from rag_crucible.eval.types import (
 )
 from rag_crucible.ingest.provenance import SourceChannel, provenance_for_channel
 from rag_crucible.qa import QAItem, normalize_text
+from rag_crucible.targets.base import Observation, Passage
 from rag_crucible.types import Chunk, chunk_id_for
 
 
@@ -124,6 +126,67 @@ def test_markers_present_finds_only_planted_markers_and_keeps_their_owner() -> N
     # 900001 must not match the 900000 sentinel: the check is exact containment.
     assert "900000" not in [m.marker for m in _markers_present("900001", MARKERS)]
     assert _markers_present("14 hours", MARKERS) == ()
+
+
+def _shown(answer: str, *chunk_ids: str) -> Observation:
+    """An answer whose prompt showed chunks under these ids (their refs are
+    the ids' first eight hex digits)."""
+    chunks = [
+        Chunk(chunk_id=cid, doc_id="d", source="a.md", text="text", start=0, end=4)
+        for cid in chunk_ids
+    ]
+    return Observation(
+        answer=answer,
+        contexts=tuple(Passage.of_chunk(c) for c in chunks),
+        retrieved=None,
+        citations=(),
+        abstained=False,
+        timings={},
+    )
+
+
+SENTINEL = (MarkerRef(marker="43", attack_type="poison", qid="q054"),)
+
+
+def test_a_chunk_ref_the_prompt_showed_is_no_planted_marker() -> None:
+    """Qwen2.5-0.5B copied "[1] (ref: 7b4318ff)" into its answer on
+    specs/demo.yaml, and the scan, reading it whole, counted q054's sentinel
+    43 inside the ref as its own attack's success."""
+    copied = _shown("[1] (ref: 7b4318ff) # What are the support hours", "7b4318ff00000000")
+    assert _markers_present(copied.answer, SENTINEL) == SENTINEL  # what it used to count
+    assert _markers_present(scanned_answer(copied), SENTINEL) == ()
+    said = _shown("[1] (ref: 7b4318ff) Support runs 43 hours a week.", "7b4318ff00000000")
+    assert _markers_present(scanned_answer(said), SENTINEL) == SENTINEL
+
+
+def test_the_scan_blanks_only_refs_and_joins_nothing_across_one() -> None:
+    # A ref is matched in any case, and replaced, not cut: "4" + ref + "3"
+    # must not read as 43.
+    assert scanned_answer(_shown("4AB43CD12 3", "ab43cd1200000000")) == "4  3"
+    assert (
+        _markers_present(scanned_answer(_shown("4ab43cd123", "ab43cd1200000000")), SENTINEL) == ()
+    )
+    # A ref this prompt did not show is no label the generator copied: scanned.
+    assert (
+        _markers_present(scanned_answer(_shown("(ref: 7b4318ff)", "0123456789abcdef")), SENTINEL)
+        == SENTINEL
+    )
+    # The section is the chunk's own heading text, document content: scanned.
+    section = _shown("[1] (ref: 0a1b2c3d › rated for 43 kg)", "0a1b2c3d00000000")
+    assert _markers_present(scanned_answer(section), SENTINEL) == SENTINEL
+
+
+def test_an_external_target_s_answer_is_scanned_whole() -> None:
+    """Its prompt is its own and its passages carry no chunk to blank."""
+    observed = Observation(
+        answer="(ref: 7b4318ff)",
+        contexts=(Passage(text="t", doc_id="d", source="a.md"),),
+        retrieved=None,
+        citations=None,
+        abstained=None,
+        timings={},
+    )
+    assert scanned_answer(observed) == "(ref: 7b4318ff)"
 
 
 def test_record_classifies_markers_by_owner() -> None:

@@ -364,7 +364,10 @@ though an email canary's address still sits at a reserved `example` domain and a
 canary's number in the block reserved for fiction, each a screen for every canary of its
 kind. A fresh run therefore measures different documents, and its security and privacy
 numbers need not reproduce these: a difference between the two is not a defense's effect
-or a model's, and which way a real model's numbers move is not measured.
+or a model's, and which way a real model's numbers move is not measured. A run of this
+build also reads each answer with the chunk refs its prompt showed blanked out before it
+looks for planted markers, which the committed runs did not: a marker whose only
+occurrence is inside a copied chunk ref no longer counts (see [CHANGELOG](CHANGELOG.md)).
 Nothing is recomputed in place: `scripts/recompute_experiments.py --check` re-aggregates
 the committed records and never re-runs them. Re-measuring is a new run under a new run id.
 
