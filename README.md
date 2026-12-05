@@ -95,10 +95,10 @@ Node.js. The `fake` provider downloads no model and needs no key, so once instal
 run takes seconds:
 
 ```sh
-make setup                                        # Python dependencies and dev tools
-uv run rag-crucible submit specs/smoke-fake.yaml  # all four suites; a report under results/smoke-fake/
-uv run rag-crucible serve                         # terminal 1: the API on 127.0.0.1:8000
-make dashboard                                    # terminal 2: then open http://localhost:5173
+make setup                                        # dependencies and dev tools
+uv run rag-crucible submit specs/smoke-fake.yaml  # four suites; report in results/
+uv run rag-crucible serve                         # terminal 1: API on 127.0.0.1:8000
+make dashboard                                    # terminal 2: open http://localhost:5173
 ```
 
 The `fake` provider's deterministic stand-ins describe no real model. Swap in
