@@ -38,6 +38,18 @@ jobs:
       - name: Test
         run: uv run pytest -q
 
+      - name: Build distribution
+        if: matrix.python-version == '3.12'
+        run: uv build
+
+      - name: Verify wheel installation
+        if: matrix.python-version == '3.12'
+        run: |
+          uv venv /tmp/rag-crucible-wheel-test
+          uv pip install --python /tmp/rag-crucible-wheel-test/bin/python dist/*.whl
+          /tmp/rag-crucible-wheel-test/bin/rag-crucible version
+          /tmp/rag-crucible-wheel-test/bin/rag-crucible --help
+
   dashboard:
     runs-on: ubuntu-latest
     steps:

@@ -110,8 +110,25 @@ flowchart LR
 
 ## Quickstart (no API keys)
 
-Requires [uv](https://docs.astral.sh/uv/). Everything runs locally; the only network
-use is the first-run model download (~1.2 GB of open models, cached afterwards).
+Install the command-line application from PyPI:
+
+```sh
+python -m pip install rag-crucible
+rag-crucible --help
+```
+
+Optional integrations are installed as extras. For example:
+
+```sh
+python -m pip install "rag-crucible[openai]"
+python -m pip install "rag-crucible[cohere]"
+python -m pip install "rag-crucible[qdrant]"
+python -m pip install "rag-crucible[local]"
+```
+
+To run the repository's bundled demonstration, clone the repository and use
+[uv](https://docs.astral.sh/uv/). Everything runs locally; the only network use is
+the first-run model download (~1.2 GB of open models, cached afterwards).
 
 ```sh
 make setup       # install deps incl. local models extra

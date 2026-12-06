@@ -6,7 +6,32 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Haotian (Bob) Bao" }]
+authors = [
+    { name = "Haotian (Bob) Bao" },
+    { name = "Kevin Zhu" },
+]
+keywords = [
+    "rag",
+    "retrieval-augmented-generation",
+    "evaluation",
+    "security",
+    "privacy",
+    "llm",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
 dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",
@@ -29,6 +54,11 @@ local = [
 cohere = ["cohere>=5.5"]
 openai = ["httpx>=0.27"]
 qdrant = ["qdrant-client>=1.9"]
+
+[project.urls]
+Homepage = "https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG"
+Repository = "https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG.git"
+Issues = "https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues"
 
 [project.scripts]
 rag-crucible = "rag_crucible.cli:app"
