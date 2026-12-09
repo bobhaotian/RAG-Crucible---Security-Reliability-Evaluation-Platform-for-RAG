@@ -11,9 +11,9 @@ front of you, and they go to different places:
 
 ## Supported versions
 
-There is no tagged release yet. Security fixes land on `main` only, and there are no
-maintained release branches. Once releases start, this section will list which ones
-still get fixes.
+The first release, 0.1.0, was published to [PyPI](https://pypi.org/project/rag-crucible/)
+from the tag `v0.1.0` on 2026-12-09. Security fixes land on `main` only, and there are no
+maintained release branches, so a fix reaches PyPI only in a later release.
 
 ## Reporting a vulnerability in rag-crucible
 
@@ -29,7 +29,8 @@ titled "Security contact request" that says only that you have a report, with no
 details: no affected component, no proof of concept. The maintainer will reply with a
 private way to send it.
 
-Include what you ran (spec, command, commit), what happened, and what you expected.
+Include what you ran (spec, command, and the commit or `rag-crucible version`), what
+happened, and what you expected.
 This is a one-maintainer project, so responses are best effort. A fix and its
 advisory will credit you unless you ask otherwise.
 
