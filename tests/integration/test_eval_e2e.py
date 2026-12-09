@@ -14,6 +14,8 @@ from rag_crucible.cli import app
 from rag_crucible.config import (
     FaithfulnessSuiteConfig,
     JudgeConfig,
+    MetricPolicy,
+    PolicyConfig,
     RetrievalSuiteConfig,
     RunSpec,
     SuitesConfig,
@@ -175,6 +177,38 @@ def test_cli_eval_smoke(tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.M
     assert result.exit_code == 0, result.output
     assert "retrieval:" in result.output
     assert Path("out/results.json").is_file()
+
+
+def test_cli_policy_failure_exits_one_after_writing_evidence(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    base = _eval_spec(tiny_corpus, tmp_path, name="cli-policy")
+    spec = base.model_copy(
+        update={
+            "policy": PolicyConfig(
+                metrics=(
+                    MetricPolicy(
+                        suite="retrieval",
+                        metric="recall@5",
+                        variant="rerank=on",
+                        min_value=2.0,
+                    ),
+                )
+            )
+        }
+    )
+    spec_path = tmp_path / "policy.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+
+    runner = CliRunner()
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    result = runner.invoke(app, ["eval", str(spec_path), "--out", "policy-out"])
+
+    assert result.exit_code == 1
+    assert "policy FAIL: retrieval/recall@5 [rerank=on]" in result.output
+    assert "1 configured policy gate(s) failed" in result.output
+    assert Path("policy-out/results.json").is_file()
 
 
 def _retrieval_spec(tiny_corpus: Path, tmp_path: Path, rows: list[dict[str, object]]) -> RunSpec:
