@@ -7,6 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/actions/workflows/ci.yml"><img alt="ci" src="https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://pypi.org/project/rag-crucible/"><img alt="pypi" src="https://img.shields.io/pypi/v/rag-crucible"></a>
   <img alt="python 3.11 | 3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue">
   <img alt="license: MIT" src="https://img.shields.io/badge/license-MIT-green">
   <img alt="telemetry: none" src="https://img.shields.io/badge/telemetry-none-00b894">
@@ -294,8 +295,12 @@ rag-crucible ingest ex/specs/smoke-fake.yaml   # fake provider: no downloads, no
 rag-crucible eval ex/specs/smoke-fake.yaml --out ex/results/smoke-fake
 ```
 
-rag-crucible is not on PyPI yet. Until its first release, build the wheel from a checkout
-(`uv build`) and install `dist/rag_crucible-*-py3-none-any.whl` in place of the name.
+rag-crucible is on [PyPI](https://pypi.org/project/rag-crucible/) and needs Python 3.11 or
+later. An extra installs with the name, as in `pip install 'rag-crucible[serve,plots]'`.
+To run `main` between releases, build the wheel from a checkout (`uv build`) and install
+`dist/rag_crucible-*-py3-none-any.whl` in place of the name. That wheel has the latest
+release's version number until the next release bumps it, so pip keeps an installed
+release unless given `--force-reinstall`.
 
 | extra | adds | without it |
 |---|---|---|
@@ -334,7 +339,6 @@ reported `unsupported` with what to return, never scored 0. The rules, the answe
 reads (plain dicts, LangChain, LlamaIndex) and what each suite measures:
 [docs/targets.md](docs/targets.md). Your code runs in rag-crucible's process with your
 privileges, from the command line only ([SECURITY.md](SECURITY.md#a-spec-with-a-target-runs-your-code)).
-Until the first PyPI release, install the wheel built from a checkout, as above.
 
 A system you already run can be scanned as it is, asked questions only (a **connected
 target**): an HTTP endpoint, or a function that takes a question. Retrieval (with the
@@ -1180,7 +1184,7 @@ builds the sdist and the wheel, checks the wheel (`scripts/check_wheel.py`), ins
 the repository and runs the fake-provider spec (`scripts/smoke_wheel.sh`), then publishes to PyPI
 by trusted publishing. Its header lists the one-time PyPI and repository setup, and what to
 run before every tag: `make test-local`, since CI and the workflow leave the local-model tests
-out. The workflow has not run yet: the first `v*` tag is its first run.
+out. The workflow first ran on the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09.
 
 ## Limitations (current, honest)
 
