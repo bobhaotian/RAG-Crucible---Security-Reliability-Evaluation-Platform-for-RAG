@@ -583,6 +583,7 @@ FastAPI, thin layer over the runner and store:
 | `GET /runs/{id}/records?suite=` | per-item evidence (paginated) |
 | `POST /query` | live RAG query through a configured pipeline → `Answer` with citations and stage timings |
 | `GET /health` | liveness + store/index connectivity |
+| `GET /` | the dashboard, when the install carries its build (`make dashboard-build`; the wheel from 0.1.1) |
 
 `POST /runs` refuses with 422 a spec whose `corpus.documents`, `corpus.qa` or
 `suites.faithfulness.judge.cache` is relative (it would resolve against the API's

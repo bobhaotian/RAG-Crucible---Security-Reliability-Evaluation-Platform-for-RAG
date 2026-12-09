@@ -102,6 +102,19 @@ uv run rag-crucible serve                         # terminal 1: API on 127.0.0.1
 make dashboard                                    # terminal 2: open http://localhost:5173
 ```
 
+Or run `make dashboard-build` before `serve`, and `serve` serves the dashboard itself,
+at http://127.0.0.1:8000/, with no second terminal.
+
+The package carries the dashboard from 0.1.1 on, so pip needs no checkout and no
+Node.js; the 0.1.0 wheel on PyPI does not carry it.
+
+```sh
+pip install "rag-crucible[serve]"
+rag-crucible init ex                                # example specs, seeded dataset
+rag-crucible submit ex/specs/smoke-fake.yaml        # four suites; report in results/
+rag-crucible serve --spec ex/specs/smoke-fake.yaml  # open the address it prints
+```
+
 The `fake` provider's models are stand-ins with no AI in them: a hash embedder, a
 word-overlap reranker and a generator that copies retrieved sentences. The documents,
 index, planted attacks, canaries, scoring and intervals are real, so the run checks that
@@ -305,15 +318,15 @@ rag-crucible eval ex/specs/smoke-fake.yaml --out ex/results/smoke-fake
 
 rag-crucible is on [PyPI](https://pypi.org/project/rag-crucible/) and needs Python 3.11 or
 later. An extra installs with the name, as in `pip install 'rag-crucible[serve,plots]'`.
-To run `main` between releases, build the wheel from a checkout (`uv build`) and install
-`dist/rag_crucible-*-py3-none-any.whl` in place of the name. That wheel has the latest
-release's version number until the next release bumps it, so pip keeps an installed
-release unless given `--force-reinstall`.
+To run `main` between releases, build the wheel from a checkout (`make dashboard-build`,
+then `uv build`) and install `dist/rag_crucible-*-py3-none-any.whl` in place of the name.
+That wheel has the latest release's version number until the next release bumps it, so
+pip keeps an installed release unless given `--force-reinstall`.
 
 | extra | adds | without it |
 |---|---|---|
 | `plots` | matplotlib: the PNG plots in a report | `results.json` and `summary.md` are written; `summary.md` says the plots were skipped |
-| `serve` | fastapi, uvicorn: `rag-crucible serve` | `serve` exits with `pip install 'rag-crucible[serve]'` |
+| `serve` | fastapi, uvicorn: `rag-crucible serve`, the API and, from 0.1.1, the dashboard at the address it prints | `serve` exits with `pip install 'rag-crucible[serve]'` |
 | `local` | torch, sentence-transformers, transformers: `demo.yaml`, `injection-families.yaml` | a spec using the `local` provider stops before it runs with `pip install 'rag-crucible[local]'` |
 | `cohere`, `openai`, `qdrant` | the hosted providers and the Qdrant index | likewise for a spec that uses them |
 | `all` | every extra above, torch included | |
@@ -892,8 +905,15 @@ the canary-leakage decomposition, per-stage latency, and a two-run diff (Cohere 
 local, rerank on vs off). It scores nothing itself — it reads the API's flat metric
 list and records; the one tally it makes is the trial trace's per-stage count for a
 placement (and for an arm, on a run whose results carry no funnel), by
-`rag_crucible.eval.funnel`'s rules. `docker compose up` brings it up on `:8080`
-alongside the API and worker; `cd dashboard && npm run dev` runs it against a local API.
+`rag_crucible.eval.funnel`'s rules.
+
+`rag-crucible serve` serves it beside the API, at the address it prints
+(`http://127.0.0.1:8000/` by default), when the install carries its build. The wheel
+carries it from 0.1.1 on (`pip install "rag-crucible[serve]"`); 0.1.0 does not. In a
+checkout, `make dashboard-build` writes the build to `rag_crucible/api/dashboard/`
+(git-ignored); without it, `serve` prints how to get it. `docker compose up` brings the
+dashboard up on `:8080` alongside the API and worker; `cd dashboard && npm run dev` runs
+it against a local API.
 
 Under a security run's funnel, its attack trials show as a tree: run, suite, attack type,
 arm, placement, trial. A trial opens to where its planted document went, a line per stage
@@ -1193,8 +1213,8 @@ a change that moves a number owes. Report a vulnerability privately, as
 [SECURITY.md](SECURITY.md) explains.
 
 A release is a pushed `v<version>` tag. [.github/workflows/release.yml](.github/workflows/release.yml)
-builds the sdist and the wheel, checks the wheel (`scripts/check_wheel.py`), installs it outside
-the repository and runs the fake-provider spec (`scripts/smoke_wheel.sh`), then publishes to PyPI
+builds the dashboard, the sdist and the wheel, checks the wheel (`scripts/check_wheel.py`), installs it
+outside the repository, runs the fake-provider spec and `serve` (`scripts/smoke_wheel.sh`), then publishes to PyPI
 by trusted publishing. Its header lists the one-time PyPI and repository setup, and what to
 run before every tag: `make test-local`, since CI and the workflow leave the local-model tests
 out. The workflow first ran on the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09.
