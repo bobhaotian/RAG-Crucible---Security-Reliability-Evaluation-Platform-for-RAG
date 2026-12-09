@@ -374,6 +374,44 @@ class SuitesConfig(StrictConfig):
     concurrency: int = Field(default=1, ge=1)
 
 
+class MetricPolicy(StrictConfig):
+    """A CI gate over one metric emitted by an evaluation suite."""
+
+    suite: str = Field(min_length=1)
+    metric: str = Field(min_length=1)
+    variant: str = ""
+    min_value: float | None = Field(default=None, allow_inf_nan=False)
+    max_value: float | None = Field(default=None, allow_inf_nan=False)
+    min_n: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _has_a_budget(self) -> MetricPolicy:
+        if self.min_value is None and self.max_value is None and self.min_n is None:
+            raise ValueError("a metric policy needs min_value, max_value or min_n")
+        if (
+            self.min_value is not None
+            and self.max_value is not None
+            and self.min_value > self.max_value
+        ):
+            raise ValueError("metric policy min_value cannot exceed max_value")
+        return self
+
+
+class PolicyConfig(StrictConfig):
+    """Configured conditions that make a completed evaluation fail CI."""
+
+    metrics: tuple[MetricPolicy, ...]
+
+    @model_validator(mode="after")
+    def _non_empty_and_unique(self) -> PolicyConfig:
+        if not self.metrics:
+            raise ValueError("policy.metrics must contain at least one metric policy")
+        selectors = [(rule.suite, rule.metric, rule.variant) for rule in self.metrics]
+        if len(set(selectors)) != len(selectors):
+            raise ValueError("policy.metrics configures the same suite, metric and variant twice")
+        return self
+
+
 # ------------------------------------------------------------------- targets
 
 # The keys only an HTTP target (target.url) takes, and only a connected one
@@ -679,6 +717,7 @@ class RunSpec(StrictConfig):
     index: IndexConfig | None = IndexConfig()
     pipeline: PipelineConfig | None
     suites: SuitesConfig | None = None
+    policy: PolicyConfig | None = None
     # Your own RAG as the system under test (RFC §3.1). Absent from a managed
     # spec's canonical JSON, so its spec_hash is what it was before targets.
     target: TargetConfig | None = None
@@ -770,6 +809,8 @@ class RunSpec(StrictConfig):
         dumped: dict[str, Any] = handler(self)
         if self.target is None:
             dumped.pop("target", None)
+        if self.policy is None:
+            dumped.pop("policy", None)
         return dumped
 
     @property

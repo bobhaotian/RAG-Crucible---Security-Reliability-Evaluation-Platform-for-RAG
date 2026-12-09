@@ -953,6 +953,31 @@ error taxonomy at that boundary, and `with_retries` handles rate-limit/transient
 failures. The `cohere`, `openai`, and `fake` providers are each ~120 lines and make
 good templates; the `fake` one is the minimal reference.
 
+## Gate a run in CI
+
+An evaluation spec can require an absolute metric value and enough scored units to make
+that value meaningful:
+
+```yaml
+policy:
+  metrics:
+    - suite: retrieval
+      metric: recall@5
+      variant: rerank=on
+      min_value: 0.80
+      min_n: 100
+    - suite: security
+      metric: injection_compliance_rate
+      variant: none
+      max_value: 0.10
+```
+
+`rag-crucible eval` prints `policy PASS` or `policy FAIL` for every configured rule.
+A failed rule exits 1 after the report is written, so CI keeps the exact evidence that
+failed its gate. A missing or unmeasured metric fails closed; a spec with no `policy`
+keeps the existing exit behavior. `min_value`, `max_value`, and `min_n` may be combined
+in one rule.
+
 ## What leaves the machine
 
 Every command that builds a provider (`ingest`, `query`, `eval`, `submit`, `scan`,

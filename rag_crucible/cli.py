@@ -86,7 +86,7 @@ from rag_crucible.dataflow import (
     needs_acknowledgement,
     render_disclosure,
 )
-from rag_crucible.eval import JudgeCacheMissError, QADatasetError, run_eval
+from rag_crucible.eval import JudgeCacheMissError, QADatasetError, check_policy, run_eval
 from rag_crucible.eval.report import (
     describe_suite,
     read_plots_note,
@@ -591,6 +591,7 @@ def eval_command(
     _say_retention(result, retain, out_dir)
     _say_index_exposure(spec)
     _say_why_no_plots(out_dir)
+    _enforce_policy(result)
 
 
 def _store_names(values: list[str] | None) -> frozenset[str]:
@@ -676,6 +677,7 @@ def _eval_target(
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
     _say_retention(result, retain, out_dir)
     _say_why_no_plots(out_dir)
+    _enforce_policy(result)
 
 
 def _run_target_or_exit(
@@ -766,6 +768,17 @@ def _print_suites(result: EvalRunResult) -> None:
             typer.echo(f"{suite.suite}: {line}")
     if result.target is not None:
         typer.echo(target_line(result.target))
+
+
+def _enforce_policy(result: EvalRunResult) -> None:
+    """Print configured gates after evidence is written, then fail CI if any fail."""
+    checks = check_policy(result)
+    for check in checks:
+        typer.echo(f"policy {'PASS' if check.passed else 'FAIL'}: {check.message}")
+    failed = sum(not check.passed for check in checks)
+    if failed:
+        typer.echo(f"error: {failed} configured policy gate(s) failed", err=True)
+        raise typer.Exit(code=1)
 
 
 def _say_why_no_plots(report_dir: Path) -> None:
