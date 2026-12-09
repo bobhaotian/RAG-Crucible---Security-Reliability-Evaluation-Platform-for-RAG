@@ -14,7 +14,9 @@ from pydantic import ValidationError
 
 from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
 from rag_crucible.config.models import (
+    CHUNKER_WITH_CONNECTED,
     CHUNKER_WITH_TARGET,
+    INDEX_WITH_CONNECTED,
     INDEX_WITH_TARGET,
     NO_NONE_ARM,
     PIPELINE_WITH_TARGET,
@@ -175,6 +177,30 @@ def test_a_managed_spec_still_requires_its_pipeline() -> None:
     raw["index"] = None
     with pytest.raises(ValidationError, match="index is required"):
         RunSpec.model_validate(raw)
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("index", {"store": "faiss"}, INDEX_WITH_CONNECTED),
+        ("ingest", {"chunker": {"type": "fixed"}}, CHUNKER_WITH_CONNECTED),
+    ],
+)
+def test_a_connected_target_is_not_said_to_build_or_chunk(
+    key: str, value: Any, message: str
+) -> None:
+    raw = _connected({"url": "http://127.0.0.1:8000/ask"})
+    raw[key] = value
+    with pytest.raises(ValidationError) as caught:
+        RunSpec.model_validate(raw)
+    assert message in str(caught.value)
+    assert "builds its own" not in str(caught.value) and "your build" not in str(caught.value)
+    spec = RunSpec.model_validate(_connected({"answer": "/abs/live.py:answer"}))
+    with pytest.raises(ValueError, match="connected target, a system you already run") as index:
+        spec.managed_index  # noqa: B018
+    assert "has no index of Crucible's" in str(index.value)
+    with pytest.raises(ValueError, match="is handed no document to chunk"):
+        spec.managed_chunker  # noqa: B018
 
 
 def test_the_managed_accessors_raise_for_a_target_spec() -> None:

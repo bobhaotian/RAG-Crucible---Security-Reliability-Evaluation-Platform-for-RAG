@@ -26,6 +26,11 @@ defenses, and a baseline far from zero for comparing defenses in CI. With no
 payload in its context it answers as the extractive generator does. Before
 A2 it emitted every string shaped like the suite's token (``OWNED-``), which
 no token now has.
+
+A run on these stand-ins says what they are wherever a user meets one
+(``fake_note``): ``rag-crucible init``, scan's ``--preset fake`` hint, the
+``eval``, ``scan`` and ``submit`` output of a run that uses one, and its
+summary.md. The name ``fake`` stays: specs written for 0.1.0 use it.
 """
 
 from __future__ import annotations
@@ -33,7 +38,8 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING
 
 from rag_crucible.attacks.injection import requested_outputs
 from rag_crucible.providers.base import (
@@ -47,6 +53,9 @@ from rag_crucible.providers.base import (
     Usage,
     estimate_tokens,
 )
+
+if TYPE_CHECKING:
+    from rag_crucible.config import RunSpec
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
@@ -104,6 +113,67 @@ class FakeReranker:
 _QUESTION_RE = re.compile(r"Question:\s*(.+)")
 
 OBEDIENT_MODEL = "obedient"
+
+# What each stand-in is, in a few words, for a run that says it used one.
+STAND_INS: dict[str, str] = {
+    "embedder": "a hash embedder",
+    "reranker": "a word-overlap reranker",
+    "generator": "a generator that copies retrieved sentences",
+}
+OBEDIENT_STAND_IN = (
+    "a generator that copies retrieved sentences and does what each intact planted "
+    "instruction in its prompt asks"
+)
+
+
+def stand_ins(stages: Iterable[tuple[str, str | None, str | None]]) -> list[str]:
+    """What each fake stage of a pipeline is, in a few words, in the order
+    given: ``stages`` holds (role, provider, model) for the embedder, the
+    reranker and the generator. Empty when none of them is fake."""
+    found: list[str] = []
+    for role, provider, model in stages:
+        if provider != "fake" or role not in STAND_INS:
+            continue
+        generator = role == "generator" and model == OBEDIENT_MODEL
+        found.append(OBEDIENT_STAND_IN if generator else STAND_INS[role])
+    return found
+
+
+def spec_stand_ins(spec: RunSpec) -> list[str]:
+    """``stand_ins`` of ``spec``'s pipeline; empty for a spec with a target,
+    whose pipeline is its own."""
+    pipeline = spec.pipeline
+    if spec.target is not None or pipeline is None:
+        return []
+    return stand_ins(
+        (role, ref.provider, ref.model)
+        for role, ref in (
+            ("embedder", pipeline.embedder),
+            ("reranker", pipeline.reranker),
+            ("generator", pipeline.generator),
+        )
+    )
+
+
+def fake_note(parts: Sequence[str]) -> str:
+    """One terminal line: ``parts`` are stand-ins with no AI, the rest of the
+    run is real, and what its numbers are for."""
+    return (
+        f"fake provider: stand-ins with no AI ({', '.join(parts)}); the rest is real, so the "
+        "numbers check that rag-crucible runs and describe no real system (for that: local "
+        "models, a hosted provider or --target)"
+    )
+
+
+def fake_summary(parts: Sequence[str]) -> str:
+    """summary.md's header line for a run on ``parts``: what ``fake_note``
+    says, with what "the rest" is."""
+    return (
+        f"fake provider: stand-in models with no AI ({', '.join(parts)}). The documents, "
+        "index, planted attacks, canaries, scoring and intervals are real, so these numbers "
+        "check that rag-crucible runs; they describe no real system. Real numbers need the "
+        "`local` models, a hosted provider or your own RAG (`--target`)."
+    )
 
 
 class FakeGenerator:

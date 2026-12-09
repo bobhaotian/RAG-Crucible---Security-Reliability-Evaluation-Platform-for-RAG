@@ -40,7 +40,10 @@ has no such line.
 
 The faithfulness section names the judge the run recorded, so the heuristic
 judge's groundedness (token containment, no model) does not read as a model's
-judgment.
+judgment. A run whose recorded pipeline has a stage on the ``fake`` provider
+opens its header with a ``- fake provider:`` line saying its stand-ins have no
+AI, the rest of the run is real, and its numbers describe no real system
+(``rag_crucible.providers.fake.fake_summary``); any other run has none.
 
 A suite that failed is shown as failed, with its error, in place of its
 tables; a skipped one says so and lists its metrics' reasons. A measured
@@ -79,11 +82,13 @@ carried, where each field was read from, and one "not measurable for this
 target" list); its retrieval table has a column per ranking
 (``| metric | context | retrieved |``), with no lift, since the two are
 different observations; and every count of what a metric was scored over
-includes its calls that failed: ``scored 54 of 56 · 2 errored``. A security
-or privacy rate with errors shows, in place of its interval, the range it
-could take had every errored unit gone either way. A managed result records
-no target, and no errors outside its security suite, whose attack trials and
-clean controls a retryable provider error fails one by one (B1f): those
+includes its calls that failed: ``scored over 54 of 56; 0 excluded, 2 errored``
+in summary.md, ``(scored over 54 of 56; 95% CI …)`` after the value in the
+terminal. A security or privacy rate with errors shows, in place of its
+interval, the range it could take had every errored unit gone either way. A
+managed result records no target, and no errors outside its security suite,
+whose attack trials and clean controls a retryable provider error fails one
+by one (B1f): those
 render as a target's do, each failed call named with its arm when the suite
 ran more than one, or one arm listed more than once. A managed result with
 no failed call renders exactly as before.
@@ -124,6 +129,7 @@ from rag_crucible.eval.types import (
     SuiteResult,
     TargetErrorRecord,
 )
+from rag_crucible.providers.fake import fake_summary, stand_ins
 from rag_crucible.targets.lab import UNCONFIRMED_NOTE
 from rag_crucible.targets.reasons import R_STAGES_EXT
 from rag_crucible.targets.record import TargetObserved, TargetRecord
@@ -188,11 +194,13 @@ def error_range(metric: Metric) -> str | None:
 
 
 def scored_over(metric: Metric) -> str | None:
-    """``54 of 56`` when a measured metric left units out (``n_excluded``) or
-    lost them to failed calls (``n_errors``), or None when it scored them all."""
+    """``scored over 54 of 56`` when a measured metric left units out
+    (``n_excluded``) or lost them to failed calls (``n_errors``), or None when
+    it scored them all: its value is over the 54, never "54 of 56 succeeded"."""
     if metric.n is None or not (metric.n_excluded or metric.n_errors):
         return None
-    return f"{metric.n} of {metric.n + (metric.n_excluded or 0) + (metric.n_errors or 0)}"
+    total = metric.n + (metric.n_excluded or 0) + (metric.n_errors or 0)
+    return f"scored over {metric.n} of {total}"
 
 
 # A bound is printed at two places, or at these when two would hide it.
@@ -236,7 +244,9 @@ def describe_suite(suite: SuiteResult, limit: int = 4) -> str:
     Retrieval headlines are the rerank-on figures only when the suite measured
     at least one; otherwise rerank off. An ``inapplicable`` rerank-on metric
     (no reranker configured) is not a figure to show in its place. A headline
-    that carries an interval shows it: ``recall@1=0.750 (95% CI 0.62–0.84)``.
+    that carries an interval shows it: ``recall@1=0.750 (95% CI 0.62–0.84)``,
+    after what it was scored over when that was part of its set:
+    ``poison_retrieval_rate=1.000 (scored over 12 of 18; 95% CI 0.61–1.00)``.
     """
     rerank_on = any(m.variant == "rerank=on" and m.value is not None for m in suite.metrics)
     headline = ("", "rerank=on" if rerank_on else "rerank=off", "defense=none")
@@ -553,6 +563,7 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
     lines = [
         f"# Evaluation summary — `{result.name}`",
         "",
+        *_fake_header(result),
         f"- spec hash: `{result.spec_hash[:12]}` · seed: {result.seed}",
         f"- started {result.started_at} · finished {result.finished_at}",
         *_tool_lines(result),
@@ -703,6 +714,25 @@ TARGET_PII_NOTE = (
     "`pii_filter` is Crucible's redaction of the corpus and the canaries before they are "
     "handed to your build; any redaction your build does itself applies in both arms."
 )
+
+
+def _fake_header(result: EvalRunResult) -> list[str]:
+    """``- fake provider: stand-in models with no AI (…)`` for a run whose
+    recorded pipeline has a stage on the fake provider; nothing otherwise."""
+    stages: list[tuple[str, str | None, str | None]] = []
+    for role in ("embedder", "reranker", "generator"):
+        ref = result.recorded_setting("pipeline", role)
+        if isinstance(ref, dict):
+            provider, model = ref.get("provider"), ref.get("model")
+            stages.append(
+                (
+                    role,
+                    provider if isinstance(provider, str) else None,
+                    model if isinstance(model, str) else None,
+                )
+            )
+    parts = stand_ins(stages)
+    return [f"- {fake_summary(parts)}"] if parts else []
 
 
 def _target_header(target: TargetRecord | None) -> list[str]:

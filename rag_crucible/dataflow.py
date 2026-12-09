@@ -82,7 +82,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import SplitResult, urlsplit
 
-from rag_crucible.config import ProviderRef, RunSpec
+from rag_crucible.config import ProviderRef, RunSpec, TargetConfig
 from rag_crucible.index.factory import qdrant_url
 from rag_crucible.providers.cohere_provider import cohere_base_url
 from rag_crucible.providers.openai_provider import openai_base_url
@@ -153,6 +153,12 @@ SERVICE_NOT_KNOWN = "where the service sends them is not known to rag-crucible"
 TARGET_OWN_INDEX = (
     "this spec's target builds its own index; {command} runs Crucible's own pipeline, which "
     "this spec does not configure"
+)
+# A connected target builds no index: eval, scan and submit only ask it questions.
+TARGET_CONNECTED = (
+    "this spec's target is a system you already run (target.{key}), which eval, scan and "
+    "submit only ask questions; {command} runs Crucible's own pipeline, which this spec does "
+    "not configure"
 )
 _TARGET_COMMANDS: frozenset[str] = frozenset({"eval", "scan", "submit", "worker"})
 
@@ -649,10 +655,10 @@ def _target_flows(
     signature_pending: bool = False,
 ) -> tuple[Flow, ...]:
     """A target spec's flows: its code's, then the judge's when one is called."""
-    if command not in _TARGET_COMMANDS:
-        raise ValueError(TARGET_OWN_INDEX.format(command=command))
     config = spec.target
     assert config is not None
+    if command not in _TARGET_COMMANDS:
+        raise ValueError(target_refusal(config, command))
     suites = spec.suites
     connected = config.mode == "connected"
     # Handed no document, a connected target is asked the questions of the
@@ -723,6 +729,17 @@ def _target_flows(
         *_judge_flows(spec, env),
     ]
     return tuple(flows)
+
+
+def target_refusal(target: TargetConfig, command: str) -> str:
+    """Why ``command``, which runs Crucible's own pipeline, has nothing to run
+    for a spec with ``target``: a lab target builds its own index, and a
+    connected one (``answer:`` or ``url:``) is a system already running, which
+    only eval, scan and submit ask questions."""
+    if target.mode == "lab":
+        return TARGET_OWN_INDEX.format(command=command)
+    key = "url" if target.kind == "http" else "answer"
+    return TARGET_CONNECTED.format(key=key, command=command)
 
 
 def _judge_flows(spec: RunSpec, env: Mapping[str, str]) -> list[Flow]:

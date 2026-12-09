@@ -102,7 +102,10 @@ uv run rag-crucible serve                         # terminal 1: API on 127.0.0.1
 make dashboard                                    # terminal 2: open http://localhost:5173
 ```
 
-The `fake` provider's deterministic stand-ins describe no real model. Swap in
+The `fake` provider's models are stand-ins with no AI in them: a hash embedder, a
+word-overlap reranker and a generator that copies retrieved sentences. The documents,
+index, planted attacks, canaries, scoring and intervals are real, so the run checks that
+rag-crucible works, and its numbers describe no real system. For real numbers, swap in
 `specs/demo.yaml` for local open models on CPU (a ~1.2 GB download once, then about
 25 minutes), or see [Quickstart](#quickstart-no-api-keys) for the reports it writes,
 [Point it at your own RAG](#point-it-at-your-own-rag) and
@@ -179,13 +182,16 @@ claim the judge rejected. (A `results.json` keeps the answers only when written 
 
 Stated up front, because the project's credibility depends on it:
 
-- **It does not attach to your existing vector store, retriever, or deployed RAG
-  endpoint.** You bring a local corpus, and either Crucible builds its own index or
-  [your own RAG code builds one](#point-it-at-your-own-rag) from the documents Crucible
-  hands it, for this run. Qdrant support means "Crucible stores its own index in Qdrant,"
-  not "connect to your collection." Sending questions to a system you already run is the
-  next step of [P1-D](docs/ROADMAP.md); attaching to a live collection stays out, because
-  both attacks need to plant documents and the build path deletes collections.
+- **It does not attach to your existing vector store or collection, or plant documents
+  in one.** Attack documents and canaries are planted only in an index built for the run:
+  Crucible's own, or one [your own RAG code builds](#point-it-at-your-own-rag) from the
+  documents Crucible hands it. Qdrant support means "Crucible stores its own index in
+  Qdrant," not "connect to your collection." Attaching to a live collection stays out,
+  because both attacks need to plant documents and the build path deletes collections.
+  A system you already run, an HTTP endpoint or a function that takes a question, can be
+  [asked questions only](#point-it-at-your-own-rag): its retrieval (with the folder it
+  indexed, to check labels) and faithfulness are measured, and its security and privacy
+  cannot be, since nothing can be planted in it.
 - **It never mutates a production index.** Attacks run in a run-owned sandbox.
 - **It does not recommend a defense.** It reports what each one prevents and costs
   on your data; the choice is yours. A tool that ranks defenses and also ships the
@@ -268,8 +274,10 @@ make demo-fake   # same flow on a deterministic zero-download provider (instant)
 `make demo` ingests the seeded corpus, answers a live question with citations and
 per-stage timings, then runs all four suites and writes a fresh run to
 `artifacts/results/demo/` (results.json, summary.md, plots); `make demo-fake` writes
-`artifacts/results/smoke-fake/`. Both directories are git-ignored, so a demo never
-overwrites the committed runs under `results/`, which stay as they were recorded.
+`artifacts/results/smoke-fake/` (its stand-in models have no AI in them, so its numbers
+check that the tool runs and describe no real system). Both directories are git-ignored,
+so a demo never overwrites the committed runs under `results/`, which stay as they were
+recorded.
 Sample of the live query (real output, local MiniLM + cross-encoder + Qwen2.5-0.5B on
 CPU):
 
@@ -377,8 +385,10 @@ What it measures, and what it does not:
 
 - **The pipeline is rag-crucible's, not yours.** `--preset local` (the default) is
   `make demo`'s pipeline: the MiniLM embedder, the MiniLM cross-encoder and Qwen2.5-0.5B, on
-  CPU. `--preset fake` runs the deterministic stand-ins CI uses, which describe no real
-  model: use it to try the command. A scan of N questions (N ≥ 20) makes 7N + 114
+  CPU. `--preset fake` runs the stand-ins CI uses, which have no AI in them (a hash
+  embedder, a word-overlap reranker and a generator that copies retrieved sentences): your
+  documents, the index, the attacks and the scoring are real, but the numbers describe no
+  real system. Use it to try the command. A scan of N questions (N ≥ 20) makes 7N + 114
   generations, so with local models on a CPU it grows with the question count.
 - **Retrieval needs labels.** Plain questions carry none, so the retrieval suite is reported
   skipped: every metric `unsupported`, with the reason, in the terminal and in
@@ -967,6 +977,9 @@ prints one line:
 ```
 outbound: none (in-process)
 ```
+
+On the `fake` provider, `eval`, `scan` and `submit` add one more under it, saying that its
+models are stand-ins with no AI in them and that its numbers describe no real system.
 
 Anything else is listed by destination, with what it receives. This is
 `rag-crucible eval specs/hosted-openai.yaml` with no key set, run from a script:

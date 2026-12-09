@@ -1273,6 +1273,7 @@
   "summary_md": [
     "# Evaluation summary — `smoke-fake`",
     "",
+    "- fake provider: stand-in models with no AI (a hash embedder, a word-overlap reranker, a generator that copies retrieved sentences). The documents, index, planted attacks, canaries, scoring and intervals are real, so these numbers check that rag-crucible runs; they describe no real system. Real numbers need the `local` models, a hosted provider or your own RAG (`--target`).",
     "- spec hash: `<spec_hash>` · seed: 42",
     "- started <time> · finished <time>",
     "- rag-crucible <version, commit, Python and platform>",

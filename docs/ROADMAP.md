@@ -19,14 +19,21 @@ below.
 ## Executive direction
 
 Today, RAG-Crucible is a **managed reference-RAG laboratory**: a user supplies a local
-corpus, QA labels, and a Crucible pipeline spec; Crucible filters and chunks the corpus,
-builds FAISS or a Crucible-owned Qdrant collection, constructs its own RAG pipeline, and
-runs four evidence-backed suites.
+corpus and questions (a Crucible pipeline spec, or none with `rag-crucible scan`);
+Crucible filters and chunks the corpus, builds FAISS or a Crucible-owned Qdrant
+collection, constructs its own RAG pipeline, and runs four evidence-backed suites. A
+user's own RAG code can take the place of that pipeline behind one `build(documents)`
+function (a lab target), and all four suites run on it. A system the user already runs,
+an HTTP endpoint or a function that takes a question (a connected target), is asked
+questions only: its retrieval (with a copy of the folder it indexed) and faithfulness are
+measured, and its security and privacy are reported skipped, since nothing can be planted
+in it.
 
-That is valuable, but it is not yet a universal evaluator for an existing database,
-retriever, framework pipeline, or deployed RAG API. Qdrant support currently means
-"Crucible stores its own index in Qdrant," not "connect safely to any existing Qdrant
-collection."
+That is valuable, but it is not yet a universal evaluator: it does not attach to an
+existing database or collection, it does not measure a retriever on its own, and a
+deployed RAG API or a running framework pipeline can be asked questions only. Qdrant
+support currently means "Crucible stores its own index in Qdrant," not "connect safely to
+any existing Qdrant collection."
 
 The target product is:
 
@@ -53,9 +60,9 @@ database logos.
 | Crucible-managed FAISS pipeline | Yes | This is the most complete path. |
 | Crucible-managed Qdrant pipeline | Yes | Collection name and payload schema are owned by Crucible. |
 | Existing user-owned Qdrant collection | No | Rebuild logic is not a read-only attachment lifecycle. |
-| Existing BM25, hybrid, or hosted retriever | No | The current pipeline always embeds, then performs vector search. |
-| Existing LangChain, LlamaIndex, or Haystack RAG | No | No public system-under-test adapter exists. |
-| Black-box RAG HTTP endpoint | No | The OpenAI-compatible provider is a model provider, not a complete RAG target. |
+| Existing BM25, hybrid, or hosted retriever | Partial | Crucible's own pipeline always embeds, then performs vector search. A RAG that retrieves another way can be a lab or connected target (the keyword example in `docs/targets.md` is one); a retriever on its own cannot, since a target must return an answer. |
+| Existing LangChain, LlamaIndex, or Haystack RAG | Partial | Behind `build(documents)` (a lab target: all four suites), or asked questions as it runs (a connected target: retrieval and faithfulness). The framework recipes in `docs/targets.md` are illustrative; CI runs none of them. |
+| Black-box RAG HTTP endpoint | Partial | A connected target (`target.url`, or `scan --target http://…`), asked questions only: retrieval (with a copy of the folder it indexed) and faithfulness are measured; security and privacy are reported skipped. |
 | Custom implementations through Python internals | Partial | Useful protocols exist, but YAML/CLI registries are closed and hard-coded. |
 | Retrieval, faithfulness, security, and privacy evidence | Yes | Some metric and execution semantics need the P0 fixes below. |
 | CLI/worker artifacts plus SQLite/dashboard persistence | Yes | Official worker runs persist to both result surfaces. |
