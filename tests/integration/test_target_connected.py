@@ -226,6 +226,26 @@ def test_security_and_privacy_are_skipped_and_the_server_is_asked_nothing_for_th
     assert run.target is not None and run.target.observed.calls == len(service.asked)
 
 
+@pytest.mark.parametrize("kind", ["python", "http"])
+def test_every_question_asked_is_timed_once(project: Path, service: Service, kind: str) -> None:
+    """The preflight asks the first question and every suite after reuses its
+    answer from the memo, so the run times the preflight's call: the latency
+    table's `target` stage counts each question asked once. The preflight's
+    second call, which only checks whether answers repeat, is not timed."""
+    ref = service.url if kind == "http" else "live.py:answer"
+    result = _scan("docs", "--questions", "qa.jsonl", "--target", ref, "--out", "out")
+    assert result.exit_code == 0, result.output
+    run = _result(project / "out")
+    questions = {item.question for item in load_qa(project / "qa.jsonl")}
+    (target,) = [s for s in run.stage_stats if s.stage == "target"]
+    assert target.count == len(questions)
+    assert run.target is not None and run.target.observed.calls == len(questions) + 1
+    if kind == "http":
+        assert len(service.asked) == target.count + 1  # the first asked twice
+    summary = (project / "out" / "summary.md").read_text(encoding="utf-8")
+    assert f"| target | {len(questions)} |" in summary
+
+
 def test_a_remote_url_needs_yes_and_a_loopback_one_does_not(
     project: Path, service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:

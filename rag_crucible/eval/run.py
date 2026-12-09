@@ -331,6 +331,12 @@ async def _run_suites(
         )
     suite_results = await asyncio.gather(*guarded)
     lab = lab_target_of(target)
+    connected = connected_target_of(target)
+    opened = lab or connected
+    if opened is not None and opened.preflight_ms is not None:
+        # The first question's one call: the preflight made it, and every
+        # suite after reused its answer from the memo, which adds no sample.
+        collector.add("target", opened.preflight_ms)
     if lab is not None:
         # Every response again, against every planted string of the run, and
         # every build's passages (RFC §6.2): a violation makes every number
@@ -354,7 +360,6 @@ async def _run_suites(
             collector.add("target_build", seconds * 1000.0)
         if ingestion is None:
             ingestion = lab.ingestion()
-    connected = connected_target_of(target)
     record: TargetRecord | None = None
     if lab is not None:
         record = _target_record(lab, suite_results)
@@ -864,6 +869,7 @@ async def _connected_preflight(
                     f"preflight: the first question failed ({failure.kind}, {qa_items[0].qid}): "
                     f"{failure.message}{read}; nothing else was sent"
                 ) from None
+            target.preflight_ms = observation.timings.get("target")
             reading = target.reading(question)
             assert reading is not None
             first = _FirstAnswer(observation, reading)
@@ -1069,6 +1075,7 @@ async def _preflight(
             f"{first.qid}): {failure.message}{read}; no attack document or canary was handed "
             "over"
         ) from None
+    lab.preflight_ms = observation.timings.get("target")
     reading = clean.reading(question)
     assert reading is not None  # a response was read
     return _FirstAnswer(observation, reading)
