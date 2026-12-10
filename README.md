@@ -771,12 +771,18 @@ breakdown lives in the [CHANGELOG](CHANGELOG.md); what happens next is below.
 ## Roadmap
 
 The original build phases are complete. The living
-[improvement roadmap](docs/ROADMAP.md) now tracks the next priorities, in order:
-**P0-A** trustworthy data provenance, metric semantics and honest statistics; **P0-C**
-running on an arbitrary corpus with no hand-written YAML and defenses behind a protocol
-rather than a closed enum; then CI regression workflows, a plugin SDK, open-source
-release readiness, and **P1-D** safe evaluation of existing RAG
-endpoints/retrievers/vector stores.
+[improvement roadmap](docs/ROADMAP.md) tracks what is built and what comes next. Built
+so far: from **P0-A** (trustworthy results), content digests that tie an index and a
+queued run to the corpus and QA bytes, typed metric states with their denominators, a 95%
+interval on every measured rate, and each defense compared with `none` as pairs; from
+**P0-C** (any dataset), `rag-crucible scan` over a folder of documents and a file of
+questions, with no hand-written YAML; from **P1-D** (bring your own RAG), lab and
+connected targets (below); and from **P1-C** (release readiness), the 0.1.0 release on
+PyPI. Still to come, in order: the rest of **P0-A**, such as multi-relevance retrieval
+metrics, attack variants built on the declared backend and a calibrated judge; defenses
+behind a protocol rather than a closed enum (**P0-C**); then CI regression workflows, a
+plugin SDK, the rest of open-source release readiness, and the rest of **P1-D**, such as
+offline replay and a raw-query retriever.
 
 The current supported product boundary is **bring a corpus and spec (or, with
 `rag-crucible scan`, a corpus and questions) to Crucible's managed reference pipeline, or

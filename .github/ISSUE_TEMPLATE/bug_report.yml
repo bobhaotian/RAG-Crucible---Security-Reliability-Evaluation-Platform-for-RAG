@@ -30,8 +30,13 @@ body:
     attributes:
       label: How to reproduce
       description: |
-        The smallest spec and commands that show it. `specs/smoke-fake.yaml` with the `fake` provider reproduces on any machine with no downloads, so start from it if you can.
+        The smallest spec and commands that show it. `specs/smoke-fake.yaml` with the `fake` provider reproduces on any machine with no downloads, so start from it if you can. An installed package writes it with `rag-crucible init`.
       placeholder: |
+        # installed (pip install rag-crucible):
+        rag-crucible init ex
+        rag-crucible ingest ex/specs/smoke-fake.yaml
+        rag-crucible eval ex/specs/smoke-fake.yaml --out /tmp/out
+        # or from a checkout:
         uv run rag-crucible ingest specs/smoke-fake.yaml
         uv run rag-crucible eval specs/smoke-fake.yaml --out /tmp/out
     validations:
@@ -46,13 +51,16 @@ body:
   - type: dropdown
     id: providers
     attributes:
-      label: Providers involved
+      label: Providers or target involved
       multiple: true
       options:
         - fake
         - local
         - cohere
         - openai (or OPENAI_BASE_URL)
+        - your own RAG as a lab target (target.build)
+        - a connected Python function (target.answer)
+        - a connected HTTP endpoint (target.url)
         - not sure
   - type: dropdown
     id: surface
@@ -60,8 +68,8 @@ body:
       label: Where
       multiple: true
       options:
-        - CLI (ingest / query / eval / submit)
-        - API or worker
+        - CLI (scan / init / label / ingest / query / eval / submit)
+        - API, worker or serve
         - dashboard
         - report (results.json / summary.md / plots)
         - docker / compose
