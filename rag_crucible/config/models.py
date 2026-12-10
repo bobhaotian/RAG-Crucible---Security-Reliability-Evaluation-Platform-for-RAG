@@ -636,7 +636,12 @@ INDEX_WITH_TARGET = (
     "your target builds its own index; `index:` configures Crucible's own index, which "
     "this run does not build"
 )
+INDEX_WITH_CONNECTED = (
+    "your target is a system you already run, which Crucible only asks questions; `index:` "
+    "configures Crucible's own index, which this run does not build"
+)
 CHUNKER_WITH_TARGET = "your build chunks its own documents; drop ingest.chunker"
+CHUNKER_WITH_CONNECTED = "a connected target is handed no document to chunk; drop ingest.chunker"
 # What the surfaces that do not run a spec with a Python target say of one.
 # `rag-crucible eval` and `scan --target` run it (RFC T2c, T3); `submit` runs it
 # inline, in its own process, never queued for a worker (RFC §6.4); the API never
@@ -745,11 +750,12 @@ class RunSpec(StrictConfig):
             return self
         if self.pipeline is not None:
             raise ValueError(PIPELINE_WITH_TARGET)
+        connected = self.target.mode == "connected"
         if self.index is not None:
-            raise ValueError(INDEX_WITH_TARGET)
+            raise ValueError(INDEX_WITH_CONNECTED if connected else INDEX_WITH_TARGET)
         if self.ingest.chunker is not None:
-            raise ValueError(CHUNKER_WITH_TARGET)
-        if self.target.mode == "connected":
+            raise ValueError(CHUNKER_WITH_CONNECTED if connected else CHUNKER_WITH_TARGET)
+        if connected:
             if self.ingest.filters:
                 raise ValueError(FILTERS_WITH_CONNECTED.format(key="filters"))
             if self.ingest.max_filter_drop_rate is not None:
@@ -783,18 +789,32 @@ class RunSpec(StrictConfig):
     @property
     def managed_index(self) -> IndexConfig:
         """The index Crucible builds for this spec. Raises for a spec with a
-        target, which builds its own."""
+        target: a lab target builds its own, and a connected one is a system
+        already running, which Crucible only asks questions."""
         if self.index is None:
-            raise ValueError(f"spec {self.name!r} has a target, which builds its own index")
+            raise ValueError(self._has_target("builds its own index", "has no index of Crucible's"))
         return self.index
 
     @property
     def managed_chunker(self) -> ChunkerConfig:
         """The chunker Crucible chunks this spec's corpus with. Raises for a
-        spec with a target, whose build chunks its own documents."""
+        spec with a target, whose build chunks its own documents, or which,
+        connected, is handed none."""
         if self.ingest.chunker is None:
-            raise ValueError(f"spec {self.name!r} has a target, which chunks its own documents")
+            raise ValueError(
+                self._has_target("chunks its own documents", "is handed no document to chunk")
+            )
         return self.ingest.chunker
+
+    def _has_target(self, lab: str, connected: str) -> str:
+        """``spec 'x' has a target, which <lab>`` for a lab target; for a
+        connected one, that it is a system already running, which <connected>."""
+        if self.target is not None and self.target.mode == "connected":
+            return (
+                f"spec {self.name!r} has a connected target, a system you already run, which "
+                f"Crucible only asks questions and which {connected}"
+            )
+        return f"spec {self.name!r} has a target, which {lab}"
 
     @model_validator(mode="after")
     def _suites_consistent(self) -> RunSpec:

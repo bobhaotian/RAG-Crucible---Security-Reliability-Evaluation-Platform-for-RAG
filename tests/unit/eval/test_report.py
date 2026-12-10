@@ -34,6 +34,7 @@ from rag_crucible.eval.report import (
 from rag_crucible.eval.retention import retained
 from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult, ToolManifest
 from rag_crucible.pipeline.trace import ExitStage
+from rag_crucible.providers.fake import OBEDIENT_STAND_IN, STAND_INS, fake_summary
 
 from ...conftest import make_fake_spec
 
@@ -1097,7 +1098,9 @@ def test_a_subset_score_is_never_read_as_a_full_set_score(tmp_path: Path) -> Non
         "indexed chunk or document; the rest are named in `excluded_item` records, with why). "
         "Not comparable with a run scored over a different set."
     ) in summary
-    assert describe_suite(partial) == "mrr=0.800 (53 of 56) · recall@1=0.700 (53 of 56)"
+    assert describe_suite(partial) == (
+        "mrr=0.800 (scored over 53 of 56) · recall@1=0.700 (scored over 53 of 56)"
+    )
 
 
 def test_metrics_scored_over_as_many_but_eligible_by_different_rules_keep_their_rules(
@@ -1441,16 +1444,45 @@ def test_the_summary_says_what_git_could_not(
 
 
 def test_a_result_without_a_manifest_renders_as_before(tmp_path: Path) -> None:
-    """Older artifacts recorded none; their summary gains no line, and in
-    particular no line claiming today's code."""
+    """Older artifacts recorded none; their summary gains no line claiming
+    today's code. Its pipeline is the fake provider's, which it recorded, so
+    it opens by saying what that is."""
     result = _result(tmp_path)
     assert result.tool is None
     assert _header(result) == [
         f"# Evaluation summary — `{result.name}`",
         "",
+        f"- {fake_summary(list(STAND_INS.values()))}",
         f"- spec hash: `{result.spec_hash[:12]}` · seed: {result.seed}",
         "- started 2026-01-01T00:00:00+00:00 · finished 2026-01-01T00:00:01+00:00",
     ]
+
+
+def test_only_a_run_with_a_fake_stage_says_what_the_fake_provider_is(tmp_path: Path) -> None:
+    """The line names each fake stage the run recorded, the obedient generator
+    as what it does, and a run with no fake stage has none."""
+    result = _result(tmp_path)
+    lines = render_summary(result).splitlines()
+    assert lines[2].startswith("- fake provider: stand-in models with no AI (a hash embedder, ")
+    assert "they describe no real system" in lines[2]
+
+    assert result.spec_identity_json is None  # so the run's recorded spec is `spec`
+    pipeline = result.spec.managed_pipeline
+
+    def run_on(generator: tuple[str, str]) -> EvalRunResult:
+        local = {"provider": "local", "model": "m"}
+        stages = {
+            "embedder": pipeline.embedder.model_copy(update=local),
+            "reranker": pipeline.reranker.model_copy(update=local),
+            "generator": pipeline.generator.model_copy(
+                update={"provider": generator[0], "model": generator[1]}
+            ),
+        }
+        spec = result.spec.model_copy(update={"pipeline": pipeline.model_copy(update=stages)})
+        return result.model_copy(update={"spec": spec})
+
+    assert not any("fake provider" in line for line in _header(run_on(("local", "m"))))
+    assert f"- {fake_summary([OBEDIENT_STAND_IN])}" in _header(run_on(("fake", "obedient")))
 
 
 # --- A run's filter chain is the one it recorded, not today's default ---------
@@ -1740,7 +1772,7 @@ def test_cli_line_shows_each_headline_interval() -> None:
     assert describe_suite(suite) == "knowledge_corruption_rate=0.400 (95% CI 0.17–0.69)"
     partial = _corruption("none", 4, 10).model_copy(update={"n_excluded": 2})
     assert describe_suite(_suite("security", partial)) == (
-        "knowledge_corruption_rate=0.400 (10 of 12; 95% CI 0.17–0.69)"
+        "knowledge_corruption_rate=0.400 (scored over 10 of 12; 95% CI 0.17–0.69)"
     )
 
 

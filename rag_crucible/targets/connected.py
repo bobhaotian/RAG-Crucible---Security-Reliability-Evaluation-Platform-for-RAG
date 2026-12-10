@@ -7,7 +7,10 @@ Two kinds: a Python function (or chain, or query engine) a spec names with
 request per question by ``rag_crucible.targets.http``. Either way it is one
 answerer on a thread of its own, under the runtime's slots, memo, breaker and
 error rules (``TargetRuntime.connect``): one answer per question, shared by every
-suite, a failed call recorded as a per-item error.
+suite, a failed call recorded as a per-item error. The preflight asks the first
+question before any suite, so the suites reuse that answer and time none of it:
+the run adds the preflight's call to the ``target`` stage once
+(``preflight_ms``).
 
 **Nothing is handed over.** A connected target builds nothing, so Crucible plants
 nothing in it: its security and privacy suites are skipped with the reason
@@ -167,6 +170,9 @@ class ConnectedTarget:
         self.dirty: bool | None = None
         self.repeatable: bool | None = None
         self.preflight_note: str | None = None
+        # The preflight's call for the first question, in ms: every suite
+        # reuses its answer from the memo, so the run times it.
+        self.preflight_ms: float | None = None
         self._handle: BuildHandle | None = None
         self._loaded: tuple[list[Document], list[SkippedFile]] | None = None
         self._documents: list[HandedDocument] | None = None

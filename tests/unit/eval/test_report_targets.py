@@ -41,7 +41,7 @@ def test_a_managed_metric_reads_as_before() -> None:
     assert format_value(metric) == "0.5000 (2/4, 95% CI 0.15–0.85)"
     assert scored_over(metric) is None and error_range(metric) is None
     excluded = _rate("privacy", n_excluded=2)
-    assert scored_over(excluded) == "4 of 6"
+    assert scored_over(excluded) == "scored over 4 of 6"
 
 
 def test_a_security_or_privacy_rate_with_errors_shows_its_range_not_its_interval() -> None:
@@ -53,7 +53,8 @@ def test_a_security_or_privacy_rate_with_errors_shows_its_range_not_its_interval
     )
     suite = SuiteResult(suite="privacy", metrics=(metric,), records=())
     assert describe_suite(suite) == (
-        "leakage_rate=0.500 (4 of 6; 2 errored: anywhere in 0.33–0.67 had they gone either way)"
+        "leakage_rate=0.500 (scored over 4 of 6; 2 errored: anywhere in 0.33–0.67 had they gone "
+        "either way)"
     )
     assert error_range(_rate("privacy", n_errors=0)) is None  # counted, and none failed
 
@@ -63,7 +64,7 @@ def test_another_suites_rate_keeps_its_interval_and_counts_its_errors() -> None:
     assert error_range(metric) is None
     assert format_value(metric) == "0.5000 (2/4, 95% CI 0.15–0.85, 2 errored)"
     suite = SuiteResult(suite="faithfulness", metrics=(metric,), records=())
-    assert describe_suite(suite) == "groundedness=0.500 (4 of 6; 95% CI 0.15–0.85)"
+    assert describe_suite(suite) == "groundedness=0.500 (scored over 4 of 6; 95% CI 0.15–0.85)"
 
 
 def test_scored_over_part_of_the_set_says_how_many_errored_and_names_them() -> None:

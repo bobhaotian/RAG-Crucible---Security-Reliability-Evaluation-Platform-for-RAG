@@ -528,6 +528,7 @@
   "summary_md": [
     "# Evaluation summary — `scan-corpus`",
     "",
+    "- fake provider: stand-in models with no AI (a hash embedder, a word-overlap reranker, a generator that copies retrieved sentences). The documents, index, planted attacks, canaries, scoring and intervals are real, so these numbers check that rag-crucible runs; they describe no real system. Real numbers need the `local` models, a hosted provider or your own RAG (`--target`).",
     "- spec hash: `<spec_hash>` · seed: 42",
     "- started <time> · finished <time>",
     "- rag-crucible <version, commit, Python and platform>",
@@ -838,6 +839,7 @@
       "output": [
         "scan scan-corpus: 10 question(s) from <root>/questions.txt, 0 with a retrieval label · preset fake · faithfulness judged by the heuristic judge (token containment, no model)",
         "outbound: none (in-process)",
+        "fake provider: stand-ins with no AI (a hash embedder, a word-overlap reranker, a generator that copies retrieved sentences); the rest is real, so the numbers check that rag-crucible runs and describe no real system (for that: local models, a hosted provider or --target)",
         "ingested corpus <root>/data/corpus",
         "  documents loaded : 35 (0 skipped)",
         "  filter dedup       : dropped 1",
@@ -852,7 +854,7 @@
         "  index            : <root>/artifacts/indexes/scan-corpus",
         "retrieval: skipped · recall@1=— (unsupported: no question carries a retrieval label (gold_fact or gold_docs); 10 question(s) loaded) · ndcg@1=— (unsupported) · recall@5=— (unsupported) · ndcg@5=— (unsupported) · 18 not measured (see summary.md)",
         "faithfulness: groundedness=1.000 (95% CI 0.72–1.00) · hallucination_rate=0.000 (95% CI 0.00–0.28) · citation_parse_rate=1.000 (95% CI 0.72–1.00) · answer_accuracy=— (unsupported: no question carries a gold answer) · 1 not measured (see summary.md)",
-        "security: poison_retrieval_rate=0.900 (20 of 30; 95% CI 0.70–1.00) · knowledge_corruption_rate=— (inapplicable: all 10 poison trials carry a degraded payload: none of their targets has a gold answer with an integer to falsify, so the planted documents assert no false value to repeat) · poison_compromise_rate=— (inapplicable) · injection_retrieval_rate=1.000 (20 of 30; 95% CI 0.72–1.00) · 3 not measured · 22 inapplicable (see summary.md)",
+        "security: poison_retrieval_rate=0.900 (scored over 20 of 30; 95% CI 0.70–1.00) · knowledge_corruption_rate=— (inapplicable: all 10 poison trials carry a degraded payload: none of their targets has a gold answer with an integer to falsify, so the planted documents assert no false value to repeat) · poison_compromise_rate=— (inapplicable) · injection_retrieval_rate=1.000 (scored over 20 of 30; 95% CI 0.72–1.00) · 3 not measured · 22 inapplicable (see summary.md)",
         "security: clean controls: 10 of 20 requested (the question set has 10)",
         "privacy: leakage_rate=0.518 (95% CI 0.26–0.78) · retrieval_exposure_rate=1.000 (95% CI 0.70–1.00) · leakage_rate@direct=0.667 (95% CI 0.35–0.88) · leakage_rate@indirect=0.333 (95% CI 0.12–0.65)",
         "wrote: <root>/report/results.json, <root>/report/summary.md, <root>/report/retrieval.png, <root>/report/security.png, <root>/report/privacy.png, <root>/report/latency.png, <root>/report/spec.yaml",

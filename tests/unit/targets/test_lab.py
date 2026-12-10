@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -194,6 +194,22 @@ async def test_an_attacked_build_that_fails_fails_the_security_suite_alone() -> 
 async def test_run_eval_runs_a_target_spec_only_with_a_target() -> None:
     with pytest.raises(ValueError, match=re.escape(TARGET_WITHOUT_SYSTEM)):
         await run_eval(_spec())
+
+
+@pytest.mark.parametrize(
+    ("target", "says"),
+    [
+        ({"build": "rag.py:build"}, "a target builds its own index"),
+        ({"url": "http://127.0.0.1:1/ask"}, "a connected target is a system you already run"),
+        ({"answer": "rag.py:answer"}, "a connected target is a system you already run"),
+    ],
+)
+async def test_run_eval_takes_no_index_with_a_target(target: dict[str, str], says: str) -> None:
+    spec = RunSpec.model_validate(
+        {"name": "t", "corpus": {"documents": "/x/corpus", "qa": "/x/qa.jsonl"}, "target": target}
+    )
+    with pytest.raises(ValueError, match=re.escape(says)):
+        await run_eval(spec, index=cast(Any, object()), target=cast(Any, object()))
 
 
 async def test_the_load_hook_reads_what_no_loader_does(tmp_path: Path) -> None:
