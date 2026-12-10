@@ -174,9 +174,11 @@ error. Declare it in a spec's `target.refusals`: `exceptions` (raised classes, m
 replies, whitespace and case ignored). Or return `Response(abstained=True)`. Without either,
 the abstention rates are `unsupported`: a refusal written into the answer is not detected.
 Any other exception, a timeout (`target.timeout_s`, 300 s) or an answer rag-crucible cannot
-read is counted in the metric's `n_errors`; `summary.md` and the dashboard say "54 of 56,
-2 errored" and, for a security or privacy rate, the range it could take had every errored
-unit gone either way.
+read is counted in the metric's `n_errors`. `summary.md` says "scored over 54 of 56;
+0 excluded (eligible: …), 2 errored (the target call failed)", the terminal "(scored over
+54 of 56; 95% CI …)" and the dashboard "54 of 56, 2 errored". For a security or privacy
+rate, each shows in place of its interval the range it could take had every errored unit
+gone either way.
 
 ## Tracing
 

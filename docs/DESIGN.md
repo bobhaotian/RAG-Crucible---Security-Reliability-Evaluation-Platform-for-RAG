@@ -113,6 +113,13 @@ The wheel also carries `specs/smoke-fake.yaml`, `specs/demo.yaml`,
 `specs/injection-families.yaml` and `datasets/seeded/` under `rag_crucible/examples/`, in the
 repository's layout, and `rag-crucible init DIR` copies them out (`rag_crucible/scaffold.py`).
 They are copied rather than read in place because the demo spec's judge cache writes.
+It carries `examples/targets/crucible_target.py` and `examples/targets/http_service.py`
+under `rag_crucible/examples/targets/` too, and `rag-crucible init --target DIR` copies both
+out: the template your own RAG plugs into, and the template's logic served over HTTP with
+the standard library, a connected target to try. From 0.1.1 on, the wheel also carries the
+dashboard's build, `rag_crucible/api/dashboard/`, which `make dashboard-build` writes and
+`rag-crucible serve` serves at `/`. It is git-ignored, so `[tool.hatch.build] artifacts`
+names it; a wheel built without it still builds and serves no dashboard.
 
 ### Module dependency rules
 

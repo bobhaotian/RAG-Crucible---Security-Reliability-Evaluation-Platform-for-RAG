@@ -4,6 +4,9 @@
 >
 > **Last repository and ecosystem audit:** 2026-09-02
 >
+> **Implementation queue statuses updated:** 2026-12-10, against `main`
+> ([First implementation queue](#first-implementation-queue))
+>
 > **Applies to:** the current `0.1.x` codebase
 
 This document records what RAG-Crucible should improve next, why the order matters,
@@ -596,32 +599,56 @@ release adoption. Stars and forks are useful lagging signals, not the optimizati
 
 ## First implementation queue
 
-These are intentionally issue-sized and ordered by dependency:
+These are intentionally issue-sized and ordered by dependency. Statuses were updated on
+2026-12-10 against `main`: an item marked **Complete** names the pull requests that
+shipped it, one marked **In progress** names what shipped and what has not, and an
+unmarked item is proposed.
 
 1. **P0 / provenance:** RFC and tests for spec-relative paths plus corpus/QA content
    manifests; use the digest for index invalidation and run deduplication.
+   **In progress:** spec-relative paths, and corpus and QA content digests that decide
+   index reuse (#11) and queue deduplication (#19). No RFC is in the repository, and a
+   run records the digests, not a per-file manifest.
 2. **P0 / schema:** add result and metric-definition versions, typed unavailable/skipped
    states, denominators, and migrations; remove report fallbacks that fabricate zero.
+   **In progress:** result schema versions and migrations (#8); typed metric states,
+   with no report fallback to zero (#14, #16, #17); denominators (`n` and `n_excluded`,
+   #17; the numerator `k`, #32). Metrics carry no definition version yet.
 3. **P0 / retrieval:** rename the legacy single-hit metric and implement/test multi-qrel
    Precision/Recall/MAP/nDCG.
 4. **P0 / variants:** create backend-aware ephemeral indexes; make filters and actual
    backend explicit; add live Qdrant contract coverage.
 5. **P0 / comparisons:** add paired clean-versus-attacked defense utility records and
    confidence intervals.
+   **In progress:** a 95% interval on every measured rate (#32), and each defense
+   compared with `none` as pairs, on attack rates and on clean answer accuracy (#33).
+   Clean controls are a separate draw from the attack targets, so no record pairs one
+   question's clean and attacked answers.
 6. **P0 / execution:** propagate supported seeds; separate suite/variant timing, judge
    timing, usage, cost, and sequential benchmark mode.
+   **In progress:** the spec's seed reaches the generator and the judge (#21). Stage
+   timings are still pooled over every suite of a run; the judge is not timed; a run
+   records no token usage or provider cost; and there is no sequential benchmark mode.
 7. **P0 / judge:** create the human-labeled meta-evaluation pack and invalidate cache keys
    on complete judge configuration.
 8. **P0 / safety:** publish `SECURITY.md` and trusted-local service warning; constrain
    filesystem roots and outbound targets before any hosted deployment guidance.
+   **In progress:** `SECURITY.md` and its trusted-local warning (#18), and an
+   operator allowlist for an HTTP target's URL through the API (#38, #45). Corpus roots
+   and providers are not constrained (`SECURITY.md` lists that allowlist as planned),
+   and no hosted deployment guidance is published.
 9. **P0 / any dataset:** per-item label capabilities (`scores_retrieval` /
    `scores_answers` / `label_source`), so a questions-only corpus loads and an
    unlabelled item is left out and counted rather than scored as a 0.0.
+   **Complete:** the label capabilities (#11); an unlabelled item counted in
+   `n_excluded` and named in an `excluded_item` record (#17).
 10. **P0 / ingestion honesty:** report dropped documents per filter *with their
     identities*, persist them in the run result, and skip malformed files instead of
     aborting the load.
+    **Complete:** #11 (the ingestion audit in every result, from result schema 3).
 11. **P0 / front door:** `rag-crucible scan ./docs --questions q.txt` — one command, no
     hand-written YAML, unsupported suites named with reasons.
+    **Complete:** #28.
 12. **P0 / defense protocol:** a minimal `QueryDefense` seam so adding a defense needs no
     edit to `DefenseName`, `DefensesConfig`, `_defenses_for`, or the retrieval carve-out.
 13. **P1 / CI:** add policies, pinned-baseline comparison, JUnit/SARIF, and finding
@@ -630,12 +657,28 @@ These are intentionally issue-sized and ordered by dependency:
     adapter template.
 15. **P1 / community:** contributor/governance templates, packaging split, release
     automation, docs site, and tested compatibility matrix.
+    **In progress:** `CONTRIBUTING.md`, `SECURITY.md` and the issue forms (#18); the
+    `serve` and `plots` extras and the release workflow (#21), which published 0.1.0 to
+    PyPI on 2026-12-09. There is no governance policy, docs site or published
+    compatibility matrix (CI tests Python 3.11 and 3.12 on Ubuntu).
 16. **P1 / target RFC:** define observations, capability protocols, execution modes, and
     unsupported semantics with native-pipeline compatibility tests.
+    **In progress:** the system-under-test contract (`rag_crucible/targets/base.py`:
+    `Observation`, and `Capabilities` with its `managed`, `lab` and `connected` modes)
+    and the managed parity goldens (`tests/golden/managed/`), #35; a metric a target's
+    responses cannot support is `unsupported` with its reason (#37, #45). The RFC has
+    not shipped: it is not in the repository, though the changelog cites its sections.
 17. **P1 / target extraction:** wrap the current pipeline as `ManagedRagTarget` and make
     suite orchestration capability-driven.
+    **Complete:** `ManagedTarget` wraps the pipeline and the four suites take a
+    `SystemUnderTest` (#35); the retrieval suite reads its `Capabilities` from #35, the
+    security suite from #37 and the privacy suite from #45; lab and connected targets
+    run through the same seam (#37, #45).
 18. **P1 / external target:** ship trusted Python callable and generic HTTP answer/context
     adapters plus an end-to-end example.
+    **Complete:** a lab target's `build()` (#36, #37, #40, #41), and a connected Python
+    function or HTTP endpoint (#38, #45); `examples/targets/` holds the template and
+    `http_service.py`, which `tests/integration/test_target_connected.py` runs end to end.
 19. **P1 / retrieval target:** ship the raw-query retriever contract and read-only Qdrant
     adapter with non-mutation tests. **Blocked** until the build path stops calling
     `delete_collection()` on rebuild — today "read-only" would not be read-only.
