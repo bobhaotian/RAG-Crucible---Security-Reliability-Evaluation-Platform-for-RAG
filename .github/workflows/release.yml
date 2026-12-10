@@ -2,20 +2,35 @@
 # both to PyPI by trusted publishing (OIDC, no API token stored anywhere).
 #
 # Publishing is the maintainer's act, and a version number can be published
-# only once. Once, before the first tag:
-#   1. on PyPI, add a trusted publisher for project `rag-crucible`: this
-#      repository, workflow `release.yml`, environment `pypi` (a "pending"
-#      publisher, while the project does not exist yet);
-#   2. in this repository's settings, create the `pypi` environment, and give
-#      it required reviewers to hold every publish for a manual approval.
-# Before every tag:
-#   3. run `make setup`, then `make test-local`, on a machine that has the
-#      local models cached or can download them. `make test`, `pytest -q`, CI
-#      and this workflow leave those tests out (marker `local_models`), so
-#      nothing else runs them. The limit: they load the local embedder and
-#      reranker only. The local generator runs in `make demo`, at temperature
-#      0, so no check reads the seed it is given when it samples;
-#   4. set the version in pyproject.toml, then push the tag `v<version>`.
+# only once. The one-time setup was done before the first tag, `v0.1.0`:
+#   - on PyPI, a trusted publisher for project `rag-crucible`: this
+#     repository, workflow `release.yml`, environment `pypi` (added as a
+#     "pending" publisher, since the project did not exist yet);
+#   - in this repository's settings, the `pypi` environment, which only `v*`
+#     tags may deploy to, with required reviewers, so every publish waits for
+#     a manual approval.
+# Every release:
+#   1. on a branch, set the version in pyproject.toml (`[project] version`)
+#      and rag_crucible/__init__.py (`__version__`, which `rag-crucible
+#      version` prints, every result records and the API's OpenAPI schema
+#      reads); run `uv lock`; then run
+#      `uv run python -m scripts.parity_snapshot --update`, since every managed
+#      golden records the version (for a bump alone, its diff moves only
+#      `version` and `results_sha256`). tests/unit/test_version.py fails when
+#      pyproject.toml, uv.lock or the OpenAPI schema disagrees with
+#      `__version__`, and tests/integration/test_managed_parity.py when a
+#      golden does;
+#   2. merge it;
+#   3. on the merge commit, run `make setup`, then `make test-local`, on a
+#      machine that has the local models cached or can download them.
+#      `make test`, `pytest -q`, CI and this workflow leave those tests out
+#      (marker `local_models`), so nothing else runs them. The limit: they
+#      load the local embedder and reranker only. The local generator runs in
+#      `make demo`, at temperature 0, so no check reads the seed it is given
+#      when it samples;
+#   4. push the tag `v<version>` on the merge commit; the build job fails
+#      when the tag does not name the version it built;
+#   5. approve the `pypi` deployment, which holds the publish job.
 # Nothing here runs on a branch push or a pull request.
 name: release
 

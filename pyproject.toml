@@ -1,6 +1,6 @@
 [project]
 name = "rag-crucible"
-version = "0.1.0"
+version = "0.1.1"
 description = "Security, faithfulness, and privacy evaluation platform for RAG pipelines"
 readme = "README.md"
 requires-python = ">=3.11"
