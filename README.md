@@ -320,8 +320,9 @@ rag-crucible is on [PyPI](https://pypi.org/project/rag-crucible/) and needs Pyth
 later. An extra installs with the name, as in `pip install 'rag-crucible[serve,plots]'`.
 To run `main` between releases, build the wheel from a checkout (`make dashboard-build`,
 then `uv build`) and install `dist/rag_crucible-*-py3-none-any.whl` in place of the name.
-That wheel has the latest release's version number until the next release bumps it, so
-pip keeps an installed release unless given `--force-reinstall`.
+That wheel has the version number in `pyproject.toml`, which changes only when a release
+bumps it, so pip keeps an installed release of the same number unless given
+`--force-reinstall`.
 
 | extra | adds | without it |
 |---|---|---|
@@ -1221,9 +1222,12 @@ a change that moves a number owes. Report a vulnerability privately, as
 A release is a pushed `v<version>` tag. [.github/workflows/release.yml](.github/workflows/release.yml)
 builds the dashboard, the sdist and the wheel, checks the wheel (`scripts/check_wheel.py`), installs it
 outside the repository, runs the fake-provider spec and `serve` (`scripts/smoke_wheel.sh`), then publishes to PyPI
-by trusted publishing. Its header lists the one-time PyPI and repository setup, and what to
-run before every tag: `make test-local`, since CI and the workflow leave the local-model tests
-out. The workflow first ran on the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09.
+by trusted publishing. Its header records the one-time PyPI and repository setup, done before
+the first tag, and lists each release's steps: the version bump (`pyproject.toml`,
+`rag_crucible/__init__.py`, `uv lock`, the managed goldens; a test fails when one is missed),
+then `make test-local` on the merged bump, since CI and the workflow leave the local-model
+tests out, then the tag and the approval of the `pypi` deployment. The workflow first ran on
+the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09.
 
 ## Limitations (current, honest)
 

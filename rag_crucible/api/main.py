@@ -52,6 +52,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
+from rag_crucible import __version__
 from rag_crucible.api.schemas import (
     CitationOut,
     HealthResponse,
@@ -183,7 +184,7 @@ def create_app(
     app = FastAPI(
         title="rag-crucible",
         description="Security, faithfulness, and privacy evaluation for RAG pipelines.",
-        version="0.1.0",
+        version=__version__,
     )
 
     @app.post("/runs", status_code=202, response_model=SubmitRunResponse)
