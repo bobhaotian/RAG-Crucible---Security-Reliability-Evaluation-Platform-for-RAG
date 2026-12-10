@@ -192,7 +192,12 @@ async def run_eval(
         if target is None:
             raise ValueError(TARGET_WITHOUT_SYSTEM)
         if index is not None:
-            raise ValueError("a target builds its own index; run_eval takes no index for it")
+            raise ValueError(
+                "a target builds its own index; run_eval takes no index for it"
+                if spec.target.mode == "lab"
+                else "a connected target is a system you already run, which Crucible only asks "
+                "questions; run_eval takes no index for it"
+            )
     elif target is not None:
         raise ValueError("a managed spec runs Crucible's own pipeline; pass its index, no target")
     elif index is None:

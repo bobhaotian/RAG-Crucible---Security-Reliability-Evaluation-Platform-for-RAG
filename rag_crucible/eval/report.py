@@ -82,10 +82,11 @@ carried, where each field was read from, and one "not measurable for this
 target" list); its retrieval table has a column per ranking
 (``| metric | context | retrieved |``), with no lift, since the two are
 different observations; and every count of what a metric was scored over
-includes its calls that failed: ``scored over 54 of 56; 0 excluded, 2 errored``
-in summary.md, ``(scored over 54 of 56; 95% CI …)`` after the value in the
-terminal. A security or privacy rate with errors shows, in place of its
-interval, the range it could take had every errored unit gone either way. A
+includes its calls that failed: ``scored over 54 of 56; 0 excluded (eligible:
+…), 2 errored (the target call failed)`` in summary.md, ``(scored over 54 of
+56; 95% CI …)`` after the value in the terminal. A security or privacy rate
+with errors shows, in place of its interval, the range it could take had
+every errored unit gone either way. A
 managed result records no target, and no errors outside its security suite,
 whose attack trials and clean controls a retryable provider error fails one
 by one (B1f): those
