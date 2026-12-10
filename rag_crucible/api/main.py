@@ -11,6 +11,11 @@ No evaluation logic lives here. Endpoints:
     DELETE /runs/{id}           cancel a pending run
     POST   /query               live answer through the serving pipeline
     GET    /health
+    GET    /                    the dashboard, when its build is present
+
+The dashboard (``dashboard/``) is served at ``/`` from its build in
+``rag_crucible/api/dashboard/`` (``make dashboard-build``; the wheel carries
+it). Without that build nothing is added, and ``/`` is a 404 as before.
 
 The serving pipeline comes from one spec (``RAG_CRUCIBLE_SERVE_SPEC``, default
 specs/smoke-fake.yaml so a keyless `docker compose up` answers instantly); it
@@ -38,10 +43,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Body, FastAPI, HTTPException, Query, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from rag_crucible.api.schemas import (
@@ -67,6 +75,52 @@ from rag_crucible.runner import (
 )
 
 DEFAULT_SERVE_SPEC = "specs/smoke-fake.yaml"
+# Where `make dashboard-build` writes the dashboard, inside the package so the
+# wheel carries it. Git-ignored; absent in a checkout until it is built.
+DASHBOARD_DIR = Path(__file__).resolve().parent / "dashboard"
+
+
+def dashboard_index(directory: Path | None = None) -> Path | None:
+    """The dashboard build's index.html in ``directory`` (default
+    ``DASHBOARD_DIR``), or None when it has none."""
+    index = (DASHBOARD_DIR if directory is None else directory) / "index.html"
+    return index if index.is_file() else None
+
+
+def _file_endpoint(path: Path, headers: dict[str, str] | None = None) -> Callable[[], FileResponse]:
+    def endpoint() -> FileResponse:
+        return FileResponse(path, headers=headers)
+
+    return endpoint
+
+
+def _mount_dashboard(app: FastAPI, directory: Path) -> None:
+    """Serve the dashboard build in ``directory`` at ``/``, if it has an index.html.
+
+    Called after every API route is registered, so no route is shadowed, and it
+    adds only the build's own paths: ``/``, and each file or folder at the top
+    of the build (``/favicon.svg``, ``/assets/...``). Every other path answers as
+    before. The dashboard keeps its state in the query string of ``/``, so no
+    other path falls back to the page."""
+    index = dashboard_index(directory)
+    if index is None:
+        return
+    # The page names its hashed assets: a browser asks again for it, so an
+    # upgraded build is not shown with the assets of the one before.
+    page = _file_endpoint(index, {"Cache-Control": "no-cache"})
+    app.add_api_route("/", page, methods=["GET", "HEAD"], include_in_schema=False)
+    for entry in sorted(directory.iterdir()):
+        if entry.is_dir():
+            app.mount(
+                f"/{entry.name}", StaticFiles(directory=entry), name=f"dashboard-{entry.name}"
+            )
+        elif entry.is_file():
+            app.add_api_route(
+                f"/{entry.name}",
+                _file_endpoint(entry),
+                methods=["GET", "HEAD"],
+                include_in_schema=False,
+            )
 
 
 def serve_spec_path_for(explicit: Path | None) -> Path:
@@ -115,7 +169,14 @@ def _relative_paths(spec: RunSpec) -> list[str]:
     ]
 
 
-def create_app(*, db_path: Path | None = None, serve_spec_path: Path | None = None) -> FastAPI:
+def create_app(
+    *,
+    db_path: Path | None = None,
+    serve_spec_path: Path | None = None,
+    dashboard_dir: Path | None = None,
+) -> FastAPI:
+    """The API app. ``dashboard_dir`` (default ``DASHBOARD_DIR``) is the dashboard
+    build served at ``/``; one with no index.html serves no dashboard."""
     store = ResultStore(db_path if db_path is not None else default_db_path())
     serving = ServingPipeline(serve_spec_path_for(serve_spec_path))
 
@@ -275,4 +336,5 @@ def create_app(*, db_path: Path | None = None, serve_spec_path: Path | None = No
             pipeline_loaded=serving.loaded,
         )
 
+    _mount_dashboard(app, dashboard_dir if dashboard_dir is not None else DASHBOARD_DIR)
     return app

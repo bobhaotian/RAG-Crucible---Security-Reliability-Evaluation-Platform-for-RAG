@@ -21,9 +21,21 @@ cd dashboard && npm install && npm run dev
 
 ```sh
 npm run build          # type-check + bundle to dist/
-npm test               # selector and render tests on Node's built-in runner (no extra dependency)
+npm test               # selector, render and notices tests on Node's built-in runner (no extra dependency)
 docker compose up dashboard   # nginx serving the build, proxying to the api service
+make dashboard-build   # from the repository root: the build into rag_crucible/api/dashboard/
 ```
+
+`rag-crucible serve` serves the build in `rag_crucible/api/dashboard/` at `/`, beside
+the API on the same address, so the page's relative requests need no proxy. That
+directory is git-ignored; `make dashboard-build` writes it (`npm ci`, then `npm run
+build` with `--outDir` passed on the command line, then `node scripts/notices.mjs`), and
+the wheel carries it from 0.1.1 on: `pip install "rag-crucible[serve]"`, then
+`rag-crucible serve`. The minified script keeps only React's license comments, so
+`scripts/notices.mjs` writes `THIRD_PARTY_NOTICES.txt` beside it: the license text of
+every package the dependencies install, of the build tools whose code the script holds
+(vite, `@rollup/plugin-commonjs`, esbuild) and of the vendored affectUI parts, with the two
+Hugeicons Free glyphs they draw (`src/vendor/affectui/LICENSE-hugeicons`).
 
 A metric that was not measured arrives with `value: null`, a `state` and a `reason`.
 Every selector in `src/metrics.ts` keeps it apart from a measured zero and from a metric

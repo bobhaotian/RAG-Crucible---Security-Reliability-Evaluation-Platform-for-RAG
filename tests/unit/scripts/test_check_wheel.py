@@ -1,23 +1,50 @@
-"""scripts/check_wheel.py on synthetic wheels: the package-layout rules, and the
-bundled examples `rag-crucible init` needs."""
+"""scripts/check_wheel.py on synthetic wheels: the package-layout rules, the
+bundled examples `rag-crucible init` needs, and the dashboard build `serve`
+serves at /, with its third-party notices."""
 
 from __future__ import annotations
 
 import zipfile
 from pathlib import Path
 
-from scripts.check_wheel import REQUIRED_EXAMPLES, check, main
+import pytest
+
+from scripts.check_wheel import (
+    DASHBOARD_INDEX,
+    DASHBOARD_NOTICES,
+    REQUIRED_EXAMPLES,
+    check,
+    main,
+)
 
 DIST_INFO = "rag_crucible-0.1.0.dist-info"
 ENTRY_POINTS = "[console_scripts]\nrag-crucible = rag_crucible.cli:app\n"
 CORPUS_DOC = "rag_crucible/examples/datasets/seeded/corpus/kb/doc.md"
 
 
-def _wheel(tmp_path: Path, names: list[str], *, name: str = "w.whl") -> Path:
+# A page as `vite build` writes it: its script and stylesheet hashed under /assets/.
+BUILT_PAGE = (
+    '<!doctype html><html><head><link rel="icon" href="/favicon.svg" />'
+    '<script type="module" crossorigin src="/assets/index-a1.js"></script>'
+    '<link rel="stylesheet" href="/assets/index-b2.css"></head>'
+    '<body><div id="root"></div></body></html>'
+)
+DASHBOARD_FILES = [
+    "rag_crucible/api/dashboard/favicon.svg",
+    "rag_crucible/api/dashboard/assets/index-a1.js",
+    "rag_crucible/api/dashboard/assets/index-b2.css",
+]
+
+
+def _wheel(
+    tmp_path: Path, names: list[str], *, name: str = "w.whl", page: str | None = None
+) -> Path:
     path = tmp_path / name
     with zipfile.ZipFile(path, "w") as archive:
         for entry in names:
             archive.writestr(entry, "x")
+        if page is not None:
+            archive.writestr(DASHBOARD_INDEX, page)
         archive.writestr(f"{DIST_INFO}/entry_points.txt", ENTRY_POINTS)
     return path
 
@@ -66,3 +93,63 @@ def test_another_top_level_package_still_fails(tmp_path: Path) -> None:
     assert errors == [
         "top-level entries are ['crucible', 'rag_crucible'], expected only 'rag_crucible'"
     ]
+
+
+def test_a_wheel_without_the_dashboard_fails_only_when_it_is_required(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wheel = _wheel(tmp_path, _complete())
+
+    assert check(wheel) == []
+    assert main([str(wheel)]) == 0
+    assert "no dashboard" in capsys.readouterr().out
+    assert check(wheel, require_dashboard=True) == [
+        f"missing {DASHBOARD_INDEX}: run `make dashboard-build` before building"
+    ]
+    assert main(["--require-dashboard", str(wheel)]) == 1
+
+
+def test_a_built_dashboard_passes_when_required(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wheel = _wheel(tmp_path, [*_complete(), *DASHBOARD_FILES, DASHBOARD_NOTICES], page=BUILT_PAGE)
+
+    assert check(wheel, require_dashboard=True) == []
+    assert main(["--require-dashboard", str(wheel)]) == 0
+    assert "the dashboard)" in capsys.readouterr().out
+
+
+def test_every_file_the_page_loads_must_ship(tmp_path: Path) -> None:
+    for missing in DASHBOARD_FILES:
+        names = [*_complete(), *(n for n in DASHBOARD_FILES if n != missing), DASHBOARD_NOTICES]
+        loaded = "/" + missing.removeprefix("rag_crucible/api/dashboard/")
+
+        errors = check(_wheel(tmp_path, names, page=BUILT_PAGE))
+
+        assert errors == [f"{DASHBOARD_INDEX} loads {loaded}, which the wheel does not carry"]
+
+
+def test_the_unbuilt_source_page_fails(tmp_path: Path) -> None:
+    # dashboard/index.html before `vite build`: the wheel never carries its source.
+    source = '<script type="module" src="/src/main.tsx"></script>'
+
+    errors = check(_wheel(tmp_path, [*_complete(), DASHBOARD_NOTICES], page=source))
+
+    assert errors == [f"{DASHBOARD_INDEX} loads /src/main.tsx, which the wheel does not carry"]
+
+
+def test_a_built_dashboard_without_its_notices_fails(tmp_path: Path) -> None:
+    # The page's minified script keeps only React's license comments; the
+    # notices file carries the rest, so a wheel with the build must carry it.
+    wheel = _wheel(tmp_path, [*_complete(), *DASHBOARD_FILES], page=BUILT_PAGE)
+    missing = f"dashboard without {DASHBOARD_NOTICES}: build it with `make dashboard-build`"
+
+    assert check(wheel) == [missing]
+    assert check(wheel, require_dashboard=True) == [missing]
+    assert main(["--require-dashboard", str(wheel)]) == 1
+
+
+def test_dashboard_files_without_the_page_fail(tmp_path: Path) -> None:
+    errors = check(_wheel(tmp_path, [*_complete(), *DASHBOARD_FILES]))
+
+    assert errors == [f"dashboard files without {DASHBOARD_INDEX}"]

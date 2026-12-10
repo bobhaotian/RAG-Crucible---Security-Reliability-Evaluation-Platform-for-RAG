@@ -8,6 +8,8 @@ artifacts
 results
 datasets/scifact
 dashboard/node_modules
+# a local dashboard build: in compose, nginx serves the dashboard on :8080
+rag_crucible/api/dashboard
 .env
 docs
 tests

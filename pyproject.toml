@@ -69,6 +69,14 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# The dashboard's build (`make dashboard-build`), which `rag-crucible serve`
+# serves at /. It is git-ignored, and hatch leaves out what git ignores unless
+# it is named here; a build without it still succeeds, and serves no dashboard.
+# Both the sdist and the wheel carry it, because `uv build` builds the wheel
+# from the sdist.
+[tool.hatch.build]
+artifacts = ["/rag_crucible/api/dashboard/"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["rag_crucible"]
 
@@ -86,9 +94,9 @@ packages = ["rag_crucible"]
 "examples/targets/http_service.py" = "rag_crucible/examples/targets/http_service.py"
 
 # The sdist PyPI gets: what building the wheel needs, and the scripts. Not the
-# dashboard, the committed results (their generated answers quote synthetic
-# canary values) or the docs; the tests need all three, so they run from a
-# checkout.
+# dashboard's source (its build, when present, is an artifact above), the
+# committed results (their generated answers quote synthetic canary values) or
+# the docs; the tests need all three, so they run from a checkout.
 [tool.hatch.build.targets.sdist]
 include = [
     "/rag_crucible",

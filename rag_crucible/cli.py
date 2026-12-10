@@ -1708,13 +1708,14 @@ def serve(
     port: Annotated[int, typer.Option("--port")] = 8000,
     db: DbOption = None,
 ) -> None:
-    """Start the API server (submit/poll/fetch runs + live /query).
+    """Start the API server (submit/poll/fetch runs + live /query), and the
+    dashboard at / when this install carries its build.
 
     Needs the optional ``serve`` extra (fastapi, uvicorn)."""
     try:
         import uvicorn
 
-        from rag_crucible.api.main import create_app, serve_spec_path_for
+        from rag_crucible.api.main import create_app, dashboard_index, serve_spec_path_for
     except ImportError as exc:
         if (exc.name or "").split(".")[0] not in _SERVE_MODULES:
             raise  # not a missing extra: a real import error, shown as one
@@ -1732,7 +1733,23 @@ def serve(
     served = serve_spec_path_for(spec_path)
     _refuse_served_target(served)
     _disclose_serving(served)
+    _announce_dashboard(dashboard_index(), host, port)
     uvicorn.run(create_app(db_path=db, serve_spec_path=spec_path), host=host, port=port)
+
+
+def _announce_dashboard(index: Path | None, host: str, port: int) -> None:
+    """Say where the dashboard is, or, when this install has no build of it, how
+    to get one."""
+    if index is None:
+        typer.echo(
+            "dashboard: not in this install; in a checkout, `make dashboard-build`, then "
+            "start serve again with `uv run`, or build and install the wheel again; "
+            "`docker compose up` serves it on :8080",
+            err=True,
+        )
+        return
+    shown = f"[{host}]" if ":" in host else host
+    typer.echo(f"dashboard: http://{shown}:{port}/", err=True)
 
 
 def _refuse_served_target(spec_path: Path) -> None:
