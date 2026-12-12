@@ -785,7 +785,11 @@ def _print_suites(result: EvalRunResult) -> None:
 
 def _enforce_policy(result: EvalRunResult) -> None:
     """Print configured gates after evidence is written, then fail CI if any fail."""
-    checks = check_policy(result)
+    try:
+        checks = check_policy(result)
+    except ValueError as exc:
+        typer.echo(f"error: invalid policy baseline: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
     for check in checks:
         typer.echo(f"policy {'PASS' if check.passed else 'FAIL'}: {check.message}")
     failed = sum(not check.passed for check in checks)

@@ -1019,6 +1019,32 @@ failed its gate. A missing or unmeasured metric fails closed; a spec with no `po
 keeps the existing exit behavior. `min_value`, `max_value`, and `min_n` may be combined
 in one rule.
 
+To compare a candidate run with a reviewed baseline, commit the baseline's portable
+`results.json` and configure the allowed movement:
+
+```yaml
+policy:
+  baseline:
+    result: baselines/main/results.json
+    metrics:
+      # recall is higher-is-better: allow at most a two-point decrease
+      - suite: retrieval
+        metric: recall@5
+        variant: rerank=on
+        max_decrease: 0.02
+      # attack success is lower-is-better: allow at most a one-point increase
+      - suite: security
+        metric: injection_compliance_rate
+        variant: none
+        max_increase: 0.01
+```
+
+The baseline path is resolved beside the spec. When the spec is loaded, Crucible records
+the file's SHA-256 in the canonical spec; it checks those exact bytes again after the run
+and before comparing. A moved file with the same pinned bytes keeps the same run identity,
+while an edited baseline is refused and must be explicitly resubmitted. Each check prints
+the candidate value, baseline value, and signed delta.
+
 ## What leaves the machine
 
 Every command that builds a provider (`ingest`, `query`, `eval`, `submit`, `scan`,
