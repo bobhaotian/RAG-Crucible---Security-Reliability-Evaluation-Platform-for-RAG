@@ -12,9 +12,11 @@ from typer.testing import CliRunner
 
 from rag_crucible.cli import app
 from rag_crucible.config import (
+    BaselinePolicy,
     FaithfulnessSuiteConfig,
     JudgeConfig,
     MetricPolicy,
+    MetricRegression,
     PolicyConfig,
     RetrievalSuiteConfig,
     RunSpec,
@@ -209,6 +211,45 @@ def test_cli_policy_failure_exits_one_after_writing_evidence(
     assert "policy FAIL: retrieval/recall@5 [rerank=on]" in result.output
     assert "1 configured policy gate(s) failed" in result.output
     assert Path("policy-out/results.json").is_file()
+
+
+def test_cli_compares_against_a_pinned_baseline(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    base = _eval_spec(tiny_corpus, tmp_path, name="cli-baseline")
+    plain_path = tmp_path / "plain.yaml"
+    plain_path.write_text(yaml.safe_dump(base.model_dump(mode="json")), encoding="utf-8")
+    runner = CliRunner()
+    assert runner.invoke(app, ["ingest", str(plain_path)]).exit_code == 0
+    baseline_run = runner.invoke(app, ["eval", str(plain_path), "--out", "baseline-out"])
+    assert baseline_run.exit_code == 0, baseline_run.output
+
+    spec = base.model_copy(
+        update={
+            "policy": PolicyConfig(
+                baseline=BaselinePolicy(
+                    result=Path("baseline-out/results.json"),
+                    metrics=(
+                        MetricRegression(
+                            suite="retrieval",
+                            metric="recall@5",
+                            variant="rerank=on",
+                            max_decrease=0.0,
+                        ),
+                    ),
+                )
+            )
+        }
+    )
+    candidate_path = tmp_path / "candidate.yaml"
+    candidate_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+
+    candidate = runner.invoke(app, ["eval", str(candidate_path), "--out", "candidate-out"])
+
+    assert candidate.exit_code == 0, candidate.output
+    assert "policy PASS: retrieval/recall@5 [rerank=on]" in candidate.output
+    assert "candidate 1, baseline 1, delta +0" in candidate.output
 
 
 def _retrieval_spec(tiny_corpus: Path, tmp_path: Path, rows: list[dict[str, object]]) -> RunSpec:

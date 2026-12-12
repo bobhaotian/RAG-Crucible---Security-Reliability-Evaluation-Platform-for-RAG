@@ -397,15 +397,51 @@ class MetricPolicy(StrictConfig):
         return self
 
 
+class MetricRegression(StrictConfig):
+    """A candidate metric's allowed movement from a pinned baseline run."""
+
+    suite: str = Field(min_length=1)
+    metric: str = Field(min_length=1)
+    variant: str = ""
+    max_decrease: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    max_increase: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _has_a_budget(self) -> MetricRegression:
+        if self.max_decrease is None and self.max_increase is None:
+            raise ValueError("a metric regression needs max_decrease or max_increase")
+        return self
+
+
+class BaselinePolicy(StrictConfig):
+    """A portable result file whose exact bytes are the comparison baseline."""
+
+    result: Path
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    metrics: tuple[MetricRegression, ...]
+
+    @model_validator(mode="after")
+    def _metrics_non_empty_and_unique(self) -> BaselinePolicy:
+        if not self.metrics:
+            raise ValueError("policy.baseline.metrics must contain at least one regression")
+        selectors = [(rule.suite, rule.metric, rule.variant) for rule in self.metrics]
+        if len(set(selectors)) != len(selectors):
+            raise ValueError(
+                "policy.baseline.metrics configures the same suite, metric and variant twice"
+            )
+        return self
+
+
 class PolicyConfig(StrictConfig):
     """Configured conditions that make a completed evaluation fail CI."""
 
-    metrics: tuple[MetricPolicy, ...]
+    metrics: tuple[MetricPolicy, ...] = ()
+    baseline: BaselinePolicy | None = None
 
     @model_validator(mode="after")
     def _non_empty_and_unique(self) -> PolicyConfig:
-        if not self.metrics:
-            raise ValueError("policy.metrics must contain at least one metric policy")
+        if not self.metrics and self.baseline is None:
+            raise ValueError("policy needs metrics or baseline")
         selectors = [(rule.suite, rule.metric, rule.variant) for rule in self.metrics]
         if len(set(selectors)) != len(selectors):
             raise ValueError("policy.metrics configures the same suite, metric and variant twice")
@@ -875,7 +911,13 @@ class RunSpec(StrictConfig):
                 "qa_digest": _file_digest(self.corpus.qa) if self.corpus.qa is not None else None,
             }
         )
-        return self.model_copy(update={"corpus": corpus})
+        policy = self.policy
+        if policy is not None and policy.baseline is not None:
+            baseline = policy.baseline.model_copy(
+                update={"sha256": _file_digest(policy.baseline.result)}
+            )
+            policy = policy.model_copy(update={"baseline": baseline})
+        return self.model_copy(update={"corpus": corpus, "policy": policy})
 
     def verify_content_digests(self) -> RunSpec:
         """Return this spec pinned to the corpus bytes on disk now, after
@@ -900,6 +942,17 @@ class RunSpec(StrictConfig):
                 raise CorpusChangedError(
                     f"{field} changed since submission: {path} was pinned at "
                     f"{pinned[:12]} and is now {found}; resubmit the spec"
+                )
+        if self.policy is not None and self.policy.baseline is not None:
+            pinned = self.policy.baseline.sha256
+            live_baseline = live.policy.baseline if live.policy is not None else None
+            assert live_baseline is not None
+            if pinned is not None and pinned != live_baseline.sha256:
+                now = live_baseline.sha256 or ""
+                raise CorpusChangedError(
+                    f"policy.baseline.result changed since submission: "
+                    f"{self.policy.baseline.result} was pinned at {pinned[:12]} and is now "
+                    f"{now[:12]}; resubmit the spec"
                 )
         return live
 
@@ -974,6 +1027,11 @@ def identity_json_of(raw: Mapping[str, Any]) -> str:
             corpus.pop("documents", None)
         if corpus.get("qa_digest") is not None:
             corpus.pop("qa", None)
+    policy = identity.get("policy")
+    if isinstance(policy, dict):
+        baseline = policy.get("baseline")
+        if isinstance(baseline, dict) and baseline.get("sha256") is not None:
+            baseline.pop("result", None)
     return json.dumps(identity, sort_keys=True, separators=(",", ":"))
 
 

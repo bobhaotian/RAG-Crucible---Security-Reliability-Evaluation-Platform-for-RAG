@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from rag_crucible.config import (
+    BaselinePolicy,
     ChunkerConfig,
     CorpusChangedError,
     CorpusConfig,
     DefensesConfig,
     GeneratorConfig,
     MetricPolicy,
+    MetricRegression,
     MissingQuestionsError,
     PipelineConfig,
     PolicyConfig,
@@ -65,6 +70,73 @@ def test_metric_policy_needs_a_budget_and_a_unique_selector() -> None:
     rule = MetricPolicy(suite="retrieval", metric="recall@5", min_value=0.8)
     with pytest.raises(ValidationError, match="same suite, metric and variant twice"):
         PolicyConfig(metrics=(rule, rule))
+
+
+def test_baseline_policy_needs_a_regression_budget_and_unique_selectors() -> None:
+    with pytest.raises(ValidationError, match="needs max_decrease or max_increase"):
+        MetricRegression(suite="retrieval", metric="recall@5")
+    rule = MetricRegression(suite="retrieval", metric="recall@5", max_decrease=0.05)
+    with pytest.raises(ValidationError, match="same suite, metric and variant twice"):
+        BaselinePolicy(result="baseline.json", metrics=(rule, rule))
+
+
+def test_load_spec_resolves_and_pins_a_relative_baseline(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "doc.txt").write_text("document", encoding="utf-8")
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("baseline bytes", encoding="utf-8")
+    raw = _minimal_spec_dict()
+    raw["corpus"] = {"documents": "corpus"}
+    raw["policy"] = {
+        "baseline": {
+            "result": "baseline.json",
+            "metrics": [
+                {
+                    "suite": "retrieval",
+                    "metric": "recall@5",
+                    "max_decrease": 0.05,
+                }
+            ],
+        }
+    }
+    path = tmp_path / "spec.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    spec = load_spec(path)
+
+    assert spec.policy is not None and spec.policy.baseline is not None
+    assert spec.policy.baseline.result == baseline
+    assert spec.policy.baseline.sha256 == hashlib.sha256(b"baseline bytes").hexdigest()
+
+    baseline.write_text("changed bytes", encoding="utf-8")
+    with pytest.raises(CorpusChangedError, match=r"policy\.baseline\.result changed"):
+        spec.verify_content_digests()
+
+
+def test_run_identity_names_a_baseline_by_its_digest_not_its_path() -> None:
+    first = _minimal_spec_dict()
+    first["policy"] = {
+        "baseline": {
+            "result": "/first/baseline.json",
+            "sha256": "a" * 64,
+            "metrics": [
+                {
+                    "suite": "retrieval",
+                    "metric": "recall@5",
+                    "max_decrease": 0.05,
+                }
+            ],
+        }
+    }
+    moved = copy.deepcopy(first)
+    policy = moved["policy"]
+    assert isinstance(policy, dict)
+    baseline = policy["baseline"]
+    assert isinstance(baseline, dict)
+    baseline["result"] = "/moved/baseline.json"
+
+    assert identity_json_of(first) == identity_json_of(moved)
 
 
 def test_policy_is_part_of_the_spec_identity_only_when_configured() -> None:
