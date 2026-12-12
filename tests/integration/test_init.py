@@ -21,6 +21,7 @@ from rag_crucible import scaffold
 from rag_crucible.cli import app
 from rag_crucible.config import load_spec
 from rag_crucible.extras import install_hint
+from rag_crucible.providers.fake import STAND_INS, fake_note, spec_stand_ins
 from rag_crucible.scaffold import (
     EXAMPLES,
     HTTP_SERVICE,
@@ -73,6 +74,10 @@ def test_init_copies_every_example_byte_for_byte(sandbox: Path) -> None:
     assert "datasets/seeded/qa.jsonl" in copied
     assert len([p for p in copied if p.startswith("datasets/seeded/corpus/")]) >= 30
     assert "rag-crucible ingest ex/specs/smoke-fake.yaml" in result.output
+    # What the fake provider is, said for the spec it names: no AI, the rest real.
+    smoke = load_spec(sandbox / "ex" / "specs" / "smoke-fake.yaml")
+    assert spec_stand_ins(smoke) == list(STAND_INS.values())
+    assert fake_note(spec_stand_ins(smoke)) + "\n" in result.output
 
 
 def test_the_copied_specs_resolve_into_the_copy_with_the_same_data(sandbox: Path) -> None:
@@ -98,6 +103,7 @@ def test_the_copied_smoke_spec_ingests_and_evaluates(sandbox: Path) -> None:
     result = runner.invoke(app, ["eval", spec, "--out", "out"])
 
     assert result.exit_code == 0, result.output
+    assert fake_note(list(STAND_INS.values())) in result.stderr.splitlines()
     stored = json.loads((sandbox / "out" / "results.json").read_text(encoding="utf-8"))
     assert {s["suite"]: s["status"] for s in stored["suites"]} == {
         "retrieval": "succeeded",

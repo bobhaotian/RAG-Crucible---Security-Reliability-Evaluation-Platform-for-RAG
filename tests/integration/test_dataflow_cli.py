@@ -29,6 +29,7 @@ from rag_crucible.cli import app
 from rag_crucible.config import GeneratorConfig, ProviderRef, RunSpec
 from rag_crucible.dataflow import NONE_LINE
 from rag_crucible.paths import index_dir_for
+from rag_crucible.providers.fake import STAND_INS, fake_note
 from rag_crucible.runner import ResultStore, worker_loop
 
 from .test_eval_e2e import _eval_spec
@@ -348,9 +349,15 @@ def _normalised(results: Path) -> dict[str, Any]:
     return raw
 
 
+# What eval, scan and submit print under the disclosure of a run on the fake
+# provider's three stand-ins.
+FAKE_LINE = fake_note(list(STAND_INS.values()))
+
+
 def test_yes_changes_nothing_on_a_run_that_sends_nothing(sandbox: Path) -> None:
     """smoke-fake with and without --yes: the same results.json and stdout, and
-    one disclosure line on stderr."""
+    one disclosure line on stderr, then the line saying what the fake provider
+    is."""
     spec = str(REPO_ROOT / "specs" / "smoke-fake.yaml")
     assert runner.invoke(app, ["ingest", spec]).exit_code == 0
 
@@ -358,7 +365,7 @@ def test_yes_changes_nothing_on_a_run_that_sends_nothing(sandbox: Path) -> None:
     yes = runner.invoke(app, ["eval", spec, "--out", "yes", "--yes"])
 
     assert plain.exit_code == yes.exit_code == 0, plain.output + yes.output
-    assert plain.stderr == yes.stderr == NONE_LINE + "\n"
+    assert plain.stderr == yes.stderr == NONE_LINE + "\n" + FAKE_LINE + "\n"
     assert plain.stdout.replace("plain/", "yes/") == yes.stdout
     assert _normalised(Path("plain/results.json")) == _normalised(Path("yes/results.json"))
 
@@ -496,17 +503,17 @@ def test_scan_prints_its_disclosure_as_the_other_commands_do(
     tiny_corpus: Path, sandbox: Path
 ) -> None:
     """scan calls the same disclosure before it builds its index. The fake
-    preset sends nothing out of the process: one line, and --yes changes
-    nothing."""
+    preset sends nothing out of the process: one line, then what the fake
+    provider is, and --yes changes nothing."""
     result = _scan(tiny_corpus, sandbox, "--preset", "fake")
 
     assert result.exit_code == 0, result.output
-    assert result.stderr.splitlines() == [NONE_LINE]
+    assert result.stderr.splitlines() == [NONE_LINE, FAKE_LINE]
     first = Path("out/results.json").read_text(encoding="utf-8")
 
     again = _scan(tiny_corpus, sandbox, "--preset", "fake", "--yes")
     assert again.exit_code == 0, again.output
-    assert again.stderr.splitlines() == [NONE_LINE]
+    assert again.stderr.splitlines() == [NONE_LINE, FAKE_LINE]
     assert "is up to date" in again.stdout
     assert (
         json.loads(first)["suites"]

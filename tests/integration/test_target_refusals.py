@@ -100,6 +100,44 @@ def test_every_command_that_runs_crucibles_own_pipeline_exits_2_on_a_target_spec
         assert ResultStore(store).list_runs(limit=5) == []
 
 
+@pytest.mark.parametrize(
+    ("target", "key"),
+    [({"url": "http://127.0.0.1:8000/ask"}, "url"), ({"answer": "live.py:answer"}, "answer")],
+)
+@pytest.mark.parametrize("command", ["ingest", "query", "serve"])
+def test_a_connected_spec_is_refused_as_a_system_you_already_run(
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: dict[str, str],
+    key: str,
+    command: str,
+) -> None:
+    """A connected target builds no index, so query, ingest and serve do not
+    say it does: it is a system you already run, which eval, scan and submit
+    ask questions, and nothing is sent to it to say so."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    spec = tmp_path / "connected.yaml"
+    raw = {"name": "connected-refused", "corpus": {"documents": str(tiny_corpus)}, "target": target}
+    spec.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    argv = {
+        "ingest": ["ingest", str(spec)],
+        "query": ["query", str(spec), "What is it?"],
+        "serve": ["serve", "--spec", str(spec), "--db", str(tmp_path / "crucible.db")],
+    }[command]
+    result = runner.invoke(app, argv)
+    assert result.exit_code == 2, result.output
+    said = " ".join(result.output.split())
+    assert (
+        f"this spec's target is a system you already run (target.{key}), which eval, scan and "
+        f"submit only ask questions; `rag-crucible {command}` runs Crucible's own pipeline, which "
+        "this spec does not configure; run the spec with `rag-crucible eval`"
+    ) in said
+    assert "builds its own index" not in said
+    assert not (tmp_path / "artifacts").exists()  # no index was built
+
+
 def test_the_api_refuses_a_target_spec(
     tiny_corpus: Path, tmp_path: Path, target_file: tuple[Path, Path]
 ) -> None:
