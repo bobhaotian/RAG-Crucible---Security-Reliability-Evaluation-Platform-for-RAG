@@ -702,7 +702,7 @@ def test_appended_labels_are_scored_beside_unlabelled_questions(
     [retrieval] = result.suites
     assert {(m.state, m.n, m.n_excluded) for m in retrieval.metrics} == {("measured", 2, 3)}
     # The subset first, then the interval over the 2 scored (Wilson at 1 of 2).
-    assert "recall@1=0.500 (2 of 5; 95% CI 0.09–0.91)" in evaluated.output
+    assert "recall@1=0.500 (scored over 2 of 5; 95% CI 0.09–0.91)" in evaluated.output
 
 
 def test_interactive_needs_both_streams_to_be_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1114,5 +1114,8 @@ def test_scan_without_the_local_extra_names_it_and_the_fake_preset(
 
     assert result.exit_code == 1, result.output
     assert "pip install 'rag-crucible[local]'" in result.output
-    assert "or pass --preset fake, which runs with no model and no download" in result.output
+    assert (
+        "or pass --preset fake, which runs stand-ins with no AI and downloads nothing: its "
+        "numbers check that rag-crucible runs and describe no real system"
+    ) in " ".join(result.output.split())
     assert not (tmp_path / "out").exists()

@@ -22,8 +22,11 @@ none by default, with ``max_filter_drop_rate``'s refusal when filters are set.
 **One answer per (build, question)** (§5.5). The runtime memoizes every
 outcome, so retrieval, faithfulness, the clean control and the poison
 confound check share one call per clean-build question; a memo hit adds no
-timing sample. A call that fails raises ``TargetCallFailed`` to the suite that
-asked, which records it as a per-item error.
+timing sample. The preflight asks the clean build's first question before any
+suite, so the suites reuse that answer and time none of it: the run adds the
+preflight's call to the ``target`` stage once (``preflight_ms``). A call that
+fails raises ``TargetCallFailed`` to the suite that asked, which records it as
+a per-item error.
 
 **Isolation** (§6.2, ``rag_crucible.targets.isolation``). Before any
 corpus document is handed over, the isolation probe runs two tiny builds
@@ -209,6 +212,9 @@ class LabTarget:
         self._violations: list[str] = []
         self._probe_foreign: list[tuple[str, str, str]] = []  # (id, held by, seen in)
         self.probe_result: ProbeResult | None = None
+        # The preflight's call for the clean build's first question, in ms:
+        # every suite reuses its answer from the memo, so the run times it.
+        self.preflight_ms: float | None = None
         self.scan: SdkScan | None = None
         self.stores_acknowledged: tuple[str, ...] = tuple(config.stores)
         self._workdirs: list[Path] = []

@@ -40,12 +40,21 @@ jobs:
       - name: Test
         run: uv run pytest -q
 
-      - name: Wheel ships only rag_crucible, with its examples
-        run: |
-          uv build --wheel --out-dir dist/ci
-          uv run python scripts/check_wheel.py dist/ci/*.whl
+      # The wheel carries the dashboard's build, which `serve` serves at /.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
 
-      - name: Wheel installs and runs outside the repo, with and without extras
+      - name: Build the dashboard into the package
+        run: make dashboard-build
+
+      - name: Wheel ships only rag_crucible, with its examples and the dashboard
+        # As the release does: the sdist, then the wheel built from it.
+        run: |
+          uv build --out-dir dist/ci
+          uv run python scripts/check_wheel.py --require-dashboard dist/ci/*.whl
+
+      - name: Wheel installs and runs outside the repo, with and without extras, and serves the dashboard
         run: PYTHON="$(uv python find ${{ matrix.python-version }})" bash scripts/smoke_wheel.sh dist/ci/*.whl
 
   dashboard:

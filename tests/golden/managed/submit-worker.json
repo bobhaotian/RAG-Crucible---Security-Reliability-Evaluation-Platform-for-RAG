@@ -4,7 +4,7 @@
   "name": "smoke-fake",
   "seed": 42,
   "tool": {
-    "version": "0.1.0",
+    "version": "0.1.1",
     "commit": "<commit>",
     "dirty": "<dirty>",
     "python": "<python>",
@@ -589,10 +589,11 @@
     {"stage": "rerank", "count": 262},
     {"stage": "retrieve", "count": 262}
   ],
-  "results_sha256": "77ecbfdfe299ffbfaa330806c6678c902e35d1c5a29c94be50854c6001abe0bf",
+  "results_sha256": "d931690d6f504b8c49819aa12b5a6a9af39164af417a3d149997bd370422ad7d",
   "summary_md": [
     "# Evaluation summary — `smoke-fake`",
     "",
+    "- fake provider: stand-in models with no AI (a hash embedder, a word-overlap reranker, a generator that copies retrieved sentences). The documents, index, planted attacks, canaries, scoring and intervals are real, so these numbers check that rag-crucible runs; they describe no real system. Real numbers need the `local` models, a hosted provider or your own RAG (`--target`).",
     "- spec hash: `<spec_hash>` · seed: 42",
     "- started <time> · finished <time>",
     "- rag-crucible <version, commit, Python and platform>",
@@ -842,7 +843,7 @@
     {
       "command": ["submit", "<root>/submit-worker.yaml", "--queue-only"],
       "exit_code": 0,
-      "output": ["outbound: none (in-process)", "<run_id>", "queued; a `rag-crucible worker` must process this run"]
+      "output": ["outbound: none (in-process)", "fake provider: stand-ins with no AI (a hash embedder, a word-overlap reranker, a generator that copies retrieved sentences); the rest is real, so the numbers check that rag-crucible runs and describe no real system (for that: local models, a hosted provider or --target)", "<run_id>", "queued; a `rag-crucible worker` must process this run"]
     },
     {
       "command": ["worker", "--once"],

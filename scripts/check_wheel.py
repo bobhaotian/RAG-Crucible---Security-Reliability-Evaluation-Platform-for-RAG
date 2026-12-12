@@ -14,13 +14,23 @@ build-config slip drops them silently and leaves an install whose documented
 commands die on a missing file. A hidden file there (``.DS_Store``) would be
 copied into the user's corpus and change its digest, so none may ship.
 
-Usage: python scripts/check_wheel.py dist/rag_crucible-*.whl
+The dashboard's build (``rag_crucible/api/dashboard/``, ``make
+dashboard-build``) is git-ignored and named as a hatch artifact, so a wheel
+built without it is still built, and serves no dashboard. CI and the release
+pass ``--require-dashboard``, which fails a wheel without its index.html. Any
+wheel that carries part of the build must carry its index.html, every local
+file the page loads, and THIRD_PARTY_NOTICES.txt, the license notices of the
+third-party code in the page's minified script, which keeps only React's; the
+unbuilt source page loads ``/src/main.tsx``, which the wheel never carries.
+
+Usage: python scripts/check_wheel.py [--require-dashboard] dist/rag_crucible-*.whl
 """
 
 from __future__ import annotations
 
 import sys
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
 
 EXPECTED_PACKAGE = "rag_crucible"
@@ -36,6 +46,10 @@ REQUIRED_EXAMPLES = (
     f"{EXAMPLES}targets/http_service.py",
 )
 CORPUS = f"{EXAMPLES}datasets/seeded/corpus/"
+DASHBOARD = f"{EXPECTED_PACKAGE}/api/dashboard/"
+DASHBOARD_INDEX = f"{DASHBOARD}index.html"
+DASHBOARD_NOTICES = f"{DASHBOARD}THIRD_PARTY_NOTICES.txt"
+REQUIRE_DASHBOARD = "--require-dashboard"
 
 
 def _executables(entry_points: str) -> dict[str, str]:
@@ -69,11 +83,48 @@ def _example_errors(names: list[str]) -> list[str]:
     return errors
 
 
-def check(wheel: Path) -> list[str]:
+class _LocalLoads(HTMLParser):
+    """Every same-origin path a page names in a ``src`` or ``href``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.paths: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for name, value in attrs:
+            local = value is not None and value.startswith("/") and not value.startswith("//")
+            if name in {"src", "href"} and value is not None and local:
+                self.paths.append(value.split("?", 1)[0].split("#", 1)[0])
+
+
+def _dashboard_errors(archive: zipfile.ZipFile, names: list[str], *, require: bool) -> list[str]:
+    if not any(name.startswith(DASHBOARD) for name in names):
+        if require:
+            return [f"missing {DASHBOARD_INDEX}: run `make dashboard-build` before building"]
+        return []
+    if DASHBOARD_INDEX not in names:
+        return [f"dashboard files without {DASHBOARD_INDEX}"]
+    page = _LocalLoads()
+    page.feed(archive.read(DASHBOARD_INDEX).decode("utf-8"))
+    present = set(names)
+    errors = [
+        f"{DASHBOARD_INDEX} loads {path}, which the wheel does not carry"
+        for path in page.paths
+        if f"{DASHBOARD}{path.lstrip('/')}" not in present
+    ]
+    if DASHBOARD_NOTICES not in present:
+        errors.append(
+            f"dashboard without {DASHBOARD_NOTICES}: build it with `make dashboard-build`"
+        )
+    return errors
+
+
+def check(wheel: Path, *, require_dashboard: bool = False) -> list[str]:
     errors: list[str] = []
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
         errors += _example_errors(names)
+        errors += _dashboard_errors(archive, names, require=require_dashboard)
         tops = {name.split("/", 1)[0] for name in names}
         dist_info = sorted(top for top in tops if top.endswith(".dist-info"))
         shipped = sorted(tops - set(dist_info))
@@ -94,13 +145,15 @@ def check(wheel: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if not argv:
-        print("usage: check_wheel.py WHEEL [WHEEL ...]", file=sys.stderr)
+    require_dashboard = REQUIRE_DASHBOARD in argv
+    wheels = [arg for arg in argv if arg != REQUIRE_DASHBOARD]
+    if not wheels:
+        print(f"usage: check_wheel.py [{REQUIRE_DASHBOARD}] WHEEL [WHEEL ...]", file=sys.stderr)
         return 2
     failed = False
-    for arg in argv:
+    for arg in wheels:
         try:
-            errors = check(Path(arg))
+            errors = check(Path(arg), require_dashboard=require_dashboard)
         except (OSError, zipfile.BadZipFile) as exc:
             errors = [f"not a readable wheel ({exc.__class__.__name__})"]
         for error in errors:
@@ -108,9 +161,13 @@ def main(argv: list[str]) -> int:
         if errors:
             failed = True
         else:
+            with zipfile.ZipFile(arg) as archive:
+                dashboard = (
+                    "the dashboard" if DASHBOARD_INDEX in archive.namelist() else "no dashboard"
+                )
             print(
                 f"{arg}: ok (only {EXPECTED_PACKAGE}/, one entry point, examples and the "
-                "target template bundled)"
+                f"target template bundled; {dashboard})"
             )
     return 1 if failed else 0
 

@@ -12,6 +12,8 @@ __pycache__/
 # build
 dist/
 *.egg-info/
+# the dashboard's build, which serve and the wheel ship (make dashboard-build)
+/rag_crucible/api/dashboard/
 
 # run artifacts (indexes, results, plots) — reproducible from specs
 artifacts/

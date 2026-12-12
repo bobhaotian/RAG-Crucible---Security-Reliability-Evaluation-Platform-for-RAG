@@ -139,6 +139,29 @@ def test_a_command_that_runs_crucibles_pipeline_has_no_flows_for_it(command: str
         describe_flows(_spec(), command, environ={})  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("command", ["ingest", "query", "serve"])
+@pytest.mark.parametrize(
+    ("target", "key"),
+    [({"url": "http://127.0.0.1:8000/ask"}, "url"), ({"answer": "/app/live.py:answer"}, "answer")],
+)
+def test_a_connected_target_is_not_said_to_build_an_index(
+    command: str, target: dict[str, str], key: str
+) -> None:
+    """A connected target builds nothing: the refusal says it is a system you
+    already run, which eval, scan and submit only ask questions."""
+    spec = RunSpec.model_validate(
+        {"name": "connected-flows", "corpus": {"qa": "/data/qa.jsonl"}, "target": target}
+    )
+    with pytest.raises(ValueError) as caught:
+        describe_flows(spec, command, environ={})  # type: ignore[arg-type]
+    assert str(caught.value) == (
+        f"this spec's target is a system you already run (target.{key}), which eval, scan and "
+        f"submit only ask questions; {command} runs Crucible's own pipeline, which this spec "
+        "does not configure"
+    )
+    assert "index" not in str(caught.value)
+
+
 def test_refs_are_shown_by_file_name_or_as_written() -> None:
     assert shown_ref("/abs/path/to/crucible_target.py:build") == "crucible_target.py:build"
     assert shown_ref("my_app.rag:build") == "my_app.rag:build"

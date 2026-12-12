@@ -9,7 +9,11 @@
 # bundled sample, with no network, no keys and no --yes, in under 60 seconds;
 # and a connected HTTP target, the template served by the standard library on
 # 127.0.0.1 (the http_service.py `init --target` writes beside it), which the
-# base install asks through httpx with no extra.
+# base install asks through httpx with no extra. Last, with [serve], it starts
+# `serve` on a free loopback port and fetches the dashboard's page at / (with a
+# file it loads), /health and /runs, then stops it. The wheel must carry the
+# dashboard's build (`make dashboard-build` before building it), as CI's and the
+# release's do.
 #
 # Usage: scripts/smoke_wheel.sh dist/rag_crucible-*.whl
 # PYTHON picks the interpreter for the virtualenv (default: python3). The work
@@ -100,6 +104,36 @@ grep -q "pip install 'rag-crucible\[local\]'" local.log
 "$bin/rag-crucible" eval ex/specs/smoke-fake.yaml --out out-plots
 for plot in retrieval security privacy latency; do test -f "out-plots/$plot.png"; done
 if grep -q "plots:" out-plots/summary.md; then exit 1; fi
+
+# With [serve]: the API, and the dashboard at / from the same address.
+"$bin/python" -m pip install --quiet --disable-pip-version-check "$wheel[serve]"
+port="$("$bin/python" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+"$bin/rag-crucible" serve --spec ex/specs/smoke-fake.yaml --port "$port" > serve-up.log 2>&1 &
+server=$!
+trap 'kill "$server" 2> /dev/null || true; wait "$server" 2> /dev/null || true' EXIT
+fetch() {
+    "$bin/python" -c '
+import sys, urllib.request
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+sys.stdout.write(opener.open(sys.argv[1], timeout=10).read().decode("utf-8"))
+' "http://127.0.0.1:$port$1"
+}
+for _ in $(seq 300); do fetch /health > health.json 2> /dev/null && break; sleep 0.1; done
+cat serve-up.log
+grep -q '"status":"ok"' health.json
+if ! grep -q "^dashboard: http://127.0.0.1:$port/$" serve-up.log || ! fetch / > page.html; then
+    echo "smoke_wheel: serve has no dashboard; run make dashboard-build before building the wheel" >&2
+    exit 1
+fi
+grep -q '<div id="root"></div>' page.html
+asset="$(sed -n 's/.*<script[^>]* src="\(\/assets\/[^"]*\)".*/\1/p' page.html)"
+test -n "$asset"
+fetch "$asset" > /dev/null
+fetch /runs | "$bin/python" -c 'import json, sys; assert isinstance(json.load(sys.stdin), list)'
+kill "$server"
+{ wait "$server"; } 2> /dev/null || true
+trap - EXIT
+echo "smoke_wheel: serve answered /, $asset, /health and /runs on 127.0.0.1:$port"
 
 cd /
 rm -rf "$work"

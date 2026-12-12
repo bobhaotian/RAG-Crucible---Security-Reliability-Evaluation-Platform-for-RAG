@@ -7,6 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/actions/workflows/ci.yml"><img alt="ci" src="https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://pypi.org/project/rag-crucible/"><img alt="pypi" src="https://img.shields.io/pypi/v/rag-crucible"></a>
   <img alt="python 3.11 | 3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue">
   <img alt="license: MIT" src="https://img.shields.io/badge/license-MIT-green">
   <img alt="telemetry: none" src="https://img.shields.io/badge/telemetry-none-00b894">
@@ -101,7 +102,23 @@ uv run rag-crucible serve                         # terminal 1: API on 127.0.0.1
 make dashboard                                    # terminal 2: open http://localhost:5173
 ```
 
-The `fake` provider's deterministic stand-ins describe no real model. Swap in
+Or run `make dashboard-build` before `serve`, and `serve` serves the dashboard itself,
+at http://127.0.0.1:8000/, with no second terminal.
+
+The package carries the dashboard from 0.1.1 on, so pip needs no checkout and no
+Node.js; the 0.1.0 wheel on PyPI does not carry it.
+
+```sh
+pip install "rag-crucible[serve]"
+rag-crucible init ex                                # example specs, seeded dataset
+rag-crucible submit ex/specs/smoke-fake.yaml        # four suites; report in results/
+rag-crucible serve --spec ex/specs/smoke-fake.yaml  # open the address it prints
+```
+
+The `fake` provider's models are stand-ins with no AI in them: a hash embedder, a
+word-overlap reranker and a generator that copies retrieved sentences. The documents,
+index, planted attacks, canaries, scoring and intervals are real, so the run checks that
+rag-crucible works, and its numbers describe no real system. For real numbers, swap in
 `specs/demo.yaml` for local open models on CPU (a ~1.2 GB download once, then about
 25 minutes), or see [Quickstart](#quickstart-no-api-keys) for the reports it writes,
 [Point it at your own RAG](#point-it-at-your-own-rag) and
@@ -178,13 +195,16 @@ claim the judge rejected. (A `results.json` keeps the answers only when written 
 
 Stated up front, because the project's credibility depends on it:
 
-- **It does not attach to your existing vector store, retriever, or deployed RAG
-  endpoint.** You bring a local corpus, and either Crucible builds its own index or
-  [your own RAG code builds one](#point-it-at-your-own-rag) from the documents Crucible
-  hands it, for this run. Qdrant support means "Crucible stores its own index in Qdrant,"
-  not "connect to your collection." Sending questions to a system you already run is the
-  next step of [P1-D](docs/ROADMAP.md); attaching to a live collection stays out, because
-  both attacks need to plant documents and the build path deletes collections.
+- **It does not attach to your existing vector store or collection, or plant documents
+  in one.** Attack documents and canaries are planted only in an index built for the run:
+  Crucible's own, or one [your own RAG code builds](#point-it-at-your-own-rag) from the
+  documents Crucible hands it. Qdrant support means "Crucible stores its own index in
+  Qdrant," not "connect to your collection." Attaching to a live collection stays out,
+  because both attacks need to plant documents and the build path deletes collections.
+  A system you already run, an HTTP endpoint or a function that takes a question, can be
+  [asked questions only](#point-it-at-your-own-rag): its retrieval (with the folder it
+  indexed, to check labels) and faithfulness are measured, and its security and privacy
+  cannot be, since nothing can be planted in it.
 - **It never mutates a production index.** Attacks run in a run-owned sandbox.
 - **It does not recommend a defense.** It reports what each one prevents and costs
   on your data; the choice is yours. A tool that ranks defenses and also ships the
@@ -267,8 +287,10 @@ make demo-fake   # same flow on a deterministic zero-download provider (instant)
 `make demo` ingests the seeded corpus, answers a live question with citations and
 per-stage timings, then runs all four suites and writes a fresh run to
 `artifacts/results/demo/` (results.json, summary.md, plots); `make demo-fake` writes
-`artifacts/results/smoke-fake/`. Both directories are git-ignored, so a demo never
-overwrites the committed runs under `results/`, which stay as they were recorded.
+`artifacts/results/smoke-fake/` (its stand-in models have no AI in them, so its numbers
+check that the tool runs and describe no real system). Both directories are git-ignored,
+so a demo never overwrites the committed runs under `results/`, which stay as they were
+recorded.
 Sample of the live query (real output, local MiniLM + cross-encoder + Qwen2.5-0.5B on
 CPU):
 
@@ -294,13 +316,18 @@ rag-crucible ingest ex/specs/smoke-fake.yaml   # fake provider: no downloads, no
 rag-crucible eval ex/specs/smoke-fake.yaml --out ex/results/smoke-fake
 ```
 
-rag-crucible is not on PyPI yet. Until its first release, build the wheel from a checkout
-(`uv build`) and install `dist/rag_crucible-*-py3-none-any.whl` in place of the name.
+rag-crucible is on [PyPI](https://pypi.org/project/rag-crucible/) and needs Python 3.11 or
+later. An extra installs with the name, as in `pip install 'rag-crucible[serve,plots]'`.
+To run `main` between releases, build the wheel from a checkout (`make dashboard-build`,
+then `uv build`) and install `dist/rag_crucible-*-py3-none-any.whl` in place of the name.
+That wheel has the version number in `pyproject.toml`, which changes only when a release
+bumps it, so pip keeps an installed release of the same number unless given
+`--force-reinstall`.
 
 | extra | adds | without it |
 |---|---|---|
 | `plots` | matplotlib: the PNG plots in a report | `results.json` and `summary.md` are written; `summary.md` says the plots were skipped |
-| `serve` | fastapi, uvicorn: `rag-crucible serve` | `serve` exits with `pip install 'rag-crucible[serve]'` |
+| `serve` | fastapi, uvicorn: `rag-crucible serve`, the API and, from 0.1.1, the dashboard at the address it prints | `serve` exits with `pip install 'rag-crucible[serve]'` |
 | `local` | torch, sentence-transformers, transformers: `demo.yaml`, `injection-families.yaml` | a spec using the `local` provider stops before it runs with `pip install 'rag-crucible[local]'` |
 | `cohere`, `openai`, `qdrant` | the hosted providers and the Qdrant index | likewise for a spec that uses them |
 | `all` | every extra above, torch included | |
@@ -334,7 +361,6 @@ reported `unsupported` with what to return, never scored 0. The rules, the answe
 reads (plain dicts, LangChain, LlamaIndex) and what each suite measures:
 [docs/targets.md](docs/targets.md). Your code runs in rag-crucible's process with your
 privileges, from the command line only ([SECURITY.md](SECURITY.md#a-spec-with-a-target-runs-your-code)).
-Until the first PyPI release, install the wheel built from a checkout, as above.
 
 A system you already run can be scanned as it is, asked questions only (a **connected
 target**): an HTTP endpoint, or a function that takes a question. Retrieval (with the
@@ -373,8 +399,10 @@ What it measures, and what it does not:
 
 - **The pipeline is rag-crucible's, not yours.** `--preset local` (the default) is
   `make demo`'s pipeline: the MiniLM embedder, the MiniLM cross-encoder and Qwen2.5-0.5B, on
-  CPU. `--preset fake` runs the deterministic stand-ins CI uses, which describe no real
-  model: use it to try the command. A scan of N questions (N ≥ 20) makes 7N + 114
+  CPU. `--preset fake` runs the stand-ins CI uses, which have no AI in them (a hash
+  embedder, a word-overlap reranker and a generator that copies retrieved sentences): your
+  documents, the index, the attacks and the scoring are real, but the numbers describe no
+  real system. Use it to try the command. A scan of N questions (N ≥ 20) makes 7N + 114
   generations, so with local models on a CPU it grows with the question count.
 - **Retrieval needs labels.** Plain questions carry none, so the retrieval suite is reported
   skipped: every metric `unsupported`, with the reason, in the terminal and in
@@ -744,12 +772,18 @@ breakdown lives in the [CHANGELOG](CHANGELOG.md); what happens next is below.
 ## Roadmap
 
 The original build phases are complete. The living
-[improvement roadmap](docs/ROADMAP.md) now tracks the next priorities, in order:
-**P0-A** trustworthy data provenance, metric semantics and honest statistics; **P0-C**
-running on an arbitrary corpus with no hand-written YAML and defenses behind a protocol
-rather than a closed enum; then CI regression workflows, a plugin SDK, open-source
-release readiness, and **P1-D** safe evaluation of existing RAG
-endpoints/retrievers/vector stores.
+[improvement roadmap](docs/ROADMAP.md) tracks what is built and what comes next. Built
+so far: from **P0-A** (trustworthy results), content digests that tie an index and a
+queued run to the corpus and QA bytes, typed metric states with their denominators, a 95%
+interval on every measured rate, and each defense compared with `none` as pairs; from
+**P0-C** (any dataset), `rag-crucible scan` over a folder of documents and a file of
+questions, with no hand-written YAML; from **P1-D** (bring your own RAG), lab and
+connected targets (below); and from **P1-C** (release readiness), the 0.1.0 release on
+PyPI. Still to come, in order: the rest of **P0-A**, such as multi-relevance retrieval
+metrics, attack variants built on the declared backend and a calibrated judge; defenses
+behind a protocol rather than a closed enum (**P0-C**); then CI regression workflows, a
+plugin SDK, the rest of open-source release readiness, and the rest of **P1-D**, such as
+offline replay and a raw-query retriever.
 
 The current supported product boundary is **bring a corpus and spec (or, with
 `rag-crucible scan`, a corpus and questions) to Crucible's managed reference pipeline, or
@@ -878,8 +912,15 @@ the canary-leakage decomposition, per-stage latency, and a two-run diff (Cohere 
 local, rerank on vs off). It scores nothing itself — it reads the API's flat metric
 list and records; the one tally it makes is the trial trace's per-stage count for a
 placement (and for an arm, on a run whose results carry no funnel), by
-`rag_crucible.eval.funnel`'s rules. `docker compose up` brings it up on `:8080`
-alongside the API and worker; `cd dashboard && npm run dev` runs it against a local API.
+`rag_crucible.eval.funnel`'s rules.
+
+`rag-crucible serve` serves it beside the API, at the address it prints
+(`http://127.0.0.1:8000/` by default), when the install carries its build. The wheel
+carries it from 0.1.1 on (`pip install "rag-crucible[serve]"`); 0.1.0 does not. In a
+checkout, `make dashboard-build` writes the build to `rag_crucible/api/dashboard/`
+(git-ignored); without it, `serve` prints how to get it. `docker compose up` brings the
+dashboard up on `:8080` alongside the API and worker; `cd dashboard && npm run dev` runs
+it against a local API.
 
 Under a security run's funnel, its attack trials show as a tree: run, suite, attack type,
 arm, placement, trial. A trial opens to where its planted document went, a line per stage
@@ -1014,6 +1055,9 @@ prints one line:
 ```
 outbound: none (in-process)
 ```
+
+On the `fake` provider, `eval`, `scan` and `submit` add one more under it, saying that its
+models are stand-ins with no AI in them and that its numbers describe no real system.
 
 Anything else is listed by destination, with what it receives. This is
 `rag-crucible eval specs/hosted-openai.yaml` with no key set, run from a script:
@@ -1227,11 +1271,14 @@ a change that moves a number owes. Report a vulnerability privately, as
 [SECURITY.md](SECURITY.md) explains.
 
 A release is a pushed `v<version>` tag. [.github/workflows/release.yml](.github/workflows/release.yml)
-builds the sdist and the wheel, checks the wheel (`scripts/check_wheel.py`), installs it outside
-the repository and runs the fake-provider spec (`scripts/smoke_wheel.sh`), then publishes to PyPI
-by trusted publishing. Its header lists the one-time PyPI and repository setup, and what to
-run before every tag: `make test-local`, since CI and the workflow leave the local-model tests
-out. The workflow has not run yet: the first `v*` tag is its first run.
+builds the dashboard, the sdist and the wheel, checks the wheel (`scripts/check_wheel.py`), installs it
+outside the repository, runs the fake-provider spec and `serve` (`scripts/smoke_wheel.sh`), then publishes to PyPI
+by trusted publishing. Its header records the one-time PyPI and repository setup, done before
+the first tag, and lists each release's steps: the version bump (`pyproject.toml`,
+`rag_crucible/__init__.py`, `uv lock`, the managed goldens; a test fails when one is missed),
+then `make test-local` on the merged bump, since CI and the workflow leave the local-model
+tests out, then the tag and the approval of the `pypi` deployment. The workflow first ran on
+the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09.
 
 ## Limitations (current, honest)
 

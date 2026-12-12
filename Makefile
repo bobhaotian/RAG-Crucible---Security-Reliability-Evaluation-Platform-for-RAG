@@ -11,7 +11,7 @@ DEMO_OUT ?= artifacts/results/demo
 FAKE_OUT ?= artifacts/results/smoke-fake
 
 .PHONY: setup lint format typecheck test test-local corpus corpus-large ingest demo demo-fake \
-        serve worker compose-up dashboard clean help
+        serve worker compose-up dashboard dashboard-build clean help
 
 setup: ## install all deps (incl. local-model, serve and plots extras + dev tools)
 	$(UV) sync --extra local --extra serve --extra plots
@@ -65,6 +65,15 @@ compose-up: ## API + worker + dashboard in containers (fake provider, zero downl
 
 dashboard: ## run the dashboard dev server (proxies to the API on :8000)
 	cd dashboard && npm install && npm run dev
+
+# The build goes into the package (git-ignored), where `rag-crucible serve`
+# serves it at / and the wheel carries it. npm passes the flags after `--` to
+# the build script's last command, `vite build`; vite.config.ts is unchanged.
+# scripts/notices.mjs then writes the license notices of the third-party code
+# the build holds, which the minified script drops, beside it.
+dashboard-build: ## build the dashboard into rag_crucible/api/dashboard/, which serve and the wheel ship
+	cd dashboard && npm ci && npm run build -- --outDir ../rag_crucible/api/dashboard --emptyOutDir \
+		&& node scripts/notices.mjs ../rag_crucible/api/dashboard
 
 clean: ## remove caches and run artifacts
 	rm -rf artifacts .pytest_cache .mypy_cache .ruff_cache

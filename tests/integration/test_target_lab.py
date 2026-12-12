@@ -208,6 +208,9 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     # control and the confound check share the clean build's calls.
     assert result.target.observed.memo_hits > 0
     assert [s.stage for s in result.stage_stats] == ["target", "target_build"]
+    # No probe and no preflight ran (a library caller's), so every call the
+    # target saw is a suite's, timed once.
+    assert result.stage_stats[0].count == result.target.observed.calls
 
     # Written and read back, through the receipt's re-validation.
     again = load_result_json(result.model_dump_json())

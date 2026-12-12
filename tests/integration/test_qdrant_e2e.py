@@ -31,6 +31,7 @@ from rag_crucible.index.qdrant_index import QdrantIndex
 from rag_crucible.ingest import build_index, load_ingest_report, load_or_build_index
 from rag_crucible.paths import index_dir_for
 from rag_crucible.pipeline import build_pipeline
+from rag_crucible.providers.fake import fake_note, spec_stand_ins
 
 from ..conftest import TINY_DOCS, make_fake_spec
 from .test_eval_e2e import _eval_spec
@@ -452,7 +453,9 @@ def test_ingest_eval_and_query_say_once_that_the_server_does_not_answer(
         disclosure = render_disclosure(describe_flows(spec, command))
         assert f"  vector store: qdrant -> {factory.qdrant_url()} (loopback)" in disclosure
         assert result.stdout == "", command
-        assert result.stderr.strip().splitlines() == [*disclosure, error], command
+        # eval says what the fake provider is under its disclosure; ingest and query do not.
+        fake = [fake_note(spec_stand_ins(spec))] if command == "eval" else []
+        assert result.stderr.strip().splitlines() == [*disclosure, *fake, error], command
     assert not (tmp_path / "out").exists()
     assert (index_dir_for("qdrant-down") / "meta.json").read_text(encoding="utf-8") == meta_before
 

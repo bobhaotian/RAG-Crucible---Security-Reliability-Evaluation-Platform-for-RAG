@@ -78,13 +78,13 @@ from rag_crucible.config.loader import resolve_target_paths
 from rag_crucible.config.models import TARGET_SPEC_QUEUE_ONLY_REFUSAL
 from rag_crucible.dataflow import (
     ACKNOWLEDGE_HINT,
-    TARGET_OWN_INDEX,
     Command,
     Flow,
     assume_yes_from_env,
     describe_flows,
     needs_acknowledgement,
     render_disclosure,
+    target_refusal,
 )
 from rag_crucible.eval import JudgeCacheMissError, QADatasetError, check_policy, run_eval
 from rag_crucible.eval.report import (
@@ -124,6 +124,7 @@ from rag_crucible.paths import (
 )
 from rag_crucible.pipeline import Answer, build_pipeline
 from rag_crucible.providers import ProviderError
+from rag_crucible.providers.fake import STAND_INS, fake_note, spec_stand_ins
 from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.runner import (
     DuplicateRunError,
@@ -312,14 +313,15 @@ def _load_spec_or_exit(spec_path: Path, command: Command) -> RunSpec:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     if spec.target is not None and command not in ("eval", "submit"):
-        typer.echo(f"error: {spec_path}: {_target_refusal(command)}", err=True)
+        typer.echo(f"error: {spec_path}: {_target_refusal(spec, command)}", err=True)
         raise typer.Exit(code=2)
     return spec
 
 
-def _target_refusal(command: str) -> str:
-    """Why ``command`` does not run a spec with a target."""
-    own = TARGET_OWN_INDEX.format(command=f"`rag-crucible {command}`")
+def _target_refusal(spec: RunSpec, command: str) -> str:
+    """Why ``command`` does not run ``spec``, a spec with a target."""
+    assert spec.target is not None
+    own = target_refusal(spec.target, f"`rag-crucible {command}`")
     return f"{own}; run the spec with `rag-crucible eval`"
 
 
@@ -375,6 +377,8 @@ def _disclose_or_exit(spec: RunSpec, command: Command, *, yes: bool) -> None:
     flows = describe_flows(spec, command)
     for line in render_disclosure(flows):
         typer.echo(line, err=True)
+    if command in ("eval", "scan", "submit"):
+        _say_fake(spec)
     if not needs_acknowledgement(flows) or yes or assume_yes_from_env():
         return
     if _can_confirm():
@@ -392,6 +396,15 @@ def _disclose_or_exit(spec: RunSpec, command: Command, *, yes: bool) -> None:
         err=True,
     )
     raise typer.Exit(code=2)
+
+
+def _say_fake(spec: RunSpec) -> None:
+    """Under the disclosure of a run on the fake provider, one line on what
+    its stand-ins are and what its numbers are for: "fake" read as "the whole
+    tool is fake" is the misreading it answers."""
+    parts = spec_stand_ins(spec)
+    if parts:
+        typer.echo(fake_note(parts), err=True)
 
 
 def _require_runnable_suites_or_exit(spec: RunSpec) -> None:
@@ -794,7 +807,10 @@ def _say_why_no_plots(report_dir: Path) -> None:
         typer.echo(f"plots: {note.replace('`', '')}")  # the summary's markdown, as plain text
 
 
-_FAKE_PRESET_HINT = "or pass --preset fake, which runs with no model and no download"
+_FAKE_PRESET_HINT = (
+    "or pass --preset fake, which runs stand-ins with no AI and downloads nothing: its "
+    "numbers check that rag-crucible runs and describe no real system"
+)
 
 # Heads the spec.yaml a scan writes beside its report.
 _SCAN_SPEC_HEADER = """\
@@ -1428,6 +1444,7 @@ def submit(
         flows = describe_flows(spec, "submit")
         for line in render_disclosure(flows):
             typer.echo(line, err=True)
+        _say_fake(spec)
         if needs_acknowledgement(flows):
             typer.echo(
                 "note: a worker runs this only if it was started with --yes or "
@@ -1708,13 +1725,14 @@ def serve(
     port: Annotated[int, typer.Option("--port")] = 8000,
     db: DbOption = None,
 ) -> None:
-    """Start the API server (submit/poll/fetch runs + live /query).
+    """Start the API server (submit/poll/fetch runs + live /query), and the
+    dashboard at / when this install carries its build.
 
     Needs the optional ``serve`` extra (fastapi, uvicorn)."""
     try:
         import uvicorn
 
-        from rag_crucible.api.main import create_app, serve_spec_path_for
+        from rag_crucible.api.main import create_app, dashboard_index, serve_spec_path_for
     except ImportError as exc:
         if (exc.name or "").split(".")[0] not in _SERVE_MODULES:
             raise  # not a missing extra: a real import error, shown as one
@@ -1732,7 +1750,23 @@ def serve(
     served = serve_spec_path_for(spec_path)
     _refuse_served_target(served)
     _disclose_serving(served)
+    _announce_dashboard(dashboard_index(), host, port)
     uvicorn.run(create_app(db_path=db, serve_spec_path=spec_path), host=host, port=port)
+
+
+def _announce_dashboard(index: Path | None, host: str, port: int) -> None:
+    """Say where the dashboard is, or, when this install has no build of it, how
+    to get one."""
+    if index is None:
+        typer.echo(
+            "dashboard: not in this install; in a checkout, `make dashboard-build`, then "
+            "start serve again with `uv run`, or build and install the wheel again; "
+            "`docker compose up` serves it on :8080",
+            err=True,
+        )
+        return
+    shown = f"[{host}]" if ":" in host else host
+    typer.echo(f"dashboard: http://{shown}:{port}/", err=True)
 
 
 def _refuse_served_target(spec_path: Path) -> None:
@@ -1743,7 +1777,7 @@ def _refuse_served_target(spec_path: Path) -> None:
     except (SpecError, ValueError, OSError):
         return
     if spec.target is not None:
-        typer.echo(f"error: {spec_path}: {_target_refusal('serve')}", err=True)
+        typer.echo(f"error: {spec_path}: {_target_refusal(spec, 'serve')}", err=True)
         raise typer.Exit(code=2)
 
 
@@ -1976,6 +2010,7 @@ def init(
     typer.echo("try the fake provider (no downloads, no keys):")
     typer.echo(f"  rag-crucible ingest {spec}")
     typer.echo(f"  rag-crucible eval {spec}")
+    typer.echo(fake_note(list(STAND_INS.values())))  # smoke-fake.yaml's three
     typer.echo(f"demo.yaml and injection-families.yaml run local models: {install_hint('local')}")
 
 
