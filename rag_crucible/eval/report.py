@@ -437,13 +437,15 @@ def _suite_status(suite: SuiteResult) -> list[str]:
     return [*lines, "_Skipped: nothing in this suite could be measured._", "", *reasons]
 
 
-def _unlike(a: Metric, b: Metric) -> str | None:
+def unlike_samples(a: Metric, b: Metric) -> str | None:
     """Why a difference between two measured metrics compares unlike samples,
     or None. The same rule as the dashboard's two-run diff: a different ``n``,
     or, when either side is a subset score, a different exclusion count (or one
     side not recording its counts). Two sides that recorded no counts are not
     flagged: nothing says they differ. One side that did not record them is
-    flagged as such, not as a different set: the sets are only not shown alike."""
+    flagged as such, not as a different set: the sets are only not shown alike.
+    The rerank lift reads it, and so does a baseline regression gate
+    (``rag_crucible.eval.policy``)."""
     if a.n is not None and b.n is not None and a.n != b.n:
         return f"n {a.n} vs {b.n}"
     if (a.n_excluded or b.n_excluded) and (
@@ -460,7 +462,7 @@ def _lift(off: Metric | None, on: Metric | None) -> tuple[str, str | None]:
     if off is None or on is None or off.value is None or on.value is None:
         return ABSENT, None  # a difference needs both sides measured
     lift = f"{on.value - off.value:+.4f}"
-    unlike = _unlike(off, on)
+    unlike = unlike_samples(off, on)
     return (f"{lift} (≠ {unlike})", unlike) if unlike else (lift, None)
 
 

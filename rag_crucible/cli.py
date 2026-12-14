@@ -66,9 +66,9 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Literal, NoReturn
+from typing import Annotated, Any, Literal, NoReturn
 
 import typer
 import yaml
@@ -88,10 +88,11 @@ from rag_crucible.dataflow import (
     target_refusal,
 )
 from rag_crucible.eval import (
+    BaselineError,
     JudgeCacheMissError,
     PolicyCheck,
     QADatasetError,
-    check_policy,
+    check_recorded_baseline,
     check_recorded_policy,
     run_eval,
 )
@@ -615,7 +616,7 @@ def eval_command(
     _say_retention(result, retain, out_dir)
     _say_index_exposure(spec)
     _say_why_no_plots(out_dir)
-    _enforce_policy(_result_policy_checks(result))
+    _enforce_policy(result.recorded_spec, {suite.suite: suite.metrics for suite in result.suites})
 
 
 def _store_names(values: list[str] | None) -> frozenset[str]:
@@ -702,7 +703,7 @@ def _eval_target(
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
     _say_retention(result, retain, out_dir)
     _say_why_no_plots(out_dir)
-    _enforce_policy(_result_policy_checks(result))
+    _enforce_policy(result.recorded_spec, {suite.suite: suite.metrics for suite in result.suites})
 
 
 def _run_target_or_exit(
@@ -795,38 +796,46 @@ def _print_suites(result: EvalRunResult) -> None:
         typer.echo(target_line(result.target))
 
 
-def _enforce_policy(checks: Sequence[PolicyCheck]) -> None:
-    """Print configured gates after evidence is written, then fail CI if any fail."""
-    for check in checks:
-        typer.echo(f"policy {'PASS' if check.passed else 'FAIL'}: {check.message}")
-    failed = sum(not check.passed for check in checks)
+def _enforce_policy(spec: Mapping[str, Any], emitted: Mapping[str, Sequence[Metric]]) -> None:
+    """Print configured gates after evidence is written, then fail CI if any
+    fail. ``spec`` is a run's spec as recorded, and ``emitted`` the metrics
+    each of its suites emitted. The metric gates print before the pinned
+    baseline is read, so a baseline that cannot be compared hides none of
+    them; it prints one ``error: invalid policy baseline`` line and exits 1."""
+    checks = check_recorded_policy(spec.get("policy"), emitted)
+    _say_gates(checks)
+    regressions: tuple[PolicyCheck, ...] | None
+    try:
+        regressions = check_recorded_baseline(spec, emitted)
+    except BaselineError as exc:
+        typer.echo(f"error: invalid policy baseline: {exc}", err=True)
+        regressions = None
+    _say_gates(regressions or ())
+    failed = sum(not check.passed for check in (*checks, *(regressions or ())))
     if failed:
         typer.echo(f"error: {failed} configured policy gate(s) failed", err=True)
+    if failed or regressions is None:
         raise typer.Exit(code=1)
 
 
-def _result_policy_checks(result: EvalRunResult) -> tuple[PolicyCheck, ...]:
-    """The gates of a result this process holds; exits 1 when its pinned
-    baseline cannot be read or compared."""
-    try:
-        return check_policy(result)
-    except ValueError as exc:
-        typer.echo(f"error: invalid policy baseline: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
+def _say_gates(checks: Sequence[PolicyCheck]) -> None:
+    for check in checks:
+        typer.echo(f"policy {'PASS' if check.passed else 'FAIL'}: {check.message}")
 
 
-def _stored_policy_checks(store: ResultStore, run_id: str) -> tuple[PolicyCheck, ...]:
-    """The gates of a stored run: the policy its stored spec records, against
-    the metrics the store holds for it, by suite. A spec with no policy reads
-    no result back, so a submit without one exits as it did before gates."""
-    recorded = json.loads(store.get_spec_json(run_id)).get("policy")
-    if recorded is None:
-        return ()
+def _enforce_stored_policy(store: ResultStore, run_id: str) -> None:
+    """``_enforce_policy`` for a stored run: the policy its stored spec
+    records, against the metrics the store holds for it, by suite. A spec with
+    no policy reads no result back, so a submit without one exits as it did
+    before gates."""
+    spec = json.loads(store.get_spec_json(run_id))
+    if spec.get("policy") is None:
+        return
     stored = store.get_results(run_id)
     emitted: dict[str, list[Metric]] = {suite.suite: [] for suite in stored.suites}
     for metric in stored.metrics:
         emitted.setdefault(metric.suite, []).append(metric)
-    return check_recorded_policy(recorded, emitted)
+    _enforce_policy(spec, emitted)
 
 
 def _say_policy_not_enforced(spec: RunSpec) -> None:
@@ -1542,7 +1551,7 @@ def submit(
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
     typer.echo("succeeded")
-    _enforce_policy(_stored_policy_checks(store, run_id))
+    _enforce_stored_policy(store, run_id)
 
 
 def _submit_target(
@@ -1634,7 +1643,7 @@ def _submit_target(
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
     typer.echo("succeeded")
-    _enforce_policy(_stored_policy_checks(store, run_id))
+    _enforce_stored_policy(store, run_id)
 
 
 QUEUED_RAW_REFUSAL = (

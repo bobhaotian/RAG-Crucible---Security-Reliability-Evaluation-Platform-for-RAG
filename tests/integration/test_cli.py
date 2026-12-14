@@ -194,6 +194,48 @@ def test_submit_enforces_the_policy_on_the_stored_result_after_the_report(
     assert (tmp_path / "results" / "cli-submit-policy" / row.id / "results.json").is_file()
 
 
+def test_submit_compares_the_stored_result_with_a_pinned_baseline(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An inline submit runs the baseline's regressions too, over the metrics
+    the store holds and the corpus digests its stored spec records; a
+    baseline it cannot read fails the command after the run is stored."""
+    monkeypatch.chdir(tmp_path)
+    spec = _eval_spec(tiny_corpus, tmp_path, name="cli-submit-baseline")
+    plain = tmp_path / "plain.yaml"
+    plain.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    assert runner.invoke(app, ["ingest", str(plain)]).exit_code == 0
+    assert runner.invoke(app, ["eval", str(plain), "--out", "baseline"]).exit_code == 0
+    raw = spec.model_dump(mode="json")
+    rule = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on", "max_decrease": 0}
+    raw["policy"] = {"baseline": {"result": "baseline/results.json", "metrics": [rule]}}
+    gated = tmp_path / "gated.yaml"
+    gated.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    db = str(tmp_path / "baseline.db")
+
+    compared = runner.invoke(app, ["submit", str(gated), "--db", db])
+
+    assert compared.exit_code == 0, compared.output
+    assert re.search(
+        r"^policy PASS: retrieval/recall@5 \[rerank=on\]: candidate 1\.0000 \(3/3, .+\), "
+        r"baseline 1\.0000 \(3/3, .+\), delta \+0\.0000$",
+        compared.stdout,
+        re.MULTILINE,
+    ), compared.stdout
+
+    (tmp_path / "baseline" / "results.json").write_text("not json", encoding="utf-8")
+    unread = runner.invoke(app, ["submit", str(gated), "--db", db])
+
+    assert unread.exit_code == 1, unread.output
+    assert "succeeded" in unread.stdout.splitlines()
+    (line,) = [line for line in unread.stderr.splitlines() if "policy baseline" in line]
+    assert line.startswith("error: invalid policy baseline: ")
+    assert line.endswith(
+        "is not a result this build reads: result is not valid JSON: "
+        "Expecting value: line 1 column 1 (char 0)"
+    )
+
+
 def test_submit_queue_only_says_a_worker_does_not_enforce_the_policy(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

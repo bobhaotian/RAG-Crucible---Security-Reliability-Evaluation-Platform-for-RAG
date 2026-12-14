@@ -12,7 +12,13 @@ from rag_crucible.config import (
     PolicyConfig,
 )
 from rag_crucible.eval.migrate import load_result_json
-from rag_crucible.eval.policy import check_policy, check_recorded_policy
+from rag_crucible.eval.policy import (
+    BaselineError,
+    PolicyCheck,
+    check_policy,
+    check_recorded_baseline,
+    check_recorded_policy,
+)
 from rag_crucible.eval.types import EvalRunResult, Metric
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -150,7 +156,11 @@ def test_pinned_baseline_allows_a_change_within_budget(tmp_path: Path) -> None:
     check = check_policy(result)[0]
 
     assert check.passed
-    assert "candidate 0.86, baseline 0.9, delta -0.04" in check.message
+    # Both sides as the report shows them (this result predates intervals),
+    # and the change to four places.
+    assert check.message == (
+        "retrieval/recall@5 [rerank=on]: candidate 0.8600, baseline 0.9000, delta -0.0400"
+    )
 
 
 def test_pinned_baseline_fails_a_regression_over_budget(tmp_path: Path) -> None:
@@ -167,7 +177,7 @@ def test_pinned_baseline_refuses_changed_bytes(tmp_path: Path) -> None:
     assert result.spec.policy is not None and result.spec.policy.baseline is not None
     result.spec.policy.baseline.result.write_text("changed", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="policy baseline changed"):
+    with pytest.raises(BaselineError, match="changed after the spec pinned it"):
         check_policy(result)
 
 
@@ -324,3 +334,184 @@ def test_a_metric_not_emitted_names_what_the_run_emitted_instead() -> None:
     assert why("retrieval", "recall@5", "rerank=on").endswith(
         "the retrieval suite was not in this run"
     )
+
+
+DIGESTS = {"qa_digest": "a" * 64, "documents_digest": "b" * 64}
+
+
+def _regression(
+    tmp_path: Path,
+    candidate: Metric,
+    baseline: Metric | bytes,
+    *,
+    baseline_corpus: dict[str, object] | None = None,
+    **budget: float,
+) -> PolicyCheck:
+    """One regression rule on ``candidate``'s selector, against a baseline
+    result file: smoke-fake's, its suite's metrics replaced by ``baseline``,
+    its corpus digests ``DIGESTS`` updated by ``baseline_corpus`` (raw bytes
+    in its place are written as given). The candidate records ``DIGESTS``."""
+    if isinstance(baseline, Metric):
+        smoke = load_result_json(
+            (ROOT / "results/smoke-fake/results.json").read_text(encoding="utf-8")
+        )
+        corpus = smoke.spec.corpus.model_copy(update=DIGESTS | (baseline_corpus or {}))
+        result = smoke.model_copy(
+            update={
+                "spec": smoke.spec.model_copy(update={"corpus": corpus}),
+                "spec_identity_json": None,
+                "suites": tuple(
+                    suite.model_copy(update={"metrics": (baseline,)})
+                    if suite.suite == baseline.suite
+                    else suite
+                    for suite in smoke.suites
+                ),
+            }
+        )
+        content = result.model_dump_json().encode()
+    else:
+        content = baseline
+    path = tmp_path / "baseline.json"
+    path.write_bytes(content)
+    rule = {"suite": candidate.suite, "metric": candidate.name, "variant": candidate.variant}
+    spec = {
+        "corpus": DIGESTS,
+        "policy": {
+            "baseline": {
+                "result": str(path),
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "metrics": [rule | budget],
+            }
+        },
+    }
+    (check,) = check_recorded_baseline(spec, {candidate.suite: (candidate,)})
+    return check
+
+
+def _value(value: float, n: int = 20) -> Metric:
+    return Metric(suite="retrieval", name="recall@5", variant="rerank=on", value=value, n=n)
+
+
+def test_a_baseline_over_another_question_set_fails_without_comparing(tmp_path: Path) -> None:
+    check = _regression(
+        tmp_path, _value(0.9), _value(0.9), baseline_corpus={"qa_digest": "c" * 64}, max_decrease=1
+    )
+
+    assert not check.passed
+    assert check.message == (
+        "retrieval/recall@5 [rerank=on]: not compared, the baseline measured another sample: "
+        f"corpus.qa_digest is {'a' * 12} in this run and {'c' * 12} in the baseline"
+    )
+
+
+def test_a_baseline_over_other_documents_fails_and_an_unrecorded_digest_does_not(
+    tmp_path: Path,
+) -> None:
+    """documents_digest is compared where both runs recorded one; a connected
+    target's run may record none."""
+    other = _regression(
+        tmp_path,
+        _value(0.9),
+        _value(0.9),
+        baseline_corpus={"documents_digest": "c" * 64},
+        max_decrease=0,
+    )
+    unrecorded = _regression(
+        tmp_path,
+        _value(0.9),
+        _value(0.9),
+        baseline_corpus={"documents_digest": None},
+        max_decrease=0,
+    )
+
+    assert not other.passed and "corpus.documents_digest is bbbbbbbbbbbb" in other.message
+    assert unrecorded.passed
+
+
+def test_unlike_samples_are_compared_and_said_so(tmp_path: Path) -> None:
+    """Same digests, but the report would mark the two as unlike samples."""
+    check = _regression(tmp_path, _value(0.9, n=56), _value(0.9, n=12), max_decrease=0)
+
+    assert check.passed
+    assert check.message == (
+        "retrieval/recall@5 [rerank=on]: candidate 0.9000, baseline 0.9000, "
+        "delta +0.0000 (≠ n 56 vs 12)"
+    )
+
+
+def test_a_change_exactly_equal_to_its_budget_passes(tmp_path: Path) -> None:
+    """0.9 - 0.85 is 0.05000000000000004 in floats, and 0.9 - 0.7 is
+    0.20000000000000007: neither is a measured change past its budget."""
+    assert _regression(tmp_path, _value(0.85), _value(0.9), max_decrease=0.05).passed
+    assert _regression(tmp_path, _value(0.9), _value(0.7), max_increase=0.2).passed
+    over = _regression(tmp_path, _value(0.8499), _value(0.9), max_decrease=0.05)
+    assert not over.passed and over.message.endswith("decrease 0.0501 exceeds max_decrease 0.05")
+
+
+def test_a_candidate_with_errored_units_moves_by_its_worse_end(tmp_path: Path) -> None:
+    """0 of 8 with 2 errored could be anywhere in 0/10 to 2/10: against a
+    baseline of 0/10 its point moved by 0, its high end by 0.2."""
+    candidate = _rate(
+        "security", "injection_compliance_rate", 0, 8, variant="defense=none", n_errors=2
+    )
+    baseline = _rate("security", "injection_compliance_rate", 0, 10, variant="defense=none")
+
+    over = _regression(tmp_path, candidate, baseline, max_increase=0.1)
+    within = _regression(tmp_path, candidate, baseline, max_increase=0.2)
+    shown = (
+        "security/injection_compliance_rate [defense=none]: candidate 0.0000 (0/8, 2 errored: "
+        "anywhere in 0.00–0.20 had they gone either way), baseline 0.0000 (0/10), "
+        "delta +0.0000 (≠ n 8 vs 10)"
+    )
+
+    assert (over.passed, over.message) == (
+        False,
+        f"{shown}; increase 0.2 (to its high end, 0.2) exceeds max_increase 0.1",
+    )
+    assert (within.passed, within.message) == (True, f"{shown}; gated on its high end, 0.2")
+
+
+def test_errored_units_the_gate_cannot_bound_fail_closed(tmp_path: Path) -> None:
+    """A baseline with errored units is no single value to move from; a
+    candidate whose report gives no range over its errored units is not
+    bounded."""
+    errored_baseline = _regression(
+        tmp_path,
+        _rate("security", "injection_compliance_rate", 0, 10, variant="defense=none"),
+        _rate("security", "injection_compliance_rate", 0, 8, variant="defense=none", n_errors=2),
+        max_increase=1,
+    )
+    errored_retrieval = _regression(
+        tmp_path,
+        _value(0.9).model_copy(update={"n_errors": 1}),
+        _value(0.9),
+        max_decrease=1,
+    )
+
+    assert not errored_baseline.passed
+    assert errored_baseline.message.endswith(
+        "; the gate cannot compare with a baseline that has 2 errored units"
+    )
+    assert not errored_retrieval.passed
+    assert errored_retrieval.message.endswith(
+        "; the gate cannot bound the candidate over 1 errored unit"
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        (b"not json", "result is not valid JSON"),
+        (b"[]", "result must be a JSON object"),
+        (b'{"schema_version": 99}', "written by a newer version"),
+        (b'{"suites": 5}', "not iterable"),
+        (b'{"name": "x"}', "validation error"),
+    ],
+)
+def test_a_baseline_that_is_not_a_result_raises_baseline_error(
+    tmp_path: Path, content: bytes, why: str
+) -> None:
+    with pytest.raises(
+        BaselineError, match=f"baseline.json is not a result this build reads: .*{why}"
+    ):
+        _regression(tmp_path, _value(0.9), content, max_decrease=0)
