@@ -4,6 +4,7 @@ rerank-lift variants, report artifacts, CLI."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -250,6 +251,31 @@ def test_cli_compares_against_a_pinned_baseline(
     assert candidate.exit_code == 0, candidate.output
     assert "policy PASS: retrieval/recall@5 [rerank=on]" in candidate.output
     assert "candidate 1, baseline 1, delta +0" in candidate.output
+
+
+def test_cli_policy_that_passes_exits_zero_and_says_so(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    base = _eval_spec(tiny_corpus, tmp_path, name="cli-policy-pass")
+    rule = MetricPolicy(
+        suite="retrieval", metric="recall@5", variant="rerank=on", min_value=0.0, min_n=1
+    )
+    spec = base.model_copy(update={"policy": PolicyConfig(metrics=(rule,))})
+    spec_path = tmp_path / "policy.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+
+    runner = CliRunner()
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    result = runner.invoke(app, ["eval", str(spec_path), "--out", "policy-out"])
+
+    assert result.exit_code == 0, result.output
+    (line,) = [line for line in result.stdout.splitlines() if line.startswith("policy ")]
+    # The value as the report shows it: k/n and its interval.
+    assert re.fullmatch(
+        r"policy PASS: retrieval/recall@5 \[rerank=on\]: 1\.0000 \(\d+/\d+, 95% CI .+\)", line
+    ), line
+    assert "configured policy gate(s) failed" not in result.output
 
 
 def _retrieval_spec(tiny_corpus: Path, tmp_path: Path, rows: list[dict[str, object]]) -> RunSpec:
