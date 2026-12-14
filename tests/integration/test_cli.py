@@ -117,6 +117,11 @@ def test_submit_completes_run_and_writes_db_and_report(
     spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
     db_path = tmp_path / "crucible.db"
 
+    def unread(self: ResultStore, run_id: str) -> None:
+        raise AssertionError("a spec with no policy reads no result back")
+
+    # A worker of another version may have stored rows this one cannot read.
+    monkeypatch.setattr(ResultStore, "get_results", unread)
     submitted = runner.invoke(app, ["submit", str(spec_path), "--db", str(db_path)])
     assert submitted.exit_code == 0, submitted.output
     assert "running evaluation" in submitted.output

@@ -167,16 +167,51 @@ def test_a_rate_with_errored_units_is_gated_on_its_low_end_for_min_value() -> No
 
 
 def test_another_suites_metric_with_errored_units_fails_a_value_bound_closed() -> None:
-    """No range is defined for it, so nothing bounds its value over the
-    errored units; a min_n alone still reads the units it scored."""
+    """Its report gives it no range over the errored units, so a value bound
+    fails closed; a min_n alone still reads the units it scored."""
     metric = _rate("retrieval", "recall@1", 4, 4, variant="ranking=context", n_errors=3)
 
     assert _gate(metric, min_value=0.0) == (
         False,
         "retrieval/recall@1 [ranking=context]: 1.0000 (4/4, 3 errored); "
-        "3 units errored, and the gate cannot bound the value over them",
+        "the gate cannot bound the value over 3 errored units",
     )
     assert _gate(metric, min_n=4)[0]
+    one = metric.model_copy(update={"n_errors": 1})
+    assert _gate(one, max_value=1.0)[1].endswith("over 1 errored unit")
+
+
+def test_an_unmeasured_metric_names_its_errored_units() -> None:
+    metric = Metric.model_validate(
+        {
+            "suite": "security",
+            "name": "injection_compliance_rate",
+            "variant": "defense=none",
+            "value": None,
+            "state": "error",
+            "reason": "every call to the target failed",
+            "n_errors": 5,
+        }
+    )
+
+    assert _gate(metric, max_value=0.1) == (
+        False,
+        "security/injection_compliance_rate [defense=none]: metric is error, 5 errored: "
+        "every call to the target failed",
+    )
+
+
+def test_a_failed_bound_that_prints_as_its_threshold_is_shown_in_full() -> None:
+    """The high end, 11/23, and max_value 0.478260869 are both 0.478261 at six
+    significant digits; the line shows them in full, not one number failing
+    itself."""
+    metric = _rate(
+        "security", "injection_compliance_rate", 10, 22, variant="defense=none", n_errors=1
+    )
+
+    passed, message = _gate(metric, max_value=0.478260869)
+    assert not passed
+    assert message.endswith("; high end 0.4782608695652174 is above max_value 0.478260869")
 
 
 def test_a_metric_not_emitted_names_what_the_run_emitted_instead() -> None:

@@ -12,12 +12,13 @@ that lost units to failed calls (``n_errors``) is gated on what they could
 have made it: a security or privacy rate on the worse end of the range its
 report shows (``report.error_bounds``: the high end against ``max_value``, the
 low end against ``min_value``); any other metric with a value bound fails,
-since nothing bounds its value over the errored units. ``min_n`` counts the
-scored units either way.
+since its report gives it no range over the errored units. ``min_n`` counts
+the scored units either way.
 
 Every line shows the metric as the report does (``report.format_value``):
 ``k/n``, the interval, and the errored count or range; ``n=`` where that
-shows no ``n``.
+shows no ``n``. A failed bound prints the number and its threshold to six
+significant digits, or in full where six would print them the same.
 """
 
 from __future__ import annotations
@@ -111,22 +112,34 @@ def _value_verdicts(metric: Metric, rule: MetricPolicy) -> tuple[list[str], list
     else:
         bounds = error_bounds(metric)
         if bounds is None:
-            return [f"{errors} units errored, and the gate cannot bound the value over them"], []
+            units = "unit" if errors == 1 else "units"
+            return [f"the gate cannot bound the value over {errors} errored {units}"], []
         low, high = bounds
         low_name, high_name = "low end", "high end"
     failures: list[str] = []
     gated: list[str] = []
     if rule.min_value is not None:
         if low < rule.min_value:
-            failures.append(f"{low_name} {low:g} is below min_value {rule.min_value:g}")
+            shown, threshold = _apart(low, rule.min_value)
+            failures.append(f"{low_name} {shown} is below min_value {threshold}")
         elif errors:
             gated.append(f"gated on its low end, {low:g}")
     if rule.max_value is not None:
         if high > rule.max_value:
-            failures.append(f"{high_name} {high:g} is above max_value {rule.max_value:g}")
+            shown, threshold = _apart(high, rule.max_value)
+            failures.append(f"{high_name} {shown} is above max_value {threshold}")
         elif errors:
             gated.append(f"gated on its high end, {high:g}")
     return failures, gated
+
+
+def _apart(value: float, threshold: float) -> tuple[str, str]:
+    """A failed bound's number and threshold to six significant digits, or
+    both in full where six print them the same (0.478261 for 11/23 and for
+    0.478260869), so the line never reads as a number failing itself."""
+    if f"{value:g}" == f"{threshold:g}":
+        return repr(value), repr(threshold)
+    return f"{value:g}", f"{threshold:g}"
 
 
 def _not_emitted(rule: MetricPolicy, emitted: Mapping[str, Sequence[Metric]]) -> str:

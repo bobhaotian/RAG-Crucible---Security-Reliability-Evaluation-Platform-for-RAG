@@ -1021,8 +1021,10 @@ the run did emit under that name; a spec with no `policy` keeps the existing exi
 `min_value`, `max_value`, and `min_n` may be combined in one rule.
 
 Variants are per metric, and [docs/metrics.md](docs/metrics.md) lists each one's:
-`defense=<name>` for a security or privacy rate, `rerank=on` or `rerank=off` for
-retrieval, `ranking=context` on a target run. A rule compares the point estimate, both
+`defense=<name>` on most security and privacy rates, `rerank=on` or `rerank=off` for
+retrieval, `ranking=context` or `ranking=retrieved` for retrieval on a target run, and
+none (leave `variant` out) on a metric it lists no variants for, such as `groundedness`,
+`poison_retrieval_rate` or `leakage_rate@direct`. A rule compares the point estimate, both
 bounds inclusive, except that a security or privacy rate with errored units is gated on
 the worse end of the range those units leave it in, and any other metric with errored
 units fails a value bound. `min_n` is compared with `n`, the units the metric scored, in

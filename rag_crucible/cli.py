@@ -586,7 +586,10 @@ def eval_command(
     ``--retain raw``; every number is computed from them first either way.
     A spec with a target (your own RAG): prints the code notice and the
     disclosure, imports your code, checks what it imports, runs the isolation
-    probe, and then the suites on your own system."""
+    probe, and then the suites on your own system.
+
+    A spec's ``policy`` is checked once the report is written, and a failed
+    gate exits 1."""
     spec = _load_spec_or_exit(spec_path, "eval")
     _require_runnable_suites_or_exit(spec)
     if spec.target is not None:
@@ -687,7 +690,8 @@ def _eval_target(
     disclosure, the import, the SDK scan and the store gate, the isolation probe,
     the clean build and the first question), then the suites. Exits 2 when the
     target cannot be loaded or an acknowledgement is missing, 1 when the probe,
-    a build, the first question or a suite fails; nothing is written then."""
+    a build, the first question or a suite fails; nothing is written then. A
+    failed policy gate exits 1 after the report is written."""
     out_dir = out if out is not None else Path("results") / spec.name
     acks = TargetAcknowledgements(
         outbound=_outbound_answered(yes), allow_store=allow_store, say=_say
@@ -803,12 +807,16 @@ def _enforce_policy(checks: Sequence[PolicyCheck]) -> None:
 
 def _stored_policy_checks(store: ResultStore, run_id: str) -> tuple[PolicyCheck, ...]:
     """The gates of a stored run: the policy its stored spec records, against
-    the metrics the store holds for it, by suite."""
+    the metrics the store holds for it, by suite. A spec with no policy reads
+    no result back, so a submit without one exits as it did before gates."""
+    recorded = json.loads(store.get_spec_json(run_id)).get("policy")
+    if recorded is None:
+        return ()
     stored = store.get_results(run_id)
     emitted: dict[str, list[Metric]] = {suite.suite: [] for suite in stored.suites}
     for metric in stored.metrics:
         emitted.setdefault(metric.suite, []).append(metric)
-    return check_recorded_policy(json.loads(store.get_spec_json(run_id)).get("policy"), emitted)
+    return check_recorded_policy(recorded, emitted)
 
 
 def _say_policy_not_enforced(spec: RunSpec) -> None:
@@ -1546,7 +1554,8 @@ def _submit_target(
     the target cannot be loaded or an acknowledgement is
     missing (the run is kept, failed, with why); 1 when the isolation probe, a
     build or the first question stopped it (kept the same way), or the run did
-    not succeed. ``--queue-only`` with an HTTP target queues it for a worker,
+    not succeed, or it succeeded and a policy gate failed (after the report).
+    ``--queue-only`` with an HTTP target queues it for a worker,
     and with ``--retain raw`` is refused (exit 2): a background worker writes
     minimal."""
     assert spec.target is not None
