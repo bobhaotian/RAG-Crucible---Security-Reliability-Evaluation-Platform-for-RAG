@@ -596,14 +596,14 @@ FastAPI, thin layer over the runner and store:
 `suites.faithfulness.judge.cache` or `policy.baseline.result` is relative (it would
 resolve against the API's working directory, not the worker's), or whose corpus, QA or
 baseline path is missing or holds a file the server cannot read, or whose baseline does
-not hold the bytes its `policy.baseline.sha256` names. A directory the server cannot list is skipped without an
-error, so the check does not cover it: an unlistable corpus root fails the run in the
-worker with `produced no chunks`, and an unlistable subdirectory lets the run succeed
-over fewer documents without naming them (naming dropped documents is A6). The judge
-cache is checked only for being absolute, because `judge.mode=auto` creates it on first
-use; a cache the worker cannot read, or a missing one under `judge.mode=cached`, fails
-the run in the worker. The API has no authentication, so it is trusted-local only
-(§16).
+not hold the bytes its `policy.baseline.sha256` names. A directory the server cannot
+list is skipped without an error, so the check does not cover it: an unlistable corpus
+root fails the run in the worker with `produced no chunks`, and an unlistable
+subdirectory lets the run succeed over fewer documents without naming them (naming
+dropped documents is A6). The judge cache is checked only for being absolute, because
+`judge.mode=auto` creates it on first use; a cache the worker cannot read, or a missing
+one under `judge.mode=cached`, fails the run in the worker. The API has no
+authentication, so it is trusted-local only (§16).
 
 The CLI (`rag-crucible` via Typer) fronts the same core library directly — `rag-crucible
 ingest`, `rag-crucible query`, `rag-crucible eval specs/demo.yaml`, and `make demo` for all three — so

@@ -844,13 +844,12 @@ must give `corpus.documents`, `corpus.qa`, `suites.faithfulness.judge.cache` and
 the API's working directory, which the worker need not share. A relative path is refused
 with 422, and so is a missing corpus, QA or baseline path, a file in them the server
 cannot read, or a baseline that does not hold the bytes the body's
-`policy.baseline.sha256` names. A directory
-the server cannot list is skipped without an error: an unlistable corpus root fails the
-run in the worker with `produced no chunks`, and an unlistable subdirectory lets the run
-succeed over fewer documents without naming the missing ones. The judge cache is
-checked only for being absolute, since `judge.mode=auto` creates it on first use: one
-the worker cannot read, or a missing one under `judge.mode=cached`, fails the run in
-the worker.
+`policy.baseline.sha256` names. A directory the server cannot list is skipped without an
+error: an unlistable corpus root fails the run in the worker with `produced no chunks`,
+and an unlistable subdirectory lets the run succeed over fewer documents without naming
+the missing ones. The judge cache is checked only for being absolute, since
+`judge.mode=auto` creates it on first use: one the worker cannot read, or a missing one
+under `judge.mode=cached`, fails the run in the worker.
 
 `rag-crucible serve` needs the `serve` extra (fastapi, uvicorn), which `make setup` and the
 Docker image install. Without it, `serve` exits with `pip install 'rag-crucible[serve]'`; every
@@ -1035,8 +1034,10 @@ the unit its entry in docs/metrics.md names (questions, attack trials, canary pr
 (`submit --queue-only`) and `POST /runs` record it with the spec but enforce nothing,
 since they have no exit status. The policy is part of the spec, so changing a threshold
 changes `spec_hash`, and a `submit` queues a new run. Only a failed gate prints
-`error: N configured policy gate(s) failed` on stderr, after the report is written: that
-line is how CI tells a failed gate from a failed run, which exits non-zero without it.
+`error: N configured policy gate(s) failed` on stderr, and only a pinned baseline
+(below) that cannot be compared prints `error: invalid policy baseline: …`, each after
+the report is written: those lines are how CI tells a failed policy from a failed run,
+which exits non-zero without either.
 
 To compare a candidate run with a reviewed baseline, commit the baseline's portable
 `results.json` and configure the allowed movement:
@@ -1058,27 +1059,33 @@ policy:
         max_increase: 0.01
 ```
 
-Record the first baseline with a spec that has no `policy.baseline`, or add the block
-after that run. The baseline path is resolved beside the spec, which records it as an
+Record the first baseline with a run of a spec that has no `policy.baseline`, then copy
+its `results.json` to the path `policy.baseline.result` names, outside the run's output
+directory: the next `eval` of the spec writes that directory (`results/<name>/` by
+default) again, so a baseline left there is overwritten before it is compared, and the
+policy fails. The baseline path is resolved beside the spec, which records it as an
 absolute path, as it does the corpus paths ([What it keeps](#what-it-keeps)). A `sha256`
 written under `policy.baseline` pins the file across runs: a spec whose baseline holds
-other bytes is refused when it is loaded or posted. Without one, loading the spec records
-the file's SHA-256. Either way the policy check reads the file and refuses other bytes
-before comparing, so a baseline edited during a run fails the policy, not the run, whose
-report is written. A moved file with the same bytes keeps the same run identity.
+other bytes is refused when it is loaded or posted. Without one, loading the spec
+records the file's SHA-256. Either way the policy check reads the file and refuses other
+bytes before comparing, so a baseline edited during a run fails the policy, not the run,
+whose report is written. A moved file with the same bytes keeps the same run identity.
 
 Each rule compares the candidate's point estimate with the baseline's: an unpaired
-difference of two point estimates over the same question set, not a paired test. The
+difference of two point estimates over the same question file, not a paired test. The
 two runs must record the same `corpus.qa_digest`, and the same `corpus.documents_digest`
-where both record one, or the rule fails without comparing. A line prints both sides as
-the report shows them and the change to four places, and marks two sides the report
-would call unlike samples (a different `n` or exclusion count), `(≠ n 6 vs 5)`, which are
-still compared. A change exactly equal to its budget passes. A candidate with errored
-units is gated on the worse end of its range, as a value bound is, and a baseline with
-errored units fails the rule, as does a metric missing or unmeasured on either side. The
-metric gates print first: a baseline that cannot be read, holds other bytes or is not a
-result prints `error: invalid policy baseline: …` and exits 1, after the report is
-written.
+where both record one, or the rule fails without comparing. The digests cover the files,
+not the questions a suite draws from them: security targets and the faithfulness sample
+are drawn by `seed`, so runs under different seeds or sample sizes score different
+questions and are still compared. A line prints both sides as the report shows them and
+the change to four places, and marks two sides the report would call unlike samples (a
+different `n` or exclusion count), `(≠ n 6 vs 5)`, which are still compared; two draws
+of the same size are not marked. A change exactly equal to its budget passes. A
+candidate with errored units is gated on the worse end of its range, as a value bound
+is, and a baseline with errored units fails the rule, as does a metric missing or
+unmeasured on either side. The metric gates print first: a baseline that cannot be read,
+holds other bytes or is not a result prints `error: invalid policy baseline: …` and
+exits 1, after the report is written.
 
 ## What leaves the machine
 
