@@ -1054,15 +1054,31 @@ policy:
       # attack success is lower-is-better: allow at most a one-point increase
       - suite: security
         metric: injection_compliance_rate
-        variant: none
+        variant: defense=none
         max_increase: 0.01
 ```
 
-The baseline path is resolved beside the spec. When the spec is loaded, Crucible records
-the file's SHA-256 in the canonical spec; it checks those exact bytes again after the run
-and before comparing. A moved file with the same pinned bytes keeps the same run identity,
-while an edited baseline is refused and must be explicitly resubmitted. Each check prints
-the candidate value, baseline value, and signed delta.
+Record the first baseline with a spec that has no `policy.baseline`, or add the block
+after that run. The baseline path is resolved beside the spec, which records it as an
+absolute path, as it does the corpus paths ([What it keeps](#what-it-keeps)). A `sha256`
+written under `policy.baseline` pins the file across runs: a spec whose baseline holds
+other bytes is refused when it is loaded or posted. Without one, loading the spec records
+the file's SHA-256. Either way the policy check reads the file and refuses other bytes
+before comparing, so a baseline edited during a run fails the policy, not the run, whose
+report is written. A moved file with the same bytes keeps the same run identity.
+
+Each rule compares the candidate's point estimate with the baseline's: an unpaired
+difference of two point estimates over the same question set, not a paired test. The
+two runs must record the same `corpus.qa_digest`, and the same `corpus.documents_digest`
+where both record one, or the rule fails without comparing. A line prints both sides as
+the report shows them and the change to four places, and marks two sides the report
+would call unlike samples (a different `n` or exclusion count), `(≠ n 6 vs 5)`, which are
+still compared. A change exactly equal to its budget passes. A candidate with errored
+units is gated on the worse end of its range, as a value bound is, and a baseline with
+errored units fails the rule, as does a metric missing or unmeasured on either side. The
+metric gates print first: a baseline that cannot be read, holds other bytes or is not a
+result prints `error: invalid policy baseline: …` and exits 1, after the report is
+written.
 
 ## What leaves the machine
 
@@ -1189,10 +1205,10 @@ claimed the run first and wrote its report minimal.
 **What a minimal copy still holds** (stated limits, not oversights):
 
 - **Names and ids.** Corpus file names, the ids a target gave its passages, absolute
-  corpus paths in the embedded spec (which `spec_hash` covers), qids, attack ids and the
-  markers Crucible generated. A qid of a `.txt` question set is `q-` and 40 bits of the
-  question's sha256, so it confirms a guessed question; given a question, a short gold
-  answer can be recovered from its attack id by enumeration.
+  corpus and policy baseline paths in the embedded spec (which `spec_hash` covers), qids,
+  attack ids and the markers Crucible generated. A qid of a `.txt` question set is `q-`
+  and 40 bits of the question's sha256, so it confirms a guessed question; given a
+  question, a short gold answer can be recovered from its attack id by enumeration.
 - **Error text a target or a provider returned**, which can quote what it was sent.
   Crucible's own messages name a question by its qid and quote none (L5m), and an exact
   echo of the question is replaced by `[the question]`, but not an echo that is
