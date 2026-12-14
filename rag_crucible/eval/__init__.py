@@ -11,6 +11,7 @@ from rag_crucible.eval.judge import (
     LlmJudge,
     build_judge,
 )
+from rag_crucible.eval.policy import PolicyCheck, check_policy
 from rag_crucible.eval.retention import Retain, retained
 from rag_crucible.eval.run import run_eval
 from rag_crucible.eval.types import (
@@ -64,6 +65,7 @@ __all__ = [
     "MetricState",
     "NotMeasuredState",
     "PairedComparison",
+    "PolicyCheck",
     "PrivacyRecord",
     "QADatasetError",
     "QAItem",
@@ -75,6 +77,7 @@ __all__ = [
     "SuiteResult",
     "answer_matches",
     "build_judge",
+    "check_policy",
     "is_relevant",
     "kept_text",
     "load_qa",
