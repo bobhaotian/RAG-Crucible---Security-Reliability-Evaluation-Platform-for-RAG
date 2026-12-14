@@ -25,18 +25,21 @@ selector: the candidate's change from the baseline's point estimate, an
 unpaired difference of two point estimates, not a paired test, held to
 ``max_decrease`` (higher is better) and ``max_increase`` (lower is better),
 each inclusive. Its line shows both sides as the report does and the change
-to four places. The two runs must have measured the same sample: another
+to four places. The two runs must have read the same files: another
 ``corpus.qa_digest``, or another ``corpus.documents_digest`` where both
-recorded one, fails the rule without comparing; two metrics the report would
-mark as unlike samples (a different ``n`` or exclusion count,
-``report.unlike_samples``) are compared, and the line says so. A candidate
-with errored units moves by its worse end, as a value bound does (the low end
-against ``max_decrease``, the high end against ``max_increase``; a metric its
-report gives no range fails), and a baseline with errored units fails the
-rule, being no single value to move from. The baseline file is read, and
-checked against the ``policy.baseline.sha256`` its spec pinned, only after
-the metric gates: ``BaselineError`` when it cannot be read, holds other
-bytes, or is not a result this build reads.
+recorded one, fails the rule without comparing. Which questions a suite draws
+from the file (by ``seed``, a security suite's ``targets``, ``sample_size``)
+is not compared, so two runs under different seeds score different questions
+and are still compared; two metrics the report would mark as unlike samples
+(a different ``n`` or exclusion count, ``report.unlike_samples``) are
+compared, and the line says so. A candidate with errored units moves by its
+worse end, as a value bound does (the low end against ``max_decrease``, the
+high end against ``max_increase``; a metric its report gives no range fails),
+and a baseline with errored units fails the rule, being no single value to
+move from. The baseline file is read, and checked against the
+``policy.baseline.sha256`` its spec pinned, only after the metric gates:
+``BaselineError`` when it cannot be read, holds other bytes, or is not a
+result this build reads.
 """
 
 from __future__ import annotations
@@ -208,12 +211,20 @@ def _read_baseline(pinned: BaselinePolicy) -> EvalRunResult:
             f"{path} changed after the spec pinned it: pinned at {pinned.sha256[:12]}, "
             f"now {found[:12]}; nothing was compared with it"
         )
-    # Not JSON, or not an object, or a newer schema (ResultSchemaError); a
-    # shape the migration chain cannot walk (TypeError, AttributeError,
-    # KeyError); or one the model refuses (ValueError, as is a decode error).
+    # Not JSON, or not an object, or a newer schema (ResultSchemaError); JSON
+    # nested past the parser's depth (RecursionError); a shape the migration
+    # chain cannot walk (TypeError, AttributeError, KeyError); or one the
+    # model refuses (ValueError, as is a decode error).
     try:
         return load_result_json(content.decode("utf-8"))
-    except (ResultSchemaError, TypeError, AttributeError, KeyError, ValueError) as exc:
+    except (
+        ResultSchemaError,
+        RecursionError,
+        TypeError,
+        AttributeError,
+        KeyError,
+        ValueError,
+    ) as exc:
         raise BaselineError(f"{path} is not a result this build reads: {exc}") from exc
 
 
@@ -224,7 +235,8 @@ def _compare(
     corpus: object,
 ) -> PolicyCheck:
     """One regression rule: the candidate's metric among ``emitted``, against
-    the baseline's, over the sample the candidate's recorded ``corpus`` names."""
+    the baseline's, over the files the candidate's recorded ``corpus`` names
+    by digest."""
     label = _label(rule)
     other = _other_sample(corpus, baseline)
     if other is not None:
@@ -233,14 +245,21 @@ def _compare(
         )
     candidate_metric = _emitted_metric(rule, emitted)
     baseline_metric = baseline.metric_entry(rule.suite, rule.metric, rule.variant)
+    if candidate_metric is None:
+        return PolicyCheck(
+            rule,
+            False,
+            f"{label}: candidate metric was not emitted; {_not_emitted(rule, emitted)}",
+        )
     for side, metric in (("candidate", candidate_metric), ("baseline", baseline_metric)):
         if metric is None:
             return PolicyCheck(rule, False, f"{label}: {side} metric was not emitted")
         if metric.value is None:
+            errored = f", {metric.n_errors} errored" if metric.n_errors else ""
             return PolicyCheck(
                 rule,
                 False,
-                f"{label}: {side} metric is {metric.state}: {metric.reason}",
+                f"{label}: {side} metric is {metric.state}{errored}: {metric.reason}",
             )
     assert candidate_metric is not None and candidate_metric.value is not None
     assert baseline_metric is not None and baseline_metric.value is not None
@@ -308,7 +327,10 @@ def _other_sample(corpus: object, baseline: EvalRunResult) -> str | None:
     ``corpus`` this is, or None: another ``corpus.qa_digest`` (the questions
     and their labels), or another ``corpus.documents_digest`` where both runs
     recorded one (a connected target's may record none). A digest the
-    baseline did not record differs from the candidate's, so it fails."""
+    baseline did not record differs from the candidate's, so it fails. Two
+    QA digests that are equal but not strings (none on both sides, or not
+    recorded on both) pass unchecked, so where the documents digest is
+    skipped too, the runs are compared with no digest checked."""
     candidate = corpus if isinstance(corpus, Mapping) else {}
     for field in ("qa_digest", "documents_digest"):
         ours = candidate.get(field, UNRECORDED)
@@ -338,7 +360,9 @@ def _apart(value: float, threshold: float) -> tuple[str, str]:
     return f"{value:g}", f"{threshold:g}"
 
 
-def _not_emitted(rule: MetricPolicy, emitted: Mapping[str, Sequence[Metric]]) -> str:
+def _not_emitted(
+    rule: MetricPolicy | MetricRegression, emitted: Mapping[str, Sequence[Metric]]
+) -> str:
     """What the run emitted in the selector's place: the variants under its
     metric name, or that its suite emitted none, or was not in the run."""
     metrics = emitted.get(rule.suite)

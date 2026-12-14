@@ -135,7 +135,10 @@ def test_a_baseline_sha256_written_in_the_spec_is_checked_not_replaced(tmp_path:
     assert spec.policy.baseline.sha256 == pinned
 
     (tmp_path / "baseline.json").write_text("changed bytes", encoding="utf-8")
-    with pytest.raises(SpecError, match=r"policy\.baseline\.result is not the file the spec pins"):
+    with pytest.raises(
+        SpecError,
+        match=r"policy\.baseline\.result does not hold the bytes policy\.baseline\.sha256 pins",
+    ):
         load_spec(_baseline_spec_file(tmp_path, sha256=pinned))
 
 

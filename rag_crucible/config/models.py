@@ -953,8 +953,9 @@ class RunSpec(StrictConfig):
         found = _file_digest(baseline.result)
         if baseline.sha256 is not None and baseline.sha256 != found:
             raise CorpusChangedError(
-                f"policy.baseline.result is not the file the spec pins: {baseline.result} "
-                f"is {found[:12]}, and policy.baseline.sha256 is {baseline.sha256[:12]}"
+                "policy.baseline.result does not hold the bytes policy.baseline.sha256 pins: "
+                f"{baseline.result} is {found[:12]}, and policy.baseline.sha256 is "
+                f"{baseline.sha256[:12]}"
             )
         return policy.model_copy(update={"baseline": baseline.model_copy(update={"sha256": found})})
 

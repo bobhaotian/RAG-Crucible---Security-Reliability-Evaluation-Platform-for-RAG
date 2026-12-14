@@ -318,7 +318,7 @@ def test_a_baseline_sha256_the_file_does_not_match_is_refused_with_422(
 
     assert response.status_code == 422, response.text
     assert response.json()["detail"].startswith(
-        "policy.baseline.result is not the file the spec pins"
+        "policy.baseline.result does not hold the bytes policy.baseline.sha256 pins"
     )
     assert client.get("/runs").json() == []
 

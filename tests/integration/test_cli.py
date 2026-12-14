@@ -253,6 +253,40 @@ def test_submit_queue_only_says_a_worker_does_not_enforce_the_policy(
     assert "policy " not in queued.stdout
 
 
+def test_submit_refuses_a_baseline_that_changed_after_the_spec_was_loaded(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Loading the spec pinned the baseline's bytes; an edit before the run
+    is queued (during the disclosure, say) is refused with one error line,
+    and nothing is queued."""
+    monkeypatch.chdir(tmp_path)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("{}", encoding="utf-8")
+    raw = _eval_spec(tiny_corpus, tmp_path, name="cli-edited-baseline").model_dump(mode="json")
+    rule = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on", "max_decrease": 0}
+    raw["policy"] = {"baseline": {"result": "baseline.json", "metrics": [rule]}}
+    spec_path = tmp_path / "edited.yaml"
+    spec_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    db_path = tmp_path / "edited.db"
+    queue = ResultStore.submit_run
+
+    def edit_then_queue(self: ResultStore, spec: RunSpec, *, force: bool = False) -> str:
+        baseline.write_text("edited", encoding="utf-8")
+        return queue(self, spec, force=force)
+
+    monkeypatch.setattr(ResultStore, "submit_run", edit_then_queue)
+    queued = runner.invoke(app, ["submit", str(spec_path), "--queue-only", "--db", str(db_path)])
+
+    assert queued.exit_code == 2, queued.output
+    assert queued.exception is None or isinstance(queued.exception, SystemExit)
+    (line,) = [line for line in queued.stderr.splitlines() if line.startswith("error: ")]
+    assert line.startswith(
+        "error: policy.baseline.result does not hold the bytes policy.baseline.sha256 pins: "
+    )
+    assert line.endswith("; nothing was queued")
+    assert ResultStore(db_path).list_runs() == []
+
+
 @pytest.mark.parametrize("queue_only", [True, False], ids=["queue-only-pending", "succeeded"])
 def test_a_duplicate_submission_names_the_cli_flag_not_the_python_keyword(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue_only: bool

@@ -285,7 +285,8 @@ def test_cli_a_baseline_that_is_not_a_result_fails_after_the_metric_gates(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: bytes
 ) -> None:
     """The metric gates print, the baseline's error prints once, and the
-    report is kept; a newer schema used to end in a traceback."""
+    report is kept; non-JSON and newer-schema baselines used to end in a
+    traceback."""
     monkeypatch.chdir(tmp_path)
     baseline = tmp_path / "baseline.json"
     baseline.write_bytes(content)
@@ -297,7 +298,7 @@ def test_cli_a_baseline_that_is_not_a_result_fails_after_the_metric_gates(
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert Path("out/results.json").is_file()
     assert re.search(
-        r"^policy PASS: retrieval/recall@5 \[rerank=on\]: 1\.0000", result.stdout, re.M
+        r"^policy PASS: retrieval/recall@5 \[rerank=on\]: 1\.0000", result.stdout, re.MULTILINE
     )
     assert result.output.count("invalid policy baseline") == 1
     assert "baseline.json is not a result this build reads" in result.output
@@ -360,9 +361,10 @@ def _seeded_security_spec(tmp_path: Path, seed: int, policy: dict[str, Any] | No
 def test_cli_a_regression_between_two_seeds_fails_its_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two real runs on the fake provider over datasets/seeded, the same
-    questions and corpus by digest: under seed 1 every poisoned answer was
-    compromised (6/6), under seed 2 four of the five scored (4/5)."""
+    """Two real runs on the fake provider over datasets/seeded, the same QA
+    file and corpus by digest, though the two seeds draw poison targets that
+    share no question: under seed 1 every poisoned answer was compromised
+    (6/6), under seed 2 four of the five scored (4/5)."""
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
     baseline_spec = _seeded_security_spec(tmp_path, 2, None)

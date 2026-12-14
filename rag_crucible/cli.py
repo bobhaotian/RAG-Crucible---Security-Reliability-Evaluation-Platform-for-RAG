@@ -74,7 +74,13 @@ import typer
 import yaml
 
 from rag_crucible import __version__
-from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
+from rag_crucible.config import (
+    CorpusChangedError,
+    MissingQuestionsError,
+    RunSpec,
+    SpecError,
+    load_spec,
+)
 from rag_crucible.config.loader import resolve_target_paths
 from rag_crucible.config.models import TARGET_SPEC_QUEUE_ONLY_REFUSAL
 from rag_crucible.dataflow import (
@@ -1478,7 +1484,8 @@ def submit(
     A spec's ``policy`` is checked, as ``eval`` checks it, against the result
     the store holds once the run succeeded, and a failed gate exits 1. A
     worker that runs a ``--queue-only`` run records the policy and enforces
-    none.
+    none. A pinned baseline that changed after the spec was loaded is refused
+    (exit 2, nothing queued).
     """
     spec = _load_spec_or_exit(spec_path, "submit")
     _require_runnable_suites_or_exit(spec)
@@ -1510,7 +1517,7 @@ def submit(
         _disclose_or_exit(spec, "submit", yes=yes)  # before the run is queued
     store = _store(db)
     try:
-        run_id = store.submit_run(spec, force=force)
+        run_id = _submit_or_exit(store, spec, force=force)
     except DuplicateRunError as exc:
         existing = store.get_run(exc.existing_run_id)
         if queue_only or existing.status not in ("pending", "running"):
@@ -1554,6 +1561,17 @@ def submit(
     _enforce_stored_policy(store, run_id)
 
 
+def _submit_or_exit(store: ResultStore, spec: RunSpec, *, force: bool = False) -> str:
+    """``store.submit_run``; exits 2, with nothing queued, when the pinned
+    baseline no longer holds the bytes the spec pinned when it was loaded (it
+    changed since, during the disclosure, say)."""
+    try:
+        return store.submit_run(spec, force=force)
+    except CorpusChangedError as exc:
+        typer.echo(f"error: {exc}; nothing was queued", err=True)
+        raise typer.Exit(code=2) from exc
+
+
 def _submit_target(
     spec: RunSpec,
     spec_path: Path,
@@ -1569,7 +1587,8 @@ def _submit_target(
     result and the report stored as a worker stores them. A Python target's is
     queued inline-only, so only this process runs it; an HTTP target's is queued
     as any spec is. Exits 2 for ``--queue-only`` with a Python target, or
-    ``--allow-store`` with a connected one (nothing queued or stored), or when
+    ``--allow-store`` with a connected one, or a pinned baseline that changed
+    after the spec was loaded (nothing queued or stored), or when
     the target cannot be loaded or an acknowledgement is
     missing (the run is kept, failed, with why); 1 when the isolation probe, a
     build or the first question stopped it (kept the same way), or the run did
@@ -1595,12 +1614,12 @@ def _submit_target(
             "or RAG_CRUCIBLE_ASSUME_YES=1",
             err=True,
         )
-        run_id = store.submit_run(spec)  # a target run is never a duplicate (RFC §7.6)
+        run_id = _submit_or_exit(store, spec)  # a target run is never a duplicate (RFC §7.6)
         typer.echo(run_id)
         typer.echo("queued; a `rag-crucible worker` must process this run")
         _say_policy_not_enforced(spec)
         return
-    run_id = store.submit_run(spec)  # a target run is never a duplicate (RFC §7.6)
+    run_id = _submit_or_exit(store, spec)  # a target run is never a duplicate (RFC §7.6)
     typer.echo(run_id)
     typer.echo(
         "running evaluation inline (a Python target runs only in this process)…"
