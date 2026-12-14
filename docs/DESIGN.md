@@ -592,10 +592,11 @@ FastAPI, thin layer over the runner and store:
 | `GET /health` | liveness + store/index connectivity |
 | `GET /` | the dashboard, when the install carries its build (`make dashboard-build`; the wheel from 0.1.1) |
 
-`POST /runs` refuses with 422 a spec whose `corpus.documents`, `corpus.qa` or
-`suites.faithfulness.judge.cache` is relative (it would resolve against the API's
-working directory, not the worker's), or whose corpus or QA path is missing or holds a
-file the server cannot read. A directory the server cannot list is skipped without an
+`POST /runs` refuses with 422 a spec whose `corpus.documents`, `corpus.qa`,
+`suites.faithfulness.judge.cache` or `policy.baseline.result` is relative (it would
+resolve against the API's working directory, not the worker's), or whose corpus, QA or
+baseline path is missing or holds a file the server cannot read, or whose baseline does
+not hold the bytes its `policy.baseline.sha256` names. A directory the server cannot list is skipped without an
 error, so the check does not cover it: an unlistable corpus root fails the run in the
 worker with `produced no chunks`, and an unlistable subdirectory lets the run succeed
 over fewer documents without naming them (naming dropped documents is A6). The judge

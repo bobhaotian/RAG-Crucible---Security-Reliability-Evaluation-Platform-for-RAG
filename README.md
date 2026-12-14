@@ -839,10 +839,12 @@ records, and spend the server's provider credentials. `rag-crucible serve` binds
 127.0.0.1 by default, and the compose stack publishes its ports on 127.0.0.1 only. Do
 not expose either: hosting a shared instance is unsupported until authentication and
 path allowlists land (see [ROADMAP.md](docs/ROADMAP.md)). A spec posted to `POST /runs`
-must give `corpus.documents`, `corpus.qa` and `suites.faithfulness.judge.cache` as
-absolute paths, because a relative one would resolve against the API's working
-directory, which the worker need not share. A relative path is refused with 422, and so
-is a missing corpus or QA path, or a file in them the server cannot read. A directory
+must give `corpus.documents`, `corpus.qa`, `suites.faithfulness.judge.cache` and
+`policy.baseline.result` as absolute paths, because a relative one would resolve against
+the API's working directory, which the worker need not share. A relative path is refused
+with 422, and so is a missing corpus, QA or baseline path, a file in them the server
+cannot read, or a baseline that does not hold the bytes the body's
+`policy.baseline.sha256` names. A directory
 the server cannot list is skipped without an error: an unlistable corpus root fails the
 run in the worker with `produced no chunks`, and an unlistable subdirectory lets the run
 succeed over fewer documents without naming the missing ones. The judge cache is

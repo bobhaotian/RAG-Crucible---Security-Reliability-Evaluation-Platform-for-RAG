@@ -37,7 +37,8 @@ FilterName = Literal["dedup", "language", "boilerplate", "pii"]
 
 
 class CorpusChangedError(ValueError):
-    """The corpus or QA bytes on disk are not the ones the spec was pinned to."""
+    """The corpus or QA bytes on disk, or a policy baseline's, are not the ones
+    the spec was pinned to."""
 
 
 class MissingQuestionsError(ValueError):
@@ -923,7 +924,16 @@ class RunSpec(StrictConfig):
     def with_content_digests(self) -> RunSpec:
         """Return a spec pinned to the corpus bytes that exist right now. A
         connected target's spec without ``corpus.documents`` pins no digest of
-        them."""
+        them.
+
+        A policy baseline is pinned too, but a ``policy.baseline.sha256`` the
+        spec already gives (written in its YAML, in a ``POST /runs`` body, or
+        pinned when it was loaded) is checked against the file, not replaced:
+        ``CorpusChangedError`` when the file holds other bytes. ``ValueError``
+        when there is no file."""
+        return self._with_corpus_digests().model_copy(update={"policy": self._pinned_policy()})
+
+    def _with_corpus_digests(self) -> RunSpec:
         documents = self.corpus.documents
         corpus = self.corpus.model_copy(
             update={
@@ -931,13 +941,22 @@ class RunSpec(StrictConfig):
                 "qa_digest": _file_digest(self.corpus.qa) if self.corpus.qa is not None else None,
             }
         )
+        return self.model_copy(update={"corpus": corpus})
+
+    def _pinned_policy(self) -> PolicyConfig | None:
         policy = self.policy
-        if policy is not None and policy.baseline is not None:
-            baseline = policy.baseline.model_copy(
-                update={"sha256": _file_digest(policy.baseline.result)}
+        if policy is None or policy.baseline is None:
+            return policy
+        baseline = policy.baseline
+        if not baseline.result.is_file():
+            raise ValueError(f"policy.baseline.result not found: {baseline.result}")
+        found = _file_digest(baseline.result)
+        if baseline.sha256 is not None and baseline.sha256 != found:
+            raise CorpusChangedError(
+                f"policy.baseline.result is not the file the spec pins: {baseline.result} "
+                f"is {found[:12]}, and policy.baseline.sha256 is {baseline.sha256[:12]}"
             )
-            policy = policy.model_copy(update={"baseline": baseline})
-        return self.model_copy(update={"corpus": corpus, "policy": policy})
+        return policy.model_copy(update={"baseline": baseline.model_copy(update={"sha256": found})})
 
     def verify_content_digests(self) -> RunSpec:
         """Return this spec pinned to the corpus bytes on disk now, after
@@ -949,8 +968,13 @@ class RunSpec(StrictConfig):
         the corpus, and the worker and ``rag-crucible eval`` again after the
         suites ran (they re-read it), so new bytes never pass under an old
         digest.
+
+        A policy baseline is not a measurement input, and is neither checked
+        nor pinned here: an edit to it never discards a run's evidence or
+        fails a queued run. The policy check reads it, and verifies it holds
+        the pinned bytes, before comparing (``rag_crucible.eval.policy``).
         """
-        live = self.with_content_digests()
+        live = self._with_corpus_digests()
         checks = (
             ("corpus.documents", self.corpus.documents, self.corpus.documents_digest),
             ("corpus.qa", self.corpus.qa, self.corpus.qa_digest),
@@ -962,17 +986,6 @@ class RunSpec(StrictConfig):
                 raise CorpusChangedError(
                     f"{field} changed since submission: {path} was pinned at "
                     f"{pinned[:12]} and is now {found}; resubmit the spec"
-                )
-        if self.policy is not None and self.policy.baseline is not None:
-            pinned = self.policy.baseline.sha256
-            live_baseline = live.policy.baseline if live.policy is not None else None
-            assert live_baseline is not None
-            if pinned is not None and pinned != live_baseline.sha256:
-                now = live_baseline.sha256 or ""
-                raise CorpusChangedError(
-                    f"policy.baseline.result changed since submission: "
-                    f"{self.policy.baseline.result} was pinned at {pinned[:12]} and is now "
-                    f"{now[:12]}; resubmit the spec"
                 )
         return live
 
