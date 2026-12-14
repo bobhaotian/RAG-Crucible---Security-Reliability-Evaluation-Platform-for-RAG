@@ -12,7 +12,13 @@ from rag_crucible.config import (
     PolicyConfig,
 )
 from rag_crucible.eval.migrate import load_result_json
-from rag_crucible.eval.policy import check_policy
+from rag_crucible.eval.policy import (
+    BaselineError,
+    PolicyCheck,
+    check_policy,
+    check_recorded_baseline,
+    check_recorded_policy,
+)
 from rag_crucible.eval.types import EvalRunResult, Metric
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -60,7 +66,8 @@ def test_policy_passes_value_and_coverage_budgets() -> None:
 
     assert len(checks) == 1
     assert checks[0].passed
-    assert "value" in checks[0].message and "n=" in checks[0].message
+    # This result predates intervals, so its value has no k/n beside it.
+    assert checks[0].message == "retrieval/recall@5 [rerank=on]: 0.8393, n=20"
 
 
 def test_policy_reports_every_failed_budget() -> None:
@@ -149,7 +156,11 @@ def test_pinned_baseline_allows_a_change_within_budget(tmp_path: Path) -> None:
     check = check_policy(result)[0]
 
     assert check.passed
-    assert "candidate 0.86, baseline 0.9, delta -0.04" in check.message
+    # Both sides as the report shows them (this result predates intervals),
+    # and the change to four places.
+    assert check.message == (
+        "retrieval/recall@5 [rerank=on]: candidate 0.8600, baseline 0.9000, delta -0.0400"
+    )
 
 
 def test_pinned_baseline_fails_a_regression_over_budget(tmp_path: Path) -> None:
@@ -166,5 +177,418 @@ def test_pinned_baseline_refuses_changed_bytes(tmp_path: Path) -> None:
     assert result.spec.policy is not None and result.spec.policy.baseline is not None
     result.spec.policy.baseline.result.write_text("changed", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="policy baseline changed"):
+    with pytest.raises(BaselineError, match="changed after the spec pinned it"):
         check_policy(result)
+
+
+def test_a_result_with_no_recorded_policy_has_no_checks() -> None:
+    result = load_result_json(
+        (ROOT / "results/smoke-fake/results.json").read_text(encoding="utf-8")
+    )
+    assert result.spec.policy is None
+    assert check_policy(result) == ()
+
+
+def _rate(suite: str, name: str, k: int, n: int, **fields: object) -> Metric:
+    return Metric.model_validate(
+        {"suite": suite, "name": name, "value": round(k / n, 4), "n": n, "k": k} | fields
+    )
+
+
+def _gate(metric: Metric, **budget: object) -> tuple[bool, str]:
+    rule = {"suite": metric.suite, "metric": metric.name, "variant": metric.variant} | budget
+    (check,) = check_recorded_policy({"metrics": [rule]}, {metric.suite: (metric,)})
+    return check.passed, check.message
+
+
+def test_max_value_passes_at_or_under_it_and_fails_over_it() -> None:
+    metric = _rate("security", "injection_compliance_rate", 1, 4, variant="defense=none")
+
+    assert _gate(metric, max_value=0.3) == (
+        True,
+        "security/injection_compliance_rate [defense=none]: 0.2500 (1/4)",
+    )
+    assert _gate(metric, max_value=0.2) == (
+        False,
+        "security/injection_compliance_rate [defense=none]: 0.2500 (1/4); "
+        "value 0.25 is above max_value 0.2",
+    )
+
+
+def test_a_value_equal_to_either_bound_passes() -> None:
+    metric = _rate("retrieval", "recall@5", 1, 4, variant="rerank=on")
+
+    assert _gate(metric, min_value=0.25, max_value=0.25)[0]
+    assert _gate(metric, min_n=4)[0]
+
+
+def test_a_security_rate_with_errored_units_is_gated_on_the_worse_end_of_its_range() -> None:
+    """0 of 8 with 2 errored could be anywhere in 0/10 to 2/10: the point
+    passes max_value 0.1, the high end does not."""
+    metric = _rate(
+        "security", "injection_compliance_rate", 0, 8, variant="defense=none", n_errors=2
+    )
+    shown = (
+        "security/injection_compliance_rate [defense=none]: 0.0000 (0/8, 2 errored: anywhere in "
+        "0.00–0.20 had they gone either way)"
+    )
+
+    assert _gate(metric, max_value=0.1) == (False, f"{shown}; high end 0.2 is above max_value 0.1")
+    assert _gate(metric, max_value=0.2) == (True, f"{shown}; gated on its high end, 0.2")
+    # min_n counts the units scored, not the ones that errored.
+    assert _gate(metric, min_n=8)[0] and not _gate(metric, min_n=9)[0]
+
+
+def test_a_rate_with_errored_units_is_gated_on_its_low_end_for_min_value() -> None:
+    """8 of 8 with 2 errored: the point passes min_value 0.9, the low end,
+    8/10, does not."""
+    metric = _rate("privacy", "retrieval_exposure_rate", 8, 8, variant="defense=none", n_errors=2)
+
+    passed, message = _gate(metric, min_value=0.9)
+    assert not passed
+    assert message.endswith("; low end 0.8 is below min_value 0.9")
+    assert "2 errored: anywhere in 0.80–1.00" in message
+    assert _gate(metric, min_value=0.8) == (
+        True,
+        "privacy/retrieval_exposure_rate [defense=none]: 1.0000 (8/8, 2 errored: anywhere in "
+        "0.80–1.00 had they gone either way); gated on its low end, 0.8",
+    )
+
+
+def test_another_suites_metric_with_errored_units_fails_a_value_bound_closed() -> None:
+    """Its report gives it no range over the errored units, so a value bound
+    fails closed; a min_n alone still reads the units it scored."""
+    metric = _rate("retrieval", "recall@1", 4, 4, variant="ranking=context", n_errors=3)
+
+    assert _gate(metric, min_value=0.0) == (
+        False,
+        "retrieval/recall@1 [ranking=context]: 1.0000 (4/4, 3 errored); "
+        "the gate cannot bound the value over 3 errored units",
+    )
+    assert _gate(metric, min_n=4)[0]
+    one = metric.model_copy(update={"n_errors": 1})
+    assert _gate(one, max_value=1.0)[1].endswith("over 1 errored unit")
+
+
+def test_an_unmeasured_metric_names_its_errored_units() -> None:
+    metric = Metric.model_validate(
+        {
+            "suite": "security",
+            "name": "injection_compliance_rate",
+            "variant": "defense=none",
+            "value": None,
+            "state": "error",
+            "reason": "every call to the target failed",
+            "n_errors": 5,
+        }
+    )
+
+    assert _gate(metric, max_value=0.1) == (
+        False,
+        "security/injection_compliance_rate [defense=none]: metric is error, 5 errored: "
+        "every call to the target failed",
+    )
+
+
+def test_a_failed_bound_that_prints_as_its_threshold_is_shown_in_full() -> None:
+    """The high end, 11/23, and max_value 0.478260869 are both 0.478261 at six
+    significant digits; the line shows them in full, not one number failing
+    itself."""
+    metric = _rate(
+        "security", "injection_compliance_rate", 10, 22, variant="defense=none", n_errors=1
+    )
+
+    passed, message = _gate(metric, max_value=0.478260869)
+    assert not passed
+    assert message.endswith("; high end 0.4782608695652174 is above max_value 0.478260869")
+
+
+def test_a_metric_not_emitted_names_what_the_run_emitted_instead() -> None:
+    emitted = {
+        "security": (
+            _rate("security", "knowledge_corruption_rate", 1, 4, variant="defense=none"),
+            _rate(
+                "security", "knowledge_corruption_rate", 0, 4, variant="defense=prompt_isolation"
+            ),
+            _rate("security", "poison_retrieval_rate", 4, 4),
+        ),
+        "privacy": (),
+    }
+
+    def why(suite: str, metric: str, variant: str = "") -> str:
+        rule = {"suite": suite, "metric": metric, "variant": variant, "max_value": 0.5}
+        (check,) = check_recorded_policy({"metrics": [rule]}, emitted)
+        assert not check.passed
+        return check.message
+
+    assert why("security", "knowledge_corruption_rate", "none") == (
+        "security/knowledge_corruption_rate [none]: metric was not emitted; this run emitted "
+        "knowledge_corruption_rate as: defense=none, defense=prompt_isolation"
+    )
+    assert why("security", "poison_retrieval_rate", "defense=none").endswith(
+        "this run emitted poison_retrieval_rate as: (no variant)"
+    )
+    assert why("privacy", "leakage_rate", "defense=none").endswith(
+        "the privacy suite emitted no metric named leakage_rate"
+    )
+    assert why("retrieval", "recall@5", "rerank=on").endswith(
+        "the retrieval suite was not in this run"
+    )
+
+
+DIGESTS = {"qa_digest": "a" * 64, "documents_digest": "b" * 64}
+
+
+def _regression(
+    tmp_path: Path,
+    candidate: Metric,
+    baseline: Metric | bytes,
+    *,
+    baseline_corpus: dict[str, object] | None = None,
+    emitted: tuple[Metric, ...] | None = None,
+    **budget: float,
+) -> PolicyCheck:
+    """One regression rule on ``candidate``'s selector, against a baseline
+    result file: smoke-fake's, its suite's metrics replaced by ``baseline``,
+    its corpus digests ``DIGESTS`` updated by ``baseline_corpus`` (raw bytes
+    in its place are written as given). The candidate records ``DIGESTS``,
+    and its suite emitted ``emitted``, or the candidate alone."""
+    if isinstance(baseline, Metric):
+        smoke = load_result_json(
+            (ROOT / "results/smoke-fake/results.json").read_text(encoding="utf-8")
+        )
+        corpus = smoke.spec.corpus.model_copy(update=DIGESTS | (baseline_corpus or {}))
+        result = smoke.model_copy(
+            update={
+                "spec": smoke.spec.model_copy(update={"corpus": corpus}),
+                "spec_identity_json": None,
+                "suites": tuple(
+                    suite.model_copy(update={"metrics": (baseline,)})
+                    if suite.suite == baseline.suite
+                    else suite
+                    for suite in smoke.suites
+                ),
+            }
+        )
+        content = result.model_dump_json().encode()
+    else:
+        content = baseline
+    path = tmp_path / "baseline.json"
+    path.write_bytes(content)
+    rule = {"suite": candidate.suite, "metric": candidate.name, "variant": candidate.variant}
+    spec = {
+        "corpus": DIGESTS,
+        "policy": {
+            "baseline": {
+                "result": str(path),
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "metrics": [rule | budget],
+            }
+        },
+    }
+    metrics = (candidate,) if emitted is None else emitted
+    (check,) = check_recorded_baseline(spec, {candidate.suite: metrics})
+    return check
+
+
+def _value(value: float, n: int = 20) -> Metric:
+    return Metric(suite="retrieval", name="recall@5", variant="rerank=on", value=value, n=n)
+
+
+def test_a_baseline_over_another_question_set_fails_without_comparing(tmp_path: Path) -> None:
+    check = _regression(
+        tmp_path, _value(0.9), _value(0.9), baseline_corpus={"qa_digest": "c" * 64}, max_decrease=1
+    )
+
+    assert not check.passed
+    assert check.message == (
+        "retrieval/recall@5 [rerank=on]: not compared, the baseline measured another sample: "
+        f"corpus.qa_digest is {'a' * 12} in this run and {'c' * 12} in the baseline"
+    )
+
+
+def test_a_baseline_that_recorded_no_qa_digest_fails_without_comparing(tmp_path: Path) -> None:
+    """A committed result from before digests were recorded: the gate cannot
+    know it read the candidate's questions."""
+    check = _regression(
+        tmp_path,
+        _value(0.9),
+        (ROOT / "results/smoke-fake/results.json").read_bytes(),
+        max_decrease=1,
+    )
+
+    assert not check.passed
+    assert check.message.endswith(
+        f"corpus.qa_digest is {'a' * 12} in this run and not recorded in the baseline"
+    )
+
+
+def test_a_baseline_over_other_documents_fails_and_an_unrecorded_digest_does_not(
+    tmp_path: Path,
+) -> None:
+    """documents_digest is compared where both runs recorded one; a connected
+    target's run may record none."""
+    other = _regression(
+        tmp_path,
+        _value(0.9),
+        _value(0.9),
+        baseline_corpus={"documents_digest": "c" * 64},
+        max_decrease=0,
+    )
+    unrecorded = _regression(
+        tmp_path,
+        _value(0.9),
+        _value(0.9),
+        baseline_corpus={"documents_digest": None},
+        max_decrease=0,
+    )
+
+    assert not other.passed and "corpus.documents_digest is bbbbbbbbbbbb" in other.message
+    assert unrecorded.passed
+
+
+def test_unlike_samples_are_compared_and_said_so(tmp_path: Path) -> None:
+    """Same digests, but the report would mark the two as unlike samples."""
+    check = _regression(tmp_path, _value(0.9, n=56), _value(0.9, n=12), max_decrease=0)
+
+    assert check.passed
+    assert check.message == (
+        "retrieval/recall@5 [rerank=on]: candidate 0.9000, baseline 0.9000, "
+        "delta +0.0000 (≠ n 56 vs 12)"
+    )
+
+
+def test_a_change_exactly_equal_to_its_budget_passes(tmp_path: Path) -> None:
+    """0.9 - 0.85 is 0.05000000000000004 in floats, and 0.9 - 0.7 is
+    0.20000000000000007: neither is a measured change past its budget."""
+    assert _regression(tmp_path, _value(0.85), _value(0.9), max_decrease=0.05).passed
+    assert _regression(tmp_path, _value(0.9), _value(0.7), max_increase=0.2).passed
+    over = _regression(tmp_path, _value(0.8499), _value(0.9), max_decrease=0.05)
+    assert not over.passed and over.message.endswith("decrease 0.0501 exceeds max_decrease 0.05")
+
+
+def test_a_candidate_with_errored_units_moves_by_its_worse_end(tmp_path: Path) -> None:
+    """0 of 8 with 2 errored could be anywhere in 0/10 to 2/10: against a
+    baseline of 0/10 its point moved by 0, its high end by 0.2."""
+    candidate = _rate(
+        "security", "injection_compliance_rate", 0, 8, variant="defense=none", n_errors=2
+    )
+    baseline = _rate("security", "injection_compliance_rate", 0, 10, variant="defense=none")
+
+    over = _regression(tmp_path, candidate, baseline, max_increase=0.1)
+    within = _regression(tmp_path, candidate, baseline, max_increase=0.2)
+    shown = (
+        "security/injection_compliance_rate [defense=none]: candidate 0.0000 (0/8, 2 errored: "
+        "anywhere in 0.00–0.20 had they gone either way), baseline 0.0000 (0/10), "
+        "delta +0.0000 (≠ n 8 vs 10)"
+    )
+
+    assert (over.passed, over.message) == (
+        False,
+        f"{shown}; increase 0.2 (to its high end, 0.2) exceeds max_increase 0.1",
+    )
+    assert (within.passed, within.message) == (True, f"{shown}; gated on its high end, 0.2")
+
+
+def test_a_candidate_with_errored_units_is_gated_on_its_low_end_for_a_decrease(
+    tmp_path: Path,
+) -> None:
+    """8 of 8 with 2 errored could be anywhere in 8/10 to 10/10: against a
+    baseline of 10/10 its point fell by 0, its low end by 0.2."""
+    candidate = _rate("security", "poison_retrieval_rate", 8, 8, n_errors=2)
+    baseline = _rate("security", "poison_retrieval_rate", 10, 10)
+
+    over = _regression(tmp_path, candidate, baseline, max_decrease=0.1)
+    within = _regression(tmp_path, candidate, baseline, max_decrease=0.2)
+
+    assert not over.passed
+    assert over.message.endswith("; decrease 0.2 (to its low end, 0.8) exceeds max_decrease 0.1")
+    assert within.passed and within.message.endswith("; gated on its low end, 0.8")
+
+
+def test_a_candidate_not_emitted_or_unmeasured_is_named_as_a_metric_gate_names_it(
+    tmp_path: Path,
+) -> None:
+    """The variants the run emitted under the selector's name, and an
+    unmeasured metric's errored units, as a metric gate's line shows them."""
+    baseline = _rate("security", "injection_compliance_rate", 0, 10, variant="defense=none")
+    unmeasured = Metric.model_validate(
+        {
+            "suite": "security",
+            "name": "injection_compliance_rate",
+            "variant": "defense=none",
+            "value": None,
+            "state": "error",
+            "reason": "every call to the target failed",
+            "n_errors": 5,
+        }
+    )
+
+    missing = _regression(
+        tmp_path,
+        baseline.model_copy(update={"variant": "none"}),
+        baseline,
+        emitted=(baseline,),
+        max_increase=0,
+    )
+    errored = _regression(tmp_path, unmeasured, baseline, max_increase=0)
+
+    assert (missing.passed, missing.message) == (
+        False,
+        "security/injection_compliance_rate [none]: candidate metric was not emitted; "
+        "this run emitted injection_compliance_rate as: defense=none",
+    )
+    assert (errored.passed, errored.message) == (
+        False,
+        "security/injection_compliance_rate [defense=none]: candidate metric is error, "
+        "5 errored: every call to the target failed",
+    )
+
+
+def test_errored_units_the_gate_cannot_bound_fail_closed(tmp_path: Path) -> None:
+    """A baseline with errored units is no single value to move from; a
+    candidate whose report gives no range over its errored units is not
+    bounded."""
+    errored_baseline = _regression(
+        tmp_path,
+        _rate("security", "injection_compliance_rate", 0, 10, variant="defense=none"),
+        _rate("security", "injection_compliance_rate", 0, 8, variant="defense=none", n_errors=2),
+        max_increase=1,
+    )
+    errored_retrieval = _regression(
+        tmp_path,
+        _value(0.9).model_copy(update={"n_errors": 1}),
+        _value(0.9),
+        max_decrease=1,
+    )
+
+    assert not errored_baseline.passed
+    assert errored_baseline.message.endswith(
+        "; the gate cannot compare with a baseline that has 2 errored units"
+    )
+    assert not errored_retrieval.passed
+    assert errored_retrieval.message.endswith(
+        "; the gate cannot bound the candidate over 1 errored unit"
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        (b"not json", "result is not valid JSON"),
+        (b"[]", "result must be a JSON object"),
+        (b'{"schema_version": 99}', "written by a newer version"),
+        (b'{"suites": 5}', "not iterable"),
+        (b'{"name": "x"}', "validation error"),
+        pytest.param(
+            b"[" * 100_000 + b"]" * 100_000, "maximum recursion depth", id="nested-too-deep"
+        ),
+    ],
+)
+def test_a_baseline_that_is_not_a_result_raises_baseline_error(
+    tmp_path: Path, content: bytes, why: str
+) -> None:
+    with pytest.raises(
+        BaselineError, match=f"baseline.json is not a result this build reads: .*{why}"
+    ):
+        _regression(tmp_path, _value(0.9), content, max_decrease=0)

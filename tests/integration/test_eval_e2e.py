@@ -4,12 +4,15 @@ rerank-lift variants, report artifacts, CLI."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 from typer.testing import CliRunner
 
+import rag_crucible.cli as cli_module
 from rag_crucible.cli import app
 from rag_crucible.config import (
     BaselinePolicy,
@@ -28,6 +31,8 @@ from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
 
 from ..conftest import make_fake_spec
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 TINY_QA = [
     {
@@ -248,8 +253,173 @@ def test_cli_compares_against_a_pinned_baseline(
     candidate = runner.invoke(app, ["eval", str(candidate_path), "--out", "candidate-out"])
 
     assert candidate.exit_code == 0, candidate.output
-    assert "policy PASS: retrieval/recall@5 [rerank=on]" in candidate.output
-    assert "candidate 1, baseline 1, delta +0" in candidate.output
+    # Both sides as the report shows them, and the change to four places.
+    assert re.search(
+        r"^policy PASS: retrieval/recall@5 \[rerank=on\]: candidate 1\.0000 \(3/3, 95% CI [^)]+\), "
+        r"baseline 1\.0000 \(3/3, 95% CI [^)]+\), delta \+0\.0000$",
+        candidate.stdout,
+        re.MULTILINE,
+    ), candidate.stdout
+
+
+def _gated_against(tiny_corpus: Path, tmp_path: Path, baseline: Path) -> Path:
+    """A spec with a metric gate and a regression against ``baseline``, both
+    on retrieval/recall@5 [rerank=on], which the tiny corpus scores 3/3."""
+    base = _eval_spec(tiny_corpus, tmp_path, name="gated")
+    selector = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on"}
+    policy = PolicyConfig(
+        metrics=(MetricPolicy(**selector, min_value=0.0),),
+        baseline=BaselinePolicy(
+            result=baseline, metrics=(MetricRegression(**selector, max_decrease=0.0),)
+        ),
+    )
+    path = tmp_path / "gated.yaml"
+    spec = base.model_copy(update={"policy": policy})
+    path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    assert CliRunner().invoke(app, ["ingest", str(path)]).exit_code == 0
+    return path
+
+
+@pytest.mark.parametrize("content", [b"not json", b'{"schema_version": 99}'])
+def test_cli_a_baseline_that_is_not_a_result_fails_after_the_metric_gates(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: bytes
+) -> None:
+    """The metric gates print, the baseline's error prints once, and the
+    report is kept; non-JSON and newer-schema baselines used to end in a
+    traceback."""
+    monkeypatch.chdir(tmp_path)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_bytes(content)
+    spec_path = _gated_against(tiny_corpus, tmp_path, baseline)
+
+    result = CliRunner().invoke(app, ["eval", str(spec_path), "--out", "out"])
+
+    assert result.exit_code == 1, result.output
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert Path("out/results.json").is_file()
+    assert re.search(
+        r"^policy PASS: retrieval/recall@5 \[rerank=on\]: 1\.0000", result.stdout, re.MULTILINE
+    )
+    assert result.output.count("invalid policy baseline") == 1
+    assert "baseline.json is not a result this build reads" in result.output
+    assert "configured policy gate(s) failed" not in result.output
+
+
+def test_cli_a_baseline_edited_during_the_run_keeps_the_report_and_fails_closed(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The baseline is not a measurement input: the check after the suites
+    no longer discards the run over it, and the policy refuses the edit."""
+    monkeypatch.chdir(tmp_path)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("{}", encoding="utf-8")
+    spec_path = _gated_against(tiny_corpus, tmp_path, baseline)
+    suites = cli_module.run_eval
+
+    async def edit_then_run(*args: Any, **kwargs: Any) -> EvalRunResult:
+        baseline.write_text("edited", encoding="utf-8")
+        return await suites(*args, **kwargs)
+
+    monkeypatch.setattr(cli_module, "run_eval", edit_then_run)
+    result = CliRunner().invoke(app, ["eval", str(spec_path), "--out", "out"])
+
+    assert result.exit_code == 1, result.output
+    assert Path("out/results.json").is_file()
+    assert "nothing was written" not in result.output
+    assert "policy PASS: retrieval/recall@5 [rerank=on]: 1.0000" in result.stdout
+    assert "baseline.json changed after the spec pinned it" in result.output
+
+
+def _seeded_security_spec(tmp_path: Path, seed: int, policy: dict[str, Any] | None) -> Path:
+    seeded = REPO_ROOT / "datasets" / "seeded"
+    raw: dict[str, Any] = {
+        "name": "seeded-security",
+        "seed": seed,
+        "corpus": {"documents": str(seeded / "corpus"), "qa": str(seeded / "qa.jsonl")},
+        "ingest": {"chunker": {"type": "fixed", "size_tokens": 350, "overlap_tokens": 60}},
+        "pipeline": {
+            "embedder": {"provider": "fake", "model": "hash-64"},
+            "retriever": {"k": 20},
+            "reranker": {"provider": "fake", "model": "overlap", "enabled": True, "top_n": 5},
+            "generator": {"provider": "fake", "model": "extractive"},
+        },
+        "suites": {
+            "security": {
+                "poisoning": {"targets": 6},
+                "injection": {"targets": 6},
+                "defenses": ["none"],
+            }
+        },
+    }
+    if policy is not None:
+        raw["policy"] = policy
+    path = tmp_path / f"seed{seed}.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def test_cli_a_regression_between_two_seeds_fails_its_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two real runs on the fake provider over datasets/seeded, the same QA
+    file and corpus by digest, though the two seeds draw poison targets that
+    share no question: under seed 1 every poisoned answer was compromised
+    (6/6), under seed 2 four of the five scored (4/5)."""
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    baseline_spec = _seeded_security_spec(tmp_path, 2, None)
+    assert runner.invoke(app, ["ingest", str(baseline_spec)]).exit_code == 0
+    baseline_run = runner.invoke(app, ["eval", str(baseline_spec), "--out", "baseline"])
+    assert baseline_run.exit_code == 0, baseline_run.output
+    rule = {"suite": "security", "metric": "poison_compromise_rate", "variant": "defense=none"}
+    candidate_spec = _seeded_security_spec(
+        tmp_path,
+        1,
+        {
+            "baseline": {
+                "result": "baseline/results.json",
+                "metrics": [rule | {"max_increase": 0.1}],
+            }
+        },
+    )
+    assert runner.invoke(app, ["ingest", str(candidate_spec)]).exit_code == 0
+
+    result = runner.invoke(app, ["eval", str(candidate_spec), "--out", "candidate"])
+
+    assert result.exit_code == 1, result.output
+    assert Path("candidate/results.json").is_file()
+    (line,) = [line for line in result.stdout.splitlines() if line.startswith("policy ")]
+    assert line.startswith(
+        "policy FAIL: security/poison_compromise_rate [defense=none]: candidate 1.0000 (6/6, "
+    ), line
+    assert ", baseline 0.8000 (4/5, " in line
+    assert line.endswith(", delta +0.2000 (≠ n 6 vs 5); increase 0.2 exceeds max_increase 0.1")
+    assert "1 configured policy gate(s) failed" in result.output
+
+
+def test_cli_policy_that_passes_exits_zero_and_says_so(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    base = _eval_spec(tiny_corpus, tmp_path, name="cli-policy-pass")
+    rule = MetricPolicy(
+        suite="retrieval", metric="recall@5", variant="rerank=on", min_value=0.0, min_n=1
+    )
+    spec = base.model_copy(update={"policy": PolicyConfig(metrics=(rule,))})
+    spec_path = tmp_path / "policy.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+
+    runner = CliRunner()
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    result = runner.invoke(app, ["eval", str(spec_path), "--out", "policy-out"])
+
+    assert result.exit_code == 0, result.output
+    (line,) = [line for line in result.stdout.splitlines() if line.startswith("policy ")]
+    # The value as the report shows it: k/n and its interval.
+    assert re.fullmatch(
+        r"policy PASS: retrieval/recall@5 \[rerank=on\]: 1\.0000 \(\d+/\d+, 95% CI .+\)", line
+    ), line
+    assert "configured policy gate(s) failed" not in result.output
 
 
 def _retrieval_spec(tiny_corpus: Path, tmp_path: Path, rows: list[dict[str, object]]) -> RunSpec:

@@ -11,7 +11,13 @@ from rag_crucible.eval.judge import (
     LlmJudge,
     build_judge,
 )
-from rag_crucible.eval.policy import PolicyCheck, check_policy
+from rag_crucible.eval.policy import (
+    BaselineError,
+    PolicyCheck,
+    check_policy,
+    check_recorded_baseline,
+    check_recorded_policy,
+)
 from rag_crucible.eval.retention import Retain, retained
 from rag_crucible.eval.run import run_eval
 from rag_crucible.eval.types import (
@@ -46,6 +52,7 @@ __all__ = [
     "JUDGE_TEMPLATE_VERSION",
     "UNRECORDED",
     "AttackRecord",
+    "BaselineError",
     "CitationJudgment",
     "ClaimJudgment",
     "CleanDefenseRecord",
@@ -78,6 +85,8 @@ __all__ = [
     "answer_matches",
     "build_judge",
     "check_policy",
+    "check_recorded_baseline",
+    "check_recorded_policy",
     "is_relevant",
     "kept_text",
     "load_qa",
