@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import shlex
 import signal
@@ -86,7 +87,14 @@ from rag_crucible.dataflow import (
     render_disclosure,
     target_refusal,
 )
-from rag_crucible.eval import JudgeCacheMissError, QADatasetError, check_policy, run_eval
+from rag_crucible.eval import (
+    JudgeCacheMissError,
+    PolicyCheck,
+    QADatasetError,
+    check_policy,
+    check_recorded_policy,
+    run_eval,
+)
 from rag_crucible.eval.report import (
     describe_suite,
     read_plots_note,
@@ -97,7 +105,7 @@ from rag_crucible.eval.report import (
 )
 from rag_crucible.eval.retention import Retain
 from rag_crucible.eval.run import TargetAcknowledgements, namespaces_line, open_target
-from rag_crucible.eval.types import EvalRunResult
+from rag_crucible.eval.types import EvalRunResult, Metric
 from rag_crucible.extras import install_hint
 from rag_crucible.index import (
     IndexMeta,
@@ -604,7 +612,7 @@ def eval_command(
     _say_retention(result, retain, out_dir)
     _say_index_exposure(spec)
     _say_why_no_plots(out_dir)
-    _enforce_policy(result)
+    _enforce_policy(check_policy(result))
 
 
 def _store_names(values: list[str] | None) -> frozenset[str]:
@@ -690,7 +698,7 @@ def _eval_target(
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
     _say_retention(result, retain, out_dir)
     _say_why_no_plots(out_dir)
-    _enforce_policy(result)
+    _enforce_policy(check_policy(result))
 
 
 def _run_target_or_exit(
@@ -783,15 +791,34 @@ def _print_suites(result: EvalRunResult) -> None:
         typer.echo(target_line(result.target))
 
 
-def _enforce_policy(result: EvalRunResult) -> None:
+def _enforce_policy(checks: Sequence[PolicyCheck]) -> None:
     """Print configured gates after evidence is written, then fail CI if any fail."""
-    checks = check_policy(result)
     for check in checks:
         typer.echo(f"policy {'PASS' if check.passed else 'FAIL'}: {check.message}")
     failed = sum(not check.passed for check in checks)
     if failed:
         typer.echo(f"error: {failed} configured policy gate(s) failed", err=True)
         raise typer.Exit(code=1)
+
+
+def _stored_policy_checks(store: ResultStore, run_id: str) -> tuple[PolicyCheck, ...]:
+    """The gates of a stored run: the policy its stored spec records, against
+    the metrics the store holds for it, by suite."""
+    stored = store.get_results(run_id)
+    emitted: dict[str, list[Metric]] = {suite.suite: [] for suite in stored.suites}
+    for metric in stored.metrics:
+        emitted.setdefault(metric.suite, []).append(metric)
+    return check_recorded_policy(json.loads(store.get_spec_json(run_id)).get("policy"), emitted)
+
+
+def _say_policy_not_enforced(spec: RunSpec) -> None:
+    """For ``--queue-only``: a worker has no exit status to fail."""
+    if spec.policy is not None:
+        typer.echo(
+            "note: a worker records this spec's policy but does not enforce it; "
+            "`rag-crucible eval` or `rag-crucible submit` without --queue-only does",
+            err=True,
+        )
 
 
 def _say_why_no_plots(report_dir: Path) -> None:
@@ -1420,6 +1447,11 @@ def submit(
     ``--queue-only``, on a worker whose operator allows its URL
     (``RAG_CRUCIBLE_API_TARGET_URLS``). No run of a target is refused or
     attached to as a duplicate.
+
+    A spec's ``policy`` is checked, as ``eval`` checks it, against the result
+    the store holds once the run succeeded, and a failed gate exits 1. A
+    worker that runs a ``--queue-only`` run records the policy and enforces
+    none.
     """
     spec = _load_spec_or_exit(spec_path, "submit")
     _require_runnable_suites_or_exit(spec)
@@ -1476,6 +1508,7 @@ def submit(
     typer.echo(run_id)
     if queue_only:
         typer.echo("queued; a `rag-crucible worker` must process this run")
+        _say_policy_not_enforced(spec)
         return
 
     typer.echo("running evaluation…")
@@ -1491,6 +1524,7 @@ def submit(
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
     typer.echo("succeeded")
+    _enforce_policy(_stored_policy_checks(store, run_id))
 
 
 def _submit_target(
@@ -1536,6 +1570,7 @@ def _submit_target(
         run_id = store.submit_run(spec)  # a target run is never a duplicate (RFC §7.6)
         typer.echo(run_id)
         typer.echo("queued; a `rag-crucible worker` must process this run")
+        _say_policy_not_enforced(spec)
         return
     run_id = store.submit_run(spec)  # a target run is never a duplicate (RFC §7.6)
     typer.echo(run_id)
@@ -1580,6 +1615,7 @@ def _submit_target(
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
     typer.echo("succeeded")
+    _enforce_policy(_stored_policy_checks(store, run_id))
 
 
 QUEUED_RAW_REFUSAL = (
