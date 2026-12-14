@@ -1227,7 +1227,8 @@ the first tag, and lists each release's steps: the version bump (`pyproject.toml
 `rag_crucible/__init__.py`, `uv lock`, the managed goldens; a test fails when one is missed),
 then `make test-local` on the merged bump, since CI and the workflow leave the local-model
 tests out, then the tag and the approval of the `pypi` deployment. The workflow first ran on
-the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09.
+the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09; the tag `v0.1.1` published
+0.1.1, the first wheel to carry the dashboard, on 2026-12-10.
 
 ## Limitations (current, honest)
 
