@@ -566,6 +566,29 @@ def test_results_json_round_trips(tmp_path: Path) -> None:
     assert json.loads(run.model_dump_json()) == json.loads(raw)
 
 
+def test_submit_of_a_python_target_enforces_its_policy_after_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The inline submit of a target's spec checks its gates against the
+    stored result, as `eval` does, and exits 1 on a failed one."""
+    monkeypatch.chdir(tmp_path)
+    spec = _spec(tmp_path, f"{TEMPLATE}:build", app_dir=str(TEMPLATE.parent))
+    raw = yaml.safe_load(spec.read_text(encoding="utf-8"))
+    raw["policy"] = {
+        "metrics": [{"suite": "faithfulness", "metric": "groundedness", "min_value": 2.0}]
+    }
+    spec.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    result = runner.invoke(app, ["submit", str(spec), "--db", str(tmp_path / "s.db")])
+
+    assert result.exit_code == 1, result.output
+    lines = result.stdout.splitlines()
+    assert lines[-2] == "succeeded"
+    assert lines[-1].startswith("policy FAIL: faithfulness/groundedness: ")
+    assert lines[-1].endswith(" is below min_value 2")
+    assert "error: 1 configured policy gate(s) failed" in result.stderr.splitlines()
+
+
 def test_target_load_is_named_in_the_notice_and_imported_with_the_target(tmp_path: Path) -> None:
     """``target.load`` reads the corpus files Crucible has no loader for; its
     file is located, named in the code notice and imported as the ref is."""

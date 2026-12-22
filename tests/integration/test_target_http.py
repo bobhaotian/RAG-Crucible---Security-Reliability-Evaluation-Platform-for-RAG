@@ -359,3 +359,21 @@ def test_submit_queue_only_queues_an_http_target_for_a_worker(
     (row,) = ResultStore(db).list_runs()
     assert row.status == "pending" and row.inline_only is False
     assert service.requests == []
+
+
+def test_submit_queue_only_says_a_worker_does_not_enforce_an_http_targets_policy(
+    project: Path, service: Received, tmp_path: Path
+) -> None:
+    raw = _http_spec(project, service.url)
+    raw["policy"] = {
+        "metrics": [{"suite": "faithfulness", "metric": "groundedness", "min_value": 0.5}]
+    }
+    spec = _write_spec(project / "http.yaml", raw)
+    db = tmp_path / "crucible.db"
+    result = runner.invoke(app, ["submit", str(spec), "--db", str(db), "--queue-only"])
+    assert result.exit_code == 0, result.output
+    assert (
+        "note: a worker records this spec's policy but does not enforce it; "
+        "`rag-crucible eval` or `rag-crucible submit` without --queue-only does"
+    ) in result.stderr.splitlines()
+    assert service.requests == []

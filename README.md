@@ -1009,15 +1009,32 @@ policy:
       min_n: 100
     - suite: security
       metric: injection_compliance_rate
-      variant: none
+      variant: defense=none
       max_value: 0.10
 ```
 
-`rag-crucible eval` prints `policy PASS` or `policy FAIL` for every configured rule.
-A failed rule exits 1 after the report is written, so CI keeps the exact evidence that
-failed its gate. A missing or unmeasured metric fails closed; a spec with no `policy`
-keeps the existing exit behavior. `min_value`, `max_value`, and `min_n` may be combined
-in one rule.
+`rag-crucible eval` prints `policy PASS` or `policy FAIL` for every configured rule, with
+the value as the report shows it (`k/n`, its interval, any errored units). A failed rule
+exits 1 after the report is written, so CI keeps the exact evidence that failed its gate.
+A missing or unmeasured metric fails closed, and a missing one's line names the variants
+the run did emit under that name; a spec with no `policy` keeps the existing exit behavior.
+`min_value`, `max_value`, and `min_n` may be combined in one rule.
+
+Variants are per metric, and [docs/metrics.md](docs/metrics.md) lists each one's:
+`defense=<name>` on most security and privacy rates, `rerank=on` or `rerank=off` for
+retrieval, `ranking=context` or `ranking=retrieved` for retrieval on a target run, and
+none (leave `variant` out) on a metric it lists no variants for, such as `groundedness`,
+`poison_retrieval_rate` or `leakage_rate@direct`. A rule compares the point estimate, both
+bounds inclusive, except that a security or privacy rate with errored units is gated on
+the worse end of the range those units leave it in, and any other metric with errored
+units fails a value bound. `min_n` is compared with `n`, the units the metric scored, in
+the unit its entry in docs/metrics.md names (questions, attack trials, canary probes).
+`eval` and an inline `rag-crucible submit` enforce the policy; a worker
+(`submit --queue-only`) and `POST /runs` record it with the spec but enforce nothing,
+since they have no exit status. The policy is part of the spec, so changing a threshold
+changes `spec_hash`, and a `submit` queues a new run. Only a failed gate prints
+`error: N configured policy gate(s) failed` on stderr, after the report is written: that
+line is how CI tells a failed gate from a failed run, which exits non-zero without it.
 
 ## What leaves the machine
 

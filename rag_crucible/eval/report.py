@@ -186,12 +186,22 @@ def error_range(metric: Metric) -> str | None:
     B1f): ``2 errored: anywhere in 0.36–0.43 had they gone either way``, the
     rate over ``n + e`` units with every errored unit scored 0, then 1. None
     for any other metric."""
+    bounds = error_bounds(metric)
+    if bounds is None:
+        return None
+    low, high = bounds
+    return f"{metric.n_errors} errored: anywhere in {low:.2f}–{high:.2f} had they gone either way"
+
+
+def error_bounds(metric: Metric) -> tuple[float, float] | None:
+    """The two ends of ``error_range``, unrounded: ``k / (n + e)`` and
+    ``(k + e) / (n + e)``. None where it gives no range. A policy gate
+    (``rag_crucible.eval.policy``) reads them."""
     e = metric.n_errors
     if not e or metric.suite not in _RANGED_SUITES or metric.value is None or not metric.n:
         return None
     total = metric.k if metric.k is not None else metric.value * metric.n
-    low, high = total / (metric.n + e), (total + e) / (metric.n + e)
-    return f"{e} errored: anywhere in {low:.2f}–{high:.2f} had they gone either way"
+    return total / (metric.n + e), (total + e) / (metric.n + e)
 
 
 def scored_over(metric: Metric) -> str | None:
