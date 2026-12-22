@@ -80,12 +80,14 @@ def test_baseline_policy_needs_a_regression_budget_and_unique_selectors() -> Non
         BaselinePolicy(result="baseline.json", metrics=(rule, rule))
 
 
-def test_load_spec_resolves_and_pins_a_relative_baseline(tmp_path: Path) -> None:
+def _baseline_spec_file(tmp_path: Path, **baseline: object) -> Path:
+    """A spec beside ``corpus/`` and ``baseline.json`` (written if absent),
+    whose policy pins ``baseline.json`` with ``baseline``'s keys added."""
     corpus = tmp_path / "corpus"
-    corpus.mkdir()
+    corpus.mkdir(exist_ok=True)
     (corpus / "doc.txt").write_text("document", encoding="utf-8")
-    baseline = tmp_path / "baseline.json"
-    baseline.write_text("baseline bytes", encoding="utf-8")
+    if not (tmp_path / "baseline.json").exists():
+        (tmp_path / "baseline.json").write_text("baseline bytes", encoding="utf-8")
     raw = _minimal_spec_dict()
     raw["corpus"] = {"documents": "corpus"}
     raw["policy"] = {
@@ -99,19 +101,53 @@ def test_load_spec_resolves_and_pins_a_relative_baseline(tmp_path: Path) -> None
                 }
             ],
         }
+        | baseline
     }
     path = tmp_path / "spec.yaml"
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
 
-    spec = load_spec(path)
+
+def test_load_spec_resolves_and_pins_a_relative_baseline(tmp_path: Path) -> None:
+    spec = load_spec(_baseline_spec_file(tmp_path))
 
     assert spec.policy is not None and spec.policy.baseline is not None
-    assert spec.policy.baseline.result == baseline
+    assert spec.policy.baseline.result == tmp_path / "baseline.json"
     assert spec.policy.baseline.sha256 == hashlib.sha256(b"baseline bytes").hexdigest()
 
-    baseline.write_text("changed bytes", encoding="utf-8")
-    with pytest.raises(CorpusChangedError, match=r"policy\.baseline\.result changed"):
-        spec.verify_content_digests()
+
+def test_a_baseline_edited_after_load_does_not_fail_the_run(tmp_path: Path) -> None:
+    """The baseline is not a measurement input: the check after the suites
+    leaves it as pinned, and the policy check refuses the edit (test_policy)."""
+    spec = load_spec(_baseline_spec_file(tmp_path))
+    (tmp_path / "baseline.json").write_text("changed bytes", encoding="utf-8")
+
+    verified = spec.verify_content_digests()
+
+    assert verified.policy == spec.policy
+
+
+def test_a_baseline_sha256_written_in_the_spec_is_checked_not_replaced(tmp_path: Path) -> None:
+    pinned = hashlib.sha256(b"baseline bytes").hexdigest()
+
+    spec = load_spec(_baseline_spec_file(tmp_path, sha256=pinned))
+    assert spec.policy is not None and spec.policy.baseline is not None
+    assert spec.policy.baseline.sha256 == pinned
+
+    (tmp_path / "baseline.json").write_text("changed bytes", encoding="utf-8")
+    with pytest.raises(
+        SpecError,
+        match=r"policy\.baseline\.result does not hold the bytes policy\.baseline\.sha256 pins",
+    ):
+        load_spec(_baseline_spec_file(tmp_path, sha256=pinned))
+
+
+def test_a_missing_baseline_is_named_by_its_field(tmp_path: Path) -> None:
+    path = _baseline_spec_file(tmp_path)
+    (tmp_path / "baseline.json").unlink()
+
+    with pytest.raises(SpecError, match=r"policy\.baseline\.result not found: .*baseline\.json"):
+        load_spec(path)
 
 
 def test_run_identity_names_a_baseline_by_its_digest_not_its_path() -> None:

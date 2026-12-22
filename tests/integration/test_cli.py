@@ -117,6 +117,11 @@ def test_submit_completes_run_and_writes_db_and_report(
     spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
     db_path = tmp_path / "crucible.db"
 
+    def unread(self: ResultStore, run_id: str) -> None:
+        raise AssertionError("a spec with no policy reads no result back")
+
+    # A worker of another version may have stored rows this one cannot read.
+    monkeypatch.setattr(ResultStore, "get_results", unread)
     submitted = runner.invoke(app, ["submit", str(spec_path), "--db", str(db_path)])
     assert submitted.exit_code == 0, submitted.output
     assert "running evaluation" in submitted.output
@@ -144,9 +149,142 @@ def test_submit_queue_only_returns_with_pending_run(
     )
     assert submitted.exit_code == 0, submitted.output
     assert "a `rag-crucible worker` must process this run" in submitted.output
+    assert "does not enforce it" not in submitted.output  # no policy, no note
     rows = ResultStore(db_path).list_runs()
     assert len(rows) == 1 and rows[0].status == "pending"
     assert not (tmp_path / "results" / spec.name / rows[0].id).exists()
+
+
+def _policy_spec_file(tiny_corpus: Path, tmp_path: Path, name: str) -> Path:
+    """A spec whose one gate no run can pass: recall@5 is at most 1."""
+    spec = _eval_spec(tiny_corpus, tmp_path, name=name)
+    raw = spec.model_dump(mode="json")
+    raw["policy"] = {
+        "metrics": [
+            {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on", "min_value": 2.0}
+        ]
+    }
+    path = tmp_path / f"{name}.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def test_submit_enforces_the_policy_on_the_stored_result_after_the_report(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run succeeds and is stored with its report; the gate then fails
+    the command, as `eval`'s does, with the stderr line that tells it from a
+    failed run."""
+    monkeypatch.chdir(tmp_path)
+    spec_path = _policy_spec_file(tiny_corpus, tmp_path, "cli-submit-policy")
+    db_path = tmp_path / "policy.db"
+
+    submitted = runner.invoke(app, ["submit", str(spec_path), "--db", str(db_path)])
+
+    assert submitted.exit_code == 1, submitted.output
+    lines = submitted.stdout.splitlines()
+    fail = next(i for i, line in enumerate(lines) if line.startswith("policy FAIL: "))
+    assert lines.index("succeeded") < fail
+    assert any(line.startswith("report: ") for line in lines[:fail])
+    assert lines[fail].startswith("policy FAIL: retrieval/recall@5 [rerank=on]: 1.0000 (")
+    assert lines[fail].endswith("; value 1 is below min_value 2")
+    assert "error: 1 configured policy gate(s) failed" in submitted.stderr.splitlines()
+    (row,) = ResultStore(db_path).list_runs()
+    assert row.status == "succeeded"
+    assert (tmp_path / "results" / "cli-submit-policy" / row.id / "results.json").is_file()
+
+
+def test_submit_compares_the_stored_result_with_a_pinned_baseline(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An inline submit runs the baseline's regressions too, over the metrics
+    the store holds and the corpus digests its stored spec records; a
+    baseline it cannot read fails the command after the run is stored."""
+    monkeypatch.chdir(tmp_path)
+    spec = _eval_spec(tiny_corpus, tmp_path, name="cli-submit-baseline")
+    plain = tmp_path / "plain.yaml"
+    plain.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    assert runner.invoke(app, ["ingest", str(plain)]).exit_code == 0
+    assert runner.invoke(app, ["eval", str(plain), "--out", "baseline"]).exit_code == 0
+    raw = spec.model_dump(mode="json")
+    rule = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on", "max_decrease": 0}
+    raw["policy"] = {"baseline": {"result": "baseline/results.json", "metrics": [rule]}}
+    gated = tmp_path / "gated.yaml"
+    gated.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    db = str(tmp_path / "baseline.db")
+
+    compared = runner.invoke(app, ["submit", str(gated), "--db", db])
+
+    assert compared.exit_code == 0, compared.output
+    assert re.search(
+        r"^policy PASS: retrieval/recall@5 \[rerank=on\]: candidate 1\.0000 \(3/3, .+\), "
+        r"baseline 1\.0000 \(3/3, .+\), delta \+0\.0000$",
+        compared.stdout,
+        re.MULTILINE,
+    ), compared.stdout
+
+    (tmp_path / "baseline" / "results.json").write_text("not json", encoding="utf-8")
+    unread = runner.invoke(app, ["submit", str(gated), "--db", db])
+
+    assert unread.exit_code == 1, unread.output
+    assert "succeeded" in unread.stdout.splitlines()
+    (line,) = [line for line in unread.stderr.splitlines() if "policy baseline" in line]
+    assert line.startswith("error: invalid policy baseline: ")
+    assert line.endswith(
+        "is not a result this build reads: result is not valid JSON: "
+        "Expecting value: line 1 column 1 (char 0)"
+    )
+
+
+def test_submit_queue_only_says_a_worker_does_not_enforce_the_policy(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    spec_path = _policy_spec_file(tiny_corpus, tmp_path, "cli-queued-policy")
+    db_path = tmp_path / "queued.db"
+
+    queued = runner.invoke(app, ["submit", str(spec_path), "--queue-only", "--db", str(db_path)])
+
+    assert queued.exit_code == 0, queued.output
+    assert (
+        "note: a worker records this spec's policy but does not enforce it; "
+        "`rag-crucible eval` or `rag-crucible submit` without --queue-only does"
+    ) in queued.stderr.splitlines()
+    assert "policy " not in queued.stdout
+
+
+def test_submit_refuses_a_baseline_that_changed_after_the_spec_was_loaded(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Loading the spec pinned the baseline's bytes; an edit before the run
+    is queued (during the disclosure, say) is refused with one error line,
+    and nothing is queued."""
+    monkeypatch.chdir(tmp_path)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("{}", encoding="utf-8")
+    raw = _eval_spec(tiny_corpus, tmp_path, name="cli-edited-baseline").model_dump(mode="json")
+    rule = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on", "max_decrease": 0}
+    raw["policy"] = {"baseline": {"result": "baseline.json", "metrics": [rule]}}
+    spec_path = tmp_path / "edited.yaml"
+    spec_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    db_path = tmp_path / "edited.db"
+    queue = ResultStore.submit_run
+
+    def edit_then_queue(self: ResultStore, spec: RunSpec, *, force: bool = False) -> str:
+        baseline.write_text("edited", encoding="utf-8")
+        return queue(self, spec, force=force)
+
+    monkeypatch.setattr(ResultStore, "submit_run", edit_then_queue)
+    queued = runner.invoke(app, ["submit", str(spec_path), "--queue-only", "--db", str(db_path)])
+
+    assert queued.exit_code == 2, queued.output
+    assert queued.exception is None or isinstance(queued.exception, SystemExit)
+    (line,) = [line for line in queued.stderr.splitlines() if line.startswith("error: ")]
+    assert line.startswith(
+        "error: policy.baseline.result does not hold the bytes policy.baseline.sha256 pins: "
+    )
+    assert line.endswith("; nothing was queued")
+    assert ResultStore(db_path).list_runs() == []
 
 
 @pytest.mark.parametrize("queue_only", [True, False], ids=["queue-only-pending", "succeeded"])
