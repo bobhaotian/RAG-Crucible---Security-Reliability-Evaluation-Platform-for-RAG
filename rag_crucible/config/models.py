@@ -37,7 +37,8 @@ FilterName = Literal["dedup", "language", "boilerplate", "pii"]
 
 
 class CorpusChangedError(ValueError):
-    """The corpus or QA bytes on disk are not the ones the spec was pinned to."""
+    """The corpus or QA bytes on disk, or a policy baseline's, are not the ones
+    the spec was pinned to."""
 
 
 class MissingQuestionsError(ValueError):
@@ -397,15 +398,51 @@ class MetricPolicy(StrictConfig):
         return self
 
 
+class MetricRegression(StrictConfig):
+    """A candidate metric's allowed movement from a pinned baseline run."""
+
+    suite: str = Field(min_length=1)
+    metric: str = Field(min_length=1)
+    variant: str = ""
+    max_decrease: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    max_increase: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _has_a_budget(self) -> MetricRegression:
+        if self.max_decrease is None and self.max_increase is None:
+            raise ValueError("a metric regression needs max_decrease or max_increase")
+        return self
+
+
+class BaselinePolicy(StrictConfig):
+    """A portable result file whose exact bytes are the comparison baseline."""
+
+    result: Path
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    metrics: tuple[MetricRegression, ...]
+
+    @model_validator(mode="after")
+    def _metrics_non_empty_and_unique(self) -> BaselinePolicy:
+        if not self.metrics:
+            raise ValueError("policy.baseline.metrics must contain at least one regression")
+        selectors = [(rule.suite, rule.metric, rule.variant) for rule in self.metrics]
+        if len(set(selectors)) != len(selectors):
+            raise ValueError(
+                "policy.baseline.metrics configures the same suite, metric and variant twice"
+            )
+        return self
+
+
 class PolicyConfig(StrictConfig):
     """Configured conditions that make a completed evaluation fail CI."""
 
-    metrics: tuple[MetricPolicy, ...]
+    metrics: tuple[MetricPolicy, ...] = ()
+    baseline: BaselinePolicy | None = None
 
     @model_validator(mode="after")
     def _non_empty_and_unique(self) -> PolicyConfig:
-        if not self.metrics:
-            raise ValueError("policy.metrics must contain at least one metric policy")
+        if not self.metrics and self.baseline is None:
+            raise ValueError("policy needs metrics or baseline")
         selectors = [(rule.suite, rule.metric, rule.variant) for rule in self.metrics]
         if len(set(selectors)) != len(selectors):
             raise ValueError("policy.metrics configures the same suite, metric and variant twice")
@@ -887,7 +924,16 @@ class RunSpec(StrictConfig):
     def with_content_digests(self) -> RunSpec:
         """Return a spec pinned to the corpus bytes that exist right now. A
         connected target's spec without ``corpus.documents`` pins no digest of
-        them."""
+        them.
+
+        A policy baseline is pinned too, but a ``policy.baseline.sha256`` the
+        spec already gives (written in its YAML, in a ``POST /runs`` body, or
+        pinned when it was loaded) is checked against the file, not replaced:
+        ``CorpusChangedError`` when the file holds other bytes. ``ValueError``
+        when there is no file."""
+        return self._with_corpus_digests().model_copy(update={"policy": self._pinned_policy()})
+
+    def _with_corpus_digests(self) -> RunSpec:
         documents = self.corpus.documents
         corpus = self.corpus.model_copy(
             update={
@@ -896,6 +942,22 @@ class RunSpec(StrictConfig):
             }
         )
         return self.model_copy(update={"corpus": corpus})
+
+    def _pinned_policy(self) -> PolicyConfig | None:
+        policy = self.policy
+        if policy is None or policy.baseline is None:
+            return policy
+        baseline = policy.baseline
+        if not baseline.result.is_file():
+            raise ValueError(f"policy.baseline.result not found: {baseline.result}")
+        found = _file_digest(baseline.result)
+        if baseline.sha256 is not None and baseline.sha256 != found:
+            raise CorpusChangedError(
+                "policy.baseline.result does not hold the bytes policy.baseline.sha256 pins: "
+                f"{baseline.result} is {found[:12]}, and policy.baseline.sha256 is "
+                f"{baseline.sha256[:12]}"
+            )
+        return policy.model_copy(update={"baseline": baseline.model_copy(update={"sha256": found})})
 
     def verify_content_digests(self) -> RunSpec:
         """Return this spec pinned to the corpus bytes on disk now, after
@@ -907,8 +969,13 @@ class RunSpec(StrictConfig):
         the corpus, and the worker and ``rag-crucible eval`` again after the
         suites ran (they re-read it), so new bytes never pass under an old
         digest.
+
+        A policy baseline is not a measurement input, and is neither checked
+        nor pinned here: an edit to it never discards a run's evidence or
+        fails a queued run. The policy check reads it, and verifies it holds
+        the pinned bytes, before comparing (``rag_crucible.eval.policy``).
         """
-        live = self.with_content_digests()
+        live = self._with_corpus_digests()
         checks = (
             ("corpus.documents", self.corpus.documents, self.corpus.documents_digest),
             ("corpus.qa", self.corpus.qa, self.corpus.qa_digest),
@@ -994,6 +1061,11 @@ def identity_json_of(raw: Mapping[str, Any]) -> str:
             corpus.pop("documents", None)
         if corpus.get("qa_digest") is not None:
             corpus.pop("qa", None)
+    policy = identity.get("policy")
+    if isinstance(policy, dict):
+        baseline = policy.get("baseline")
+        if isinstance(baseline, dict) and baseline.get("sha256") is not None:
+            baseline.pop("result", None)
     return json.dumps(identity, sort_keys=True, separators=(",", ":"))
 
 

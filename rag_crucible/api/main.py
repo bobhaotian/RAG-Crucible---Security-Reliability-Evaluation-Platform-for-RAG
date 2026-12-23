@@ -61,7 +61,7 @@ from rag_crucible.api.schemas import (
     RecordsPage,
     SubmitRunResponse,
 )
-from rag_crucible.config import MissingQuestionsError, RunSpec, load_spec
+from rag_crucible.config import CorpusChangedError, MissingQuestionsError, RunSpec, load_spec
 from rag_crucible.config.models import TARGET_SPEC_API_REFUSAL, http_target_refusal
 from rag_crucible.ingest import load_or_build_index
 from rag_crucible.paths import default_db_path
@@ -163,6 +163,8 @@ def _relative_paths(spec: RunSpec) -> list[str]:
     }
     if spec.suites is not None and spec.suites.faithfulness is not None:
         paths["suites.faithfulness.judge.cache"] = spec.suites.faithfulness.judge.cache
+    if spec.policy is not None and spec.policy.baseline is not None:
+        paths["policy.baseline.result"] = spec.policy.baseline.result
     return [
         f"{field}={str(path)!r}"
         for field, path in paths.items()
@@ -228,6 +230,8 @@ def create_app(
             # `force` is a query parameter here; the body is the spec itself.
             detail = exc.with_hint("submit again with ?force=true")
             raise HTTPException(status_code=409, detail=detail) from exc
+        except CorpusChangedError as exc:  # a policy.baseline.sha256 the file does not match
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (ValueError, OSError) as exc:  # pinning the content digests read the paths
             raise HTTPException(
                 status_code=422, detail=f"spec paths are not readable by the server: {exc}"

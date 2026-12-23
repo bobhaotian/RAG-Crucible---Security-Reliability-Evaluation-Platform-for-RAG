@@ -77,6 +77,17 @@ def load_spec(path: Path) -> RunSpec:
                     suites = dict(suites)
                     suites["faithfulness"] = faithfulness
                     raw["suites"] = suites
+        policy = raw.get("policy")
+        if isinstance(policy, dict):
+            baseline = policy.get("baseline")
+            if isinstance(baseline, dict) and baseline.get("result") is not None:
+                baseline = dict(baseline)
+                result = Path(baseline["result"])
+                if not result.is_absolute():
+                    baseline["result"] = (path.parent / result).resolve()
+                policy = dict(policy)
+                policy["baseline"] = baseline
+                raw["policy"] = policy
         return RunSpec.model_validate(raw).with_content_digests()
     except (ValidationError, ValueError) as exc:
         raise SpecError(f"invalid spec {path}:\n{exc}") from exc
