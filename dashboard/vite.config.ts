@@ -7,8 +7,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      "/runs": "http://localhost:8000",
-      "/health": "http://localhost:8000",
+      // Match the API's IPv4 bind; localhost can resolve to IPv6 (::1).
+      "/runs": "http://127.0.0.1:8000",
+      "/health": "http://127.0.0.1:8000",
     },
   },
 });
