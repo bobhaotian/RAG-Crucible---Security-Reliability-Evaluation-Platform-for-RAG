@@ -1021,6 +1021,14 @@ A missing or unmeasured metric fails closed, and a missing one's line names the 
 the run did emit under that name; a spec with no `policy` keeps the existing exit behavior.
 `min_value`, `max_value`, and `min_n` may be combined in one rule.
 
+Before a run starts, `eval`, `submit` (including `--queue-only`) and
+`POST /runs` check both absolute and baseline policy selectors against the metric
+catalog and the spec's configured suites. An unknown suite, an unconfigured suite
+or a metric name not emitted by the current catalog is refused (exit 2 or HTTP 422)
+with catalog names to help correct the selector. No inference is run or queued.
+Variants and cutoffs that depend on the run, missing or unmeasured values, and
+threshold or baseline comparisons are still checked on the completed result.
+
 Variants are per metric, and [docs/metrics.md](docs/metrics.md) lists each one's:
 `defense=<name>` on most security and privacy rates, `rerank=on` or `rerank=off` for
 retrieval, `ranking=context` or `ranking=retrieved` for retrieval on a target run, and

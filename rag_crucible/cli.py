@@ -76,6 +76,7 @@ import yaml
 from rag_crucible import __version__
 from rag_crucible.config import (
     CorpusChangedError,
+    InvalidPolicySelectorError,
     MissingQuestionsError,
     RunSpec,
     SpecError,
@@ -428,7 +429,8 @@ def _require_runnable_suites_or_exit(spec: RunSpec) -> None:
         raise typer.Exit(code=2)
     try:
         spec.require_questions()
-    except MissingQuestionsError as exc:
+        spec.require_policy_selectors()
+    except (MissingQuestionsError, InvalidPolicySelectorError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
@@ -595,8 +597,9 @@ def eval_command(
     disclosure, imports your code, checks what it imports, runs the isolation
     probe, and then the suites on your own system.
 
-    A spec's ``policy`` is checked once the report is written, and a failed
-    gate exits 1."""
+    A spec's ``policy`` selectors are checked against the configured suites
+    and metric catalog before a run (exit 2 for impossible selectors).
+    The gates are checked once the report is written; a failed gate exits 1."""
     spec = _load_spec_or_exit(spec_path, "eval")
     _require_runnable_suites_or_exit(spec)
     if spec.target is not None:
@@ -1481,7 +1484,8 @@ def submit(
     (``RAG_CRUCIBLE_API_TARGET_URLS``). No run of a target is refused or
     attached to as a duplicate.
 
-    A spec's ``policy`` is checked, as ``eval`` checks it, against the result
+    A spec's ``policy`` selectors are checked before queuing (exit 2 for
+    impossible selectors). The policy is then checked, as ``eval`` checks it, against the result
     the store holds once the run succeeded, and a failed gate exits 1. A
     worker that runs a ``--queue-only`` run records the policy and enforces
     none. A pinned baseline that changed after the spec was loaded is refused

@@ -49,6 +49,10 @@ class MissingQuestionsError(ValueError):
         super().__init__(f"selected suites need questions ({', '.join(suites)}); provide corpus.qa")
 
 
+class InvalidPolicySelectorError(ValueError):
+    """A policy selects a suite or metric the configured run cannot emit."""
+
+
 class StrictConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -1011,6 +1015,54 @@ class RunSpec(StrictConfig):
         missing = tuple(name for name in needing if getattr(self.suites, name) is not None)
         if missing:
             raise MissingQuestionsError(missing)
+
+    def require_policy_selectors(self) -> None:
+        """Reject selectors that cannot name a metric of a configured suite.
+
+        This is a runnability check, not schema validation: recorded specs
+        must still load. The catalog knows names, including patterns, but
+        not every variant or cutoff a particular run will emit. Those and
+        measurement-dependent checks stay with the completed result.
+        """
+        if self.policy is None:
+            return
+
+        # The evaluation package itself imports config.
+        from rag_crucible.eval.catalog import CATALOG, definition_for
+
+        names_by_suite: dict[str, list[str]] = {}
+        for definition in CATALOG:
+            if definition.retired_in is None:
+                names_by_suite.setdefault(definition.suite, []).append(definition.name)
+
+        rules: list[tuple[str, MetricPolicy | MetricRegression]] = [
+            (f"policy.metrics[{i}]", rule) for i, rule in enumerate(self.policy.metrics)
+        ]
+        if self.policy.baseline is not None:
+            rules.extend(
+                (f"policy.baseline.metrics[{i}]", rule)
+                for i, rule in enumerate(self.policy.baseline.metrics)
+            )
+
+        for location, rule in rules:
+            selector = f"{location}: {rule.suite}/{rule.metric}"
+            if rule.suite not in names_by_suite:
+                available = ", ".join(sorted(names_by_suite))
+                raise InvalidPolicySelectorError(
+                    f"{selector}: unknown suite {rule.suite!r}; catalog suites: {available}"
+                )
+            names = ", ".join(sorted(names_by_suite[rule.suite]))
+            if self.suites is None or getattr(self.suites, rule.suite) is None:
+                raise InvalidPolicySelectorError(
+                    f"{selector}: suite {rule.suite!r} is not configured; "
+                    f"catalog metric names/patterns: {names}"
+                )
+            definition = definition_for(rule.suite, rule.metric)
+            if definition is None or definition.retired_in is not None:
+                raise InvalidPolicySelectorError(
+                    f"{selector}: unknown metric for the current catalog; "
+                    f"catalog metric names/patterns: {names}"
+                )
 
     def ingest_fingerprint(self) -> str:
         """Hash of everything that shapes the index (corpus, filters, chunker,

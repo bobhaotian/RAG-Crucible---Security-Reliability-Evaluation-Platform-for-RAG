@@ -53,7 +53,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from rag_crucible.attacks import CanaryLimitError
-from rag_crucible.config import CorpusChangedError, MissingQuestionsError, RunSpec
+from rag_crucible.config import (
+    CorpusChangedError,
+    InvalidPolicySelectorError,
+    MissingQuestionsError,
+    RunSpec,
+)
 from rag_crucible.config.models import http_target_refusal
 from rag_crucible.dataflow import (
     Flow,
@@ -142,6 +147,7 @@ async def execute_run(
                     logger.warning("run %s refused: %s", claimed.id, error)
                     return
             spec.require_questions()
+            spec.require_policy_selectors()
             acks = target_acks or _default_acks(assume_yes=assume_yes, disclose=disclose)
             try:
                 await _execute_target(store, claimed, spec, acks, spec_dir=spec_dir, retain=retain)
@@ -156,6 +162,7 @@ async def execute_run(
         # Submission refuses such a spec; a row queued by an older build may
         # still hold one, and must fail before an index is built for it.
         spec.require_questions()
+        spec.require_policy_selectors()
         flows = describe_flows(spec, "worker")
         for line in render_disclosure(flows):
             if disclose is not None:
@@ -183,7 +190,12 @@ async def execute_run(
         if inline:
             raise
         logger.warning("run %s failed: %s", claimed.id, exc)
-    except (CorpusChangedError, MissingQuestionsError, CanaryLimitError) as exc:  # refusals
+    except (
+        CorpusChangedError,
+        MissingQuestionsError,
+        InvalidPolicySelectorError,
+        CanaryLimitError,
+    ) as exc:  # refusals
         store.mark_failed(claimed.id, str(exc))
         logger.warning("run %s failed: %s", claimed.id, exc)
     except Exception as exc:  # the worker must survive any single run crashing

@@ -61,7 +61,13 @@ from rag_crucible.api.schemas import (
     RecordsPage,
     SubmitRunResponse,
 )
-from rag_crucible.config import CorpusChangedError, MissingQuestionsError, RunSpec, load_spec
+from rag_crucible.config import (
+    CorpusChangedError,
+    InvalidPolicySelectorError,
+    MissingQuestionsError,
+    RunSpec,
+    load_spec,
+)
 from rag_crucible.config.models import TARGET_SPEC_API_REFUSAL, http_target_refusal
 from rag_crucible.ingest import load_or_build_index
 from rag_crucible.paths import default_db_path
@@ -212,7 +218,8 @@ def create_app(
             raise HTTPException(status_code=422, detail="spec configures no `suites:`")
         try:
             spec.require_questions()
-        except MissingQuestionsError as exc:
+            spec.require_policy_selectors()
+        except (MissingQuestionsError, InvalidPolicySelectorError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         relative = _relative_paths(spec)
         if relative:
