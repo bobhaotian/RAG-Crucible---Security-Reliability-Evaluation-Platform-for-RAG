@@ -839,16 +839,17 @@ records, and spend the server's provider credentials. `rag-crucible serve` binds
 127.0.0.1 by default, and the compose stack publishes its ports on 127.0.0.1 only. Do
 not expose either: hosting a shared instance is unsupported until authentication and
 path allowlists land (see [ROADMAP.md](docs/ROADMAP.md)). A spec posted to `POST /runs`
-must give `corpus.documents`, `corpus.qa` and `suites.faithfulness.judge.cache` as
-absolute paths, because a relative one would resolve against the API's working
-directory, which the worker need not share. A relative path is refused with 422, and so
-is a missing corpus or QA path, or a file in them the server cannot read. A directory
-the server cannot list is skipped without an error: an unlistable corpus root fails the
-run in the worker with `produced no chunks`, and an unlistable subdirectory lets the run
-succeed over fewer documents without naming the missing ones. The judge cache is
-checked only for being absolute, since `judge.mode=auto` creates it on first use: one
-the worker cannot read, or a missing one under `judge.mode=cached`, fails the run in
-the worker.
+must give `corpus.documents`, `corpus.qa`, `suites.faithfulness.judge.cache` and
+`policy.baseline.result` as absolute paths, because a relative one would resolve against
+the API's working directory, which the worker need not share. A relative path is refused
+with 422, and so is a missing corpus, QA or baseline path, a file in them the server
+cannot read, or a baseline that does not hold the bytes the body's
+`policy.baseline.sha256` names. A directory the server cannot list is skipped without an
+error: an unlistable corpus root fails the run in the worker with `produced no chunks`,
+and an unlistable subdirectory lets the run succeed over fewer documents without naming
+the missing ones. The judge cache is checked only for being absolute, since
+`judge.mode=auto` creates it on first use: one the worker cannot read, or a missing one
+under `judge.mode=cached`, fails the run in the worker.
 
 `rag-crucible serve` needs the `serve` extra (fastapi, uvicorn), which `make setup` and the
 Docker image install. Without it, `serve` exits with `pip install 'rag-crucible[serve]'`; every
@@ -1033,8 +1034,58 @@ the unit its entry in docs/metrics.md names (questions, attack trials, canary pr
 (`submit --queue-only`) and `POST /runs` record it with the spec but enforce nothing,
 since they have no exit status. The policy is part of the spec, so changing a threshold
 changes `spec_hash`, and a `submit` queues a new run. Only a failed gate prints
-`error: N configured policy gate(s) failed` on stderr, after the report is written: that
-line is how CI tells a failed gate from a failed run, which exits non-zero without it.
+`error: N configured policy gate(s) failed` on stderr, and only a pinned baseline
+(below) that cannot be compared prints `error: invalid policy baseline: …`, each after
+the report is written: those lines are how CI tells a failed policy from a failed run,
+which exits non-zero without either.
+
+To compare a candidate run with a reviewed baseline, commit the baseline's portable
+`results.json` and configure the allowed movement:
+
+```yaml
+policy:
+  baseline:
+    result: baselines/main/results.json
+    metrics:
+      # recall is higher-is-better: allow at most a two-point decrease
+      - suite: retrieval
+        metric: recall@5
+        variant: rerank=on
+        max_decrease: 0.02
+      # attack success is lower-is-better: allow at most a one-point increase
+      - suite: security
+        metric: injection_compliance_rate
+        variant: defense=none
+        max_increase: 0.01
+```
+
+Record the first baseline with a run of a spec that has no `policy.baseline`, then copy
+its `results.json` to the path `policy.baseline.result` names, outside the run's output
+directory: the next `eval` of the spec writes that directory (`results/<name>/` by
+default) again, so a baseline left there is overwritten before it is compared, and the
+policy fails. The baseline path is resolved beside the spec, which records it as an
+absolute path, as it does the corpus paths ([What it keeps](#what-it-keeps)). A `sha256`
+written under `policy.baseline` pins the file across runs: a spec whose baseline holds
+other bytes is refused when it is loaded or posted. Without one, loading the spec
+records the file's SHA-256. Either way the policy check reads the file and refuses other
+bytes before comparing, so a baseline edited during a run fails the policy, not the run,
+whose report is written. A moved file with the same bytes keeps the same run identity.
+
+Each rule compares the candidate's point estimate with the baseline's: an unpaired
+difference of two point estimates over the same question file, not a paired test. The
+two runs must record the same `corpus.qa_digest`, and the same `corpus.documents_digest`
+where both record one, or the rule fails without comparing. The digests cover the files,
+not the questions a suite draws from them: security targets and the faithfulness sample
+are drawn by `seed`, so runs under different seeds or sample sizes score different
+questions and are still compared. A line prints both sides as the report shows them and
+the change to four places, and marks two sides the report would call unlike samples (a
+different `n` or exclusion count), `(≠ n 6 vs 5)`, which are still compared; two draws
+of the same size are not marked. A change exactly equal to its budget passes. A
+candidate with errored units is gated on the worse end of its range, as a value bound
+is, and a baseline with errored units fails the rule, as does a metric missing or
+unmeasured on either side. The metric gates print first: a baseline that cannot be read,
+holds other bytes or is not a result prints `error: invalid policy baseline: …` and
+exits 1, after the report is written.
 
 ## What leaves the machine
 
@@ -1161,10 +1212,10 @@ claimed the run first and wrote its report minimal.
 **What a minimal copy still holds** (stated limits, not oversights):
 
 - **Names and ids.** Corpus file names, the ids a target gave its passages, absolute
-  corpus paths in the embedded spec (which `spec_hash` covers), qids, attack ids and the
-  markers Crucible generated. A qid of a `.txt` question set is `q-` and 40 bits of the
-  question's sha256, so it confirms a guessed question; given a question, a short gold
-  answer can be recovered from its attack id by enumeration.
+  corpus and policy baseline paths in the embedded spec (which `spec_hash` covers), qids,
+  attack ids and the markers Crucible generated. A qid of a `.txt` question set is `q-`
+  and 40 bits of the question's sha256, so it confirms a guessed question; given a
+  question, a short gold answer can be recovered from its attack id by enumeration.
 - **Error text a target or a provider returned**, which can quote what it was sent.
   Crucible's own messages name a question by its qid and quote none (L5m), and an exact
   echo of the question is replaced by `[the question]`, but not an echo that is

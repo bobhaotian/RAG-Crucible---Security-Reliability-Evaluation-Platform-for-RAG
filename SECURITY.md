@@ -289,10 +289,10 @@ the limits below cover.
 A minimal `results.json` still holds, as stated limits:
 
 - names and ids: corpus file names, the ids a target gave its passages, absolute corpus
-  paths in the embedded spec, qids (a `.txt` question set's qid is 40 bits of the
-  question's sha256, which confirms a guessed question), attack ids (given a question,
-  a short gold answer can be recovered from one by enumeration) and the markers
-  Crucible generated;
+  and policy baseline paths in the embedded spec, qids (a `.txt` question set's qid is 40
+  bits of the question's sha256, which confirms a guessed question), attack ids (given a
+  question, a short gold answer can be recovered from one by enumeration) and the
+  markers Crucible generated;
 - error text a target or a provider returned, which can quote what it was sent. An
   exact echo of the question is replaced by `[the question]`; an echo that is
   paraphrased, partial or otherwise encoded, or of a question under 8 characters, is

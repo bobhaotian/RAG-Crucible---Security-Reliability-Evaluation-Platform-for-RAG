@@ -66,15 +66,21 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Literal, NoReturn
+from typing import Annotated, Any, Literal, NoReturn
 
 import typer
 import yaml
 
 from rag_crucible import __version__
-from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_spec
+from rag_crucible.config import (
+    CorpusChangedError,
+    MissingQuestionsError,
+    RunSpec,
+    SpecError,
+    load_spec,
+)
 from rag_crucible.config.loader import resolve_target_paths
 from rag_crucible.config.models import TARGET_SPEC_QUEUE_ONLY_REFUSAL
 from rag_crucible.dataflow import (
@@ -88,10 +94,11 @@ from rag_crucible.dataflow import (
     target_refusal,
 )
 from rag_crucible.eval import (
+    BaselineError,
     JudgeCacheMissError,
     PolicyCheck,
     QADatasetError,
-    check_policy,
+    check_recorded_baseline,
     check_recorded_policy,
     run_eval,
 )
@@ -615,7 +622,7 @@ def eval_command(
     _say_retention(result, retain, out_dir)
     _say_index_exposure(spec)
     _say_why_no_plots(out_dir)
-    _enforce_policy(check_policy(result))
+    _enforce_policy(result.recorded_spec, {suite.suite: suite.metrics for suite in result.suites})
 
 
 def _store_names(values: list[str] | None) -> frozenset[str]:
@@ -702,7 +709,7 @@ def _eval_target(
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
     _say_retention(result, retain, out_dir)
     _say_why_no_plots(out_dir)
-    _enforce_policy(check_policy(result))
+    _enforce_policy(result.recorded_spec, {suite.suite: suite.metrics for suite in result.suites})
 
 
 def _run_target_or_exit(
@@ -795,28 +802,46 @@ def _print_suites(result: EvalRunResult) -> None:
         typer.echo(target_line(result.target))
 
 
-def _enforce_policy(checks: Sequence[PolicyCheck]) -> None:
-    """Print configured gates after evidence is written, then fail CI if any fail."""
-    for check in checks:
-        typer.echo(f"policy {'PASS' if check.passed else 'FAIL'}: {check.message}")
-    failed = sum(not check.passed for check in checks)
+def _enforce_policy(spec: Mapping[str, Any], emitted: Mapping[str, Sequence[Metric]]) -> None:
+    """Print configured gates after evidence is written, then fail CI if any
+    fail. ``spec`` is a run's spec as recorded, and ``emitted`` the metrics
+    each of its suites emitted. The metric gates print before the pinned
+    baseline is read, so a baseline that cannot be compared hides none of
+    them; it prints one ``error: invalid policy baseline`` line and exits 1."""
+    checks = check_recorded_policy(spec.get("policy"), emitted)
+    _say_gates(checks)
+    regressions: tuple[PolicyCheck, ...] | None
+    try:
+        regressions = check_recorded_baseline(spec, emitted)
+    except BaselineError as exc:
+        typer.echo(f"error: invalid policy baseline: {exc}", err=True)
+        regressions = None
+    _say_gates(regressions or ())
+    failed = sum(not check.passed for check in (*checks, *(regressions or ())))
     if failed:
         typer.echo(f"error: {failed} configured policy gate(s) failed", err=True)
+    if failed or regressions is None:
         raise typer.Exit(code=1)
 
 
-def _stored_policy_checks(store: ResultStore, run_id: str) -> tuple[PolicyCheck, ...]:
-    """The gates of a stored run: the policy its stored spec records, against
-    the metrics the store holds for it, by suite. A spec with no policy reads
-    no result back, so a submit without one exits as it did before gates."""
-    recorded = json.loads(store.get_spec_json(run_id)).get("policy")
-    if recorded is None:
-        return ()
+def _say_gates(checks: Sequence[PolicyCheck]) -> None:
+    for check in checks:
+        typer.echo(f"policy {'PASS' if check.passed else 'FAIL'}: {check.message}")
+
+
+def _enforce_stored_policy(store: ResultStore, run_id: str) -> None:
+    """``_enforce_policy`` for a stored run: the policy its stored spec
+    records, against the metrics the store holds for it, by suite. A spec with
+    no policy reads no result back, so a submit without one exits as it did
+    before gates."""
+    spec = json.loads(store.get_spec_json(run_id))
+    if spec.get("policy") is None:
+        return
     stored = store.get_results(run_id)
     emitted: dict[str, list[Metric]] = {suite.suite: [] for suite in stored.suites}
     for metric in stored.metrics:
         emitted.setdefault(metric.suite, []).append(metric)
-    return check_recorded_policy(recorded, emitted)
+    _enforce_policy(spec, emitted)
 
 
 def _say_policy_not_enforced(spec: RunSpec) -> None:
@@ -1459,7 +1484,8 @@ def submit(
     A spec's ``policy`` is checked, as ``eval`` checks it, against the result
     the store holds once the run succeeded, and a failed gate exits 1. A
     worker that runs a ``--queue-only`` run records the policy and enforces
-    none.
+    none. A pinned baseline that changed after the spec was loaded is refused
+    (exit 2, nothing queued).
     """
     spec = _load_spec_or_exit(spec_path, "submit")
     _require_runnable_suites_or_exit(spec)
@@ -1491,7 +1517,7 @@ def submit(
         _disclose_or_exit(spec, "submit", yes=yes)  # before the run is queued
     store = _store(db)
     try:
-        run_id = store.submit_run(spec, force=force)
+        run_id = _submit_or_exit(store, spec, force=force)
     except DuplicateRunError as exc:
         existing = store.get_run(exc.existing_run_id)
         if queue_only or existing.status not in ("pending", "running"):
@@ -1532,7 +1558,18 @@ def submit(
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
     typer.echo("succeeded")
-    _enforce_policy(_stored_policy_checks(store, run_id))
+    _enforce_stored_policy(store, run_id)
+
+
+def _submit_or_exit(store: ResultStore, spec: RunSpec, *, force: bool = False) -> str:
+    """``store.submit_run``; exits 2, with nothing queued, when the pinned
+    baseline no longer holds the bytes the spec pinned when it was loaded (it
+    changed since, during the disclosure, say)."""
+    try:
+        return store.submit_run(spec, force=force)
+    except CorpusChangedError as exc:
+        typer.echo(f"error: {exc}; nothing was queued", err=True)
+        raise typer.Exit(code=2) from exc
 
 
 def _submit_target(
@@ -1550,7 +1587,8 @@ def _submit_target(
     result and the report stored as a worker stores them. A Python target's is
     queued inline-only, so only this process runs it; an HTTP target's is queued
     as any spec is. Exits 2 for ``--queue-only`` with a Python target, or
-    ``--allow-store`` with a connected one (nothing queued or stored), or when
+    ``--allow-store`` with a connected one, or a pinned baseline that changed
+    after the spec was loaded (nothing queued or stored), or when
     the target cannot be loaded or an acknowledgement is
     missing (the run is kept, failed, with why); 1 when the isolation probe, a
     build or the first question stopped it (kept the same way), or the run did
@@ -1576,12 +1614,12 @@ def _submit_target(
             "or RAG_CRUCIBLE_ASSUME_YES=1",
             err=True,
         )
-        run_id = store.submit_run(spec)  # a target run is never a duplicate (RFC §7.6)
+        run_id = _submit_or_exit(store, spec)  # a target run is never a duplicate (RFC §7.6)
         typer.echo(run_id)
         typer.echo("queued; a `rag-crucible worker` must process this run")
         _say_policy_not_enforced(spec)
         return
-    run_id = store.submit_run(spec)  # a target run is never a duplicate (RFC §7.6)
+    run_id = _submit_or_exit(store, spec)  # a target run is never a duplicate (RFC §7.6)
     typer.echo(run_id)
     typer.echo(
         "running evaluation inline (a Python target runs only in this process)…"
@@ -1624,7 +1662,7 @@ def _submit_target(
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
     typer.echo("succeeded")
-    _enforce_policy(_stored_policy_checks(store, run_id))
+    _enforce_stored_policy(store, run_id)
 
 
 QUEUED_RAW_REFUSAL = (
