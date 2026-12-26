@@ -1057,8 +1057,8 @@ class RunSpec(StrictConfig):
                     f"{selector}: suite {rule.suite!r} is not configured; "
                     f"catalog metric names/patterns: {names}"
                 )
-            definition = definition_for(rule.suite, rule.metric)
-            if definition is None or definition.retired_in is not None:
+            matched = definition_for(rule.suite, rule.metric)
+            if matched is None or matched.retired_in is not None:
                 raise InvalidPolicySelectorError(
                     f"{selector}: unknown metric for the current catalog; "
                     f"catalog metric names/patterns: {names}"
