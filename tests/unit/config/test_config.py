@@ -13,8 +13,10 @@ from rag_crucible.config import (
     CorpusConfig,
     DefensesConfig,
     GeneratorConfig,
+    MetricPolicy,
     MissingQuestionsError,
     PipelineConfig,
+    PolicyConfig,
     ProviderRef,
     RerankerConfig,
     RetrieverConfig,
@@ -53,6 +55,38 @@ def test_unknown_keys_are_errors() -> None:
     raw["retreiver_typo"] = {"k": 5}
     with pytest.raises(ValidationError, match="retreiver_typo"):
         RunSpec.model_validate(raw)
+
+
+def test_metric_policy_needs_a_budget_and_a_unique_selector() -> None:
+    with pytest.raises(ValidationError, match="needs min_value, max_value or min_n"):
+        MetricPolicy(suite="retrieval", metric="recall@5")
+    with pytest.raises(ValidationError, match="min_value cannot exceed max_value"):
+        MetricPolicy(suite="retrieval", metric="recall@5", min_value=0.9, max_value=0.8)
+    rule = MetricPolicy(suite="retrieval", metric="recall@5", min_value=0.8)
+    with pytest.raises(ValidationError, match="same suite, metric and variant twice"):
+        PolicyConfig(metrics=(rule, rule))
+
+
+def test_policy_is_part_of_the_spec_identity_only_when_configured() -> None:
+    plain = RunSpec.model_validate(_minimal_spec_dict())
+    assert "policy" not in plain.model_dump(mode="json")
+
+    raw = _minimal_spec_dict()
+    raw["policy"] = {
+        "metrics": [
+            {
+                "suite": "retrieval",
+                "metric": "recall@5",
+                "variant": "rerank=on",
+                "min_value": 0.8,
+                "min_n": 10,
+            }
+        ]
+    }
+    gated = RunSpec.model_validate(raw)
+
+    assert gated.policy is not None
+    assert gated.spec_hash() != plain.spec_hash()
 
 
 def test_top_n_cannot_exceed_k() -> None:

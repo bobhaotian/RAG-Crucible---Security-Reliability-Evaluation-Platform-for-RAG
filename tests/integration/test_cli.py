@@ -117,6 +117,11 @@ def test_submit_completes_run_and_writes_db_and_report(
     spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
     db_path = tmp_path / "crucible.db"
 
+    def unread(self: ResultStore, run_id: str) -> None:
+        raise AssertionError("a spec with no policy reads no result back")
+
+    # A worker of another version may have stored rows this one cannot read.
+    monkeypatch.setattr(ResultStore, "get_results", unread)
     submitted = runner.invoke(app, ["submit", str(spec_path), "--db", str(db_path)])
     assert submitted.exit_code == 0, submitted.output
     assert "running evaluation" in submitted.output
@@ -144,9 +149,66 @@ def test_submit_queue_only_returns_with_pending_run(
     )
     assert submitted.exit_code == 0, submitted.output
     assert "a `rag-crucible worker` must process this run" in submitted.output
+    assert "does not enforce it" not in submitted.output  # no policy, no note
     rows = ResultStore(db_path).list_runs()
     assert len(rows) == 1 and rows[0].status == "pending"
     assert not (tmp_path / "results" / spec.name / rows[0].id).exists()
+
+
+def _policy_spec_file(tiny_corpus: Path, tmp_path: Path, name: str) -> Path:
+    """A spec whose one gate no run can pass: recall@5 is at most 1."""
+    spec = _eval_spec(tiny_corpus, tmp_path, name=name)
+    raw = spec.model_dump(mode="json")
+    raw["policy"] = {
+        "metrics": [
+            {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on", "min_value": 2.0}
+        ]
+    }
+    path = tmp_path / f"{name}.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def test_submit_enforces_the_policy_on_the_stored_result_after_the_report(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run succeeds and is stored with its report; the gate then fails
+    the command, as `eval`'s does, with the stderr line that tells it from a
+    failed run."""
+    monkeypatch.chdir(tmp_path)
+    spec_path = _policy_spec_file(tiny_corpus, tmp_path, "cli-submit-policy")
+    db_path = tmp_path / "policy.db"
+
+    submitted = runner.invoke(app, ["submit", str(spec_path), "--db", str(db_path)])
+
+    assert submitted.exit_code == 1, submitted.output
+    lines = submitted.stdout.splitlines()
+    fail = next(i for i, line in enumerate(lines) if line.startswith("policy FAIL: "))
+    assert lines.index("succeeded") < fail
+    assert any(line.startswith("report: ") for line in lines[:fail])
+    assert lines[fail].startswith("policy FAIL: retrieval/recall@5 [rerank=on]: 1.0000 (")
+    assert lines[fail].endswith("; value 1 is below min_value 2")
+    assert "error: 1 configured policy gate(s) failed" in submitted.stderr.splitlines()
+    (row,) = ResultStore(db_path).list_runs()
+    assert row.status == "succeeded"
+    assert (tmp_path / "results" / "cli-submit-policy" / row.id / "results.json").is_file()
+
+
+def test_submit_queue_only_says_a_worker_does_not_enforce_the_policy(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    spec_path = _policy_spec_file(tiny_corpus, tmp_path, "cli-queued-policy")
+    db_path = tmp_path / "queued.db"
+
+    queued = runner.invoke(app, ["submit", str(spec_path), "--queue-only", "--db", str(db_path)])
+
+    assert queued.exit_code == 0, queued.output
+    assert (
+        "note: a worker records this spec's policy but does not enforce it; "
+        "`rag-crucible eval` or `rag-crucible submit` without --queue-only does"
+    ) in queued.stderr.splitlines()
+    assert "policy " not in queued.stdout
 
 
 @pytest.mark.parametrize("queue_only", [True, False], ids=["queue-only-pending", "succeeded"])
