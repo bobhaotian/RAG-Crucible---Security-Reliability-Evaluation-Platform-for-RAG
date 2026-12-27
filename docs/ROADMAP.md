@@ -600,7 +600,7 @@ release adoption. Stars and forks are useful lagging signals, not the optimizati
 ## First implementation queue
 
 These are intentionally issue-sized and ordered by dependency. Statuses were updated on
-2026-12-10 against `main`: an item marked **Complete** names the pull requests that
+2026-12-10 against `main`, and item 13's on 2026-12-26: an item marked **Complete** names the pull requests that
 shipped it, one marked **In progress** names what shipped and what has not, and an
 unmarked item is proposed.
 
@@ -653,6 +653,12 @@ unmarked item is proposed.
     edit to `DefenseName`, `DefensesConfig`, `_defenses_for`, or the retrieval carve-out.
 13. **P1 / CI:** add policies, pinned-baseline comparison, JUnit/SARIF, and finding
     promotion.
+    **In progress:** a `policy` in the spec, with a value bound and a minimum sample per
+    metric (#62) and regression budgets against a byte-pinned baseline result (#68, #78),
+    which `eval` and an inline `submit` enforce. The baseline comparison is of two point
+    estimates, unpaired (#72); a result a worker or the API produced is not gated (#73);
+    a verdict is printed, not recorded (#74); a selector is not checked before the run
+    (#75); and there is no JUnit or SARIF export (#76) and no finding promotion.
 14. **P1 / plugins:** entry-point registry, version negotiation, conformance kit, and
     adapter template.
 15. **P1 / community:** contributor/governance templates, packaging split, release

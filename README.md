@@ -998,6 +998,9 @@ good templates; the `fake` one is the minimal reference.
 
 ## Gate a run in CI
 
+Policies are in rag-crucible from 0.2.0 on. 0.1.x refuses a spec with a `policy` key, as
+it refuses any key it does not know.
+
 An evaluation spec can require an absolute metric value and enough scored units to make
 that value meaningful:
 
