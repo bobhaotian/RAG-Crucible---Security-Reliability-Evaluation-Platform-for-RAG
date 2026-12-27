@@ -1485,6 +1485,25 @@ def _refuse_inside(what: str, docs: Path, why: str, fix: str) -> NoReturn:
     raise typer.Exit(code=2)
 
 
+@contextlib.contextmanager
+def _run_signals() -> Iterator[None]:
+    """Give CLI termination the same cleanup path as an interrupt.
+
+    Raise even during synchronous work (including a blocked terminal read).
+    Leave embedded callers' custom handlers and ignored signals alone.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    with contextlib.ExitStack() as restore:
+        for name in ("SIGTERM", "SIGHUP"):
+            sig = getattr(signal, name, None)
+            if sig is not None and signal.getsignal(sig) == signal.SIG_DFL:
+                previous = signal.signal(sig, signal.default_int_handler)
+                restore.callback(signal.signal, sig, previous)
+        yield
+
+
 @app.command()
 def submit(
     spec_path: SpecPathArg,
@@ -1590,7 +1609,10 @@ def submit(
     typer.echo("running evaluation…")
     # Acknowledged above. A background worker that claims the run first
     # applies its own policy instead, and writes its report minimal.
-    row = asyncio.run(execute_or_wait_for_run(store, run_id, assume_yes=True, retain=retain.value))
+    with _run_signals():
+        row = asyncio.run(
+            execute_or_wait_for_run(store, run_id, assume_yes=True, retain=retain.value)
+        )
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
@@ -1675,16 +1697,17 @@ def _submit_target(
         command="submit",
     )
     try:
-        row = asyncio.run(
-            execute_or_wait_for_run(
-                store,
-                run_id,
-                assume_yes=yes or assume_yes_from_env(),
-                target_acks=acks,
-                spec_dir=spec_path.parent,
-                retain=retain.value,
+        with _run_signals():
+            row = asyncio.run(
+                execute_or_wait_for_run(
+                    store,
+                    run_id,
+                    assume_yes=yes or assume_yes_from_env(),
+                    target_acks=acks,
+                    spec_dir=spec_path.parent,
+                    retain=retain.value,
+                )
             )
-        )
     except TargetError as exc:  # not loaded or acknowledged (2); probe, build, first answer (1)
         typer.echo(f"error: {exc}", err=True)
         typer.echo(f"run {run_id} is stored as failed, with this reason", err=True)
@@ -1785,14 +1808,15 @@ def worker(
     Before each run it prints what the run sends out of the process."""
     store = _store(db)
     typer.echo("worker started; polling for runs (ctrl-c to stop)" if not once else "draining…")
-    processed = asyncio.run(
-        worker_loop(
-            store,
-            drain=once,
-            assume_yes=yes or assume_yes_from_env(),
-            disclose=lambda line: typer.echo(line, err=True),
+    with _run_signals():
+        processed = asyncio.run(
+            worker_loop(
+                store,
+                drain=once,
+                assume_yes=yes or assume_yes_from_env(),
+                disclose=lambda line: typer.echo(line, err=True),
+            )
         )
-    )
     if once:
         typer.echo(f"processed {processed} run(s)")
 

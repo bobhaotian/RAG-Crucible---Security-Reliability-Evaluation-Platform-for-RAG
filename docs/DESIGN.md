@@ -557,6 +557,10 @@ Inside the worker:
   submitted, acts as an inline worker, and waits for the terminal status. It never
   drains unrelated queued jobs. `--queue-only` retains enqueue-and-return behavior for
   deployments with a background worker; HTTP `POST /runs` remains asynchronous.
+- During execution, the CLI maps SIGTERM and SIGHUP to an interrupt. The
+  owner of the claim records `INTERRUPTED` on a still-running row before
+  propagating the interrupt or task cancellation. SIGKILL and power loss
+  bypass cleanup. There is no heartbeat or automatic stale-run recovery.
 - Run lifecycle: `pending → running → succeeded | failed | cancelled`. Idempotent
   re-submission: the same spec over the same content warns and requires `--force` to
   re-run. "The same" is the same `spec_hash` or the same identity

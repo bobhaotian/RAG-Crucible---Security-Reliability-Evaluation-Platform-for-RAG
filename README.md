@@ -802,6 +802,12 @@ the database records and portable report bundle:
 rag-crucible submit specs/demo.yaml
 ```
 
+During evaluation, Ctrl-C, SIGTERM and SIGHUP (where available) stop the CLI
+and mark its active run failed with an interruption message. Stopping a
+`submit` command that is waiting on another worker leaves that worker's run
+alone. SIGKILL and power loss prevent cleanup and can leave a run marked
+`running`.
+
 For asynchronous service use, keep a worker running and opt into queue-only submission.
 The HTTP API is always asynchronous and therefore also requires the worker service:
 
