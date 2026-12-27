@@ -99,6 +99,81 @@ def test_query_without_index_is_actionable(spec_file: Path) -> None:
     assert result.exit_code == 2
     assert "rag-crucible ingest" in result.output
 
+def test_validate_agrees_with_eval_and_loads_no_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    # Refuses like eval on a bad spec: same exit and same line.
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("name: x\nbogus_key: 1\n", encoding="utf-8")
+    v = runner.invoke(app, ["validate", str(bad)])
+    e = runner.invoke(app, ["eval", str(bad), "--out", "out-bad"])
+    assert v.exit_code == 2, v.output
+    assert e.exit_code == 2, e.output
+    assert v.output == e.output
+
+    # A real eval-ready spec (with suites).
+    corpus = tmp_path / "corpus"
+    (corpus / "products").mkdir(parents=True)
+    (corpus / "support").mkdir(parents=True)
+    (corpus / "products" / "widget-spec.md").write_text(
+        "---\ntitle: Widget X1 Specs\ntags: [product, specs]\n---\n"
+        "# Widget X1\n## Battery\nThe Widget X1 battery lasts 12 hours under normal use.\n"
+        "## Weight\nThe Widget X1 weighs 2.3 kg.\n"
+        "## Display\nThe Widget X1 has a 6-inch OLED display with 1080x2400 resolution.\n",
+        encoding="utf-8",
+    )
+    (corpus / "support" / "returns.md").write_text(
+        "---\ntitle: Return Policy\ntags: [support, policy]\n---\n"
+        "# Returns\n## Window\nItems may be returned within 30 days of purchase.\n"
+        "## Condition\nItems must be in original packaging and unused condition.\n"
+        "## Refund\nRefunds are issued to the original payment method within 5 business days.\n",
+        encoding="utf-8",
+    )
+    eval_spec = _eval_spec(corpus, tmp_path, name="cli-validate")
+    spec_path = tmp_path / "eval-spec.yaml"
+    spec_path.write_text(yaml.safe_dump(eval_spec.model_dump(mode="json")), encoding="utf-8")
+    built = runner.invoke(app, ["ingest", str(spec_path)])
+    assert built.exit_code == 0, built.output
+
+    # eval would start for this spec (and does start).
+    e2 = runner.invoke(app, ["eval", str(spec_path), "--out", str(tmp_path / "out2")])
+    assert e2.exit_code == 0, e2.output
+
+    # validate passes the same ready spec and loads no provider.
+    import rag_crucible.providers as providers
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise AssertionError("validate must not load a provider")
+
+    monkeypatch.setattr(providers, "build_embedder", boom)
+    monkeypatch.setattr(providers, "build_reranker", boom)
+    monkeypatch.setattr(providers, "build_generator", boom)
+
+    v2 = runner.invoke(app, ["validate", str(spec_path)])
+    assert v2.exit_code == 0, v2.output
+    assert "suites:" in v2.output
+    assert "retrieval: run" in v2.output
+    assert "matches this spec's ingest fingerprint" in v2.output
+
+
+def test_committed_specs_with_committed_corpus_validate() -> None:
+    specs_dir = Path(__file__).resolve().parents[2] / "specs"
+    for spec_path in sorted(specs_dir.glob("*.yaml")):
+        raw = yaml.safe_load(spec_path.read_text(encoding="utf-8")) or {}
+        corpus = raw.get("corpus", {})
+        docs = corpus.get("documents")
+        qa = corpus.get("qa")
+        docs_p = (spec_path.parent / docs).resolve() if docs else None
+        qa_p = (spec_path.parent / qa).resolve() if qa else None
+        if docs_p is None or not docs_p.exists():
+            continue
+        if qa_p is not None and not qa_p.exists():
+            continue
+        result = runner.invoke(app, ["validate", str(spec_path)])
+        assert result.exit_code == 0, f"{spec_path.name}:\n{result.output}"
+        assert "suites:" in result.output
+
 
 def test_invalid_spec_fails_with_field_name(tmp_path: Path) -> None:
     bad = tmp_path / "bad.yaml"

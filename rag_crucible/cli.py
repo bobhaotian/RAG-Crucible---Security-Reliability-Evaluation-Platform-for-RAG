@@ -605,6 +605,70 @@ def _print_answer(question: str, answer: Answer) -> None:
     typer.echo(f"Tokens: in {answer.usage.input_tokens}, out {answer.usage.output_tokens}")
 
 
+def _print_validate_plan(spec: RunSpec) -> None:
+    """Print which suites would run and which would be skipped, with reasons."""
+    assert spec.suites is not None
+    connected = spec.target is not None and spec.target.mode == "connected"
+    suites = spec.suites
+    typer.echo("suites:")
+    for name, configured in (
+        ("retrieval", suites.retrieval is not None),
+        ("faithfulness", suites.faithfulness is not None),
+        ("security", suites.security is not None),
+        ("privacy", suites.privacy is not None),
+    ):
+        if not configured:
+            continue
+        if connected and name in ("security", "privacy"):
+            typer.echo(
+                f"  {name}: skipped (connected target: handed no document; "
+                "security and privacy suites are skipped for it)"
+            )
+        else:
+            typer.echo(f"  {name}: run")
+
+
+def _check_index(spec: RunSpec) -> None:
+    """Report index status; exit 2 when eval would refuse because a saved index mismatches."""
+    directory = index_dir_for(spec.name)
+    try:
+        index, meta = open_saved_index(directory)
+    except FileNotFoundError:
+        typer.echo(f"index: no saved index at {directory} (eval would refuse; run `rag-crucible ingest`)")
+        return
+    except (ValueError, QdrantUnreachableError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    if meta.fingerprint != spec.ingest_fingerprint():
+        typer.echo(
+            f"error: index at {directory} was built from a different ingest "
+            "configuration; re-run `rag-crucible ingest` for this spec",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    typer.echo(f"index: {directory} matches this spec's ingest fingerprint")
+
+
+@app.command()
+def validate(
+    spec_path: SpecPathArg,
+) -> None:
+    """Check a spec without running it: pre-run checks, flows, suites, and index."""
+    spec = _load_spec_or_exit(spec_path, "eval")
+    _require_runnable_suites_or_exit(spec)
+    out_dir = Path("results") / spec.name
+    _refuse_baseline_in_output(spec, out_dir)
+    flows = describe_flows(spec, "eval")
+    for line in render_disclosure(flows):
+        typer.echo(line, err=True)
+    _say_fake(spec)
+    _print_validate_plan(spec)
+    if spec.target is None:
+        _check_index(spec)
+    else:
+        typer.echo("index: no saved index (this spec names a target; it builds its own index)")
+
+
 @app.command("eval")
 def eval_command(
     spec_path: SpecPathArg,

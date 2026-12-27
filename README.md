@@ -124,6 +124,18 @@ rag-crucible works, and its numbers describe no real system. For real numbers, s
 [Point it at your own RAG](#point-it-at-your-own-rag) and
 [Scan your own documents](#scan-your-own-documents).
 
+| Command | What it does |
+| --- | --- |
+| `rag-crucible init` | Copy example specs and a seeded dataset, or write a target template |
+| `rag-crucible ingest` | Build (or rebuild) the vector index for a spec |
+| `rag-crucible query` | Answer one question through the configured pipeline |
+| `rag-crucible validate` | Check a spec without running it (pre-run checks, flows, index match) |
+| `rag-crucible eval` | Run the spec's evaluation suites and write a report |
+| `rag-crucible submit` | Queue or run a spec and store the result |
+| `rag-crucible scan` | Scan a folder of documents with a set of questions |
+| `rag-crucible label` | Propose and confirm QA labels for a corpus |
+| `rag-crucible serve` | Run the API (and the bundled dashboard, when built) |
+
 ## See it
 
 <p align="center">
