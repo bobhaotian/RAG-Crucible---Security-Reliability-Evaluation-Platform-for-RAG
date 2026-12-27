@@ -48,6 +48,8 @@ fields and never by its values (``_refusals``).
 from __future__ import annotations
 
 import hashlib
+import json
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -57,7 +59,7 @@ from pydantic import ValidationError
 from rag_crucible.config import BaselinePolicy, MetricPolicy, MetricRegression, PolicyConfig
 from rag_crucible.eval.migrate import ResultSchemaError, load_result_json
 from rag_crucible.eval.report import error_bounds, format_value, unlike_samples
-from rag_crucible.eval.types import UNRECORDED, EvalRunResult, Metric
+from rag_crucible.eval.types import RESULT_SCHEMA_VERSION, UNRECORDED, EvalRunResult, Metric
 
 # A regression budget is compared within this tolerance, not exactly: values
 # are stored to four places, so a float subtraction's error (0.85 - 0.9 is
@@ -220,12 +222,12 @@ def _read_baseline(pinned: BaselinePolicy) -> EvalRunResult:
     # nested past the parser's depth (RecursionError); a shape the migration
     # chain cannot walk (TypeError, AttributeError, KeyError); or one the
     # model refuses (ValidationError; any other ValueError, as a decode error
-    # is).
+    # is). None of these errors' own text is printed, and none is chained:
+    # each can quote the file, and CI logs the line.
     try:
         return load_result_json(content.decode("utf-8"))
-    except ValidationError as exc:
-        raise BaselineError(f"{path} is not a result this build reads: {_refusals(exc)}") from None
     except (
+        ValidationError,
         ResultSchemaError,
         RecursionError,
         TypeError,
@@ -233,23 +235,73 @@ def _read_baseline(pinned: BaselinePolicy) -> EvalRunResult:
         KeyError,
         ValueError,
     ) as exc:
-        raise BaselineError(f"{path} is not a result this build reads: {exc}") from exc
+        why = _unreadable(content, exc)
+    raise BaselineError(f"{path} is not a result this build reads: {why}")
+
+
+_JSON_NAMES = {list: "array", str: "string", int: "number", float: "number", bool: "boolean"}
+
+
+def _unreadable(content: bytes, exc: Exception) -> str:
+    """Why a file is not a result, in this module's words and never the
+    file's. A file named as the baseline by mistake may hold anything, and an
+    error raised while reading it can quote it: pydantic's text prints each
+    input, a validator's message the value it refuses (``got -3``), a union's
+    the tag it did not know, and the reader's own ``schema_version must be an
+    integer, got 'x'`` the version. So the error picks the sentence and
+    supplies none of its words. The one thing of the file's that can appear
+    is an integer ``schema_version`` newer than this build reads."""
+    if isinstance(exc, ValidationError):
+        return _refusals(exc)
+    if isinstance(exc, UnicodeDecodeError):
+        return "it is not UTF-8 text"
+    if isinstance(exc, RecursionError):
+        return "its JSON is nested too deep to read"
+    if isinstance(exc, ResultSchemaError):
+        try:
+            raw = json.loads(content.decode("utf-8"))
+        except (ValueError, RecursionError):
+            return "it is not JSON"
+        if not isinstance(raw, dict):
+            return f"it holds a JSON {_JSON_NAMES.get(type(raw), 'null')}, not an object"
+        version = raw.get("schema_version")
+        if isinstance(version, int) and version > RESULT_SCHEMA_VERSION:
+            return (
+                f"a newer version wrote it (result schema {version}; this build reads up "
+                f"to {RESULT_SCHEMA_VERSION}). Upgrade rag-crucible to read it"
+            )
+        return "its schema_version is not one this build reads"
+    return f"it does not have a result's shape ({type(exc).__name__} while reading it)"
 
 
 def _refusals(exc: ValidationError, shown: int = 3) -> str:
-    """Where a file failed validation as a result, and why: on one line, and
-    never with the file's own values. Pydantic's text prints each input
-    (``input_value='…'``), and ``EvalRunResult`` hides none, so a file named
-    as a baseline by mistake had its values printed where CI logs them. A
-    field's name is shown; what it holds is not."""
+    """How a file failed validation as a result, on one line, in words that
+    come from the schema and from pydantic and never from the file: the names
+    of required fields it lacks, and every other error's pydantic type
+    (``extra_forbidden``, ``value_error``) with the result's own top-level
+    field it sits under. A message is not printed, since it can quote the
+    value it refuses; nor a full location, which can end in a key of the
+    file's (an extra key is one)."""
     errors = exc.errors(include_input=False, include_url=False, include_context=False)
-    parts = [
-        f"{'.'.join(str(part) for part in error['loc']) or 'the result'}: {error['msg']}"
-        for error in errors[:shown]
-    ]
-    more = len(errors) - shown
-    if more > 0:
-        parts.append(f"and {more} more")
+    missing: list[str] = []
+    kinds: Counter[str] = Counter()
+    for error in errors:
+        loc = error["loc"]
+        if error["type"] == "missing" and loc and isinstance(loc[-1], str):
+            missing.append(loc[-1])  # the name the schema requires, not one the file gave
+        elif loc and loc[0] in EvalRunResult.model_fields:
+            kinds[f"{error['type']} under {loc[0]}"] += 1
+        else:
+            kinds[error["type"]] += 1
+    parts = []
+    if missing:
+        names = list(dict.fromkeys(missing))
+        more = f" and {len(names) - shown} more" if len(names) > shown else ""
+        parts.append(f"missing: {', '.join(names[:shown])}{more}")
+    for kind, times in list(kinds.items())[:shown]:
+        parts.append(kind if times == 1 else f"{kind} ({times})")
+    if len(kinds) > shown:
+        parts.append(f"and {len(kinds) - shown} more kinds")
     count = "1 validation error" if len(errors) == 1 else f"{len(errors)} validation errors"
     return f"{count} ({'; '.join(parts)})"
 
