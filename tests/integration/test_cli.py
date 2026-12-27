@@ -18,6 +18,8 @@ import rag_crucible.cli as cli_module
 from rag_crucible.cli import app
 from rag_crucible.config import (
     ChunkerConfig,
+    MetricPolicy,
+    PolicyConfig,
     RetrievalSuiteConfig,
     RunSpec,
     SuitesConfig,
@@ -125,6 +127,16 @@ def test_validate_refuses_what_eval_refuses_with_the_same_line(
         unknown_key,  # the schema
         _spec_yaml(make_fake_spec(tiny_corpus, name="no-suites"), tmp_path / "no-suites.yaml"),
         _spec_yaml(make_questionless_spec(tiny_corpus), tmp_path / "no-questions.yaml"),
+        _spec_yaml(  # a policy rule on a metric name the catalog does not hold
+            _eval_spec(tiny_corpus, tmp_path, name="bad-selector").model_copy(
+                update={
+                    "policy": PolicyConfig(
+                        metrics=(MetricPolicy(suite="retrieval", metric="recal@5", min_n=1),)
+                    )
+                }
+            ),
+            tmp_path / "bad-selector.yaml",
+        ),
     ]
     for path in refused:
         validated = runner.invoke(app, ["validate", str(path)])
