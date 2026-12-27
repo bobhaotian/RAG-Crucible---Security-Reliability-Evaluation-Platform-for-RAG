@@ -84,6 +84,10 @@ There is no authentication, and:
 - anyone who can reach the API can submit a spec that makes the worker index any
   directory the worker can read. The run's records then return the generated answers,
   which can quote that text;
+- a submitted spec's `policy.baseline.result` can name any file the API's process can
+  read, and the 422 for a `policy.baseline.sha256` that does not match says whether the
+  file exists and gives the first twelve hex digits of its SHA-256: enough to confirm a
+  guess at what a short file holds;
 - a submitted spec can make the worker call any hosted provider whose key the worker
   holds, at your cost.
 
