@@ -142,15 +142,15 @@ def test_all_bad_rules_reported_in_one_error(tiny_corpus: Path, tmp_path: Path) 
     assert "policy.baseline.metrics[0]" in message
 
 
-def test_security_hint_shows_at_most_five_closest_names(
-    tiny_corpus: Path, tmp_path: Path
-) -> None:
+def test_security_hint_shows_at_most_five_closest_names(tiny_corpus: Path, tmp_path: Path) -> None:
     base = _eval_spec(tiny_corpus, tmp_path)
-    spec = base.model_copy(update={
-        "policy": PolicyConfig(metrics=(
-            MetricPolicy(suite="security", metric="attack_abstension_rate", min_n=1),
-        )),
-    })
+    spec = base.model_copy(
+        update={
+            "policy": PolicyConfig(
+                metrics=(MetricPolicy(suite="security", metric="attack_abstension_rate", min_n=1),)
+            ),
+        }
+    )
     with pytest.raises(InvalidPolicySelectorError) as exc:
         spec.require_policy_selectors()
     hint = str(exc.value).split("closest catalog metric names/patterns: ", 1)[1]
