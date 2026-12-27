@@ -4,6 +4,7 @@ from rag_crucible.config.loader import SpecError, load_spec
 from rag_crucible.config.models import (
     AttackKindConfig,
     BaselinePolicy,
+    BudgetDirectionError,
     ChunkerConfig,
     CorpusChangedError,
     CorpusConfig,
@@ -39,6 +40,7 @@ from rag_crucible.config.models import (
 __all__ = [
     "AttackKindConfig",
     "BaselinePolicy",
+    "BudgetDirectionError",
     "ChunkerConfig",
     "CorpusChangedError",
     "CorpusConfig",

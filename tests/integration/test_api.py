@@ -323,6 +323,46 @@ def test_a_baseline_sha256_the_file_does_not_match_is_refused_with_422(
     assert client.get("/runs").json() == []
 
 
+def test_a_regression_budget_on_the_improving_side_alone_is_refused_with_422(
+    client: TestClient, tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """A worker enforces no policy, but the run is still refused: the spec it
+    would record gates nothing, whoever checks it later."""
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("{}", encoding="utf-8")
+    body = _spec_body(tiny_corpus, tmp_path)
+    rule = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on"}
+    body["policy"] = {
+        "baseline": {"result": str(baseline), "metrics": [rule | {"max_increase": 0.02}]}
+    }
+
+    response = client.post("/runs", json=body)
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail.startswith("policy.baseline.metrics budgets only an improvement: ")
+    assert "retrieval/recall@5 [rerank=on] is higher-is-better" in detail
+    assert client.get("/runs").json() == []
+
+
+def test_a_pinned_baseline_that_is_gone_is_refused_with_422(
+    client: TestClient, tiny_corpus: Path, tmp_path: Path
+) -> None:
+    """The body pins bytes no file holds: named by its field and its pin, not
+    as a path the server cannot read."""
+    body = _with_baseline(
+        _spec_body(tiny_corpus, tmp_path), str(tmp_path / "gone.json"), sha256="0" * 64
+    )
+
+    response = client.post("/runs", json=body)
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail.startswith("policy.baseline.result not found: ")
+    assert detail.endswith("which policy.baseline.sha256 pins at 000000000000")
+    assert client.get("/runs").json() == []
+
+
 @pytest.mark.parametrize(("mode", "status"), [("auto", "succeeded"), ("cached", "failed")])
 def test_an_absolute_judge_cache_is_not_read_at_submission(
     client: TestClient, tiny_corpus: Path, tmp_path: Path, mode: str, status: str

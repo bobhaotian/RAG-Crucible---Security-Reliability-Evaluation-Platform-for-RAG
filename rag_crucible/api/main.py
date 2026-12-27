@@ -61,7 +61,13 @@ from rag_crucible.api.schemas import (
     RecordsPage,
     SubmitRunResponse,
 )
-from rag_crucible.config import CorpusChangedError, MissingQuestionsError, RunSpec, load_spec
+from rag_crucible.config import (
+    BudgetDirectionError,
+    CorpusChangedError,
+    MissingQuestionsError,
+    RunSpec,
+    load_spec,
+)
 from rag_crucible.config.models import TARGET_SPEC_API_REFUSAL, http_target_refusal
 from rag_crucible.ingest import load_or_build_index
 from rag_crucible.paths import default_db_path
@@ -230,7 +236,9 @@ def create_app(
             # `force` is a query parameter here; the body is the spec itself.
             detail = exc.with_hint("submit again with ?force=true")
             raise HTTPException(status_code=409, detail=detail) from exc
-        except CorpusChangedError as exc:  # a policy.baseline.sha256 the file does not match
+        except (CorpusChangedError, BudgetDirectionError) as exc:
+            # A policy.baseline.sha256 the file does not match (or a pinned
+            # file that is gone), or a regression budget pointing the wrong way.
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (ValueError, OSError) as exc:  # pinning the content digests read the paths
             raise HTTPException(

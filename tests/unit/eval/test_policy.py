@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -575,13 +579,27 @@ def test_errored_units_the_gate_cannot_bound_fail_closed(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     ("content", "why"),
     [
-        (b"not json", "result is not valid JSON"),
-        (b"[]", "result must be a JSON object"),
-        (b'{"schema_version": 99}', "written by a newer version"),
-        (b'{"suites": 5}', "not iterable"),
-        (b'{"name": "x"}', "validation error"),
+        (b"not json", "it is not JSON"),
+        (b"\xff\xfe", "it is not UTF-8 text"),
+        (b"[]", "it holds a JSON array, not an object"),
+        (b"null", "it holds a JSON null, not an object"),
+        (
+            b'{"schema_version": 99}',
+            r"a newer version wrote it \(result schema 99; this build reads up to \d+\)\. "
+            "Upgrade rag-crucible to read it",
+        ),
+        (b'{"schema_version": -3}', "its schema_version is not one this build reads"),
         pytest.param(
-            b"[" * 100_000 + b"]" * 100_000, "maximum recursion depth", id="nested-too-deep"
+            b'{"schema_version": ' + b"9" * 360 + b"}",
+            "its schema_version is not one this build reads",
+            id="a-version-too-long-to-be-one",
+        ),
+        (b'{"suites": 5}', r"it does not have a result's shape \(TypeError while reading it\)"),
+        (b'{"name": "x"}', r"\d+ validation errors \(missing: .+\)"),
+        pytest.param(
+            b"[" * 100_000 + b"]" * 100_000,
+            "its JSON is nested too deep to read",
+            id="nested-too-deep",
         ),
     ],
 )
@@ -589,6 +607,124 @@ def test_a_baseline_that_is_not_a_result_raises_baseline_error(
     tmp_path: Path, content: bytes, why: str
 ) -> None:
     with pytest.raises(
-        BaselineError, match=f"baseline.json is not a result this build reads: .*{why}"
-    ):
+        BaselineError, match=f"baseline.json is not a result this build reads: {why}$"
+    ) as refused:
         _regression(tmp_path, _value(0.9), content, max_decrease=0)
+    # No error of the reader's is chained: its text can quote the file.
+    assert refused.value.__cause__ is None and refused.value.__context__ is None
+
+
+def test_a_baseline_that_fails_validation_is_described_without_its_values(
+    tmp_path: Path,
+) -> None:
+    """A file named as the baseline by mistake may hold anything, and CI logs
+    the line: pydantic's own text printed each input (`input_value='…'`) over
+    some thirty lines. One line now, in the schema's words: the required
+    fields the file lacks and each other error's kind, and neither a value of
+    the file's nor a key of its own (`api_key` here)."""
+    secret = "sk-live-THIS-IS-SECRET-1234567890"
+    content = json.dumps({"api_key": secret, "name": secret, "seed": secret}).encode()
+
+    with pytest.raises(BaselineError) as refused:
+        _regression(tmp_path, _value(0.9), content, max_decrease=0)
+
+    message = str(refused.value)
+    assert "\n" not in message
+    assert secret not in message and "SECRET" not in message and "input_value" not in message
+    assert "api_key" not in message
+    assert re.search(
+        r"baseline\.json is not a result this build reads: \d+ validation errors "
+        r"\(missing: \w+, \w+, \w+ and \d+ more; int_parsing under seed; extra_forbidden\)$",
+        message,
+    ), message
+    assert refused.value.__cause__ is None  # the chained error would carry the inputs
+
+
+def test_a_baseline_a_validator_cannot_compute_over_is_refused_on_one_line(
+    tmp_path: Path,
+) -> None:
+    """Pydantic turns a validator's ``ValueError`` into a validation error and
+    lets anything else through: a paired comparison's ``family_size`` too
+    large for a float raises ``OverflowError`` from ``family_size * p_exact``.
+    That escaped as a traceback, which Typer before 0.23 printed with the
+    file's text among its local variables."""
+    raw = json.loads(
+        (ROOT / "results/defense-comparison/01M8RJ4WCYSHXCX2GBKBDHERKQ/results.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    raw["started_at"] = "ZZMARKERZZ-sk-live-SECRET"
+
+    def enlarge(node: object) -> bool:
+        if isinstance(node, dict):
+            if "family_size" in node:
+                node["family_size"] = 10**400
+                return True
+            return any(enlarge(value) for value in node.values())
+        return isinstance(node, list) and any(enlarge(value) for value in node)
+
+    assert enlarge(raw)
+
+    with pytest.raises(BaselineError) as refused:
+        _regression(tmp_path, _value(0.9), json.dumps(raw).encode(), max_decrease=0)
+
+    message = str(refused.value)
+    assert message.endswith(
+        "is not a result this build reads: it does not have a result's shape "
+        "(OverflowError while reading it)"
+    )
+    assert "ZZMARKERZZ" not in message and "\n" not in message
+    assert refused.value.__cause__ is None and refused.value.__context__ is None
+
+
+def _smoke_result() -> dict[str, Any]:
+    return json.loads((ROOT / "results/smoke-fake/results.json").read_text(encoding="utf-8"))
+
+
+def _with_unknown_record_kind(raw: dict[str, Any], marker: str) -> None:
+    suite = next(suite for suite in raw["suites"] if suite["records"])
+    suite["records"][0]["kind"] = marker
+
+
+def _with_negative_n(raw: dict[str, Any], marker: str) -> None:
+    raw["suites"][0]["metrics"][0]["n"] = -int(marker)
+
+
+@pytest.mark.parametrize(
+    ("marker", "edit"),
+    [
+        pytest.param("sk-live-SECRET-TAG", _with_unknown_record_kind, id="a-union-tag"),
+        pytest.param(
+            "sk-live-SECRET-VERSION",
+            lambda raw, marker: raw.update(schema_version=marker),
+            id="the-schema-version",
+        ),
+        pytest.param("424242", _with_negative_n, id="a-number-a-validator-refuses"),
+        pytest.param(
+            "sk-live-SECRET-KEY", lambda raw, marker: raw.update({marker: 1}), id="an-extra-key"
+        ),
+        pytest.param(
+            "sk-live-SECRET-SEED",
+            lambda raw, marker: raw.update(seed=marker),
+            id="a-string-for-a-number",
+        ),
+    ],
+)
+def test_a_result_with_one_bad_value_is_refused_without_quoting_it(
+    tmp_path: Path, marker: str, edit: Callable[[dict[str, Any], str], None]
+) -> None:
+    """A second review of the fix above found the line still quoting the file
+    through the errors' own messages: a union's unknown tag, the reader's
+    ``schema_version must be an integer, got '…'``, a validator's ``got
+    -424242``, and an extra key's name. Each is a committed result with one
+    value replaced, and the line names none of them."""
+    raw = _smoke_result()
+    edit(raw, marker)
+
+    with pytest.raises(BaselineError) as refused:
+        _regression(tmp_path, _value(0.9), json.dumps(raw).encode(), max_decrease=0)
+
+    message = str(refused.value)
+    assert message.startswith(f"{tmp_path / 'baseline.json'} is not a result this build reads: ")
+    assert marker not in message and "\n" not in message
+    assert refused.value.__cause__ is None and refused.value.__context__ is None
