@@ -1,15 +1,20 @@
-"""Measure ingest + retrieval-only eval wall time and peak memory by corpus size.
+"""Measure ingest and a retrieval-only eval by corpus size: wall time and peak memory.
 
-Generates a synthetic corpus (one fact per document) and a small QA set, then
-runs `ingest` and a retrieval-only `eval` with the fake provider (no model, no
-API key) so the numbers reflect rag-crucible's own cost, not a model's.
+Generates a synthetic corpus (one fact per document, so one chunk each) and a
+small question set, then builds the index and runs a retrieval-only eval with
+the fake provider (no model, no API key), so the numbers are rag-crucible's own
+cost and not a model's.
 
-The numbers this script prints are the ones the README's corpus-scale table
-reports. Re-run them on your machine; do not treat them as a claim about a size
-not measured.
+Each size is measured in its own process. Peak RSS is a process's high-water
+mark, so sizes measured in one process would each report the largest so far,
+whatever order they ran in.
+
+The README's corpus-size table is this script's output on the machine named
+there. Re-run it on yours: it claims nothing about a size it did not run.
+POSIX only (``resource``).
 
 Usage:
-    uv run python scripts/measure_corpus_scale.py --sizes 1000 5000 20000
+    uv run python -m scripts.measure_corpus_scale --sizes 1000 5000 20000
 """
 
 from __future__ import annotations
@@ -19,20 +24,21 @@ import asyncio
 import json
 import resource
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT))
+from rag_crucible.config import load_spec
+from rag_crucible.eval import run_eval
+from rag_crucible.index import open_saved_index
+from rag_crucible.ingest import build_index
+from rag_crucible.runner import new_run_id
 
-from rag_crucible.config import load_spec  # noqa: E402
-from rag_crucible.eval import run_eval  # noqa: E402
-from rag_crucible.index import open_saved_index  # noqa: E402
-from rag_crucible.ingest import build_index  # noqa: E402
-from rag_crucible.paths import index_dir_for  # noqa: E402
-from rag_crucible.runner import new_run_id  # noqa: E402
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+Row = dict[str, float | int | None]
 
 
 def _peak_rss_mib() -> float:
@@ -47,18 +53,14 @@ def _make_corpus(root: Path, n_docs: int, qa_count: int) -> None:
     corpus = root / "corpus"
     corpus.mkdir(parents=True)
     # One short document per "chunk" so the fixed chunker (350 tokens) yields
-    # ~one chunk per document and the chunk count tracks the requested size.
+    # one chunk per document and the chunk count tracks the requested size.
     for i in range(n_docs):
         fact = f"The Helios benchmark widget {i} has calibration code W-{i:06d}."
-        (corpus / f"doc-{i:06d}.md").write_text(
-            f"# Widget {i}\n\n{fact}\n", encoding="utf-8"
-        )
-    qa_path = root / "qa.jsonl"
-    # A handful of gold-labeled questions so retrieval eval has something to score.
-    # The gold_fact appears verbatim in exactly one document (the label scheme).
-    n_qa = min(qa_count, n_docs)
-    with qa_path.open("w", encoding="utf-8") as fh:
-        for i in range(n_qa):
+        (corpus / f"doc-{i:06d}.md").write_text(f"# Widget {i}\n\n{fact}\n", encoding="utf-8")
+    # A handful of labelled questions, so the retrieval suite has something to
+    # score. Each gold_fact appears verbatim in exactly one document.
+    with (root / "qa.jsonl").open("w", encoding="utf-8") as fh:
+        for i in range(min(qa_count, n_docs)):
             row = {
                 "qid": f"q{i + 1:03d}",
                 "question": f"What is the calibration code for benchmark widget {i}?",
@@ -70,6 +72,7 @@ def _make_corpus(root: Path, n_docs: int, qa_count: int) -> None:
 
 
 def _write_spec(root: Path) -> Path:
+    fake = {"provider": "fake"}
     spec = {
         "name": "scale-measure",
         "seed": 42,
@@ -80,49 +83,85 @@ def _write_spec(root: Path) -> Path:
         },
         "index": {"store": "faiss", "metric": "cosine"},
         "pipeline": {
-            "embedder": {"provider": "fake", "model": "hash-64"},
+            "embedder": {**fake, "model": "hash-64"},
             "retriever": {"k": 20},
-            "reranker": {"provider": "fake", "model": "overlap", "enabled": False, "top_n": 5},
-            "generator": {"provider": "fake", "model": "extractive", "temperature": 0.0, "max_tokens": 256},
+            "reranker": {**fake, "model": "overlap", "enabled": False, "top_n": 5},
+            "generator": {**fake, "model": "extractive", "temperature": 0.0, "max_tokens": 256},
         },
         "suites": {"retrieval": {"k_values": [1, 5, 10], "rerank_lift": False}},
     }
     path = root / "spec.yaml"
-    # JSON is valid YAML, so no PyYAML writer needed.
-    path.write_text(json.dumps(spec), encoding="utf-8")
+    path.write_text(json.dumps(spec), encoding="utf-8")  # JSON is YAML
     return path
 
 
-async def _measure_one(n_docs: int, qa_count: int) -> dict[str, object]:
+async def measure_one(n_docs: int, qa_count: int) -> Row:
+    """Build the index for ``n_docs`` one-chunk documents and run a
+    retrieval-only eval on it, in this process. ``peak_rss_mib`` is this
+    process's high-water mark, so it means one size only in a fresh process
+    (``measure`` starts one per size)."""
     work = Path(tempfile.mkdtemp(prefix="rag-crucible-scale-"))
     try:
         _make_corpus(work, n_docs, qa_count)
-        spec_path = _write_spec(work)
-        spec = load_spec(spec_path)
+        spec = load_spec(_write_spec(work))
 
         index_dir = work / "index"
-        t0 = time.perf_counter()
+        started = time.perf_counter()
         report = await build_index(spec, index_dir)
-        ingest_s = time.perf_counter() - t0
-        ingest_rss = _peak_rss_mib()
+        ingest_s = time.perf_counter() - started
 
         index, _meta = open_saved_index(index_dir)
-        out = work / "out"
-        out.mkdir()
-        t1 = time.perf_counter()
+        started = time.perf_counter()
         await run_eval(spec, index, run_id=new_run_id(), ingestion=report)
-        eval_s = time.perf_counter() - t1
-        eval_rss = _peak_rss_mib()
+        eval_s = time.perf_counter() - started
 
         return {
             "docs": n_docs,
             "chunks": report.chunks,
             "ingest_s": round(ingest_s, 2),
             "eval_s": round(eval_s, 2),
-            "peak_rss_mib": round(max(ingest_rss, eval_rss), 1),
+            "peak_rss_mib": round(_peak_rss_mib(), 1),
         }
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def measure(sizes: list[int], qa_count: int) -> list[Row]:
+    """One row per size, each measured in a process of its own."""
+    rows: list[Row] = []
+    for n_docs in sizes:
+        command = [sys.executable, "-m", "scripts.measure_corpus_scale"]
+        command += ["--one", str(n_docs), "--qa-count", str(qa_count)]
+        child = subprocess.run(
+            command,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        row: Row = json.loads(child.stdout.splitlines()[-1])
+        rows.append(row)
+        print(
+            f"docs={row['docs']} chunks={row['chunks']} ingest={row['ingest_s']}s "
+            f"eval={row['eval_s']}s peak_rss={row['peak_rss_mib']}MiB",
+            flush=True,
+        )
+    return rows
+
+
+def table(rows: list[Row]) -> list[str]:
+    """The README's table, as Markdown lines."""
+    lines = [
+        "| docs | chunks indexed | ingest wall time | retrieval-only eval wall time "
+        "| peak RSS (process) |",
+        "|---:|---:|---:|---:|---:|",
+    ]
+    lines += [
+        f"| {r['docs']} | {r['chunks']} | {r['ingest_s']} s | {r['eval_s']} s "
+        f"| {r['peak_rss_mib']} MiB |"
+        for r in rows
+    ]
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -132,28 +171,18 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         nargs="+",
         default=[1000, 5000, 20000],
-        help="Corpus sizes in documents (≈ chunks with the fixed chunker).",
+        help="Corpus sizes in documents (one chunk each with the fixed chunker).",
     )
-    parser.add_argument("--qa-count", type=int, default=20, help="Number of QA questions to generate.")
+    parser.add_argument("--qa-count", type=int, default=20, help="Questions to generate.")
+    parser.add_argument("--one", type=int, help=argparse.SUPPRESS)  # a size, in this process
     args = parser.parse_args(argv)
 
-    rows = []
-    for n in args.sizes:
-        row = asyncio.run(_measure_one(n, args.qa_count))
-        rows.append(row)
-        print(
-            f"docs={row['docs']} chunks={row['chunks']} "
-            f"ingest={row['ingest_s']}s eval={row['eval_s']}s peak_rss={row['peak_rss_mib']}MiB",
-            flush=True,
-        )
-
+    if args.one is not None:
+        print(json.dumps(asyncio.run(measure_one(args.one, args.qa_count))))
+        return 0
+    rows = measure(args.sizes, args.qa_count)
     print()
-    print("| docs | chunks indexed | ingest wall time | retrieval-only eval wall time | peak RSS (process) |")
-    print("|---:|---:|---:|---:|---:|")
-    for r in rows:
-        print(
-            f"| {r['docs']} | {r['chunks']} | {r['ingest_s']} s | {r['eval_s']} s | {r['peak_rss_mib']} MiB |"
-        )
+    print("\n".join(table(rows)))
     return 0
 
 
