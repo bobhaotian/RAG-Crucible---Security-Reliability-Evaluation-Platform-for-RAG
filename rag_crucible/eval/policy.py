@@ -5,7 +5,9 @@ run measured that metric, its point estimate is within ``min_value`` and
 ``max_value`` (both inclusive), and the units it scored (``n``, the metric's
 own unit) are at least ``min_n``. A metric the run did not emit, or emitted
 without a value, fails; one not emitted is named with the variants the run
-emitted under its name. No selector is checked before the run.
+emitted under its name. No selector is checked before the run; a regression
+rule that budgets only an improvement is refused before it
+(``RunSpec.require_budget_directions``).
 
 A gate does not pass on the units that succeeded alone. A measured metric
 that lost units to failed calls (``n_errors``) is gated on what they could
@@ -39,7 +41,8 @@ and a baseline with errored units fails the rule, being no single value to
 move from. The baseline file is read, and checked against the
 ``policy.baseline.sha256`` its spec pinned, only after the metric gates:
 ``BaselineError`` when it cannot be read, holds other bytes, or is not a
-result this build reads.
+result this build reads; a file that fails validation is described by its
+fields and never by its values (``_refusals``).
 """
 
 from __future__ import annotations
@@ -48,6 +51,8 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from pydantic import ValidationError
 
 from rag_crucible.config import BaselinePolicy, MetricPolicy, MetricRegression, PolicyConfig
 from rag_crucible.eval.migrate import ResultSchemaError, load_result_json
@@ -214,9 +219,12 @@ def _read_baseline(pinned: BaselinePolicy) -> EvalRunResult:
     # Not JSON, or not an object, or a newer schema (ResultSchemaError); JSON
     # nested past the parser's depth (RecursionError); a shape the migration
     # chain cannot walk (TypeError, AttributeError, KeyError); or one the
-    # model refuses (ValueError, as is a decode error).
+    # model refuses (ValidationError; any other ValueError, as a decode error
+    # is).
     try:
         return load_result_json(content.decode("utf-8"))
+    except ValidationError as exc:
+        raise BaselineError(f"{path} is not a result this build reads: {_refusals(exc)}") from None
     except (
         ResultSchemaError,
         RecursionError,
@@ -226,6 +234,24 @@ def _read_baseline(pinned: BaselinePolicy) -> EvalRunResult:
         ValueError,
     ) as exc:
         raise BaselineError(f"{path} is not a result this build reads: {exc}") from exc
+
+
+def _refusals(exc: ValidationError, shown: int = 3) -> str:
+    """Where a file failed validation as a result, and why: on one line, and
+    never with the file's own values. Pydantic's text prints each input
+    (``input_value='…'``), and ``EvalRunResult`` hides none, so a file named
+    as a baseline by mistake had its values printed where CI logs them. A
+    field's name is shown; what it holds is not."""
+    errors = exc.errors(include_input=False, include_url=False, include_context=False)
+    parts = [
+        f"{'.'.join(str(part) for part in error['loc']) or 'the result'}: {error['msg']}"
+        for error in errors[:shown]
+    ]
+    more = len(errors) - shown
+    if more > 0:
+        parts.append(f"and {more} more")
+    count = "1 validation error" if len(errors) == 1 else f"{len(errors)} validation errors"
+    return f"{count} ({'; '.join(parts)})"
 
 
 def _compare(

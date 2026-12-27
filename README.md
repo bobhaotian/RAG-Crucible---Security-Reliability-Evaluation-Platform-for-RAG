@@ -843,8 +843,9 @@ must give `corpus.documents`, `corpus.qa`, `suites.faithfulness.judge.cache` and
 `policy.baseline.result` as absolute paths, because a relative one would resolve against
 the API's working directory, which the worker need not share. A relative path is refused
 with 422, and so is a missing corpus, QA or baseline path, a file in them the server
-cannot read, or a baseline that does not hold the bytes the body's
-`policy.baseline.sha256` names. A directory the server cannot list is skipped without an
+cannot read, a baseline that does not hold the bytes the body's
+`policy.baseline.sha256` names, or a regression rule that budgets only an improvement
+([Gate a run in CI](#gate-a-run-in-ci)). A directory the server cannot list is skipped without an
 error: an unlistable corpus root fails the run in the worker with `produced no chunks`,
 and an unlistable subdirectory lets the run succeed over fewer documents without naming
 the missing ones. The judge cache is checked only for being absolute, since
@@ -1060,10 +1061,10 @@ policy:
 ```
 
 Record the first baseline with a run of a spec that has no `policy.baseline`, then copy
-its `results.json` to the path `policy.baseline.result` names, outside the run's output
-directory: the next `eval` of the spec writes that directory (`results/<name>/` by
-default) again, so a baseline left there is overwritten before it is compared, and the
-policy fails. The baseline path is resolved beside the spec, which records it as an
+its `results.json` to the path `policy.baseline.result` names. The next `eval` of the
+spec writes `results.json` in its output directory (`results/<name>/` by default) again,
+so `eval` refuses a baseline that is that file, before anything runs (exit 2): it would
+be overwritten before it was compared. The baseline path is resolved beside the spec, which records it as an
 absolute path, as it does the corpus paths ([What it keeps](#what-it-keeps)). A `sha256`
 written under `policy.baseline` pins the file across runs: a spec whose baseline holds
 other bytes is refused when it is loaded or posted. Without one, loading the spec
@@ -1080,7 +1081,13 @@ are drawn by `seed`, so runs under different seeds or sample sizes score differe
 questions and are still compared. A line prints both sides as the report shows them and
 the change to four places, and marks two sides the report would call unlike samples (a
 different `n` or exclusion count), `(≠ n 6 vs 5)`, which are still compared; two draws
-of the same size are not marked. A change exactly equal to its budget passes. A
+of the same size are not marked. A change exactly equal to its budget passes. A rule
+that budgets only an improvement is refused before the run (exit 2 from `eval` and
+`submit`, 422 from `POST /runs`): `max_increase` alone on a metric
+[docs/metrics.md](docs/metrics.md) marks higher-is-better, or `max_decrease` alone on a
+lower-is-better one, would pass however far the metric regressed. Both budgets on one
+rule bound both directions and are taken as meant, and a metric with no better
+direction, or one docs/metrics.md does not list, is not checked. A
 candidate with errored units is gated on the worse end of its range, as a value bound
 is, and a baseline with errored units fails the rule, as does a metric missing or
 unmeasured on either side. The metric gates print first: a baseline that cannot be read,

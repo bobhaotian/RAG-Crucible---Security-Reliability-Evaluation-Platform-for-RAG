@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -592,3 +594,26 @@ def test_a_baseline_that_is_not_a_result_raises_baseline_error(
         BaselineError, match=f"baseline.json is not a result this build reads: .*{why}"
     ):
         _regression(tmp_path, _value(0.9), content, max_decrease=0)
+
+
+def test_a_baseline_that_fails_validation_is_described_without_its_values(
+    tmp_path: Path,
+) -> None:
+    """A file named as the baseline by mistake may hold anything, and CI logs
+    the line: pydantic's own text printed each input (`input_value='…'`) over
+    some thirty lines. One line now, naming fields and never what they hold."""
+    secret = "sk-live-THIS-IS-SECRET-1234567890"
+    content = json.dumps({"api_key": secret, "name": secret, "seed": secret}).encode()
+
+    with pytest.raises(BaselineError) as refused:
+        _regression(tmp_path, _value(0.9), content, max_decrease=0)
+
+    message = str(refused.value)
+    assert "\n" not in message
+    assert secret not in message and "SECRET" not in message and "input_value" not in message
+    assert re.search(
+        r"baseline\.json is not a result this build reads: \d+ validation errors "
+        r"\(.+: .+; .+: .+; .+: .+; and \d+ more\)$",
+        message,
+    ), message
+    assert refused.value.__cause__ is None  # the chained error would carry the inputs

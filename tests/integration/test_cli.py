@@ -236,6 +236,44 @@ def test_submit_compares_the_stored_result_with_a_pinned_baseline(
     )
 
 
+def test_submit_attached_to_a_queued_run_reads_its_own_copy_of_the_baseline(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pinned baseline is named by its digest in the run identity, so a spec
+    copied to another folder with its baseline is a duplicate of the queued
+    one, and `submit` attaches to that run. The stored spec records the first
+    folder's path; with that folder gone, the policy read it there and exited
+    1 with `cannot read`, though this command had pinned the same bytes."""
+    monkeypatch.chdir(tmp_path)
+    spec = _eval_spec(tiny_corpus, tmp_path, name="cli-attach-baseline")
+    plain = tmp_path / "plain.yaml"
+    plain.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    assert runner.invoke(app, ["ingest", str(plain)]).exit_code == 0
+    assert runner.invoke(app, ["eval", str(plain), "--out", "first-run"]).exit_code == 0
+    raw = spec.model_dump(mode="json")
+    rule = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on", "max_decrease": 0}
+    raw["policy"] = {"baseline": {"result": "base.json", "metrics": [rule]}}
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "base.json").write_bytes(
+            (tmp_path / "first-run" / "results.json").read_bytes()
+        )
+        (tmp_path / folder / "spec.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    db = str(tmp_path / "attach.db")
+    queued = runner.invoke(app, ["submit", "a/spec.yaml", "--queue-only", "--db", db])
+    assert queued.exit_code == 0, queued.output
+    (tmp_path / "a" / "base.json").unlink()
+
+    attached = runner.invoke(app, ["submit", "b/spec.yaml", "--db", db])
+
+    assert attached.exit_code == 0, attached.output
+    assert "attaching to existing pending run" in attached.output
+    assert len(ResultStore(Path(db)).list_runs()) == 1
+    (line,) = [line for line in attached.stdout.splitlines() if line.startswith("policy ")]
+    assert line.startswith("policy PASS: retrieval/recall@5 [rerank=on]: candidate ")
+    assert "invalid policy baseline" not in attached.stderr
+
+
 def test_submit_queue_only_says_a_worker_does_not_enforce_the_policy(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -285,6 +323,140 @@ def test_submit_refuses_a_baseline_that_changed_after_the_spec_was_loaded(
     )
     assert line.endswith("; nothing was queued")
     assert ResultStore(db_path).list_runs() == []
+
+
+def test_submit_refuses_a_baseline_removed_after_the_spec_was_loaded(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As an edited one is: one error line and nothing queued. It ended in a
+    traceback, since only other bytes raised the error `submit` catches."""
+    monkeypatch.chdir(tmp_path)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("{}", encoding="utf-8")
+    raw = _eval_spec(tiny_corpus, tmp_path, name="cli-removed-baseline").model_dump(mode="json")
+    rule = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on", "max_decrease": 0}
+    raw["policy"] = {"baseline": {"result": "baseline.json", "metrics": [rule]}}
+    spec_path = tmp_path / "removed.yaml"
+    spec_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    db_path = tmp_path / "removed.db"
+    queue = ResultStore.submit_run
+
+    def remove_then_queue(self: ResultStore, spec: RunSpec, *, force: bool = False) -> str:
+        baseline.unlink()
+        return queue(self, spec, force=force)
+
+    monkeypatch.setattr(ResultStore, "submit_run", remove_then_queue)
+    queued = runner.invoke(app, ["submit", str(spec_path), "--queue-only", "--db", str(db_path)])
+
+    assert queued.exit_code == 2, queued.output
+    assert queued.exception is None or isinstance(queued.exception, SystemExit)
+    (line,) = [line for line in queued.stderr.splitlines() if line.startswith("error: ")]
+    assert line.startswith("error: policy.baseline.result not found: ")
+    assert "which policy.baseline.sha256 pins at " in line
+    assert line.endswith("; nothing was queued")
+    assert ResultStore(db_path).list_runs() == []
+
+
+def _baseline_spec_path(
+    tiny_corpus: Path, tmp_path: Path, name: str, result: str, **budget: float
+) -> Path:
+    """A spec, named ``name``, whose one regression rule on recall@5 holds
+    ``budget`` against the baseline at ``result`` (relative to the spec)."""
+    raw = _eval_spec(tiny_corpus, tmp_path, name=name).model_dump(mode="json")
+    rule = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on"} | budget
+    raw["policy"] = {"baseline": {"result": result, "metrics": [rule]}}
+    path = tmp_path / f"{name}.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("out", ["default", "named", "linked"])
+def test_eval_refuses_a_baseline_that_is_the_file_it_writes(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, out: str
+) -> None:
+    """The report is written before the policy is checked, so the run would
+    overwrite its baseline and then fail on other bytes, the baseline lost.
+    Refused before anything runs: no index is needed to say so, and the
+    baseline keeps its bytes. ``results/<name>/`` by default, ``--out``, or a
+    hard link to the file the run writes."""
+    monkeypatch.chdir(tmp_path)
+    name = "cli-own-baseline"
+    out_dir = tmp_path / "results" / name if out == "default" else tmp_path / "elsewhere"
+    out_dir.mkdir(parents=True)
+    (out_dir / "results.json").write_text("the reviewed baseline", encoding="utf-8")
+    result = out_dir / "results.json"
+    if out == "linked":
+        result = tmp_path / "baseline.json"
+        result.hardlink_to(out_dir / "results.json")
+    spec_path = _baseline_spec_path(
+        tiny_corpus, tmp_path, name, str(result.relative_to(tmp_path)), max_decrease=0.02
+    )
+    args = ["eval", str(spec_path)] + ([] if out == "default" else ["--out", str(out_dir)])
+
+    refused = runner.invoke(app, args)
+
+    assert refused.exit_code == 2, refused.output
+    (line,) = [line for line in refused.stderr.splitlines() if line.startswith("error: ")]
+    assert line.startswith("error: policy.baseline.result is the file this run writes, ")
+    assert "would overwrite its baseline before comparing with it" in line
+    assert line.endswith("; nothing was run")
+    assert (out_dir / "results.json").read_text(encoding="utf-8") == "the reviewed baseline"
+    assert not (tmp_path / "artifacts").exists()  # no index was built or read
+
+
+def test_eval_runs_with_a_baseline_beside_its_output(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the file the run writes is refused: a baseline under another name
+    in the output folder is not written over, and is compared."""
+    monkeypatch.chdir(tmp_path)
+    name = "cli-baseline-beside"
+    plain = _eval_spec(tiny_corpus, tmp_path, name=name)
+    plain_path = tmp_path / "plain.yaml"
+    plain_path.write_text(yaml.safe_dump(plain.model_dump(mode="json")), encoding="utf-8")
+    assert runner.invoke(app, ["ingest", str(plain_path)]).exit_code == 0
+    out_dir = tmp_path / "out"
+    first = runner.invoke(app, ["eval", str(plain_path), "--out", str(out_dir)])
+    assert first.exit_code == 0, first.output
+    (out_dir / "baseline.json").write_bytes((out_dir / "results.json").read_bytes())
+    spec_path = _baseline_spec_path(
+        tiny_corpus, tmp_path, name, "out/baseline.json", max_decrease=0.0
+    )
+
+    again = runner.invoke(app, ["eval", str(spec_path), "--out", str(out_dir)])
+
+    assert again.exit_code == 0, again.output
+    (line,) = [line for line in again.stdout.splitlines() if line.startswith("policy ")]
+    assert line.startswith("policy PASS: retrieval/recall@5 [rerank=on]: candidate ")
+    assert line.endswith("delta +0.0000")
+
+
+@pytest.mark.parametrize("command", ["eval", "submit"])
+def test_a_regression_budget_on_the_improving_side_alone_is_refused_before_a_run(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """recall@5 is higher-is-better, so `max_increase` alone budgets only an
+    improvement and would pass any regression. Exit 2 with one error line,
+    before an index is read or a run queued."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "baseline.json").write_text("{}", encoding="utf-8")
+    spec_path = _baseline_spec_path(
+        tiny_corpus, tmp_path, "cli-wrong-way", "baseline.json", max_increase=0.02
+    )
+    db_path = tmp_path / "wrong-way.db"
+    args = [command, str(spec_path)] + (["--db", str(db_path)] if command == "submit" else [])
+
+    refused = runner.invoke(app, args)
+
+    assert refused.exit_code == 2, refused.output
+    (line,) = [line for line in refused.stderr.splitlines() if line.startswith("error: ")]
+    assert line == (
+        "error: policy.baseline.metrics budgets only an improvement: retrieval/recall@5 "
+        "[rerank=on] is higher-is-better, so a regression is a decrease, and the rule sets "
+        "only max_increase. Set the other budget, or both to bound both directions"
+    )
+    assert not (tmp_path / "artifacts").exists()
+    assert not db_path.exists() or ResultStore(db_path).list_runs() == []
 
 
 @pytest.mark.parametrize("queue_only", [True, False], ids=["queue-only-pending", "succeeded"])

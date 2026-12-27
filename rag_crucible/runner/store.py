@@ -793,10 +793,13 @@ class ResultStore:
         one.
 
         Raises ``MissingQuestionsError`` for a spec whose suites need questions
-        it does not supply. That is a runnability check, not a schema rule (the
-        spec validates), made here so such a run is never queued.
+        it does not supply, and ``BudgetDirectionError`` for a baseline
+        regression rule that budgets only an improvement. Those are
+        runnability checks, not schema rules (the spec validates), made here
+        so such a run is never queued.
         """
         spec.require_questions()
+        spec.require_budget_directions()
         spec = spec.with_content_digests()
         spec_hash = spec.spec_hash()
         spec_json = spec.canonical_json()
