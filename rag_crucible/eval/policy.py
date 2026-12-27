@@ -222,24 +222,21 @@ def _read_baseline(pinned: BaselinePolicy) -> EvalRunResult:
     # nested past the parser's depth (RecursionError); a shape the migration
     # chain cannot walk (TypeError, AttributeError, KeyError); or one the
     # model refuses (ValidationError; any other ValueError, as a decode error
-    # is). None of these errors' own text is printed, and none is chained:
-    # each can quote the file, and CI logs the line.
+    # is); or whatever else a validator raises, which pydantic lets through
+    # unless it is a ValueError (an OverflowError, over a count too large for
+    # a float). No error's own text is printed, and none is chained: each can
+    # quote the file, and CI logs the line.
     try:
         return load_result_json(content.decode("utf-8"))
-    except (
-        ValidationError,
-        ResultSchemaError,
-        RecursionError,
-        TypeError,
-        AttributeError,
-        KeyError,
-        ValueError,
-    ) as exc:
+    except Exception as exc:
         why = _unreadable(content, exc)
     raise BaselineError(f"{path} is not a result this build reads: {why}")
 
 
 _JSON_NAMES = {list: "array", str: "string", int: "number", float: "number", bool: "boolean"}
+# A newer schema's version is printed, to say what to upgrade past. One this
+# large is no version, and its digits are the file's.
+_LARGEST_VERSION_SHOWN = 1_000_000
 
 
 def _unreadable(content: bytes, exc: Exception) -> str:
@@ -250,7 +247,8 @@ def _unreadable(content: bytes, exc: Exception) -> str:
     the tag it did not know, and the reader's own ``schema_version must be an
     integer, got 'x'`` the version. So the error picks the sentence and
     supplies none of its words. The one thing of the file's that can appear
-    is an integer ``schema_version`` newer than this build reads."""
+    is an integer ``schema_version`` newer than this build reads, and below
+    a million."""
     if isinstance(exc, ValidationError):
         return _refusals(exc)
     if isinstance(exc, UnicodeDecodeError):
@@ -265,7 +263,7 @@ def _unreadable(content: bytes, exc: Exception) -> str:
         if not isinstance(raw, dict):
             return f"it holds a JSON {_JSON_NAMES.get(type(raw), 'null')}, not an object"
         version = raw.get("schema_version")
-        if isinstance(version, int) and version > RESULT_SCHEMA_VERSION:
+        if isinstance(version, int) and RESULT_SCHEMA_VERSION < version < _LARGEST_VERSION_SHOWN:
             return (
                 f"a newer version wrote it (result schema {version}; this build reads up "
                 f"to {RESULT_SCHEMA_VERSION}). Upgrade rag-crucible to read it"
