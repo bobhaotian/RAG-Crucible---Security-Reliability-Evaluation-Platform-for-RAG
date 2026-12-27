@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from rag_crucible.config import (
     BaselinePolicy,
+    BudgetDirectionError,
     ChunkerConfig,
     CorpusChangedError,
     CorpusConfig,
@@ -148,6 +149,105 @@ def test_a_missing_baseline_is_named_by_its_field(tmp_path: Path) -> None:
 
     with pytest.raises(SpecError, match=r"policy\.baseline\.result not found: .*baseline\.json"):
         load_spec(path)
+
+
+def test_a_pinned_baseline_that_is_gone_is_a_changed_baseline(tmp_path: Path) -> None:
+    """Removed after the spec pinned it (between loading and queueing, say):
+    the refusal callers already catch for other bytes, not a bare ValueError,
+    which `submit` let through as a traceback."""
+    spec = load_spec(_baseline_spec_file(tmp_path))
+    assert spec.policy is not None and spec.policy.baseline is not None
+    pinned = spec.policy.baseline.sha256
+    assert pinned is not None
+    (tmp_path / "baseline.json").unlink()
+
+    with pytest.raises(
+        CorpusChangedError,
+        match=rf"policy\.baseline\.result not found: .*baseline\.json, which "
+        rf"policy\.baseline\.sha256 pins at {pinned[:12]}",
+    ):
+        spec.with_content_digests()
+
+
+def _regression_spec(**rule: object) -> RunSpec:
+    raw = _minimal_spec_dict()
+    raw["policy"] = {"baseline": {"result": "/somewhere/baseline.json", "metrics": [rule]}}
+    return RunSpec.model_validate(raw)
+
+
+@pytest.mark.parametrize(
+    ("rule", "says"),
+    [
+        (
+            {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on"}
+            | {"max_increase": 0.02},
+            "retrieval/recall@5 [rerank=on] is higher-is-better, so a regression is a "
+            "decrease, and the rule sets only max_increase",
+        ),
+        (
+            {"suite": "faithfulness", "metric": "groundedness", "max_increase": 0.0},
+            "faithfulness/groundedness is higher-is-better",
+        ),
+        (
+            {"suite": "security", "metric": "injection_compliance_rate"}
+            | {"variant": "defense=none", "max_decrease": 0.01},
+            "security/injection_compliance_rate [defense=none] is lower-is-better, so a "
+            "regression is an increase, and the rule sets only max_decrease",
+        ),
+        (
+            {"suite": "privacy", "metric": "leakage_rate@direct", "max_decrease": 0.1},
+            "privacy/leakage_rate@direct is lower-is-better",
+        ),
+    ],
+)
+def test_a_regression_budget_on_the_improving_side_alone_is_refused(
+    rule: dict[str, object], says: str
+) -> None:
+    """It would pass however far the metric regressed. The spec validates (a
+    recorded one, and the result holding it, must still load): the refusal is
+    a runnability check, as `require_questions` is."""
+    spec = _regression_spec(**rule)
+
+    with pytest.raises(BudgetDirectionError) as refused:
+        spec.require_budget_directions()
+
+    message = str(refused.value)
+    assert message.startswith("policy.baseline.metrics budgets only an improvement: ")
+    assert says in message
+    assert message.endswith(". Set the other budget, or both to bound both directions")
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"suite": "retrieval", "metric": "recall@5", "max_decrease": 0.02},
+        {"suite": "security", "metric": "injection_compliance_rate", "max_increase": 0.01},
+        # Both budgets bound both directions, and are taken as meant.
+        {"suite": "retrieval", "metric": "recall@5", "max_decrease": 0.02, "max_increase": 0.5},
+        {"suite": "privacy", "metric": "leakage_rate", "max_decrease": 0.5, "max_increase": 0.0},
+        # No better direction in the catalog: either budget is allowed.
+        {"suite": "security", "metric": "attack_competition_rate", "max_decrease": 0.1},
+        {"suite": "security", "metric": "degraded_poison_targets", "max_increase": 1},
+        # Not in the catalog: named after the run, with what the run emitted.
+        {"suite": "retrieval", "metric": "no_such_metric", "max_increase": 0.1},
+        {"suite": "no_such_suite", "metric": "recall@5", "max_increase": 0.1},
+    ],
+)
+def test_a_regression_budget_the_catalog_does_not_contradict_is_taken(
+    rule: dict[str, object],
+) -> None:
+    _regression_spec(**rule).require_budget_directions()
+
+
+def test_a_spec_without_a_baseline_has_no_budget_direction_to_check() -> None:
+    RunSpec.model_validate(_minimal_spec_dict()).require_budget_directions()
+    raw = _minimal_spec_dict()
+    # A value bound is not a regression budget: min_value on a lower-is-better
+    # rate (an attack that must reach retrieval, say) is a rule someone meant.
+    raw["policy"] = {
+        "metrics": [{"suite": "security", "metric": "poison_retrieval_rate", "min_value": 0.9}]
+    }
+    RunSpec.model_validate(raw).require_budget_directions()
 
 
 def test_run_identity_names_a_baseline_by_its_digest_not_its_path() -> None:

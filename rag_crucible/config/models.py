@@ -42,6 +42,11 @@ class CorpusChangedError(ValueError):
     the spec was pinned to."""
 
 
+class BudgetDirectionError(ValueError):
+    """A baseline regression rule budgets only the change the metric catalog
+    calls an improvement, so it could never fail on a regression."""
+
+
 class MissingQuestionsError(ValueError):
     """A configured suite needs questions and the spec supplies no ``corpus.qa``."""
 
@@ -934,8 +939,8 @@ class RunSpec(StrictConfig):
         A policy baseline is pinned too, but a ``policy.baseline.sha256`` the
         spec already gives (written in its YAML, in a ``POST /runs`` body, or
         pinned when it was loaded) is checked against the file, not replaced:
-        ``CorpusChangedError`` when the file holds other bytes. ``ValueError``
-        when there is no file."""
+        ``CorpusChangedError`` when the file holds other bytes, or is gone.
+        ``ValueError`` when there is no file and no ``sha256`` either."""
         return self._with_corpus_digests().model_copy(update={"policy": self._pinned_policy()})
 
     def _with_corpus_digests(self) -> RunSpec:
@@ -954,7 +959,15 @@ class RunSpec(StrictConfig):
             return policy
         baseline = policy.baseline
         if not baseline.result.is_file():
-            raise ValueError(f"policy.baseline.result not found: {baseline.result}")
+            missing = f"policy.baseline.result not found: {baseline.result}"
+            if baseline.sha256 is not None:
+                # Pinned, then removed (between loading the spec and queueing
+                # it, say): the same refusal as other bytes, which callers
+                # catch, not a bare ValueError.
+                raise CorpusChangedError(
+                    f"{missing}, which policy.baseline.sha256 pins at {baseline.sha256[:12]}"
+                )
+            raise ValueError(missing)
         found = _file_digest(baseline.result)
         if baseline.sha256 is not None and baseline.sha256 != found:
             raise CorpusChangedError(
@@ -1071,6 +1084,51 @@ class RunSpec(StrictConfig):
                 )
         if errors:
             raise InvalidPolicySelectorError("invalid policy selectors:\n" + "\n".join(errors))
+
+    def require_budget_directions(self) -> None:
+        """Raise ``BudgetDirectionError`` when a baseline regression rule
+        budgets only the wrong direction for its metric: ``max_increase``
+        alone on a metric the catalog marks higher-is-better, or
+        ``max_decrease`` alone on a lower-is-better one. Such a rule passes
+        however far the metric regresses and can fail only on an improvement.
+
+        A rule with both budgets bounds both directions and is taken as
+        meant. A metric the catalog does not list (``definition_for``) or
+        marks ``neither`` is not checked: a selector no run emits fails after
+        the run, named with what the run emitted.
+
+        A runnability check, as ``require_questions`` is, not a schema rule:
+        the spec validates, so a recorded spec, and the result that holds it,
+        still load. Callers run it before anything is built or queued.
+        """
+        policy = self.policy
+        if policy is None or policy.baseline is None:
+            return
+        # Imported here: the catalog's own imports reach this module.
+        from rag_crucible.eval.catalog import definition_for
+
+        wrong = []
+        for rule in policy.baseline.metrics:
+            definition = definition_for(rule.suite, rule.metric)
+            if definition is None:
+                continue
+            label = f"{rule.suite}/{rule.metric}" + (f" [{rule.variant}]" if rule.variant else "")
+            if definition.better == "higher" and rule.max_decrease is None:
+                wrong.append(
+                    f"{label} is higher-is-better, so a regression is a decrease, "
+                    "and the rule sets only max_increase"
+                )
+            elif definition.better == "lower" and rule.max_increase is None:
+                wrong.append(
+                    f"{label} is lower-is-better, so a regression is an increase, "
+                    "and the rule sets only max_decrease"
+                )
+        if wrong:
+            raise BudgetDirectionError(
+                "policy.baseline.metrics budgets only an improvement: "
+                + "; ".join(wrong)
+                + ". Set the other budget, or both to bound both directions"
+            )
 
     def ingest_fingerprint(self) -> str:
         """Hash of everything that shapes the index (corpus, filters, chunker,

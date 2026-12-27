@@ -1,12 +1,48 @@
 [project]
 name = "rag-crucible"
-version = "0.1.1"
+version = "0.2.0"
 description = "Security, faithfulness, and privacy evaluation platform for RAG pipelines"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Haotian (Bob) Bao" }]
+authors = [
+    { name = "Haotian (Bob) Bao" },
+    { name = "Kevin Zhu" },
+]
+keywords = [
+    "rag",
+    "retrieval-augmented-generation",
+    "rag-evaluation",
+    "llm",
+    "llm-evaluation",
+    "llm-security",
+    "prompt-injection",
+    "data-poisoning",
+    "red-teaming",
+    "privacy",
+    "evaluation",
+    "security",
+]
+# No license classifier: `license` above is the SPDX expression, which replaces
+# it. No "OS Independent": CI runs Ubuntu, and the suite is run on macOS by hand.
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Security",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
 dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",

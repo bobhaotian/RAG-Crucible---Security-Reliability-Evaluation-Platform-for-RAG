@@ -596,7 +596,10 @@ FastAPI, thin layer over the runner and store:
 `suites.faithfulness.judge.cache` or `policy.baseline.result` is relative (it would
 resolve against the API's working directory, not the worker's), or whose corpus, QA or
 baseline path is missing or holds a file the server cannot read, or whose baseline does
-not hold the bytes its `policy.baseline.sha256` names. A directory the server cannot
+not hold the bytes its `policy.baseline.sha256` names, or whose baseline regression rule
+budgets only an improvement (`RunSpec.require_budget_directions`: `max_increase` alone
+on a metric the catalog marks higher-is-better, or `max_decrease` alone on a
+lower-is-better one). A directory the server cannot
 list is skipped without an error, so the check does not cover it: an unlistable corpus
 root fails the run in the worker with `produced no chunks`, and an unlistable
 subdirectory lets the run succeed over fewer documents without naming them (naming

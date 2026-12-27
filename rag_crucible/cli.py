@@ -75,6 +75,7 @@ import yaml
 
 from rag_crucible import __version__
 from rag_crucible.config import (
+    BudgetDirectionError,
     CorpusChangedError,
     InvalidPolicySelectorError,
     MissingQuestionsError,
@@ -174,6 +175,10 @@ app = typer.Typer(
     help="Security, faithfulness, and privacy evaluation for RAG pipelines.",
     no_args_is_help=True,
     add_completion=False,
+    # A traceback never prints local variables: they hold whatever the command
+    # was reading (a corpus chunk, a baseline file's text, a provider's reply),
+    # and CI logs stderr. Typer printed them by default before 0.23.
+    pretty_exceptions_show_locals=False,
 )
 
 SpecPathArg = Annotated[Path, typer.Argument(help="Path to a RunSpec YAML file")]
@@ -430,9 +435,33 @@ def _require_runnable_suites_or_exit(spec: RunSpec) -> None:
     try:
         spec.require_questions()
         spec.require_policy_selectors()
-    except (MissingQuestionsError, InvalidPolicySelectorError) as exc:
+        spec.require_budget_directions()
+    except (MissingQuestionsError, InvalidPolicySelectorError, BudgetDirectionError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
+
+
+def _refuse_baseline_in_output(spec: RunSpec, out_dir: Path) -> None:
+    """Exit 2, before anything runs, when ``policy.baseline.result`` is the
+    ``results.json`` this run writes: the report is written before the policy
+    is checked, so the run would overwrite its baseline and then fail the
+    comparison (other bytes than the spec pinned), with the baseline lost."""
+    baseline = spec.policy.baseline if spec.policy is not None else None
+    if baseline is None:
+        return
+    written = out_dir / "results.json"
+    same = baseline.result.resolve() == written.resolve()
+    if not same and written.exists():
+        with contextlib.suppress(OSError):
+            same = baseline.result.samefile(written)  # a hard link to it
+    if same:
+        typer.echo(
+            f"error: policy.baseline.result is the file this run writes, {written}: the run "
+            "would overwrite its baseline before comparing with it. Copy the baseline out of "
+            f"{out_dir}, or give this run another --out; nothing was run",
+            err=True,
+        )
+        raise typer.Exit(code=2)
 
 
 def _load_index_or_exit(spec: RunSpec) -> tuple[VectorIndex, IndexMeta]:
@@ -597,11 +626,14 @@ def eval_command(
     disclosure, imports your code, checks what it imports, runs the isolation
     probe, and then the suites on your own system.
 
-    A spec's ``policy`` selectors are checked against the configured suites
-    and metric catalog before a run (exit 2 for impossible selectors).
-    The gates are checked once the report is written; a failed gate exits 1."""
+    A spec's ``policy`` is checked once the report is written, and a failed
+    gate exits 1. Refused before anything runs (exit 2): a selector that
+    names no metric of a configured suite, a pinned baseline that is the
+    ``results.json`` this run writes, and a regression rule that budgets
+    only an improvement."""
     spec = _load_spec_or_exit(spec_path, "eval")
     _require_runnable_suites_or_exit(spec)
+    _refuse_baseline_in_output(spec, out if out is not None else Path("results") / spec.name)
     if spec.target is not None:
         _refuse_allow_store_for_connected(spec, allow_store)
         _eval_target(
@@ -832,14 +864,24 @@ def _say_gates(checks: Sequence[PolicyCheck]) -> None:
         typer.echo(f"policy {'PASS' if check.passed else 'FAIL'}: {check.message}")
 
 
-def _enforce_stored_policy(store: ResultStore, run_id: str) -> None:
+def _enforce_stored_policy(store: ResultStore, run_id: str, submitted: RunSpec) -> None:
     """``_enforce_policy`` for a stored run: the policy its stored spec
     records, against the metrics the store holds for it, by suite. A spec with
     no policy reads no result back, so a submit without one exits as it did
-    before gates."""
+    before gates.
+
+    The baseline is read where ``submitted``, the spec this command loaded,
+    names it. A run this command attached to was queued from another spec
+    file of the same identity, and the identity names a pinned baseline by
+    its digest, not its path: the stored spec may record a path that is gone
+    by now, while this command pinned the same bytes at its own."""
     spec = json.loads(store.get_spec_json(run_id))
     if spec.get("policy") is None:
         return
+    mine = submitted.policy.baseline if submitted.policy is not None else None
+    stored = spec["policy"].get("baseline") if isinstance(spec["policy"], dict) else None
+    if mine is not None and isinstance(stored, dict) and stored.get("sha256") == mine.sha256:
+        stored["result"] = str(mine.result)
     stored = store.get_results(run_id)
     emitted: dict[str, list[Metric]] = {suite.suite: [] for suite in stored.suites}
     for metric in stored.metrics:
@@ -1562,7 +1604,7 @@ def submit(
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
     typer.echo("succeeded")
-    _enforce_stored_policy(store, run_id)
+    _enforce_stored_policy(store, run_id, spec)
 
 
 def _submit_or_exit(store: ResultStore, spec: RunSpec, *, force: bool = False) -> str:
@@ -1666,7 +1708,7 @@ def _submit_target(
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
     typer.echo("succeeded")
-    _enforce_stored_policy(store, run_id)
+    _enforce_stored_policy(store, run_id, spec)
 
 
 QUEUED_RAW_REFUSAL = (
