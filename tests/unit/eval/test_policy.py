@@ -589,6 +589,11 @@ def test_errored_units_the_gate_cannot_bound_fail_closed(tmp_path: Path) -> None
             "Upgrade rag-crucible to read it",
         ),
         (b'{"schema_version": -3}', "its schema_version is not one this build reads"),
+        pytest.param(
+            b'{"schema_version": ' + b"9" * 360 + b"}",
+            "its schema_version is not one this build reads",
+            id="a-version-too-long-to-be-one",
+        ),
         (b'{"suites": 5}', r"it does not have a result's shape \(TypeError while reading it\)"),
         (b'{"name": "x"}', r"\d+ validation errors \(missing: .+\)"),
         pytest.param(
@@ -633,6 +638,43 @@ def test_a_baseline_that_fails_validation_is_described_without_its_values(
         message,
     ), message
     assert refused.value.__cause__ is None  # the chained error would carry the inputs
+
+
+def test_a_baseline_a_validator_cannot_compute_over_is_refused_on_one_line(
+    tmp_path: Path,
+) -> None:
+    """Pydantic turns a validator's ``ValueError`` into a validation error and
+    lets anything else through: a paired comparison's ``family_size`` too
+    large for a float raises ``OverflowError`` from ``family_size * p_exact``.
+    That escaped as a traceback, which Typer before 0.23 printed with the
+    file's text among its local variables."""
+    raw = json.loads(
+        (ROOT / "results/defense-comparison/01M8RJ4WCYSHXCX2GBKBDHERKQ/results.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    raw["started_at"] = "ZZMARKERZZ-sk-live-SECRET"
+
+    def enlarge(node: object) -> bool:
+        if isinstance(node, dict):
+            if "family_size" in node:
+                node["family_size"] = 10**400
+                return True
+            return any(enlarge(value) for value in node.values())
+        return isinstance(node, list) and any(enlarge(value) for value in node)
+
+    assert enlarge(raw)
+
+    with pytest.raises(BaselineError) as refused:
+        _regression(tmp_path, _value(0.9), json.dumps(raw).encode(), max_decrease=0)
+
+    message = str(refused.value)
+    assert message.endswith(
+        "is not a result this build reads: it does not have a result's shape "
+        "(OverflowError while reading it)"
+    )
+    assert "ZZMARKERZZ" not in message and "\n" not in message
+    assert refused.value.__cause__ is None and refused.value.__context__ is None
 
 
 def _smoke_result() -> dict[str, Any]:
