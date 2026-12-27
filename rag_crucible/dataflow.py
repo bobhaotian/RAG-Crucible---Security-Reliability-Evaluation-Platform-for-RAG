@@ -89,7 +89,7 @@ from rag_crucible.providers.openai_provider import openai_base_url
 from rag_crucible.targets.sdkscan import SdkScan, tracing_variables
 
 Locality = Literal["in_process", "loopback", "private_network", "remote", "unknown"]
-Command = Literal["ingest", "query", "eval", "submit", "worker", "serve", "scan", "validate"]
+Command = Literal["ingest", "query", "eval", "submit", "worker", "serve", "scan"]
 _Phase = Literal["ingest", "query", "eval"]
 
 IN_PROCESS = "in-process"
@@ -104,7 +104,6 @@ _PHASES: dict[Command, tuple[_Phase, ...]] = {
     "ingest": ("ingest",),
     "query": ("query",),
     "eval": ("eval",),
-    "validate": ("eval",),
     "submit": ("ingest", "eval"),
     "worker": ("ingest", "eval"),
     "serve": ("ingest", "query"),
@@ -161,7 +160,7 @@ TARGET_CONNECTED = (
     "submit only ask questions; {command} runs Crucible's own pipeline, which this spec does "
     "not configure"
 )
-_TARGET_COMMANDS: frozenset[str] = frozenset({"eval", "scan", "submit", "worker", "validate"})
+_TARGET_COMMANDS: frozenset[str] = frozenset({"eval", "scan", "submit", "worker"})
 
 _HUB_DEFAULT_ENDPOINT = "https://huggingface.co"
 _PRIVATE_NETWORKS = tuple(
