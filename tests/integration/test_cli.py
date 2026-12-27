@@ -230,10 +230,7 @@ def test_submit_compares_the_stored_result_with_a_pinned_baseline(
     assert "succeeded" in unread.stdout.splitlines()
     (line,) = [line for line in unread.stderr.splitlines() if "policy baseline" in line]
     assert line.startswith("error: invalid policy baseline: ")
-    assert line.endswith(
-        "is not a result this build reads: result is not valid JSON: "
-        "Expecting value: line 1 column 1 (char 0)"
-    )
+    assert line.endswith("is not a result this build reads: it is not JSON")
 
 
 def test_submit_attached_to_a_queued_run_reads_its_own_copy_of_the_baseline(
