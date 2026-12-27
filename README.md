@@ -827,6 +827,12 @@ the database records and portable report bundle:
 rag-crucible submit specs/demo.yaml
 ```
 
+During evaluation, Ctrl-C, SIGTERM and SIGHUP (where available) stop the CLI
+and mark its active run failed with an interruption message. Stopping a
+`submit` command that is waiting on another worker leaves that worker's run
+alone. SIGKILL and power loss prevent cleanup and can leave a run marked
+`running`.
+
 For asynchronous service use, keep a worker running and opt into queue-only submission.
 The HTTP API is always asynchronous and therefore also requires the worker service:
 
@@ -1049,6 +1055,15 @@ exits 1 after the report is written, so CI keeps the exact evidence that failed 
 A missing or unmeasured metric fails closed, and a missing one's line names the variants
 the run did emit under that name; a spec with no `policy` keeps the existing exit behavior.
 `min_value`, `max_value`, and `min_n` may be combined in one rule.
+
+Before a run starts, `eval`, `submit` (including `--queue-only`) and
+`POST /runs` check both absolute and baseline policy selectors against the metric
+catalog and the spec's configured suites. An unknown suite, an unconfigured suite
+or a metric name not emitted by the current catalog is refused (exit 2 or HTTP 422)
+with every invalid rule reported together and a short list of closest catalog names
+or patterns to help correct each selector. No inference is run or queued.
+Variants and cutoffs that depend on the run, missing or unmeasured values, and
+threshold or baseline comparisons are still checked on the completed result.
 
 Variants are per metric, and [docs/metrics.md](docs/metrics.md) lists each one's:
 `defense=<name>` on most security and privacy rates, `rerank=on` or `rerank=off` for
