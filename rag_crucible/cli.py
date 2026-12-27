@@ -1609,10 +1609,14 @@ def submit(
     typer.echo("running evaluation…")
     # Acknowledged above. A background worker that claims the run first
     # applies its own policy instead, and writes its report minimal.
-    with _run_signals():
-        row = asyncio.run(
-            execute_or_wait_for_run(store, run_id, assume_yes=True, retain=retain.value)
-        )
+    try:
+        with _run_signals():
+            row = asyncio.run(
+                execute_or_wait_for_run(store, run_id, assume_yes=True, retain=retain.value)
+            )
+    except KeyboardInterrupt:  # Ctrl-C, SIGTERM or SIGHUP: exits 130
+        _say_interrupted(store, run_id)
+        raise
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
@@ -1623,6 +1627,15 @@ def submit(
         raise typer.Exit(code=1)
     typer.echo("succeeded")
     _enforce_stored_policy(store, run_id, spec)
+
+
+def _say_interrupted(store: ResultStore, run_id: str) -> None:
+    """Say that this process's interrupted run is stored as failed. Silent when
+    the run is another worker's, which the interruption leaves alone."""
+    stopped = store.get_run(run_id)
+    if stopped.status == "failed" and stopped.error == INTERRUPTED:
+        typer.echo("", err=True)  # after the ^C or ^D the terminal echoed
+        typer.echo(f"run {run_id} is stored as failed, interrupted", err=True)
 
 
 def _submit_or_exit(store: ResultStore, spec: RunSpec, *, force: bool = False) -> str:
@@ -1713,10 +1726,7 @@ def _submit_target(
         typer.echo(f"run {run_id} is stored as failed, with this reason", err=True)
         raise typer.Exit(code=2 if isinstance(exc, TargetLoadError) else 1) from exc
     except KeyboardInterrupt:  # Ctrl-C, or Ctrl-D at a question: exits 130
-        stopped = store.get_run(run_id)
-        if stopped.status == "failed" and stopped.error == INTERRUPTED:
-            typer.echo("", err=True)  # after the ^C or ^D the terminal echoed
-            typer.echo(f"run {run_id} is stored as failed, interrupted", err=True)
+        _say_interrupted(store, run_id)
         raise
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():

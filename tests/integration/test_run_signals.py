@@ -12,6 +12,8 @@ import pytest
 from rag_crucible.runner.store import ResultStore
 from rag_crucible.runner.worker import INTERRUPTED
 
+SPEC = Path(__file__).resolve().parents[2] / "specs" / "smoke-fake.yaml"
+
 # Pause only the expensive index build. The CLI, claim and failure path are real.
 _CHILD = """
 import asyncio
@@ -39,13 +41,17 @@ def test_interrupted_run(tmp_path: Path, command: str, signame: str) -> None:
     ready = tmp_path / "ready"
     env = {**os.environ, "RAG_CRUCIBLE_ARTIFACTS_DIR": str(tmp_path / "artifacts")}
     cli = [sys.executable, "-c", _CHILD, str(ready)]
-    submit = ["submit", "specs/smoke-fake.yaml", "--db", str(db)]
+    submit = ["submit", str(SPEC), "--db", str(db)]
     if command == "worker":
-        subprocess.run([*cli, *submit, "--queue-only"], env=env, check=True, timeout=30)
+        subprocess.run(
+            [*cli, *submit, "--queue-only"], env=env, cwd=tmp_path, check=True, timeout=30
+        )
         args = ["worker", "--once", "--db", str(db)]
     else:
         args = submit
-    with subprocess.Popen([*cli, *args], env=env) as child:
+    with subprocess.Popen(
+        [*cli, *args], env=env, cwd=tmp_path, stderr=subprocess.PIPE, text=True
+    ) as child:
         try:
             deadline = time.monotonic() + 30
             while not ready.exists():
@@ -56,13 +62,17 @@ def test_interrupted_run(tmp_path: Path, command: str, signame: str) -> None:
             (run,) = store.list_runs()
             assert run.status == "running"
             child.send_signal(getattr(signal, signame))
-            assert child.wait(timeout=10) != 0
+            _, stderr = child.communicate(timeout=10)
+            assert child.returncode != 0
         finally:
             if child.poll() is None:
                 child.kill()
     stopped = store.get_run(run.id)
     assert stopped.status == "failed"
     assert stopped.error == INTERRUPTED
+    # `submit` says what became of its run; nothing was written beside the database.
+    assert (f"run {run.id} is stored as failed, interrupted" in stderr) is (command == "submit")
+    assert not (tmp_path / "results").exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX process signals")
