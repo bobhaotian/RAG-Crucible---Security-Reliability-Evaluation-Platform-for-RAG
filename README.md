@@ -1378,6 +1378,21 @@ the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09; the tag `v0.1.1` pu
 - Privacy leakage is measured with the deterministic `pii_filter` defense (an
   ingestion-time redactor); the broader settings sweep (top_k, chunk size,
   temperature) is done at the dashboard level by comparing runs, not in one run.
+- **Corpus size has been measured only up to 20k chunks.** `embed_chunks`
+  (`rag_crucible/ingest/build.py`) collects every chunk and its vector in one list
+  before the index is written, so memory is linear in the corpus, and it awaits one
+  batch at a time (serial for a hosted embedder). Measured with the `fake` embedder
+  (no model, so this is the tool's own cost) by `scripts/measure_corpus_scale.py` on
+  Linux 7.0.0-1013-oracle (aarch64, 2 cores, 11.6 GiB RAM):
+
+  | docs | chunks indexed | ingest wall time | retrieval-only eval wall time | peak RSS (process) |
+  |---:|---:|---:|---:|---:|
+  | 1000 | 1000 | 2.17 s | 1.66 s | 81.9 MiB |
+  | 5000 | 5000 | 10.24 s | 5.42 s | 111.4 MiB |
+  | 20000 | 20000 | 57.06 s | 91.43 s | 221.8 MiB |
+
+  Re-run: `uv run python scripts/measure_corpus_scale.py --sizes 1000 5000 20000`.
+  The largest corpus run here was 20k chunks; nothing larger is claimed.
 - **The Cohere/OpenAI providers and the Qdrant server path are verified by unit and
   in-memory tests** (mocked SDK clients; qdrant-client's in-memory mode) and by a
   successful strict dashboard build — but not against live hosted APIs or a running
