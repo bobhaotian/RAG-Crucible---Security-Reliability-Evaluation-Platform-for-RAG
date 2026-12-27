@@ -64,6 +64,7 @@ from rag_crucible.api.schemas import (
 from rag_crucible.config import (
     BudgetDirectionError,
     CorpusChangedError,
+    InvalidPolicySelectorError,
     MissingQuestionsError,
     RunSpec,
     load_spec,
@@ -218,7 +219,8 @@ def create_app(
             raise HTTPException(status_code=422, detail="spec configures no `suites:`")
         try:
             spec.require_questions()
-        except MissingQuestionsError as exc:
+            spec.require_policy_selectors()
+        except (MissingQuestionsError, InvalidPolicySelectorError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         relative = _relative_paths(spec)
         if relative:

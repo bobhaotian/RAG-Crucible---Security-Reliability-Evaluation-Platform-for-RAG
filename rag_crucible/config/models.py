@@ -15,6 +15,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Mapping
+from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, Literal
 
@@ -52,6 +53,10 @@ class MissingQuestionsError(ValueError):
     def __init__(self, suites: tuple[str, ...]) -> None:
         self.suites = suites
         super().__init__(f"selected suites need questions ({', '.join(suites)}); provide corpus.qa")
+
+
+class InvalidPolicySelectorError(ValueError):
+    """A policy selects a suite or metric the configured run cannot emit."""
 
 
 class StrictConfig(BaseModel):
@@ -1024,6 +1029,61 @@ class RunSpec(StrictConfig):
         missing = tuple(name for name in needing if getattr(self.suites, name) is not None)
         if missing:
             raise MissingQuestionsError(missing)
+
+    def require_policy_selectors(self) -> None:
+        """Reject selectors that cannot name a metric of a configured suite.
+
+        This is a runnability check, not schema validation: recorded specs
+        must still load. The catalog knows names, including patterns, but
+        not every variant or cutoff a particular run will emit. Those and
+        measurement-dependent checks stay with the completed result.
+        """
+        if self.policy is None:
+            return
+
+        # The evaluation package itself imports config.
+        from rag_crucible.eval.catalog import CATALOG, definition_for
+
+        names_by_suite: dict[str, list[str]] = {}
+        for definition in CATALOG:
+            if definition.retired_in is None:
+                names_by_suite.setdefault(definition.suite, []).append(definition.name)
+
+        rules: list[tuple[str, MetricPolicy | MetricRegression]] = [
+            (f"policy.metrics[{i}]", rule) for i, rule in enumerate(self.policy.metrics)
+        ]
+        if self.policy.baseline is not None:
+            rules.extend(
+                (f"policy.baseline.metrics[{i}]", rule)
+                for i, rule in enumerate(self.policy.baseline.metrics)
+            )
+
+        errors: list[str] = []
+        for location, rule in rules:
+            selector = f"{location}: {rule.suite}/{rule.metric}"
+            if rule.suite not in names_by_suite:
+                available = ", ".join(sorted(names_by_suite))
+                errors.append(
+                    f"{selector}: unknown suite {rule.suite!r}; catalog suites: {available}"
+                )
+                continue
+            names = ", ".join(
+                get_close_matches(rule.metric, sorted(names_by_suite[rule.suite]), n=5, cutoff=0)
+            )
+            if self.suites is None or getattr(self.suites, rule.suite) is None:
+                errors.append(
+                    f"{selector}: suite {rule.suite!r} is not configured; "
+                    f"closest catalog metric names/patterns: {names}"
+                )
+                continue
+            matched = definition_for(rule.suite, rule.metric)
+            if matched is None or matched.retired_in is not None:
+                errors.append(
+                    f"{selector}: unknown metric for the current catalog; "
+                    f"closest catalog metric names/patterns: {names}"
+                )
+        if errors:
+            raise InvalidPolicySelectorError("invalid policy selectors:\n" + "\n".join(errors))
 
     def require_budget_directions(self) -> None:
         """Raise ``BudgetDirectionError`` when a baseline regression rule
