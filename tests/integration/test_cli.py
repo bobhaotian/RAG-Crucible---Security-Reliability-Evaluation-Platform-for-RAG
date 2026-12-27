@@ -599,6 +599,13 @@ def test_ingest_warns_that_eval_will_need_questions_and_still_builds(
     assert (tmp_path / "artifacts" / "indexes" / "no-questions" / "meta.json").is_file()
 
 
+def test_a_traceback_never_prints_local_variables() -> None:
+    """A command's locals hold what it was reading (a chunk, a baseline file's
+    text, a provider's reply), and CI logs stderr. Typer printed them with a
+    traceback by default before 0.23, and `typer>=0.12` allows those."""
+    assert app.pretty_exceptions_show_locals is False
+
+
 def test_version_runs() -> None:
     result = runner.invoke(app, ["version"])
     assert result.exit_code == 0

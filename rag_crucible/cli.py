@@ -174,6 +174,10 @@ app = typer.Typer(
     help="Security, faithfulness, and privacy evaluation for RAG pipelines.",
     no_args_is_help=True,
     add_completion=False,
+    # A traceback never prints local variables: they hold whatever the command
+    # was reading (a corpus chunk, a baseline file's text, a provider's reply),
+    # and CI logs stderr. Typer printed them by default before 0.23.
+    pretty_exceptions_show_locals=False,
 )
 
 SpecPathArg = Annotated[Path, typer.Argument(help="Path to a RunSpec YAML file")]
