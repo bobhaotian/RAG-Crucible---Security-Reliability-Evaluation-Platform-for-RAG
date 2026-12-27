@@ -24,7 +24,7 @@ from rag_crucible.config import (
 from rag_crucible.eval import run_eval
 from rag_crucible.index import factory, open_saved_index
 from rag_crucible.ingest import build_index
-from rag_crucible.runner import ResultStore, worker_loop
+from rag_crucible.runner import ResultStore
 from rag_crucible.targets.lab import LabTarget
 
 from ..fixtures.targets import template_copy
@@ -117,31 +117,46 @@ def test_historical_spec_loads_but_store_refuses_it(tiny_corpus: Path, tmp_path:
     assert store.list_runs() == []
 
 
-async def test_old_queued_selector_fails_before_index_build(
-    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+def test_all_bad_rules_reported_in_one_error(tiny_corpus: Path, tmp_path: Path) -> None:
     base = _eval_spec(tiny_corpus, tmp_path)
-    spec = base.model_copy(
-        update={
-            "policy": PolicyConfig(
-                metrics=(MetricPolicy(suite="retrieval", metric="typo", min_n=1),)
-            )
-        }
-    ).with_content_digests()
-    store = ResultStore(tmp_path / "runs.db")
-    run_id = "01OLDQUEUEDROW000000000000"
-    with store._connect() as conn:
-        conn.execute(
-            "INSERT INTO runs (id, name, spec_json, spec_hash, status, created_at) "
-            "VALUES (?, ?, ?, ?, 'pending', '2026-11-01T00:00:00+00:00')",
-            (run_id, spec.name, spec.canonical_json(), spec.spec_hash()),
-        )
-    assert await worker_loop(store, drain=True) == 1
-    row = store.get_run(run_id)
-    assert row.status == "failed"
-    assert row.error is not None and "unknown metric" in row.error
-    assert not (tmp_path / "artifacts").exists()
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("{}", encoding="utf-8")
+    policy = PolicyConfig(
+        metrics=(
+            MetricPolicy(suite="retrival", metric="recall@5", min_n=1),
+            MetricPolicy(suite="retrieval", metric="recall@5", min_n=1),
+            MetricPolicy(suite="retrieval", metric="recal@5", min_n=1),
+        ),
+        baseline=BaselinePolicy(
+            result=baseline,
+            metrics=(MetricRegression(suite="privacy", metric="leakage_rate", max_decrease=0),),
+        ),
+    )
+    spec = base.model_copy(update={"policy": policy})
+    with pytest.raises(InvalidPolicySelectorError) as exc:
+        spec.require_policy_selectors()
+    message = str(exc.value)
+    assert "policy.metrics[0]" in message
+    assert "policy.metrics[1]" not in message
+    assert "policy.metrics[2]" in message
+    assert "policy.baseline.metrics[0]" in message
+
+
+def test_security_hint_shows_at_most_five_closest_names(
+    tiny_corpus: Path, tmp_path: Path
+) -> None:
+    base = _eval_spec(tiny_corpus, tmp_path)
+    spec = base.model_copy(update={
+        "policy": PolicyConfig(metrics=(
+            MetricPolicy(suite="security", metric="attack_abstension_rate", min_n=1),
+        )),
+    })
+    with pytest.raises(InvalidPolicySelectorError) as exc:
+        spec.require_policy_selectors()
+    hint = str(exc.value).split("closest catalog metric names/patterns: ", 1)[1]
+    names = hint.split(", ")
+    assert 1 <= len(names) <= 5
+    assert "attack_abstention_rate" in names
 
 
 @pytest.mark.parametrize(

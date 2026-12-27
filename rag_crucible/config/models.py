@@ -15,6 +15,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Mapping
+from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, Literal
 
@@ -1044,25 +1045,32 @@ class RunSpec(StrictConfig):
                 for i, rule in enumerate(self.policy.baseline.metrics)
             )
 
+        errors: list[str] = []
         for location, rule in rules:
             selector = f"{location}: {rule.suite}/{rule.metric}"
             if rule.suite not in names_by_suite:
                 available = ", ".join(sorted(names_by_suite))
-                raise InvalidPolicySelectorError(
+                errors.append(
                     f"{selector}: unknown suite {rule.suite!r}; catalog suites: {available}"
                 )
-            names = ", ".join(sorted(names_by_suite[rule.suite]))
+                continue
+            names = ", ".join(
+                get_close_matches(rule.metric, sorted(names_by_suite[rule.suite]), n=5, cutoff=0)
+            )
             if self.suites is None or getattr(self.suites, rule.suite) is None:
-                raise InvalidPolicySelectorError(
+                errors.append(
                     f"{selector}: suite {rule.suite!r} is not configured; "
-                    f"catalog metric names/patterns: {names}"
+                    f"closest catalog metric names/patterns: {names}"
                 )
+                continue
             matched = definition_for(rule.suite, rule.metric)
             if matched is None or matched.retired_in is not None:
-                raise InvalidPolicySelectorError(
+                errors.append(
                     f"{selector}: unknown metric for the current catalog; "
-                    f"catalog metric names/patterns: {names}"
+                    f"closest catalog metric names/patterns: {names}"
                 )
+        if errors:
+            raise InvalidPolicySelectorError("invalid policy selectors:\n" + "\n".join(errors))
 
     def ingest_fingerprint(self) -> str:
         """Hash of everything that shapes the index (corpus, filters, chunker,

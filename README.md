@@ -1025,7 +1025,8 @@ Before a run starts, `eval`, `submit` (including `--queue-only`) and
 `POST /runs` check both absolute and baseline policy selectors against the metric
 catalog and the spec's configured suites. An unknown suite, an unconfigured suite
 or a metric name not emitted by the current catalog is refused (exit 2 or HTTP 422)
-with catalog names to help correct the selector. No inference is run or queued.
+with every invalid rule reported together and a short list of closest catalog names
+or patterns to help correct each selector. No inference is run or queued.
 Variants and cutoffs that depend on the run, missing or unmeasured values, and
 threshold or baseline comparisons are still checked on the completed result.
 
