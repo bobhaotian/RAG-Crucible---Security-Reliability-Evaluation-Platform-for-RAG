@@ -124,6 +124,31 @@ rag-crucible works, and its numbers describe no real system. For real numbers, s
 [Point it at your own RAG](#point-it-at-your-own-rag) and
 [Scan your own documents](#scan-your-own-documents).
 
+The commands, each with `--help`:
+
+| Command | What it does |
+| --- | --- |
+| `rag-crucible init` | Copy the example specs and the seeded dataset into a folder; with `--target`, write the template for your own RAG |
+| `rag-crucible validate` | Check a spec without running it: the checks `eval` makes first, what a run would send out and where, which suites would run, and whether a saved index fits |
+| `rag-crucible ingest` | Build, or rebuild, the vector index for a spec |
+| `rag-crucible query` | Answer one question through the spec's pipeline, with citations |
+| `rag-crucible eval` | Run the spec's suites; write `results.json`, `summary.md` and plots |
+| `rag-crucible scan` | Evaluate a folder of documents with a file of questions, with no spec to write |
+| `rag-crucible label` | Write retrieval labels by hand: it shows a passage, you write the question |
+| `rag-crucible submit` | Run a spec and keep the run in the local store, which the dashboard and the API read |
+| `rag-crucible worker` | Run the queued runs: those of `submit --queue-only` and of the API |
+| `rag-crucible runs` | List recent runs |
+| `rag-crucible cancel` | Cancel a pending run |
+| `rag-crucible serve` | Start the API, and the dashboard when the install carries its build |
+| `rag-crucible version` | Print the version |
+
+`validate` loads no model, builds no provider and sends nothing, so it is the check to
+run on a spec in CI, or before a run that costs money. It exits 2 with the line `eval`
+would refuse the spec with. A missing index is reported and not refused (`ingest`
+builds it); an index built from a different ingest configuration is refused, as `eval`
+refuses it. What only a run can find still fails there: a provider's missing key, and a
+`policy` variant or threshold.
+
 ## See it
 
 <p align="center">
@@ -802,6 +827,12 @@ the database records and portable report bundle:
 rag-crucible submit specs/demo.yaml
 ```
 
+During evaluation, Ctrl-C, SIGTERM and SIGHUP (where available) stop the CLI
+and mark its active run failed with an interruption message. Stopping a
+`submit` command that is waiting on another worker leaves that worker's run
+alone. SIGKILL and power loss prevent cleanup and can leave a run marked
+`running`.
+
 For asynchronous service use, keep a worker running and opt into queue-only submission.
 The HTTP API is always asynchronous and therefore also requires the worker service:
 
@@ -1024,6 +1055,15 @@ exits 1 after the report is written, so CI keeps the exact evidence that failed 
 A missing or unmeasured metric fails closed, and a missing one's line names the variants
 the run did emit under that name; a spec with no `policy` keeps the existing exit behavior.
 `min_value`, `max_value`, and `min_n` may be combined in one rule.
+
+Before a run starts, `eval`, `submit` (including `--queue-only`) and
+`POST /runs` check both absolute and baseline policy selectors against the metric
+catalog and the spec's configured suites. An unknown suite, an unconfigured suite
+or a metric name not emitted by the current catalog is refused (exit 2 or HTTP 422)
+with every invalid rule reported together and a short list of closest catalog names
+or patterns to help correct each selector. No inference is run or queued.
+Variants and cutoffs that depend on the run, missing or unmeasured values, and
+threshold or baseline comparisons are still checked on the completed result.
 
 Variants are per metric, and [docs/metrics.md](docs/metrics.md) lists each one's:
 `defense=<name>` on most security and privacy rates, `rerank=on` or `rerank=off` for

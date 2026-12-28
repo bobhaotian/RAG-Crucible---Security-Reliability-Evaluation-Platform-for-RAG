@@ -77,6 +77,7 @@ from rag_crucible import __version__
 from rag_crucible.config import (
     BudgetDirectionError,
     CorpusChangedError,
+    InvalidPolicySelectorError,
     MissingQuestionsError,
     RunSpec,
     SpecError,
@@ -122,7 +123,7 @@ from rag_crucible.index import (
     VectorIndex,
     open_saved_index,
 )
-from rag_crucible.index.factory import require_saved_collection
+from rag_crucible.index.factory import read_meta, require_saved_collection
 from rag_crucible.ingest import IngestReport, LoaderError, build_index, load_ingest_report
 from rag_crucible.ingest.loaders import corpus_files, supported_suffixes
 from rag_crucible.label import (
@@ -433,8 +434,9 @@ def _require_runnable_suites_or_exit(spec: RunSpec) -> None:
         raise typer.Exit(code=2)
     try:
         spec.require_questions()
+        spec.require_policy_selectors()
         spec.require_budget_directions()
-    except (MissingQuestionsError, BudgetDirectionError) as exc:
+    except (MissingQuestionsError, InvalidPolicySelectorError, BudgetDirectionError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
@@ -470,13 +472,18 @@ def _load_index_or_exit(spec: RunSpec) -> tuple[VectorIndex, IndexMeta]:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     if meta.fingerprint != spec.ingest_fingerprint():
-        typer.echo(
-            f"error: index at {directory} was built from a different ingest "
-            "configuration; re-run `rag-crucible ingest` for this spec",
-            err=True,
-        )
+        typer.echo(f"error: {_stale_index(directory)}", err=True)
         raise typer.Exit(code=2)
     return index, meta
+
+
+def _stale_index(directory: Path) -> str:
+    """Why ``eval`` and ``validate`` refuse a saved index another ingest
+    configuration built."""
+    return (
+        f"index at {directory} was built from a different ingest "
+        "configuration; re-run `rag-crucible ingest` for this spec"
+    )
 
 
 @app.command()
@@ -605,6 +612,76 @@ def _print_answer(question: str, answer: Answer) -> None:
     typer.echo(f"Tokens: in {answer.usage.input_tokens}, out {answer.usage.output_tokens}")
 
 
+def _print_validate_plan(spec: RunSpec) -> None:
+    """Print which configured suites a run would run and which it would skip,
+    with the reason: a connected target is handed no document, so its security
+    and privacy suites are skipped (``rag_crucible.eval.run.CONNECTED_LINE``)."""
+    assert spec.suites is not None
+    connected = spec.target is not None and spec.target.mode == "connected"
+    typer.echo("suites:")
+    for name in ("retrieval", "faithfulness", "security", "privacy"):
+        if getattr(spec.suites, name) is None:
+            continue
+        if connected and name in ("security", "privacy"):
+            typer.echo(f"  {name}: skipped (a connected target is handed no document)")
+        else:
+            typer.echo(f"  {name}: run")
+
+
+def _check_index(spec: RunSpec) -> None:
+    """Say whether a saved index fits ``spec``, and exit 2 when one was built
+    from a different ingest configuration, with the line ``eval`` refuses it
+    with. A spec with no saved index is not refused: it is ``eval`` that needs
+    one, and ``rag-crucible ingest`` builds it.
+
+    Only the index's ``meta.json`` is read. No vector is loaded, and a Qdrant
+    pointer's server is not asked whether it still holds the collection, as
+    ``eval`` asks it: ``validate`` sends nothing."""
+    directory = index_dir_for(spec.name)
+    try:
+        meta = read_meta(directory)
+    except FileNotFoundError:
+        typer.echo(
+            f"index: none saved at {directory}; `rag-crucible eval` needs "
+            "`rag-crucible ingest` to build it first"
+        )
+        return
+    except ValueError as exc:  # a meta.json that is not one
+        typer.echo(f"error: index at {directory}: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    if meta.fingerprint != spec.ingest_fingerprint():
+        typer.echo(f"error: {_stale_index(directory)}", err=True)
+        raise typer.Exit(code=2)
+    typer.echo(f"index: {directory} matches this spec's ingest fingerprint")
+
+
+@app.command()
+def validate(spec_path: SpecPathArg) -> None:
+    """Check a spec without running it: what `eval` checks before a run.
+
+    Loads the spec and makes the checks ``eval`` makes before it starts, so a
+    spec this refuses (exit 2) is one ``eval`` refuses with the same line.
+    Then prints what a run would send out of the process and where, which
+    suites it would run, and whether a saved index fits the spec.
+
+    Nothing runs: no provider is built, no model loaded, no index opened and
+    nothing sent, and a target's code is neither read nor imported. The
+    checks that need a run still fail there: a remote destination ``eval``
+    asks about, a provider's missing key or extra, and a ``policy`` variant
+    or threshold."""
+    spec = _load_spec_or_exit(spec_path, "eval")
+    _require_runnable_suites_or_exit(spec)
+    _refuse_baseline_in_output(spec, Path("results") / spec.name)
+    for line in render_disclosure(describe_flows(spec, "eval")):
+        typer.echo(line, err=True)
+    _say_fake(spec)
+    _print_validate_plan(spec)
+    if spec.target is None:
+        _check_index(spec)
+    else:
+        typer.echo("index: none here (a target keeps its own)")
+
+
 @app.command("eval")
 def eval_command(
     spec_path: SpecPathArg,
@@ -625,9 +702,10 @@ def eval_command(
     probe, and then the suites on your own system.
 
     A spec's ``policy`` is checked once the report is written, and a failed
-    gate exits 1. Refused before anything runs (exit 2): a pinned baseline
-    that is the ``results.json`` this run writes, and a regression rule that
-    budgets only an improvement."""
+    gate exits 1. Refused before anything runs (exit 2): a selector that
+    names no metric of a configured suite, a pinned baseline that is the
+    ``results.json`` this run writes, and a regression rule that budgets
+    only an improvement."""
     spec = _load_spec_or_exit(spec_path, "eval")
     _require_runnable_suites_or_exit(spec)
     _refuse_baseline_in_output(spec, out if out is not None else Path("results") / spec.name)
@@ -1485,6 +1563,25 @@ def _refuse_inside(what: str, docs: Path, why: str, fix: str) -> NoReturn:
     raise typer.Exit(code=2)
 
 
+@contextlib.contextmanager
+def _run_signals() -> Iterator[None]:
+    """Give CLI termination the same cleanup path as an interrupt.
+
+    Raise even during synchronous work (including a blocked terminal read).
+    Leave embedded callers' custom handlers and ignored signals alone.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    with contextlib.ExitStack() as restore:
+        for name in ("SIGTERM", "SIGHUP"):
+            sig = getattr(signal, name, None)
+            if sig is not None and signal.getsignal(sig) == signal.SIG_DFL:
+                previous = signal.signal(sig, signal.default_int_handler)
+                restore.callback(signal.signal, sig, previous)
+        yield
+
+
 @app.command()
 def submit(
     spec_path: SpecPathArg,
@@ -1523,7 +1620,8 @@ def submit(
     (``RAG_CRUCIBLE_API_TARGET_URLS``). No run of a target is refused or
     attached to as a duplicate.
 
-    A spec's ``policy`` is checked, as ``eval`` checks it, against the result
+    A spec's ``policy`` selectors are checked before queuing (exit 2 for
+    impossible selectors). The policy is then checked, as ``eval`` checks it, against the result
     the store holds once the run succeeded, and a failed gate exits 1. A
     worker that runs a ``--queue-only`` run records the policy and enforces
     none. A pinned baseline that changed after the spec was loaded is refused
@@ -1590,7 +1688,14 @@ def submit(
     typer.echo("running evaluation…")
     # Acknowledged above. A background worker that claims the run first
     # applies its own policy instead, and writes its report minimal.
-    row = asyncio.run(execute_or_wait_for_run(store, run_id, assume_yes=True, retain=retain.value))
+    try:
+        with _run_signals():
+            row = asyncio.run(
+                execute_or_wait_for_run(store, run_id, assume_yes=True, retain=retain.value)
+            )
+    except KeyboardInterrupt:  # Ctrl-C, SIGTERM or SIGHUP: exits 130
+        _say_interrupted(store, run_id)
+        raise
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
@@ -1601,6 +1706,15 @@ def submit(
         raise typer.Exit(code=1)
     typer.echo("succeeded")
     _enforce_stored_policy(store, run_id, spec)
+
+
+def _say_interrupted(store: ResultStore, run_id: str) -> None:
+    """Say that this process's interrupted run is stored as failed. Silent when
+    the run is another worker's, which the interruption leaves alone."""
+    stopped = store.get_run(run_id)
+    if stopped.status == "failed" and stopped.error == INTERRUPTED:
+        typer.echo("", err=True)  # after the ^C or ^D the terminal echoed
+        typer.echo(f"run {run_id} is stored as failed, interrupted", err=True)
 
 
 def _submit_or_exit(store: ResultStore, spec: RunSpec, *, force: bool = False) -> str:
@@ -1675,25 +1789,23 @@ def _submit_target(
         command="submit",
     )
     try:
-        row = asyncio.run(
-            execute_or_wait_for_run(
-                store,
-                run_id,
-                assume_yes=yes or assume_yes_from_env(),
-                target_acks=acks,
-                spec_dir=spec_path.parent,
-                retain=retain.value,
+        with _run_signals():
+            row = asyncio.run(
+                execute_or_wait_for_run(
+                    store,
+                    run_id,
+                    assume_yes=yes or assume_yes_from_env(),
+                    target_acks=acks,
+                    spec_dir=spec_path.parent,
+                    retain=retain.value,
+                )
             )
-        )
     except TargetError as exc:  # not loaded or acknowledged (2); probe, build, first answer (1)
         typer.echo(f"error: {exc}", err=True)
         typer.echo(f"run {run_id} is stored as failed, with this reason", err=True)
         raise typer.Exit(code=2 if isinstance(exc, TargetLoadError) else 1) from exc
     except KeyboardInterrupt:  # Ctrl-C, or Ctrl-D at a question: exits 130
-        stopped = store.get_run(run_id)
-        if stopped.status == "failed" and stopped.error == INTERRUPTED:
-            typer.echo("", err=True)  # after the ^C or ^D the terminal echoed
-            typer.echo(f"run {run_id} is stored as failed, interrupted", err=True)
+        _say_interrupted(store, run_id)
         raise
     report_dir = submitted_run_results_dir(spec.name, run_id)
     if report_dir.is_dir():
@@ -1785,14 +1897,15 @@ def worker(
     Before each run it prints what the run sends out of the process."""
     store = _store(db)
     typer.echo("worker started; polling for runs (ctrl-c to stop)" if not once else "draining…")
-    processed = asyncio.run(
-        worker_loop(
-            store,
-            drain=once,
-            assume_yes=yes or assume_yes_from_env(),
-            disclose=lambda line: typer.echo(line, err=True),
+    with _run_signals():
+        processed = asyncio.run(
+            worker_loop(
+                store,
+                drain=once,
+                assume_yes=yes or assume_yes_from_env(),
+                disclose=lambda line: typer.echo(line, err=True),
+            )
         )
-    )
     if once:
         typer.echo(f"processed {processed} run(s)")
 
