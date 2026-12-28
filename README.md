@@ -1418,6 +1418,26 @@ the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09; the tag `v0.1.1` pu
 - Privacy leakage is measured with the deterministic `pii_filter` defense (an
   ingestion-time redactor); the broader settings sweep (top_k, chunk size,
   temperature) is done at the dashboard level by comparing runs, not in one run.
+- **Corpus size has been measured only up to 20k chunks.** `embed_chunks`
+  (`rag_crucible/ingest/build.py`) holds every chunk and its vector in one list before
+  the index is written, so memory grows with the corpus, and it awaits one batch at a
+  time, so a hosted embedder is called serially. `scripts/measure_corpus_scale.py`
+  measures the tool's own cost: generated one-sentence documents, one chunk each, and
+  the `fake` embedder, so no model's time or memory is in it. One run, on Linux
+  7.0.0-1013-oracle (aarch64, 2 cores, 11.6 GiB RAM):
+
+  | docs | chunks indexed | ingest wall time | retrieval-only eval wall time | peak RSS (process) |
+  |---:|---:|---:|---:|---:|
+  | 1000 | 1000 | 2.17 s | 1.66 s | 81.9 MiB |
+  | 5000 | 5000 | 10.24 s | 5.42 s | 111.4 MiB |
+  | 20000 | 20000 | 57.06 s | 91.43 s | 221.8 MiB |
+
+  Re-run: `uv run python -m scripts.measure_corpus_scale --sizes 1000 5000 20000`.
+  The times are that machine's, a small shared VM, in a single run: its eval time grew
+  17-fold from 5k to 20k chunks, which was not repeated or explained. Memory grew by
+  about 7.5 KiB a chunk. Nothing is claimed for a corpus larger than 20k chunks, or for
+  real documents, whose chunks are longer than these and whose vectors a real embedder
+  makes several times wider.
 - **The Cohere/OpenAI providers and the Qdrant server path are verified by unit and
   in-memory tests** (mocked SDK clients; qdrant-client's in-memory mode) and by a
   successful strict dashboard build — but not against live hosted APIs or a running
