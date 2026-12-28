@@ -151,7 +151,8 @@ ingest configuration, or one without its ingestion audit, is refused, as `eval` 
 it. What only a run can find still fails there: a provider's missing key, a target that
 cannot be loaded, a question file or a vector file that cannot be read, and a `policy`
 variant or threshold. A `policy` rule on a suite a connected target's run skips is noted
-and not refused: `eval` runs that spec, and fails the rule.
+and not refused: `eval` runs that spec, and fails the rule. `validate` is in rag-crucible
+from 0.2.1 on.
 
 ## See it
 
@@ -841,7 +842,9 @@ step (a local model's answer, say) delays, and later ones are ignored, so the tw
 hangups of a closing terminal stop it once. A second Ctrl-C stops it at once.
 Stopping a `submit` command that is waiting on another worker leaves that worker's
 run alone, and a run whose result was already saved stays `succeeded`. SIGKILL and
-power loss prevent cleanup and can leave a run marked `running`.
+power loss prevent cleanup and can leave a run marked `running`. This is so from
+0.2.1 on: in 0.2.0 only a Ctrl-C during the `submit` of a spec with a target marks its
+run, and any other stopped run stays `running`.
 
 For asynchronous service use, keep a worker running and opt into queue-only submission.
 The HTTP API is always asynchronous and therefore also requires the worker service:
@@ -1075,6 +1078,8 @@ with every invalid rule reported together and a short list of closest catalog na
 or patterns to help correct each selector. No inference is run or queued.
 Variants and cutoffs that depend on the run, missing or unmeasured values, and
 threshold or baseline comparisons are still checked on the completed result.
+The check before the run is in rag-crucible from 0.2.1 on; 0.2.0 runs such a spec
+and fails the rule on the completed result.
 
 Variants are per metric, and [docs/metrics.md](docs/metrics.md) lists each one's:
 `defense=<name>` on most security and privacy rates, `rerank=on` or `rerank=off` for
