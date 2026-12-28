@@ -16,7 +16,15 @@ from typer.testing import CliRunner
 
 import rag_crucible.cli as cli_module
 from rag_crucible.cli import app
-from rag_crucible.config import RetrievalSuiteConfig, RunSpec, SuitesConfig, load_spec
+from rag_crucible.config import (
+    ChunkerConfig,
+    MetricPolicy,
+    PolicyConfig,
+    RetrievalSuiteConfig,
+    RunSpec,
+    SuitesConfig,
+    load_spec,
+)
 from rag_crucible.eval.types import AttackRecord, EvalRunResult, Metric, SuiteResult
 from rag_crucible.label import label_qid, propose_passages
 from rag_crucible.qa import load_qa
@@ -98,6 +106,159 @@ def test_query_without_index_is_actionable(spec_file: Path) -> None:
     result = runner.invoke(app, ["query", str(spec_file), "anything"])
     assert result.exit_code == 2
     assert "rag-crucible ingest" in result.output
+
+
+def _spec_yaml(spec: RunSpec, path: Path) -> Path:
+    path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+    return path
+
+
+def _errors(output: str) -> list[str]:
+    return [line for line in output.splitlines() if line.startswith("error:")]
+
+
+def test_validate_refuses_what_eval_refuses_with_the_same_line(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    unknown_key = tmp_path / "unknown-key.yaml"
+    unknown_key.write_text("name: x\nbogus_key: 1\n", encoding="utf-8")
+    refused = [
+        unknown_key,  # the schema
+        _spec_yaml(make_fake_spec(tiny_corpus, name="no-suites"), tmp_path / "no-suites.yaml"),
+        _spec_yaml(make_questionless_spec(tiny_corpus), tmp_path / "no-questions.yaml"),
+        _spec_yaml(  # a policy rule on a metric name the catalog does not hold
+            _eval_spec(tiny_corpus, tmp_path, name="bad-selector").model_copy(
+                update={
+                    "policy": PolicyConfig(
+                        metrics=(MetricPolicy(suite="retrieval", metric="recal@5", min_n=1),)
+                    )
+                }
+            ),
+            tmp_path / "bad-selector.yaml",
+        ),
+    ]
+    for path in refused:
+        validated = runner.invoke(app, ["validate", str(path)])
+        evaluated = runner.invoke(app, ["eval", str(path), "--out", str(tmp_path / "out")])
+        assert validated.exit_code == 2, validated.output
+        assert evaluated.exit_code == 2, evaluated.output
+        assert validated.output == evaluated.output
+        assert _errors(validated.output), path.name
+    assert not (tmp_path / "artifacts").exists()
+    assert not (tmp_path / "out").exists()
+
+
+def test_validate_passes_a_spec_eval_runs_and_builds_no_provider(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    spec_path = _spec_yaml(
+        _eval_spec(tiny_corpus, tmp_path, name="cli-validate"), tmp_path / "s.yaml"
+    )
+
+    # No index yet: said, and not refused, since `ingest` is what builds one.
+    before = runner.invoke(app, ["validate", str(spec_path)])
+    assert before.exit_code == 0, before.output
+    assert "retrieval: run" in before.output
+    assert "faithfulness: run" in before.output
+    assert "security" not in before.output  # not configured, so not listed
+    assert "index: none saved at" in before.output
+    assert not (tmp_path / "artifacts").exists()
+
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    assert runner.invoke(app, ["eval", str(spec_path), "--out", "out"]).exit_code == 0
+
+    # With every provider's constructor failing, `eval` cannot run and
+    # `validate` still passes: it builds none.
+    from rag_crucible.providers import fake
+
+    def built(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a provider was built")
+
+    for provider in (fake.FakeEmbedder, fake.FakeReranker, fake.FakeGenerator):
+        monkeypatch.setattr(provider, "__init__", built)
+    assert runner.invoke(app, ["eval", str(spec_path), "--out", "out2"]).exit_code != 0
+    after = runner.invoke(app, ["validate", str(spec_path)])
+    assert after.exit_code == 0, after.output
+    assert "matches this spec's ingest fingerprint" in after.output
+
+
+def test_validate_refuses_a_stale_index_with_evals_line(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    built = _eval_spec(tiny_corpus, tmp_path, name="cli-stale")
+    assert (
+        runner.invoke(app, ["ingest", str(_spec_yaml(built, tmp_path / "a.yaml"))]).exit_code == 0
+    )
+    rechunked = built.model_copy(
+        update={
+            "ingest": built.ingest.model_copy(
+                update={"chunker": ChunkerConfig(size_tokens=40, overlap_tokens=10)}
+            )
+        }
+    )
+    path = _spec_yaml(rechunked, tmp_path / "b.yaml")
+    validated = runner.invoke(app, ["validate", str(path)])
+    evaluated = runner.invoke(app, ["eval", str(path), "--out", "out"])
+    assert validated.exit_code == 2, validated.output
+    assert evaluated.exit_code == 2, evaluated.output
+    assert "built from a different ingest configuration" in validated.output
+    assert _errors(validated.output) == _errors(evaluated.output)
+
+
+@pytest.mark.parametrize(
+    ("kind", "skipped"), [("build", False), ("answer", True)], ids=["lab", "connected"]
+)
+def test_validate_neither_reads_nor_imports_a_target(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, skipped: bool
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    qa = _eval_spec(tiny_corpus, tmp_path).corpus.qa
+    spec_path = tmp_path / "target.yaml"
+    spec_path.write_text(
+        yaml.safe_dump(
+            {
+                "name": "cli-validate-target",
+                "seed": 1,
+                "corpus": {"documents": str(tiny_corpus), "qa": str(qa)},
+                # A file that does not exist: reading or importing it would fail.
+                "target": {kind: "not_written.py:entry"},
+                "suites": {"retrieval": {"k_values": [1, 3]}, "security": {}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["validate", str(spec_path)])
+    assert result.exit_code == 0, result.output
+    assert "retrieval: run" in result.output
+    security = "security: skipped (a connected target" if skipped else "security: run"
+    assert security in result.output
+    assert "index: none here (a target keeps its own)" in result.output
+    assert not (tmp_path / "artifacts").exists()
+
+
+def test_every_shipped_spec_whose_corpus_is_committed_validates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No saved index of the developer's is read: a stale one would be refused.
+    monkeypatch.setenv("RAG_CRUCIBLE_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.chdir(tmp_path)
+    specs_dir = Path(__file__).resolve().parents[2] / "specs"
+    validated = []
+    for spec_path in sorted(specs_dir.glob("*.yaml")):
+        corpus = (yaml.safe_load(spec_path.read_text(encoding="utf-8")) or {}).get("corpus", {})
+        paths = [spec_path.parent / corpus[key] for key in ("documents", "qa") if key in corpus]
+        if not all(path.exists() for path in paths):
+            continue  # a dataset that is downloaded, not committed (SciFact)
+        result = runner.invoke(app, ["validate", str(spec_path)])
+        assert result.exit_code == 0, f"{spec_path.name}:\n{result.output}"
+        assert "suites:" in result.output
+        validated.append(spec_path.stem)
+    assert {"smoke-fake", "demo", "hosted-openai", "target-lab"} <= set(validated)
+    assert not (tmp_path / "artifacts").exists()
+    assert not (tmp_path / "results").exists()
 
 
 def test_invalid_spec_fails_with_field_name(tmp_path: Path) -> None:

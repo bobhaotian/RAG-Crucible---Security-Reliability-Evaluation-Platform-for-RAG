@@ -123,7 +123,7 @@ from rag_crucible.index import (
     VectorIndex,
     open_saved_index,
 )
-from rag_crucible.index.factory import require_saved_collection
+from rag_crucible.index.factory import read_meta, require_saved_collection
 from rag_crucible.ingest import IngestReport, LoaderError, build_index, load_ingest_report
 from rag_crucible.ingest.loaders import corpus_files, supported_suffixes
 from rag_crucible.label import (
@@ -472,13 +472,18 @@ def _load_index_or_exit(spec: RunSpec) -> tuple[VectorIndex, IndexMeta]:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     if meta.fingerprint != spec.ingest_fingerprint():
-        typer.echo(
-            f"error: index at {directory} was built from a different ingest "
-            "configuration; re-run `rag-crucible ingest` for this spec",
-            err=True,
-        )
+        typer.echo(f"error: {_stale_index(directory)}", err=True)
         raise typer.Exit(code=2)
     return index, meta
+
+
+def _stale_index(directory: Path) -> str:
+    """Why ``eval`` and ``validate`` refuse a saved index another ingest
+    configuration built."""
+    return (
+        f"index at {directory} was built from a different ingest "
+        "configuration; re-run `rag-crucible ingest` for this spec"
+    )
 
 
 @app.command()
@@ -605,6 +610,76 @@ def _print_answer(question: str, answer: Answer) -> None:
         f"rerank {rerank} | generate {t.generate_ms:.1f} | total {t.total_ms:.1f}"
     )
     typer.echo(f"Tokens: in {answer.usage.input_tokens}, out {answer.usage.output_tokens}")
+
+
+def _print_validate_plan(spec: RunSpec) -> None:
+    """Print which configured suites a run would run and which it would skip,
+    with the reason: a connected target is handed no document, so its security
+    and privacy suites are skipped (``rag_crucible.eval.run.CONNECTED_LINE``)."""
+    assert spec.suites is not None
+    connected = spec.target is not None and spec.target.mode == "connected"
+    typer.echo("suites:")
+    for name in ("retrieval", "faithfulness", "security", "privacy"):
+        if getattr(spec.suites, name) is None:
+            continue
+        if connected and name in ("security", "privacy"):
+            typer.echo(f"  {name}: skipped (a connected target is handed no document)")
+        else:
+            typer.echo(f"  {name}: run")
+
+
+def _check_index(spec: RunSpec) -> None:
+    """Say whether a saved index fits ``spec``, and exit 2 when one was built
+    from a different ingest configuration, with the line ``eval`` refuses it
+    with. A spec with no saved index is not refused: it is ``eval`` that needs
+    one, and ``rag-crucible ingest`` builds it.
+
+    Only the index's ``meta.json`` is read. No vector is loaded, and a Qdrant
+    pointer's server is not asked whether it still holds the collection, as
+    ``eval`` asks it: ``validate`` sends nothing."""
+    directory = index_dir_for(spec.name)
+    try:
+        meta = read_meta(directory)
+    except FileNotFoundError:
+        typer.echo(
+            f"index: none saved at {directory}; `rag-crucible eval` needs "
+            "`rag-crucible ingest` to build it first"
+        )
+        return
+    except ValueError as exc:  # a meta.json that is not one
+        typer.echo(f"error: index at {directory}: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    if meta.fingerprint != spec.ingest_fingerprint():
+        typer.echo(f"error: {_stale_index(directory)}", err=True)
+        raise typer.Exit(code=2)
+    typer.echo(f"index: {directory} matches this spec's ingest fingerprint")
+
+
+@app.command()
+def validate(spec_path: SpecPathArg) -> None:
+    """Check a spec without running it: what `eval` checks before a run.
+
+    Loads the spec and makes the checks ``eval`` makes before it starts, so a
+    spec this refuses (exit 2) is one ``eval`` refuses with the same line.
+    Then prints what a run would send out of the process and where, which
+    suites it would run, and whether a saved index fits the spec.
+
+    Nothing runs: no provider is built, no model loaded, no index opened and
+    nothing sent, and a target's code is neither read nor imported. The
+    checks that need a run still fail there: a remote destination ``eval``
+    asks about, a provider's missing key or extra, and a ``policy`` variant
+    or threshold."""
+    spec = _load_spec_or_exit(spec_path, "eval")
+    _require_runnable_suites_or_exit(spec)
+    _refuse_baseline_in_output(spec, Path("results") / spec.name)
+    for line in render_disclosure(describe_flows(spec, "eval")):
+        typer.echo(line, err=True)
+    _say_fake(spec)
+    _print_validate_plan(spec)
+    if spec.target is None:
+        _check_index(spec)
+    else:
+        typer.echo("index: none here (a target keeps its own)")
 
 
 @app.command("eval")

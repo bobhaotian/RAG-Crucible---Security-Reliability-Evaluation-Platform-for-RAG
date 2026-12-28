@@ -124,6 +124,31 @@ rag-crucible works, and its numbers describe no real system. For real numbers, s
 [Point it at your own RAG](#point-it-at-your-own-rag) and
 [Scan your own documents](#scan-your-own-documents).
 
+The commands, each with `--help`:
+
+| Command | What it does |
+| --- | --- |
+| `rag-crucible init` | Copy the example specs and the seeded dataset into a folder; with `--target`, write the template for your own RAG |
+| `rag-crucible validate` | Check a spec without running it: the checks `eval` makes first, what a run would send out and where, which suites would run, and whether a saved index fits |
+| `rag-crucible ingest` | Build, or rebuild, the vector index for a spec |
+| `rag-crucible query` | Answer one question through the spec's pipeline, with citations |
+| `rag-crucible eval` | Run the spec's suites; write `results.json`, `summary.md` and plots |
+| `rag-crucible scan` | Evaluate a folder of documents with a file of questions, with no spec to write |
+| `rag-crucible label` | Write retrieval labels by hand: it shows a passage, you write the question |
+| `rag-crucible submit` | Run a spec and keep the run in the local store, which the dashboard and the API read |
+| `rag-crucible worker` | Run the queued runs: those of `submit --queue-only` and of the API |
+| `rag-crucible runs` | List recent runs |
+| `rag-crucible cancel` | Cancel a pending run |
+| `rag-crucible serve` | Start the API, and the dashboard when the install carries its build |
+| `rag-crucible version` | Print the version |
+
+`validate` loads no model, builds no provider and sends nothing, so it is the check to
+run on a spec in CI, or before a run that costs money. It exits 2 with the line `eval`
+would refuse the spec with. A missing index is reported and not refused (`ingest`
+builds it); an index built from a different ingest configuration is refused, as `eval`
+refuses it. What only a run can find still fails there: a provider's missing key, and a
+`policy` variant or threshold.
+
 ## See it
 
 <p align="center">
