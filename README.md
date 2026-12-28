@@ -144,10 +144,14 @@ The commands, each with `--help`:
 
 `validate` loads no model, builds no provider and sends nothing, so it is the check to
 run on a spec in CI, or before a run that costs money. It exits 2 with the line `eval`
-would refuse the spec with. A missing index is reported and not refused (`ingest`
-builds it); an index built from a different ingest configuration is refused, as `eval`
-refuses it. What only a run can find still fails there: a provider's missing key, and a
-`policy` variant or threshold.
+would refuse the spec with; give it the `--out` the run will get when that is not the
+default, since a pinned baseline may not be the `results.json` the run writes. A missing
+index is reported and not refused (`ingest` builds it); an index built from a different
+ingest configuration, or one without its ingestion audit, is refused, as `eval` refuses
+it. What only a run can find still fails there: a provider's missing key, a target that
+cannot be loaded, a question file or a vector file that cannot be read, and a `policy`
+variant or threshold. A `policy` rule on a suite a connected target's run skips is noted
+and not refused: `eval` runs that spec, and fails the rule.
 
 ## See it
 
@@ -305,7 +309,7 @@ sends, and every command prints what it will send before it sends any of it
 
 ```sh
 make setup       # install deps incl. the local, serve and plots extras
-make demo        # ingest + live query + full evaluation with plots (est. 22-28 min after models cached)
+make demo        # ingest + live query + full evaluation with plots (est. 23-29 min after models cached)
 make demo-fake   # same flow on a deterministic zero-download provider (instant)
 ```
 
@@ -342,7 +346,7 @@ rag-crucible eval ex/specs/smoke-fake.yaml --out ex/results/smoke-fake
 ```
 
 rag-crucible is on [PyPI](https://pypi.org/project/rag-crucible/) and needs Python 3.11 or
-later. An extra installs with the name, as in `pip install 'rag-crucible[serve,plots]'`.
+later; 3.11 and 3.12 are the versions CI tests. An extra installs with the name, as in `pip install 'rag-crucible[serve,plots]'`.
 To run `main` between releases, build the wheel from a checkout (`make dashboard-build`,
 then `uv build`) and install `dist/rag_crucible-*-py3-none-any.whl` in place of the name.
 That wheel has the version number in `pyproject.toml`, which changes only when a release
@@ -354,7 +358,8 @@ bumps it, so pip keeps an installed release of the same number unless given
 | `plots` | matplotlib: the PNG plots in a report | `results.json` and `summary.md` are written; `summary.md` says the plots were skipped |
 | `serve` | fastapi, uvicorn: `rag-crucible serve`, the API and, from 0.1.1, the dashboard at the address it prints | `serve` exits with `pip install 'rag-crucible[serve]'` |
 | `local` | torch, sentence-transformers, transformers: `demo.yaml`, `injection-families.yaml` | a spec using the `local` provider stops before it runs with `pip install 'rag-crucible[local]'` |
-| `cohere`, `openai`, `qdrant` | the hosted providers and the Qdrant index | likewise for a spec that uses them |
+| `cohere`, `qdrant` | the Cohere provider's SDK and the Qdrant client | likewise for a spec that uses them |
+| `openai` | nothing more: the `openai` provider needs only httpx, which the base install carries; the name is kept so an older install line still resolves | |
 | `all` | every extra above, torch included | |
 
 ## Point it at your own RAG
@@ -803,10 +808,12 @@ queued run to the corpus and QA bytes, typed metric states with their denominato
 interval on every measured rate, and each defense compared with `none` as pairs; from
 **P0-C** (any dataset), `rag-crucible scan` over a folder of documents and a file of
 questions, with no hand-written YAML; from **P1-D** (bring your own RAG), lab and
-connected targets (below); and from **P1-C** (release readiness), the 0.1.0 release on
-PyPI. Still to come, in order: the rest of **P0-A**, such as multi-relevance retrieval
+connected targets (below); from **P1-C** (release readiness), the releases on PyPI; and
+from **P1-A** (regression-native evaluation), a `policy` that gates a run in CI against
+value bounds and a pinned baseline ([Gate a run in CI](#gate-a-run-in-ci)). Still to come, in order: the rest of **P0-A**, such as multi-relevance retrieval
 metrics, attack variants built on the declared backend and a calibrated judge; defenses
-behind a protocol rather than a closed enum (**P0-C**); then CI regression workflows, a
+behind a protocol rather than a closed enum (**P0-C**); then the rest of **P1-A**, such
+as paired comparison and JUnit and SARIF exports, a
 plugin SDK, the rest of open-source release readiness, and the rest of **P1-D**, such as
 offline replay and a raw-query retriever.
 
@@ -828,10 +835,13 @@ rag-crucible submit specs/demo.yaml
 ```
 
 During evaluation, Ctrl-C, SIGTERM and SIGHUP (where available) stop the CLI
-and mark its active run failed with an interruption message. Stopping a
-`submit` command that is waiting on another worker leaves that worker's run
-alone. SIGKILL and power loss prevent cleanup and can leave a run marked
-`running`.
+and mark its active run failed with an interruption message. SIGTERM and SIGHUP
+are taken as a Ctrl-C: the first one stops the run at its next step, which a long
+step (a local model's answer, say) delays, and later ones are ignored, so the two
+hangups of a closing terminal stop it once. A second Ctrl-C stops it at once.
+Stopping a `submit` command that is waiting on another worker leaves that worker's
+run alone, and a run whose result was already saved stays `succeeded`. SIGKILL and
+power loss prevent cleanup and can leave a run marked `running`.
 
 For asynchronous service use, keep a worker running and opt into queue-only submission.
 The HTTP API is always asynchronous and therefore also requires the worker service:
@@ -875,7 +885,8 @@ must give `corpus.documents`, `corpus.qa`, `suites.faithfulness.judge.cache` and
 the API's working directory, which the worker need not share. A relative path is refused
 with 422, and so is a missing corpus, QA or baseline path, a file in them the server
 cannot read, a baseline that does not hold the bytes the body's
-`policy.baseline.sha256` names, or a regression rule that budgets only an improvement
+`policy.baseline.sha256` names, a `policy` rule that names no metric of a configured
+suite, or a regression rule that budgets only an improvement
 ([Gate a run in CI](#gate-a-run-in-ci)). A directory the server cannot list is skipped without an
 error: an unlistable corpus root fails the run in the worker with `produced no chunks`,
 and an unlistable subdirectory lets the run succeed over fewer documents without naming
@@ -978,9 +989,9 @@ pipeline:
 
 | Provider | embed | rerank | generate | needs |
 |---|---|---|---|---|
-| `local` | sentence-transformers | cross-encoder | Qwen2.5-0.5B | nothing (first-run download) |
+| `local` | sentence-transformers | cross-encoder | Qwen2.5-0.5B | `[local]` extra (first-run download) |
 | `cohere` | Embed v3 | Rerank v3.5 | Command | `COHERE_API_KEY` + `[cohere]` extra |
-| `openai` | ✓ | — (no such endpoint) | ✓ | `OPENAI_API_KEY` / `OPENAI_BASE_URL` + `[openai]` extra |
+| `openai` | ✓ | — (no such endpoint) | ✓ | `OPENAI_API_KEY` / `OPENAI_BASE_URL` |
 | `fake` | hashed bag-of-words | token overlap | extractive, or `obedient` (the attack-susceptible reference) | nothing, deterministic — used by CI |
 
 An evaluation run is fully described by one YAML spec (see [specs/](specs/)) —
@@ -1024,7 +1035,7 @@ rag-crucible eval specs/your-spec.yaml
 [rag_crucible/providers/base.py](rag_crucible/providers/base.py) — plus a branch in the
 [registry](rag_crucible/providers/registry.py). Vendor exceptions translate to the shared
 error taxonomy at that boundary, and `with_retries` handles rate-limit/transient
-failures. The `cohere`, `openai`, and `fake` providers are each ~120 lines and make
+failures. The `cohere`, `openai`, and `fake` providers are each one file of about 200 lines and make
 good templates; the `fake` one is the minimal reference.
 
 ## Gate a run in CI
@@ -1130,7 +1141,8 @@ that budgets only an improvement is refused before the run (exit 2 from `eval` a
 [docs/metrics.md](docs/metrics.md) marks higher-is-better, or `max_decrease` alone on a
 lower-is-better one, would pass however far the metric regressed. Both budgets on one
 rule bound both directions and are taken as meant, and a metric with no better
-direction, or one docs/metrics.md does not list, is not checked. A
+direction is not checked (one docs/metrics.md does not list is refused as a selector,
+above). A
 candidate with errored units is gated on the worse end of its range, as a value bound
 is, and a baseline with errored units fails the rule, as does a metric missing or
 unmeasured on either side. The metric gates print first: a baseline that cannot be read,
@@ -1348,7 +1360,7 @@ coverage scheme. This project is *mapped to* and *informed by* the 2026 edition 
 never compliant with, certified against, or providing full coverage of it. The 2026
 content is published as a downloadable PDF with no per-entry web pages; cite it as
 "Version 2026" from the
-[OWASP GenAI Security Project resource page](https://genai.owasp.org/resource/owasp-top-10-for-llm-applications-2026/).
+[OWASP GenAI Security Project resource page](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/).
 
 ## Development
 

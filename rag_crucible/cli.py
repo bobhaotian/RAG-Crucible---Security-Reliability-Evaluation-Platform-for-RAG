@@ -68,6 +68,7 @@ import sys
 import threading
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from pathlib import Path
+from types import FrameType
 from typing import Annotated, Any, Literal, NoReturn
 
 import typer
@@ -150,6 +151,7 @@ from rag_crucible.runner import (
     RunRow,
     StoreSchemaError,
     execute_or_wait_for_run,
+    mark_interrupted,
     new_run_id,
     worker_loop,
 )
@@ -615,7 +617,9 @@ def _print_answer(question: str, answer: Answer) -> None:
 def _print_validate_plan(spec: RunSpec) -> None:
     """Print which configured suites a run would run and which it would skip,
     with the reason: a connected target is handed no document, so its security
-    and privacy suites are skipped (``rag_crucible.eval.run.CONNECTED_LINE``)."""
+    and privacy suites are skipped (``rag_crucible.eval.run.CONNECTED_LINE``).
+    A ``policy`` rule on a skipped suite is noted and not refused: ``eval``
+    runs such a spec, and fails the rule once the run is done."""
     assert spec.suites is not None
     connected = spec.target is not None and spec.target.mode == "connected"
     typer.echo("suites:")
@@ -626,6 +630,18 @@ def _print_validate_plan(spec: RunSpec) -> None:
             typer.echo(f"  {name}: skipped (a connected target is handed no document)")
         else:
             typer.echo(f"  {name}: run")
+    if not connected or spec.policy is None:
+        return
+    selectors = [(rule.suite, rule.metric) for rule in spec.policy.metrics]
+    if spec.policy.baseline is not None:
+        selectors += [(rule.suite, rule.metric) for rule in spec.policy.baseline.metrics]
+    for suite, metric in selectors:
+        if suite in ("security", "privacy"):
+            typer.echo(
+                f"note: the policy rule on {suite}/{metric} fails every run of this spec: "
+                f"the {suite} suite is skipped for a connected target, so the metric is "
+                "never measured"
+            )
 
 
 def _check_index(spec: RunSpec) -> None:
@@ -634,9 +650,10 @@ def _check_index(spec: RunSpec) -> None:
     with. A spec with no saved index is not refused: it is ``eval`` that needs
     one, and ``rag-crucible ingest`` builds it.
 
-    Only the index's ``meta.json`` is read. No vector is loaded, and a Qdrant
-    pointer's server is not asked whether it still holds the collection, as
-    ``eval`` asks it: ``validate`` sends nothing."""
+    Only the index's ``meta.json`` and its ingestion audit are read. No vector
+    is loaded (so a missing or damaged vector file is ``eval``'s to find), and
+    a Qdrant pointer's server is not asked whether it still holds the
+    collection, as ``eval`` asks it: ``validate`` sends nothing."""
     directory = index_dir_for(spec.name)
     try:
         meta = read_meta(directory)
@@ -652,26 +669,51 @@ def _check_index(spec: RunSpec) -> None:
     if meta.fingerprint != spec.ingest_fingerprint():
         typer.echo(f"error: {_stale_index(directory)}", err=True)
         raise typer.Exit(code=2)
+    _ingest_report_or_exit(directory)
     typer.echo(f"index: {directory} matches this spec's ingest fingerprint")
 
 
+def _ingest_report_or_exit(directory: Path) -> IngestReport:
+    """The audit ``ingest`` wrote beside the index; exits 2 when a saved index
+    has none, which ``eval`` and ``validate`` refuse with one line."""
+    try:
+        return load_ingest_report(directory)
+    except FileNotFoundError as exc:
+        typer.echo(f"error: {exc}; re-run `rag-crucible ingest` for this spec", err=True)
+        raise typer.Exit(code=2) from exc
+
+
 @app.command()
-def validate(spec_path: SpecPathArg) -> None:
+def validate(
+    spec_path: SpecPathArg,
+    out: Annotated[
+        Path | None,
+        typer.Option(
+            "--out",
+            help=(
+                "The --out the run will be given (default: results/<spec name>): a pinned "
+                "baseline may not be the results.json the run writes there. Nothing is written"
+            ),
+        ),
+    ] = None,
+) -> None:
     """Check a spec without running it: what `eval` checks before a run.
 
     Loads the spec and makes the checks ``eval`` makes before it starts, so a
-    spec this refuses (exit 2) is one ``eval`` refuses with the same line.
-    Then prints what a run would send out of the process and where, which
-    suites it would run, and whether a saved index fits the spec.
+    spec this refuses (exit 2) is one ``eval`` refuses with the same line,
+    given the same ``--out``. Then prints what a run would send out of the
+    process and where, which suites it would run, and whether a saved index
+    fits the spec.
 
     Nothing runs: no provider is built, no model loaded, no index opened and
-    nothing sent, and a target's code is neither read nor imported. The
-    checks that need a run still fail there: a remote destination ``eval``
-    asks about, a provider's missing key or extra, and a ``policy`` variant
-    or threshold."""
+    nothing sent, and a target's code is neither read nor imported. What
+    needs a run, or a file this does not open, still fails there: a remote
+    destination ``eval`` asks about, a provider's missing key or extra, a
+    target that cannot be loaded, a question file or a vector file that
+    cannot be read, and a ``policy`` variant or threshold."""
     spec = _load_spec_or_exit(spec_path, "eval")
     _require_runnable_suites_or_exit(spec)
-    _refuse_baseline_in_output(spec, Path("results") / spec.name)
+    _refuse_baseline_in_output(spec, out if out is not None else Path("results") / spec.name)
     for line in render_disclosure(describe_flows(spec, "eval")):
         typer.echo(line, err=True)
     _say_fake(spec)
@@ -718,11 +760,7 @@ def eval_command(
     _refuse_allow_store_without_target(spec, allow_store)
     _disclose_or_exit(spec, "eval", yes=yes)
     index, _ = _load_index_or_exit(spec)
-    try:
-        ingestion = load_ingest_report(index_dir_for(spec.name))
-    except FileNotFoundError as exc:
-        typer.echo(f"error: {exc}; re-run `rag-crucible ingest` for this spec", err=True)
-        raise typer.Exit(code=2) from exc
+    ingestion = _ingest_report_or_exit(index_dir_for(spec.name))
     out_dir = out if out is not None else Path("results") / spec.name
 
     result = _evaluate_or_exit(spec, index, ingestion)
@@ -1565,21 +1603,56 @@ def _refuse_inside(what: str, docs: Path, why: str, fix: str) -> NoReturn:
 
 @contextlib.contextmanager
 def _run_signals() -> Iterator[None]:
-    """Give CLI termination the same cleanup path as an interrupt.
+    """Stop a run on SIGTERM or SIGHUP as Ctrl-C stops it, and leave no run of
+    this process ``running`` behind.
 
-    Raise even during synchronous work (including a blocked terminal read).
-    Leave embedded callers' custom handlers and ignored signals alone.
+    The first SIGTERM or SIGHUP is handed to whatever handles Ctrl-C at that
+    moment. Inside ``asyncio.run`` that cancels the main task, so the run is
+    marked and the loop closes in order; while a question is asked
+    (``_ctrl_c_raises``) it raises KeyboardInterrupt in the blocked read.
+    Raising it from this handler instead raised it inside whichever task was
+    running, and that closed the loop before the task holding the run was
+    resumed. Later ones are ignored until the command is out: a terminal that
+    closes sends SIGHUP twice, a millisecond apart, and the second landed
+    inside the marking.
+
+    On the way out, with Ctrl-C ignored too, ``mark_interrupted`` marks any run
+    this process was executing that is still ``running``: what a second Ctrl-C,
+    which does raise inside a task, leaves behind. Embedded callers' custom
+    handlers and ignored signals are left alone.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    with contextlib.ExitStack() as restore:
-        for name in ("SIGTERM", "SIGHUP"):
-            sig = getattr(signal, name, None)
-            if sig is not None and signal.getsignal(sig) == signal.SIG_DFL:
-                previous = signal.signal(sig, signal.default_int_handler)
-                restore.callback(signal.signal, sig, previous)
+    handled = [
+        sig
+        for name in ("SIGTERM", "SIGHUP")
+        if (sig := getattr(signal, name, None)) is not None
+        and signal.getsignal(sig) == signal.SIG_DFL
+    ]
+
+    def as_ctrl_c(signum: int, frame: FrameType | None) -> None:
+        for sig in handled:
+            signal.signal(sig, signal.SIG_IGN)
+        on_ctrl_c = signal.getsignal(signal.SIGINT)
+        if callable(on_ctrl_c):
+            on_ctrl_c(signal.SIGINT, frame)
+        else:  # Ctrl-C is ignored (a script's background job): nothing to hand it to
+            raise KeyboardInterrupt
+
+    previous = {sig: signal.signal(sig, as_ctrl_c) for sig in handled}
+    try:
         yield
+    finally:
+        ctrl_c = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        for sig in handled:
+            signal.signal(sig, signal.SIG_IGN)
+        try:
+            mark_interrupted()
+        finally:
+            signal.signal(signal.SIGINT, ctrl_c)
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
 
 
 @app.command()
@@ -1804,7 +1877,7 @@ def _submit_target(
         typer.echo(f"error: {exc}", err=True)
         typer.echo(f"run {run_id} is stored as failed, with this reason", err=True)
         raise typer.Exit(code=2 if isinstance(exc, TargetLoadError) else 1) from exc
-    except KeyboardInterrupt:  # Ctrl-C, or Ctrl-D at a question: exits 130
+    except KeyboardInterrupt:  # Ctrl-C, SIGTERM or SIGHUP, or Ctrl-D at a question: exits 130
         _say_interrupted(store, run_id)
         raise
     report_dir = submitted_run_results_dir(spec.name, run_id)

@@ -20,6 +20,7 @@ from rag_crucible.runner.worker import (
     default_worker_id,
     execute_or_wait_for_run,
     execute_run,
+    mark_interrupted,
     worker_loop,
 )
 
@@ -38,6 +39,7 @@ __all__ = [
     "default_worker_id",
     "execute_or_wait_for_run",
     "execute_run",
+    "mark_interrupted",
     "new_run_id",
     "worker_loop",
 ]

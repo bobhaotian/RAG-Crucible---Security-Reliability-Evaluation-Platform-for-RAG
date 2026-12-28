@@ -1934,7 +1934,7 @@ requires-dist = [
     { name = "sentence-transformers", marker = "extra == 'local'", specifier = ">=3.0" },
     { name = "torch", marker = "extra == 'local'", specifier = ">=2.3" },
     { name = "transformers", marker = "extra == 'local'", specifier = ">=4.43" },
-    { name = "typer", specifier = ">=0.12" },
+    { name = "typer", specifier = ">=0.13" },
     { name = "uvicorn", marker = "extra == 'serve'", specifier = ">=0.30" },
 ]
 provides-extras = ["serve", "plots", "local", "cohere", "openai", "qdrant", "all"]

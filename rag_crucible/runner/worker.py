@@ -92,6 +92,35 @@ INTERRUPTED = (
     "nothing after the interruption was saved"
 )
 
+# Each run this process is executing, with the store that holds its row. An
+# interruption usually reaches ``execute_run`` as an exception, and it marks the
+# run itself. One that closes the event loop under it (a second Ctrl-C, which
+# raises inside whichever task is running) never resumes it, so nothing there
+# runs: the entry stays for ``mark_interrupted``.
+_EXECUTING: dict[str, ResultStore] = {}
+
+
+def mark_interrupted() -> list[str]:
+    """Mark failed, ``INTERRUPTED``, each run this process was executing that
+    its store still shows ``running``, and return their ids.
+
+    For the command that ran the event loop to call once the loop has stopped,
+    whatever stopped it: by then nothing is executing, so a run still
+    ``running`` is one whose interruption never reached ``execute_run``. A run
+    that finished, or that ``execute_run`` marked itself, is left as it is. A
+    store that cannot be read or written is logged and skipped, so the
+    interruption being raised is not replaced by a second error."""
+    marked: list[str] = []
+    while _EXECUTING:
+        run_id, store = _EXECUTING.popitem()
+        try:
+            if store.get_run(run_id).status == "running":
+                store.mark_failed(run_id, INTERRUPTED)
+                marked.append(run_id)
+        except Exception:
+            logger.exception("run %s could not be marked interrupted", run_id)
+    return marked
+
 
 async def execute_run(
     store: ResultStore,
@@ -119,9 +148,44 @@ async def execute_run(
     a build or the first question stopped it) marks the run failed with its
     message and is raised again, so the submitting command can exit as ``eval``
     does. An interruption (KeyboardInterrupt or task cancellation) marks a
-    still-running claim failed with ``INTERRUPTED`` before propagating. The
-    submit and worker commands handle SIGTERM and SIGHUP this way. SIGKILL
-    and power loss can still leave a run marked ``running``."""
+    still-running claim failed with ``INTERRUPTED`` before propagating; the
+    submit and worker commands turn SIGTERM and SIGHUP into one. An
+    interruption that never comes back here, because it closed the event loop
+    under this coroutine, leaves the run to ``mark_interrupted``, which those
+    commands call once the loop has stopped. SIGKILL and power loss can still
+    leave a run marked ``running``."""
+    _EXECUTING[claimed.id] = store
+    try:
+        await _execute_claimed(
+            store,
+            claimed,
+            assume_yes=assume_yes,
+            disclose=disclose,
+            inline=inline,
+            target_acks=target_acks,
+            spec_dir=spec_dir,
+            retain=retain,
+        )
+    except Exception:
+        _EXECUTING.pop(claimed.id, None)
+        raise
+    # Not in a ``finally``: a KeyboardInterrupt, a cancellation, or the close of
+    # a task the loop dropped must leave the entry for ``mark_interrupted``.
+    _EXECUTING.pop(claimed.id, None)
+
+
+async def _execute_claimed(
+    store: ResultStore,
+    claimed: ClaimedRun,
+    *,
+    assume_yes: bool,
+    disclose: Disclose | None,
+    inline: bool,
+    target_acks: TargetAcknowledgements | None,
+    spec_dir: Path | None,
+    retain: RetainPolicy,
+) -> None:
+    """``execute_run``'s work: it marks the run on every way out it reaches."""
     try:
         spec = RunSpec.model_validate_json(claimed.spec_json)
         if claimed.inline_only or spec.target is not None:

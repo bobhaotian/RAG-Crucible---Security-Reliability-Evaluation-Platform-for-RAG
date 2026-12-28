@@ -2,7 +2,8 @@
 name = "rag-crucible"
 version = "0.2.0"
 description = "Security, faithfulness, and privacy evaluation platform for RAG pipelines"
-readme = "README.md"
+# The description PyPI shows is built from README.md: [tool.hatch.metadata.hooks], below.
+dynamic = ["readme"]
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -46,7 +47,7 @@ classifiers = [
 dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",
-    "typer>=0.12",
+    "typer>=0.13",  # 0.13 is the first to exit 130 on Ctrl-C; 0.12 prints "Aborted." and exits 1
     "numpy>=1.26",
     "faiss-cpu>=1.8",
     "pypdf>=4.2",
@@ -102,8 +103,30 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-fancy-pypi-readme>=24.1"]
 build-backend = "hatchling.build"
+
+# PyPI shows the README on its own site, where a relative link (`docs/metrics.md`,
+# `CHANGELOG.md`) leads nowhere. The description the package carries is README.md
+# with each relative link pointed at that file on GitHub, at the tag of the
+# version being built, so a release's page links to that release's files. The
+# README in the repository keeps its relative links. `scripts/check_wheel.py`
+# fails a wheel whose description still has one.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+# A Markdown link, `[text](path)`.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|mailto:|#)([^)\s]+)\)'
+replacement = '](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/blob/v$HFPR_VERSION/\1)'
+
+# An HTML link, `<a href="path">`.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'href="(?!https?://|mailto:|#)([^"]+)"'
+replacement = 'href="https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/blob/v$HFPR_VERSION/\1"'
 
 # The dashboard's build (`make dashboard-build`), which `rag-crucible serve`
 # serves at /. It is git-ignored, and hatch leaves out what git ignores unless

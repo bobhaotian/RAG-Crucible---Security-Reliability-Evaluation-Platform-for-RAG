@@ -46,6 +46,10 @@ def load_spec(path: Path) -> RunSpec:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise SpecError(f"{path} is not valid YAML: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise SpecError(f"{path} is not UTF-8 text: {exc}") from exc
+    except OSError as exc:
+        raise SpecError(f"{path} cannot be read: {exc}") from exc
     if not isinstance(raw, dict):
         raise SpecError(f"{path} must contain a YAML mapping at the top level")
     try:
@@ -54,7 +58,8 @@ def load_spec(path: Path) -> RunSpec:
             corpus = dict(corpus)
             for key in ("documents", "qa"):
                 value = corpus.get(key)
-                if value is not None and not Path(value).is_absolute():
+                # A value that is no string (a number, a list) is the schema's to refuse.
+                if isinstance(value, str) and not Path(value).is_absolute():
                     corpus[key] = (path.parent / value).resolve()
             raw = dict(raw)
             raw["corpus"] = corpus
@@ -67,7 +72,7 @@ def load_spec(path: Path) -> RunSpec:
             faithfulness = suites.get("faithfulness")
             if isinstance(faithfulness, dict):
                 judge = faithfulness.get("judge")
-                if isinstance(judge, dict) and judge.get("cache") is not None:
+                if isinstance(judge, dict) and isinstance(judge.get("cache"), str):
                     judge = dict(judge)
                     cache = Path(judge["cache"])
                     if not cache.is_absolute():
@@ -80,7 +85,7 @@ def load_spec(path: Path) -> RunSpec:
         policy = raw.get("policy")
         if isinstance(policy, dict):
             baseline = policy.get("baseline")
-            if isinstance(baseline, dict) and baseline.get("result") is not None:
+            if isinstance(baseline, dict) and isinstance(baseline.get("result"), str):
                 baseline = dict(baseline)
                 result = Path(baseline["result"])
                 if not result.is_absolute():
