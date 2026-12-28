@@ -1,6 +1,7 @@
 """scripts/check_wheel.py on synthetic wheels: the package-layout rules, the
-bundled examples `rag-crucible init` needs, and the dashboard build `serve`
-serves at /, with its third-party notices."""
+bundled examples `rag-crucible init` needs, the dashboard build `serve`
+serves at /, with its third-party notices, and the description PyPI shows,
+which may hold no relative link."""
 
 from __future__ import annotations
 
@@ -15,11 +16,17 @@ from scripts.check_wheel import (
     REQUIRED_EXAMPLES,
     check,
     main,
+    relative_links,
 )
 
 DIST_INFO = "rag_crucible-0.1.0.dist-info"
 ENTRY_POINTS = "[console_scripts]\nrag-crucible = rag_crucible.cli:app\n"
 CORPUS_DOC = "rag_crucible/examples/datasets/seeded/corpus/kb/doc.md"
+METADATA_HEADERS = (
+    "Metadata-Version: 2.4\nName: rag-crucible\nVersion: 0.1.0\n"
+    "Description-Content-Type: text/markdown"
+)
+GITHUB = "https://github.com/example/rag-crucible/blob/v0.1.0"
 
 
 # A page as `vite build` writes it: its script and stylesheet hashed under /assets/.
@@ -37,7 +44,12 @@ DASHBOARD_FILES = [
 
 
 def _wheel(
-    tmp_path: Path, names: list[str], *, name: str = "w.whl", page: str | None = None
+    tmp_path: Path,
+    names: list[str],
+    *,
+    name: str = "w.whl",
+    page: str | None = None,
+    description: str | None = None,
 ) -> Path:
     path = tmp_path / name
     with zipfile.ZipFile(path, "w") as archive:
@@ -46,6 +58,8 @@ def _wheel(
         if page is not None:
             archive.writestr(DASHBOARD_INDEX, page)
         archive.writestr(f"{DIST_INFO}/entry_points.txt", ENTRY_POINTS)
+        if description is not None:
+            archive.writestr(f"{DIST_INFO}/METADATA", f"{METADATA_HEADERS}\n\n{description}")
     return path
 
 
@@ -153,3 +167,49 @@ def test_dashboard_files_without_the_page_fail(tmp_path: Path) -> None:
     errors = check(_wheel(tmp_path, [*_complete(), *DASHBOARD_FILES]))
 
     assert errors == [f"dashboard files without {DASHBOARD_INDEX}"]
+
+
+def test_a_description_whose_links_are_absolute_passes(tmp_path: Path) -> None:
+    description = (
+        "# rag-crucible\n\n"
+        f"See [the changelog]({GITHUB}/CHANGELOG.md), [install](#install) and "
+        f'<a href="{GITHUB}/docs/threat-model.md">the threat model</a>.\n\n'
+        '<img src="https://raw.githubusercontent.com/example/rag-crucible/main/banner.png">\n\n'
+        "Write to [us](mailto:someone@example.com).\n\n"
+        # A link shown as an example, in a code span and in a fenced block, is not a link.
+        "A relative link is written `[text](docs/metrics.md)`:\n\n"
+        "```md\n[text](docs/metrics.md)\n```\n"
+    )
+    wheel = _wheel(tmp_path, _complete(), description=description)
+
+    assert check(wheel) == []
+    assert main([str(wheel)]) == 0
+
+
+def test_a_description_with_a_relative_link_fails(tmp_path: Path) -> None:
+    description = (
+        f"See [the changelog](CHANGELOG.md) and [metrics]({GITHUB}/docs/metrics.md).\n"
+        '<a href="docs/threat-model.md">Threat model</a> <img src="docs/assets/a.png">\n'
+    )
+    wheel = _wheel(tmp_path, _complete(), description=description)
+
+    errors = check(wheel)
+
+    assert len(errors) == 1
+    assert "3 relative link(s)" in errors[0]
+    assert "(first: CHANGELOG.md)" in errors[0]
+    assert "fancy-pypi-readme" in errors[0]
+    assert main([str(wheel)]) == 1
+    assert relative_links(description) == [
+        "CHANGELOG.md",
+        "docs/threat-model.md",
+        "docs/assets/a.png",
+    ]
+
+
+def test_metadata_without_a_description_fails(tmp_path: Path) -> None:
+    wheel = _wheel(tmp_path, _complete(), description="  \n")
+
+    assert check(wheel) == [
+        "METADATA has no description: this version's page on PyPI would be empty"
+    ]

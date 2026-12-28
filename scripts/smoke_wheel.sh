@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install a built wheel into a fresh virtualenv outside the repository and run
-# what a new user runs: `init`, then `ingest` and `eval` on the fake-provider
+# what a new user runs: `init`, then `validate`, `ingest` and `eval` on the fake-provider
 # spec, first with no extras (no plots; `serve` and a local-model spec print
 # their install hints; results.json is written minimal, with no question in
 # it) and then with [plots] (plots are drawn). CI and the
@@ -36,7 +36,13 @@ export RAG_CRUCIBLE_ARTIFACTS_DIR="$work/artifacts" RAG_CRUCIBLE_RESULTS_DIR="$w
 unset RAG_CRUCIBLE_DB
 
 "$bin/rag-crucible" init ex
+# `validate` checks a spec without running it: before `ingest` it says no index
+# is saved, and after it that the saved index fits the spec.
+"$bin/rag-crucible" validate ex/specs/smoke-fake.yaml > validate-before.log
+grep -q "^index: none saved at" validate-before.log
 "$bin/rag-crucible" ingest ex/specs/smoke-fake.yaml
+"$bin/rag-crucible" validate ex/specs/smoke-fake.yaml > validate-after.log
+grep -q "^index: .* matches this spec's ingest fingerprint" validate-after.log
 "$bin/rag-crucible" eval ex/specs/smoke-fake.yaml --out out | tee eval.log
 grep -q "^plots: not drawn, because matplotlib is not installed" eval.log
 grep -q "^- plots: not drawn, because matplotlib is not installed" out/summary.md

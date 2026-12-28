@@ -217,7 +217,7 @@ rag-crucible collects no telemetry. What leaves the machine depends on the provi
 - **`fake`:** nothing.
 - **`local`:** requests to the Hugging Face Hub, on every run and not only on the
   first download. Each process that loads a local model sends them when it loads it,
-  and `ingest`, `query`, `eval`, `submit`, `serve` and the worker all can. They are
+  and `ingest`, `query`, `eval`, `scan`, `submit`, `serve` and the worker all can. They are
   GET and HEAD requests with no body. Their URLs name the model repository and its
   files. Their user agent carries the Python, `huggingface_hub`, `transformers` and
   torch versions and a random session id, and when `HF_TOKEN` is set they carry that

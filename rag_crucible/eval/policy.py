@@ -5,9 +5,10 @@ run measured that metric, its point estimate is within ``min_value`` and
 ``max_value`` (both inclusive), and the units it scored (``n``, the metric's
 own unit) are at least ``min_n``. A metric the run did not emit, or emitted
 without a value, fails; one not emitted is named with the variants the run
-emitted under its name. No selector is checked before the run; a regression
-rule that budgets only an improvement is refused before it
-(``RunSpec.require_budget_directions``).
+emitted under its name. A rule's suite and metric name are checked before
+the run (``RunSpec.require_policy_selectors``), its variant and cutoff only
+here; a regression rule that budgets only an improvement is refused before
+the run (``RunSpec.require_budget_directions``).
 
 A gate does not pass on the units that succeeded alone. A measured metric
 that lost units to failed calls (``n_errors``) is gated on what they could

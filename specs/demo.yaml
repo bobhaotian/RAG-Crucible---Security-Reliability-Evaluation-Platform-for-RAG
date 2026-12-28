@@ -10,8 +10,9 @@
 # and 20 faithfulness answers, plus a judge call for each of those 20 the
 # committed cache misses. At the 2.3-2.9 s per
 # trial measured on an Apple M1 Pro over this corpus (CHANGELOG, L6), about
-# 23-29 min once the models are cached. That is an estimate: this spec has not
-# been run on a real model since it asked for 100 targets and 30 canaries. Up
+# 23-29 min once the models are cached. That is an estimate; a run of this spec
+# at these counts, the one the README's screenshots are of, took 25 min 32 s on
+# a laptop CPU. Up
 # to commit 80befa0 it asked for 10 targets per attack and 9 canaries (about
 # 190 generations), the counts results/demo was measured with.
 name: demo-local-baseline

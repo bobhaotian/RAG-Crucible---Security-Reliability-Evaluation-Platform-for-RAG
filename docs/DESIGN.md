@@ -557,10 +557,16 @@ Inside the worker:
   submitted, acts as an inline worker, and waits for the terminal status. It never
   drains unrelated queued jobs. `--queue-only` retains enqueue-and-return behavior for
   deployments with a background worker; HTTP `POST /runs` remains asynchronous.
-- During execution, the CLI maps SIGTERM and SIGHUP to an interrupt. The
-  owner of the claim records `INTERRUPTED` on a still-running row before
-  propagating the interrupt or task cancellation. SIGKILL and power loss
-  bypass cleanup. There is no heartbeat or automatic stale-run recovery.
+- During execution, the CLI hands the first SIGTERM or SIGHUP to the handler Ctrl-C
+  has at that moment (`_run_signals`): inside `asyncio.run` that cancels the main
+  task, and the owner of the claim records `INTERRUPTED` on a still-running row
+  before propagating the cancellation. Later SIGTERMs and SIGHUPs are ignored until
+  the command is out. A handler that raised KeyboardInterrupt itself raised it inside
+  whichever task was running, and the loop closed before the task holding the claim
+  was resumed. A second Ctrl-C still does that, so once the loop has stopped the
+  command marks each run the process was executing that is still `running`
+  (`mark_interrupted`). SIGKILL and power loss bypass cleanup. There is no heartbeat
+  or automatic stale-run recovery.
 - Run lifecycle: `pending → running → succeeded | failed | cancelled`. Idempotent
   re-submission: the same spec over the same content warns and requires `--force` to
   re-run. "The same" is the same `spec_hash` or the same identity
@@ -600,7 +606,9 @@ FastAPI, thin layer over the runner and store:
 `suites.faithfulness.judge.cache` or `policy.baseline.result` is relative (it would
 resolve against the API's working directory, not the worker's), or whose corpus, QA or
 baseline path is missing or holds a file the server cannot read, or whose baseline does
-not hold the bytes its `policy.baseline.sha256` names, or whose baseline regression rule
+not hold the bytes its `policy.baseline.sha256` names, or whose `policy` names a suite
+or a metric the catalog and the spec's suites cannot give
+(`RunSpec.require_policy_selectors`), or whose baseline regression rule
 budgets only an improvement (`RunSpec.require_budget_directions`: `max_increase` alone
 on a metric the catalog marks higher-is-better, or `max_decrease` alone on a
 lower-is-better one). A directory the server cannot

@@ -7,7 +7,7 @@
 > **Implementation queue statuses updated:** 2026-12-10, against `main`
 > ([First implementation queue](#first-implementation-queue))
 >
-> **Applies to:** the current `0.1.x` codebase
+> **Applies to:** the current `0.2.x` codebase
 
 This document records what RAG-Crucible should improve next, why the order matters,
 and what evidence is required before an item is called complete. Completed work belongs
@@ -600,7 +600,7 @@ release adoption. Stars and forks are useful lagging signals, not the optimizati
 ## First implementation queue
 
 These are intentionally issue-sized and ordered by dependency. Statuses were updated on
-2026-12-10 against `main`, and item 13's on 2026-12-26: an item marked **Complete** names the pull requests that
+2026-12-10 against `main`, and items 13 and 15 on 2026-12-28: an item marked **Complete** names the pull requests that
 shipped it, one marked **In progress** names what shipped and what has not, and an
 unmarked item is proposed.
 
@@ -657,16 +657,19 @@ unmarked item is proposed.
     metric (#62) and regression budgets against a byte-pinned baseline result (#68, #78),
     which `eval` and an inline `submit` enforce. The baseline comparison is of two point
     estimates, unpaired (#72); a result a worker or the API produced is not gated (#73);
-    a verdict is printed, not recorded (#74); a selector is not checked before the run
-    (#75); and there is no JUnit or SARIF export (#76) and no finding promotion.
+    a verdict is printed, not recorded (#74); and there is no JUnit or SARIF export (#76)
+    and no finding promotion. A rule's suite and metric name are checked before the run
+    (#77); its variant and cutoff are checked on the finished result.
 14. **P1 / plugins:** entry-point registry, version negotiation, conformance kit, and
     adapter template.
 15. **P1 / community:** contributor/governance templates, packaging split, release
     automation, docs site, and tested compatibility matrix.
     **In progress:** `CONTRIBUTING.md`, `SECURITY.md` and the issue forms (#18); the
     `serve` and `plots` extras and the release workflow (#21), which published 0.1.0 to
-    PyPI on 2026-12-09. There is no governance policy, docs site or published
-    compatibility matrix (CI tests Python 3.11 and 3.12 on Ubuntu).
+    PyPI on 2026-12-09; `rag-crucible init` and `rag-crucible validate` (#89), with the
+    packaged fake-provider demo the wheel's smoke test runs. There is no
+    `rag-crucible doctor`, governance policy, docs site or published compatibility matrix
+    (CI tests Python 3.11 and 3.12 on Ubuntu).
 16. **P1 / target RFC:** define observations, capability protocols, execution modes, and
     unsupported semantics with native-pipeline compatibility tests.
     **In progress:** the system-under-test contract (`rag_crucible/targets/base.py`:

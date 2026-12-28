@@ -17,8 +17,10 @@ from typer.testing import CliRunner
 import rag_crucible.cli as cli_module
 from rag_crucible.cli import app
 from rag_crucible.config import (
+    BaselinePolicy,
     ChunkerConfig,
     MetricPolicy,
+    MetricRegression,
     PolicyConfig,
     RetrievalSuiteConfig,
     RunSpec,
@@ -206,6 +208,156 @@ def test_validate_refuses_a_stale_index_with_evals_line(
     assert evaluated.exit_code == 2, evaluated.output
     assert "built from a different ingest configuration" in validated.output
     assert _errors(validated.output) == _errors(evaluated.output)
+
+
+def test_validate_takes_evals_out_for_a_baseline_the_default_folder_holds(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The committed result as the baseline, and CI writing its run elsewhere:
+    whether the baseline is the file the run writes depends on ``--out``, so
+    ``validate`` takes the one ``eval`` will be given."""
+    monkeypatch.chdir(tmp_path)
+    plain = _eval_spec(tiny_corpus, tmp_path, name="cli-validate-out")
+    spec_path = _spec_yaml(plain, tmp_path / "plain.yaml")
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    assert runner.invoke(app, ["eval", str(spec_path)]).exit_code == 0
+    committed = tmp_path / "results" / plain.name / "results.json"
+    gated = _spec_yaml(
+        plain.model_copy(
+            update={
+                "policy": PolicyConfig(
+                    baseline=BaselinePolicy(
+                        result=committed,
+                        metrics=(
+                            MetricRegression(
+                                suite="retrieval",
+                                metric="mrr",
+                                variant="rerank=on",
+                                max_decrease=0.5,
+                            ),
+                        ),
+                    )
+                )
+            }
+        ),
+        tmp_path / "gated.yaml",
+    )
+
+    # The default folder is the baseline's own: refused, as a bare `eval` refuses it.
+    validated = runner.invoke(app, ["validate", str(gated)])
+    evaluated = runner.invoke(app, ["eval", str(gated)])
+    assert validated.exit_code == 2, validated.output
+    assert evaluated.exit_code == 2, evaluated.output
+    assert "is the file this run writes" in validated.output
+    assert _errors(validated.output) == _errors(evaluated.output)
+
+    # Another --out: `eval` runs the spec, so `validate` passes it, and writes nothing there.
+    validated = runner.invoke(app, ["validate", str(gated), "--out", "ci-out"])
+    assert validated.exit_code == 0, validated.output
+    assert not (tmp_path / "ci-out").exists()
+    evaluated = runner.invoke(app, ["eval", str(gated), "--out", "ci-out"])
+    assert evaluated.exit_code == 0, evaluated.output
+    assert "policy PASS" in evaluated.output
+
+
+def test_validate_refuses_an_index_without_its_audit_with_evals_line(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    spec = _eval_spec(tiny_corpus, tmp_path, name="cli-validate-audit")
+    path = _spec_yaml(spec, tmp_path / "s.yaml")
+    assert runner.invoke(app, ["ingest", str(path)]).exit_code == 0
+    (report,) = (tmp_path / "artifacts").rglob("ingest-report.json")
+    report.unlink()
+
+    validated = runner.invoke(app, ["validate", str(path)])
+    evaluated = runner.invoke(app, ["eval", str(path), "--out", "out"])
+
+    assert validated.exit_code == 2, validated.output
+    assert evaluated.exit_code == 2, evaluated.output
+    assert "has no ingestion audit" in validated.output
+    assert _errors(validated.output) == _errors(evaluated.output)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"corpus": {"documents": 5}},
+        {"corpus": {"documents": ["a", "b"]}},
+        {"corpus": {"qa": 5}},
+        {"suites": {"faithfulness": {"judge": {"cache": 7}}}},
+        {"policy": {"baseline": {"result": 5, "metrics": []}}},
+    ],
+    ids=["documents-number", "documents-list", "qa-number", "judge-cache", "baseline-result"],
+)
+def test_a_path_that_is_not_a_string_is_an_invalid_spec_and_no_traceback(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: dict[str, Any]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    raw: dict[str, Any] = {
+        "name": "cli-not-a-path",
+        "corpus": {"documents": str(tiny_corpus)},
+        "suites": {"retrieval": {"k_values": [1]}},
+    }
+    for key, value in broken.items():
+        raw[key] = {**raw.get(key, {}), **value}
+    path = tmp_path / "s.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    for command in (["validate", str(path)], ["eval", str(path), "--out", "out"]):
+        result = runner.invoke(app, command)
+        assert result.exit_code == 2, result.output
+        assert not isinstance(result.exception, TypeError)
+        assert _errors(result.output)[0].startswith("error: invalid spec"), result.output
+
+
+def test_a_spec_that_is_not_utf8_text_is_refused_and_no_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "latin1.yaml"
+    path.write_bytes("name: caf\u00e9\n".encode("latin-1"))
+
+    for command in (["validate", str(path)], ["eval", str(path), "--out", "out"]):
+        result = runner.invoke(app, command)
+        assert result.exit_code == 2, result.output
+        assert "is not UTF-8 text" in result.output
+
+
+def test_validate_notes_a_policy_rule_on_a_suite_a_connected_target_skips(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``eval`` runs such a spec and fails the rule when the run is done, so
+    ``validate`` does not refuse it; it says the rule cannot pass."""
+    monkeypatch.chdir(tmp_path)
+    qa = _eval_spec(tiny_corpus, tmp_path).corpus.qa
+    raw: dict[str, Any] = {
+        "name": "cli-validate-skipped-rule",
+        "seed": 1,
+        "corpus": {"documents": str(tiny_corpus), "qa": str(qa)},
+        "target": {"answer": "not_written.py:entry"},
+        "suites": {"retrieval": {"k_values": [1, 3]}, "security": {}},
+        "policy": {
+            "metrics": [
+                {"suite": "security", "metric": "poison_compromise_rate", "max_value": 0.1},
+                {"suite": "retrieval", "metric": "mrr", "min_value": 0.1},
+            ]
+        },
+    }
+    path = tmp_path / "connected.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    connected = runner.invoke(app, ["validate", str(path)])
+    assert connected.exit_code == 0, connected.output
+    notes = [line for line in connected.output.splitlines() if line.startswith("note:")]
+    assert len(notes) == 1
+    assert "security/poison_compromise_rate fails every run" in notes[0]
+
+    raw["target"] = {"build": "not_written.py:entry"}  # a lab target runs the suite
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    lab = runner.invoke(app, ["validate", str(path)])
+    assert lab.exit_code == 0, lab.output
+    assert "note:" not in lab.output
 
 
 @pytest.mark.parametrize(

@@ -396,7 +396,7 @@ def build(documents):
   whose first parameter is a question, or an `http(s)://` URL, is a
   [connected](#connected) target, and `DOCS` is optional for it. Flags:
   `--check`, `--suites`, `--contexts-key`, `--input-key`, `--concurrency`, `--allow-store`,
-  `--yes`, `--seed`, `--out`. `--preset` is refused with `--target`: your code is the
+  `--yes`, `--seed`, `--out`, `--retain`. `--preset` is refused with `--target`: your code is the
   pipeline. The run is named `scan-<folder>-<ref>`, so it never replaces the managed scan of
   the same folder.
 - The `spec.yaml` a scan writes names the ref absolute, the folder you ran in as
@@ -430,10 +430,11 @@ suites:
   target outright (an HTTP target is another matter: [connected](#connected)). A run
   whose `submit` stopped before running it stays pending; `rag-crucible runs` marks it and
   `rag-crucible cancel RUN_ID` cancels it. A `submit` you stop with Ctrl-C, mid-run or at
-  its question (Ctrl-D there too), marks its run failed, `interrupted`, on its way out. The
-  limit: only that does. A `submit` ended any other way (closing its terminal, `kill` or
-  `timeout`, `kill -9`, a power loss) leaves its run `running` for good, since no worker
-  takes an inline run and `cancel` takes only a pending one.
+  its question (Ctrl-D there too), marks its run failed, `interrupted`, on its way out, and
+  so does one stopped by SIGTERM or SIGHUP while the run executes (`kill`, `timeout`,
+  closing its terminal), which are taken as a Ctrl-C. The limit: a `submit` ended by
+  `kill -9` or a power loss leaves its run `running` for good, since no worker takes an
+  inline run and `cancel` takes only a pending one.
 
 ## What each suite measures
 

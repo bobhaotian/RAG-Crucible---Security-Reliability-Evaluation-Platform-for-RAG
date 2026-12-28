@@ -1093,9 +1093,10 @@ class RunSpec(StrictConfig):
         however far the metric regresses and can fail only on an improvement.
 
         A rule with both budgets bounds both directions and is taken as
-        meant. A metric the catalog does not list (``definition_for``) or
-        marks ``neither`` is not checked: a selector no run emits fails after
-        the run, named with what the run emitted.
+        meant. A metric the catalog marks ``neither`` is not checked, and
+        neither is one it does not list (``definition_for``):
+        ``require_policy_selectors``, which callers run first, refuses that
+        one.
 
         A runnability check, as ``require_questions`` is, not a schema rule:
         the spec validates, so a recorded spec, and the result that holds it,
