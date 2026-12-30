@@ -596,7 +596,7 @@ FastAPI, thin layer over the runner and store:
 | `POST /runs` | submit a RunSpec (JSON body; the CLI handles YAML files) → `{run_id}` |
 | `GET /runs` | list runs (status, name, created_at) |
 | `GET /runs/{id}` | status + metric summary |
-| `GET /runs/{id}/results` | full results: metrics, suite summaries, timings |
+| `GET /runs/{id}/results` | full results: metrics, suite summaries, timings, and the digests of the corpus and question files the run read (`corpus_digests`) |
 | `GET /runs/{id}/records?suite=` | per-item evidence (paginated) |
 | `POST /query` | live RAG query through a configured pipeline → `Answer` with citations and stage timings |
 | `GET /health` | liveness + store/index connectivity |
@@ -623,6 +623,14 @@ authentication, so it is trusted-local only (§16).
 The CLI (`rag-crucible` via Typer) fronts the same core library directly — `rag-crucible
 ingest`, `rag-crucible query`, `rag-crucible eval specs/demo.yaml`, and `make demo` for all three — so
 the spine works end-to-end in Phase 1 before the API exists.
+
+A `policy` is enforced by a command with an exit status to fail: `eval` and an inline
+`submit` as the run ends, and `rag-crucible check` on a run that is already done, from its
+`results.json` or from the JSON of `GET /runs/{id}/results` (`rag_crucible/check.py`). All
+three call one implementation (`rag_crucible/eval/policy.py`), so the same rules over the
+same result print the same lines. `check` takes its policy from a file and never from the
+run it judges, and exits 1 for a run that did not pass and 2 when nothing was judged; no
+other exit code tells the two apart, since it runs nothing that could fail on its own.
 
 ---
 

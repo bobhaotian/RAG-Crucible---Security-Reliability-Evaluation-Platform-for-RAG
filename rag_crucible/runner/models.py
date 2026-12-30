@@ -96,6 +96,20 @@ class RunResults(StrictModel):
     # ran, what each build was handed and what its answers carried. Absent
     # (not null) for a managed run, whose response reads as it did before.
     target: TargetRecord | None = None
+    # Which corpus and question files the run read: ``documents_digest`` and
+    # ``qa_digest`` as its spec pinned them, so a saved response can be held
+    # to a baseline (`rag-crucible check`). A digest the spec did not record
+    # has no key; None is a connected target's folder, which it named none
+    # of. None for the whole: the response is an older server's.
+    corpus_digests: dict[str, str | None] | None = None
+
+    def metrics_by_suite(self) -> dict[str, list[Metric]]:
+        """The metrics each suite of the run emitted, as a policy is checked
+        against them: a suite that emitted none has an empty list."""
+        emitted: dict[str, list[Metric]] = {suite.suite: [] for suite in self.suites}
+        for metric in self.metrics:
+            emitted.setdefault(metric.suite, []).append(metric)
+        return emitted
 
     @model_serializer(mode="wrap")
     @keeps_model_schema

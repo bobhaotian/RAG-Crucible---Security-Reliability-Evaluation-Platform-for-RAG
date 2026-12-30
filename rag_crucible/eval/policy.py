@@ -44,6 +44,10 @@ move from. The baseline file is read, and checked against the
 ``BaselineError`` when it cannot be read, holds other bytes, or is not a
 result this build reads; a file that fails validation is described by its
 fields and never by its values (``_refusals``).
+
+``rag-crucible check`` runs these same checks on a run read back from a file
+(``rag_crucible.check``), against a policy given to it and not the one the
+run's spec recorded.
 """
 
 from __future__ import annotations
@@ -55,7 +59,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from rag_crucible.config import BaselinePolicy, MetricPolicy, MetricRegression, PolicyConfig
 from rag_crucible.eval.migrate import ResultSchemaError, load_result_json
@@ -73,6 +77,11 @@ class BaselineError(ValueError):
     """A pinned baseline that cannot be compared: it cannot be read, holds
     other bytes than ``policy.baseline.sha256`` pins (or none are pinned), or
     is not a result this build reads."""
+
+
+class UnreadableResultError(ValueError):
+    """Bytes that are not a result this build reads. Its text says why in
+    this module's words, and never in the file's (``why_unreadable``)."""
 
 
 @dataclass(frozen=True)
@@ -219,6 +228,16 @@ def _read_baseline(pinned: BaselinePolicy) -> EvalRunResult:
             f"{path} changed after the spec pinned it: pinned at {pinned.sha256[:12]}, "
             f"now {found[:12]}; nothing was compared with it"
         )
+    try:
+        return read_result(content)
+    except UnreadableResultError as exc:
+        why = str(exc)
+    raise BaselineError(f"{path} is not a result this build reads: {why}")
+
+
+def read_result(content: bytes) -> EvalRunResult:
+    """The result a file's bytes hold, of any supported schema version;
+    ``UnreadableResultError`` when they hold none."""
     # Not JSON, or not an object, or a newer schema (ResultSchemaError); JSON
     # nested past the parser's depth (RecursionError); a shape the migration
     # chain cannot walk (TypeError, AttributeError, KeyError); or one the
@@ -230,8 +249,8 @@ def _read_baseline(pinned: BaselinePolicy) -> EvalRunResult:
     try:
         return load_result_json(content.decode("utf-8"))
     except Exception as exc:
-        why = _unreadable(content, exc)
-    raise BaselineError(f"{path} is not a result this build reads: {why}")
+        why = why_unreadable(content, exc)
+    raise UnreadableResultError(why)
 
 
 _JSON_NAMES = {list: "array", str: "string", int: "number", float: "number", bool: "boolean"}
@@ -240,9 +259,9 @@ _JSON_NAMES = {list: "array", str: "string", int: "number", float: "number", boo
 _LARGEST_VERSION_SHOWN = 1_000_000
 
 
-def _unreadable(content: bytes, exc: Exception) -> str:
-    """Why a file is not a result, in this module's words and never the
-    file's. A file named as the baseline by mistake may hold anything, and an
+def why_unreadable(content: bytes, exc: Exception, model: type[BaseModel] = EvalRunResult) -> str:
+    """Why a file is not a result (a ``model``), in this module's words and
+    never the file's. A file named by mistake may hold anything, and an
     error raised while reading it can quote it: pydantic's text prints each
     input, a validator's message the value it refuses (``got -3``), a union's
     the tag it did not know, and the reader's own ``schema_version must be an
@@ -251,7 +270,7 @@ def _unreadable(content: bytes, exc: Exception) -> str:
     is an integer ``schema_version`` newer than this build reads, and below
     a million."""
     if isinstance(exc, ValidationError):
-        return _refusals(exc)
+        return _refusals(exc, model)
     if isinstance(exc, UnicodeDecodeError):
         return "it is not UTF-8 text"
     if isinstance(exc, RecursionError):
@@ -273,7 +292,7 @@ def _unreadable(content: bytes, exc: Exception) -> str:
     return f"it does not have a result's shape ({type(exc).__name__} while reading it)"
 
 
-def _refusals(exc: ValidationError, shown: int = 3) -> str:
+def _refusals(exc: ValidationError, model: type[BaseModel], shown: int = 3) -> str:
     """How a file failed validation as a result, on one line, in words that
     come from the schema and from pydantic and never from the file: the names
     of required fields it lacks, and every other error's pydantic type
@@ -288,7 +307,7 @@ def _refusals(exc: ValidationError, shown: int = 3) -> str:
         loc = error["loc"]
         if error["type"] == "missing" and loc and isinstance(loc[-1], str):
             missing.append(loc[-1])  # the name the schema requires, not one the file gave
-        elif loc and loc[0] in EvalRunResult.model_fields:
+        elif loc and loc[0] in model.model_fields:
             kinds[f"{error['type']} under {loc[0]}"] += 1
         else:
             kinds[error["type"]] += 1
