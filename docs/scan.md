@@ -6,8 +6,8 @@ A folder of documents and a text file of questions are all `rag-crucible scan` n
 You write no spec:
 
 ```sh
-uv run rag-crucible scan ./my-docs --questions questions.txt --preset fake   # no models, no downloads
-uv run rag-crucible scan ./my-docs --questions questions.txt                 # local models (the local extra)
+rag-crucible scan ./my-docs --questions questions.txt --preset fake   # no models, no downloads
+rag-crucible scan ./my-docs --questions questions.txt                 # local models (the local extra)
 ```
 
 `questions.txt` holds one question per line, in your own words. Blank lines and lines
@@ -76,8 +76,8 @@ The retrieval suite needs to know which passage answers each question. `rag-cruc
 makes writing those labels quick, but it does not write them for you:
 
 ```sh
-uv run rag-crucible label ./my-docs --out qa.jsonl            # about 20 labels, ~20 minutes
-uv run rag-crucible label ./my-docs --out qa.jsonl --append   # add to a file you already have
+rag-crucible label ./my-docs --out qa.jsonl            # about 20 labels, ~20 minutes
+rag-crucible label ./my-docs --out qa.jsonl --append   # add to a file you already have
 ```
 
 It shows one passage at a time (a section of a document, in an order fixed by `--seed`), and

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -295,6 +296,28 @@ def test_a_run_that_failed_passes_no_gate(evaluated: Evaluated, tmp_path: Path) 
     assert checked.stderr == (
         f"error: the run in {written} failed (failed suites: faithfulness); no gate was checked\n"
     )
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+def test_a_baseline_file_that_cannot_be_read_is_refused_not_a_failed_gate(
+    evaluated: Evaluated, tmp_path: Path
+) -> None:
+    """Exit 1 says a rule failed. A file the user may not read ended there, in
+    a traceback, though nothing was judged."""
+    _, written = evaluated()
+    locked = tmp_path / "locked.json"
+    locked.write_bytes(written.read_bytes())
+    regression = {"result": str(locked), "metrics": [RECALL | {"max_decrease": 0.0}]}
+    gates = _policy(tmp_path, {"baseline": regression})
+    locked.chmod(0)
+    try:
+        refused = _check(written, gates)
+    finally:
+        locked.chmod(0o644)
+    assert refused.exit_code == 2, refused.output
+    assert refused.stdout == ""
+    assert refused.stderr.startswith("error: ")
+    assert f"cannot read {locked}: Permission denied" in refused.stderr
 
 
 def test_a_policy_that_cannot_be_read_is_refused_by_name(

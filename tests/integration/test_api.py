@@ -409,8 +409,8 @@ _needs_file_permissions = pytest.mark.skipif(
 def test_an_absolute_path_the_server_cannot_read_is_refused_with_422(
     client: TestClient, tiny_corpus: Path, tmp_path: Path, case: str, cause: str
 ) -> None:
-    """Pinning the digests reads the corpus and QA file: a missing one raises
-    ValueError and an unreadable one OSError. Both are a 422, never a 500."""
+    """Pinning the digests reads the corpus and QA file: one that is missing or
+    cannot be read is a 422, never a 500."""
     body = _spec_body(tiny_corpus, tmp_path)
     corpus = body["corpus"]
     assert isinstance(corpus, dict)

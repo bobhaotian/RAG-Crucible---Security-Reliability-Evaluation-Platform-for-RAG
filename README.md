@@ -212,8 +212,10 @@ policy:
 - A missing or unmeasured metric fails its rule.
 - `policy.baseline` compares a run with a committed `results.json` and fails on a regression
   past your budget.
-- `rag-crucible check results.json --policy gates.yaml` gates a run that is already done. It is
-  not in 0.2.1; it comes with the release after it.
+- `rag-crucible check results.json --policy gates.yaml` gates a run that is already done
+  (from 0.3.0 on).
+- On GitHub, [a workflow to copy](docs/ci.md#a-github-actions-workflow-to-copy) runs the gate on
+  every pull request and shows the verdicts on the job's page.
 
 The rules, exit codes and baselines in full: [Gate a run in CI](docs/ci.md).
 
