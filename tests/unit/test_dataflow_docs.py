@@ -3,9 +3,9 @@
 - No doc or spec header says a run is offline once the models are downloaded:
   the local provider's libraries contact the Hugging Face Hub on every run that
   loads a model (SECURITY.md), and nothing enforces offline operation.
-- The README, SECURITY.md and the threat model say the outbound disclosure is
-  not enforcement and that nothing classifies content as sensitive.
-- The README names every variable a destination is read from.
+- The README, docs/data-handling.md, SECURITY.md and the threat model say the
+  outbound disclosure is not enforcement and that nothing classifies content as sensitive.
+- docs/data-handling.md names every variable a destination is read from.
 - No doc says more targets is the one way, or not a way, to raise a paired
   test's discordant count: both levers work.
 """
@@ -22,7 +22,8 @@ DOCS = sorted(
     [REPO_ROOT / "README.md", REPO_ROOT / "SECURITY.md", *(REPO_ROOT / "docs").rglob("*.md")]
 )
 SPECS = sorted((REPO_ROOT / "specs").glob("*.yaml"))
-DISCLOSURE_DOCS = ("README.md", "SECURITY.md", "docs/threat-model.md")
+DATA_HANDLING = "docs/data-handling.md"
+DISCLOSURE_DOCS = ("README.md", DATA_HANDLING, "SECURITY.md", "docs/threat-model.md")
 
 _OFFLINE_ONCE_DOWNLOADED = re.compile(
     r"offline after|everything after is offline|after the first[^.]*download[^.]*offline",
@@ -63,9 +64,9 @@ def test_the_disclosure_docs_say_serve_does_not_ask(doc: str) -> None:
     assert re.search(r"`(?:rag-crucible )?serve`[^.]*\bdoes not ask", text), doc
 
 
-def test_the_readme_names_every_variable_a_destination_is_read_from() -> None:
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    section = readme.split("## What leaves the machine", 1)[1].split("\n## ", 1)[0]
+def test_the_data_page_names_every_variable_a_destination_is_read_from() -> None:
+    page = (REPO_ROOT / DATA_HANDLING).read_text(encoding="utf-8")
+    section = page.split("## What leaves the machine", 1)[1].split("\n## ", 1)[0]
     for variable in (
         "OPENAI_BASE_URL",
         "CO_API_URL",

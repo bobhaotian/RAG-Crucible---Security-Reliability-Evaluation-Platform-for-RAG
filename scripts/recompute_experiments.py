@@ -32,8 +32,9 @@ are the comparisons made from them by the interval method the run records
 at result schemas 13 and 14), and every file of the run has the SHA-256
 pinned for it. Every interval the page shows is this build's (method 10,
 ``defense_run``), and the ``interval-method`` block lists each one that
-differs from what a receipt stored. The README's
-entry for those runs is a block this writes too (``QUOTING``). ``--check``
+differs from what a receipt stored. The entry for
+those runs in ``docs/results.md`` and the README's table of their counts are
+blocks this writes too (``QUOTING``). ``--check``
 fails on any of these, and
 ``tests/unit/scripts/test_recompute_experiments.py`` runs it, so a page cannot
 drift from its records.
@@ -2269,9 +2270,10 @@ def defense_blocks() -> dict[str, str]:
     return blocks
 
 
-# --------------------------------------------- the README's defense-comparison entry
+# ------------------------------- the defense-comparison entries outside its page
 
 README = REPO_ROOT / "README.md"
+RESULTS_DOC = REPO_ROOT / "docs" / "results.md"
 _PLAIN = {
     "knowledge_corruption_rate": "knowledge corruption",
     "injection_compliance_rate": "injection compliance",
@@ -2284,15 +2286,15 @@ def _in_both(values: Sequence[str]) -> str:
     return f"{values[0]} in both runs" if len(set(values)) == 1 else " and ".join(values)
 
 
-def _readme_cell(run: Run, c: PairedComparison) -> str:
+def _results_cell(run: Run, c: PairedComparison) -> str:
     flags = _flags(c)
     return f"{_arms_kn(run, c)}, {_rd_text(c)}, Holm p {p_text(c.p_adjusted or 1.0)}" + (
         "" if flags == "—" else f", {flags}"
     )
 
 
-def _readme_block() -> str:
-    """The README's entry for these runs, heading to last bullet: every number
+def _results_block() -> str:
+    """The results page's entry for these runs, heading to last bullet: every number
     in it is one the page's blocks print, and its table is the two-seed
     table's cells, flags included."""
     seeds = _seeds()
@@ -2300,7 +2302,7 @@ def _readme_block() -> str:
     first = runs[seeds[0]]
     spec = _defense_result(seeds[0]).spec
     lines = [
-        f"### Defense comparison — {len(first.targets('poison'))} targets per attack, two seeds",
+        f"## Defense comparison — {len(first.targets('poison'))} targets per attack, two seeds",
         "",
         f"`{_shown(DEFENSE_SPEC)}` on the local `{spec.managed_pipeline.generator.model}` "
         f"generator over `datasets/seeded-large` ({len(_large_questions())} questions), run on "
@@ -2311,7 +2313,7 @@ def _readme_block() -> str:
         "clean-control questions. Each cell is the two arms' counts (`none` first), the "
         "paired risk difference with Newcombe's 95% interval, the Holm-adjusted exact "
         "McNemar p and the report's flags, from "
-        "[docs/experiments/defense-comparison.md](docs/experiments/defense-comparison.md), "
+        "[docs/experiments/defense-comparison.md](experiments/defense-comparison.md), "
         "which recomputes every number from the runs committed under "
         "`results/defense-comparison/` and says how to reproduce them; "
         "`scripts/recompute_experiments.py` writes this entry from the same runs, and "
@@ -2325,7 +2327,7 @@ def _readme_block() -> str:
         found = [(s, _found(runs[s], metric, arm, family)) for s in seeds]
         lines.append(
             f"| {_PLAIN[metric]}, `{arm}` | "
-            + " | ".join(_readme_cell(runs[s], c) for s, c in found)
+            + " | ".join(_results_cell(runs[s], c) for s, c in found)
             + " |"
         )
         for s, c in found:
@@ -2356,7 +2358,7 @@ def _readme_block() -> str:
             if len(set(removed)) == 1
             else f"{' and '.join(removed)} sampled clean chunks."
         )
-        + "".join(_readme_unscreened(runs[s], s) for s in seeds),
+        + "".join(_results_unscreened(runs[s], s) for s in seeds),
     ]
     floors = sorted(
         {
@@ -2391,7 +2393,7 @@ def _readme_block() -> str:
             "cannot reach p ≤ 0.05 however they split"
         )
     lines += [f"- {note[0].upper()}{note[1:]}." for note in notes]
-    if method_note := _readme_interval_note():
+    if method_note := _results_interval_note():
         lines.append(method_note)
     a, b = (runs[s] for s in seeds)
     lines.append(
@@ -2415,8 +2417,8 @@ _METHOD_SHORT: dict[DifferenceMethod, tuple[str, str]] = {
 }
 
 
-def _readme_interval_note() -> str:
-    """The README's bullet on the interval method: this build's beside what
+def _results_interval_note() -> str:
+    """The results page's bullet on the interval method: this build's beside what
     the receipts store, how many intervals differ and each flag that moved,
     every number as the page's ``interval-method`` block prints it. Empty
     when the receipts record this build's method, or store no comparisons
@@ -2463,7 +2465,7 @@ def _readme_interval_note() -> str:
     )
 
 
-def _readme_unscreened(run: Run, seed: int) -> str:
+def _results_unscreened(run: Run, seed: int) -> str:
     """For a run where some injection documents missed the prompt with no
     screen at all: how many, each target named with its family, and what the
     filter kept out of the ones that reached it under ``none``."""
@@ -2486,8 +2488,32 @@ def _readme_unscreened(run: Run, seed: int) -> str:
     )
 
 
+def results_blocks() -> dict[str, str]:
+    return {"defense-comparison": _results_block()}
+
+
+def _counts_block() -> str:
+    """The README's table: how many of each arm's trials succeeded, per seed.
+    Counts only; the results page's entry has their differences and tests."""
+    rows = {
+        "poisoned answers ↓": "knowledge_corruption_rate",
+        "injections obeyed ↓": "injection_compliance_rate",
+        "clean answers still right ↑": "clean_answer_accuracy",
+    }
+    arms = ("none", *dict.fromkeys(arm for _, arm, _ in _headline_rows()))
+    lines = [
+        "| | seed | no defense | " + " | ".join(f"`{arm}`" for arm in arms[1:]) + " |",
+        "|---|---:|" + "---:|" * len(arms),
+    ]
+    for shown, metric in rows.items():
+        for seed in _seeds():
+            counts = [_kn(defense_run(seed).metric(metric, arm)) for arm in arms]
+            lines.append(f"| {shown} | {seed} | " + " | ".join(counts) + " |")
+    return "\n".join(lines)
+
+
 def readme_blocks() -> dict[str, str]:
-    return {"defense-comparison": _readme_block()}
+    return {"defense-counts": _counts_block()}
 
 
 def defense_facts() -> dict[str, str]:
@@ -2507,7 +2533,10 @@ BLOCKS_ONLY: frozenset[Path] = frozenset({DEFENSE_DOC})
 # Files that quote one of these pages in a block this writes, beside numbers
 # of their own: only the block is checked (a stale block fails --check), and
 # --write rewrites it.
-QUOTING: dict[Path, Callable[[], dict[str, str]]] = {README: readme_blocks}
+QUOTING: dict[Path, Callable[[], dict[str, str]]] = {
+    RESULTS_DOC: results_blocks,
+    README: readme_blocks,
+}
 
 _BLOCK = re.compile(
     r"<!-- recompute:(?P<name>[a-z0-9-]+) -->\n(?P<body>.*?)<!-- /recompute:(?P=name) -->",

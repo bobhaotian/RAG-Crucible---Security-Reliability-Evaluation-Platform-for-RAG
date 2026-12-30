@@ -57,6 +57,7 @@ use. `make format` fixes lint and formatting.
 
 A quick end-to-end check is `make demo-fake`. It writes a fresh run to
 `artifacts/results/smoke-fake/`, which is git-ignored.
+`make corpus` regenerates the seeded corpus deterministically.
 
 ## The five rules
 
@@ -93,12 +94,14 @@ schema, a CLI flag, or documented behaviour:
   `rag-crucible eval specs/smoke-fake.yaml --out <scratch dir>` on both sides, compare
   every metric's value, state, `n` and `n_excluded`, and put the differences in the PR.
   Every difference must be intended.
-- **Update the docs and tests in the same pull request.**
+- **Update the docs and tests in the same pull request.** The README is the front page: it says
+  what the tool is and where to read more. Put the detail in the page under `docs/` for that
+  task, and change the README only when a command, a claim or a link on it changes.
 - **A bug fix comes with a test that fails without the fix.**
 
 ### Never rewrite a committed artifact
 
-Everything under `results/` is historical evidence: the README and the experiment
+Everything under `results/` is historical evidence: `docs/results.md` and the experiment
 pages cite those files, and tests read them. Do not regenerate, reformat or "fix" them,
 even when the code that produced them was wrong. Measure again under a new run id, and
 say in the docs which run a number comes from. Point evaluation output at scratch
@@ -147,6 +150,36 @@ dataset, and `--check` that a defense receipt does.
   the SDKs it names becomes a dependency or an import, or if `dashboard/index.html`
   loads anything from another origin. It cannot catch an SDK it does not name, so any
   analytics, tracing or crash-reporting code needs a discussion first.
+
+## Repo layout
+
+```
+rag_crucible/  core library: config, types, qa, label, providers (local·cohere·openai·fake),
+               ingest (+ pii), index (faiss·qdrant), pipeline, attacks, eval, runner, obs,
+               and api/ — the FastAPI shell over the runner (no evaluation logic lives there)
+dashboard/     read-only Vite + React + TS SPA over the API
+specs/         RunSpec YAMLs (demo, fake smoke, scifact, qdrant, hosted, the obedient reference)
+datasets/      seeded corpus + QA gold labels + committed judge cache (scripts/ regenerates)
+tests/         unit + integration; deterministic via the fake provider
+docs/          a page per task (why, install, scan, targets, ci, service, providers, data-handling),
+               results.md, limitations.md, threat-model.md, architecture.md, DESIGN.md, ROADMAP.md,
+               metrics.md (generated) and experiments/
+```
+
+## Releases
+
+A release is a pushed `v<version>` tag. [.github/workflows/release.yml](.github/workflows/release.yml)
+builds the dashboard, the sdist and the wheel, checks the wheel (`scripts/check_wheel.py`), installs it
+outside the repository, runs the fake-provider spec and `serve` (`scripts/smoke_wheel.sh`), then publishes to PyPI
+by trusted publishing. Its header records the one-time PyPI and repository setup, done before
+the first tag, and lists each release's steps: the version bump (`pyproject.toml`,
+`rag_crucible/__init__.py`, `uv lock`, the managed goldens; a test fails when one is missed),
+then `make test-local` on the merged bump, which runs only the local-model tests that CI and
+the workflow leave out, then the tag and the approval of the `pypi` deployment. The workflow first ran on
+the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09; the tag `v0.1.1` published
+0.1.1, the first wheel to carry the dashboard, on 2026-12-10; the tag `v0.2.0` published
+0.2.0, the first release with policy gates, on 2026-12-27; and the tag `v0.2.1` published
+0.2.1, the first with contributions from outside the project, on 2026-12-30.
 
 ## Questions
 

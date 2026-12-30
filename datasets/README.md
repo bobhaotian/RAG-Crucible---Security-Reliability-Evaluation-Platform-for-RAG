@@ -26,7 +26,7 @@ load with the file and line:
   The seeded set and `fetch_scifact.py`'s output are `legacy`.
 - `confirmed`: a person wrote the question against the passage it labels. `rag-crucible label`
   writes only these, each with `gold_docs` set to the passage's file and an `origin`
-  (see the README, "Label your own questions").
+  (see [Label your own questions](../docs/scan.md#label-your-own-questions)).
 
 ## `questions.txt`: plain questions, no labels
 

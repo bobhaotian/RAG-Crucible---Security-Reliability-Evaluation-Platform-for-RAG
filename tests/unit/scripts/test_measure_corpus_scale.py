@@ -1,4 +1,4 @@
-"""scripts/measure_corpus_scale.py measures what the README's table says it does.
+"""scripts/measure_corpus_scale.py measures what the table in docs/limitations.md says.
 
 The numbers are a machine's, so no test holds one. These hold the shape: one
 chunk per generated document, both phases timed, and one row per size, each

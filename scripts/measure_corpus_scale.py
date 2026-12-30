@@ -9,7 +9,7 @@ Each size is measured in its own process. Peak RSS is a process's high-water
 mark, so sizes measured in one process would each report the largest so far,
 whatever order they ran in.
 
-The README's corpus-size table is this script's output on the machine named
+The corpus-size table in docs/limitations.md is this script's output on the machine named
 there. Re-run it on yours: it claims nothing about a size it did not run.
 POSIX only (``resource``).
 
@@ -150,7 +150,7 @@ def measure(sizes: list[int], qa_count: int) -> list[Row]:
 
 
 def table(rows: list[Row]) -> list[str]:
-    """The README's table, as Markdown lines."""
+    """The docs' table, as Markdown lines."""
     lines = [
         "| docs | chunks indexed | ingest wall time | retrieval-only eval wall time "
         "| peak RSS (process) |",

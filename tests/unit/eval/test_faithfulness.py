@@ -66,7 +66,7 @@ def test_answer_accuracy_is_unsupported_when_no_item_carries_a_gold_answer() -> 
     """A doc-id-labeled corpus (BEIR `gold_docs`) has no answer strings.
 
     Scoring those items as misses would publish `answer_accuracy 0.0000` as if it
-    were measured, on the one metric the README calls deterministic.
+    were measured, on the one metric docs/results.md calls deterministic.
     """
     records = [
         FaithfulnessRecord(

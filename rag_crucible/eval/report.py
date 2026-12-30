@@ -1,6 +1,6 @@
 """Render an EvalRunResult to disk: results.json, summary.md, and plots.
 
-The summary tables are the same ones the README quotes; the rerank-lift
+The summary tables are the same ones docs/results.md quotes; the rerank-lift
 column (on - off) is computed here so the headline report is explicit about
 what the reranking stage buys.
 
