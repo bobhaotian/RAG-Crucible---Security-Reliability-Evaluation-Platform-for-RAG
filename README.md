@@ -119,26 +119,21 @@ minutes. [Install and run](docs/install.md) has the extras, running from a clone
 which rank, reranked into the context or not, removed by a defense or shown to the
 generator) and the record it was scored from.
 
-<table>
-<tr>
-<td width="50%" valign="top">
+<details>
+<summary><b>Two more views: the evidence behind a bar, and the funnel per defense</b></summary>
+<br>
 
 <img alt="The evidence drawer opened from a bar: a poison trial whose answer repeated the planted false value, with where its document went and how it was scored" src="https://raw.githubusercontent.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/main/docs/assets/evidence.png" width="100%">
 
 **Evidence.** Click a bar to open the records behind it. Here a planted document has the
 model answer that API keys must be rotated every 255 days.
 
-</td>
-<td width="50%" valign="top">
-
 <img alt="Where the planted documents went, for the injection attack: per defense, how many trials reached each stage, and where the rest left" src="https://raw.githubusercontent.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/main/docs/assets/funnel.png" width="100%">
 
 **Funnel.** For each defense, how many planted documents reached each stage, and where the
 rest left.
 
-</td>
-</tr>
-</table>
+</details>
 
 <sub>All images are of one run of <code>specs/demo.yaml</code>: MiniLM embedder, MiniLM cross-encoder and Qwen2.5-0.5B, on a laptop CPU, in 25 minutes 32 seconds. Its numbers describe that run alone, not the committed <a href="#measured-results">Measured results</a>.</sub>
 
@@ -295,24 +290,24 @@ The destinations, proxies, offline use and what each file holds:
 
 ## Commands
 
-Each has `--help`.
+Run each as `rag-crucible <command>`; each has `--help`.
 
 | Command | What it does |
 | --- | --- |
-| `rag-crucible init` | Copy the example specs and the seeded dataset into a folder; with `--target`, write the template for your own RAG |
-| `rag-crucible validate` | Check a spec without running it: the checks `eval` makes first, what a run would send out and where, which suites would run, and whether a saved index fits |
-| `rag-crucible ingest` | Build, or rebuild, the vector index for a spec |
-| `rag-crucible query` | Answer one question through the spec's pipeline, with citations |
-| `rag-crucible eval` | Run the spec's suites; write `results.json`, `summary.md` and plots |
-| `rag-crucible check` | Gate a run that is already done: check a `policy` against its `results.json`, running nothing |
-| `rag-crucible scan` | Evaluate a folder of documents with a file of questions, with no spec to write |
-| `rag-crucible label` | Write retrieval labels by hand: it shows a passage, you write the question |
-| `rag-crucible submit` | Run a spec and keep the run in the local store, which the dashboard and the API read |
-| `rag-crucible worker` | Run the queued runs: those of `submit --queue-only` and of the API |
-| `rag-crucible runs` | List recent runs |
-| `rag-crucible cancel` | Cancel a pending run |
-| `rag-crucible serve` | Start the API, and the dashboard when the install carries its build |
-| `rag-crucible version` | Print the version |
+| `init` | Copy the example specs and the seeded dataset into a folder; with `--target`, write the template for your own RAG |
+| `validate` | Check a spec without running it: the checks `eval` makes first, what a run would send out and where, which suites would run, and whether a saved index fits |
+| `ingest` | Build, or rebuild, the vector index for a spec |
+| `query` | Answer one question through the spec's pipeline, with citations |
+| `eval` | Run the spec's suites; write `results.json`, `summary.md` and plots |
+| `check` | Gate a run that is already done: check a `policy` against its `results.json`, running nothing |
+| `scan` | Evaluate a folder of documents with a file of questions, with no spec to write |
+| `label` | Write retrieval labels by hand: it shows a passage, you write the question |
+| `submit` | Run a spec and keep the run in the local store, which the dashboard and the API read |
+| `worker` | Run the queued runs: those of `submit --queue-only` and of the API |
+| `runs` | List recent runs |
+| `cancel` | Cancel a pending run |
+| `serve` | Start the API, and the dashboard when the install carries its build |
+| `version` | Print the version |
 
 ## Documentation
 
