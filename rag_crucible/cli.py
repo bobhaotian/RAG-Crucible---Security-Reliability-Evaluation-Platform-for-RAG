@@ -67,10 +67,10 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from pathlib import Path
 from types import FrameType
-from typing import Annotated, Any, Literal, NoReturn
+from typing import Annotated, Literal, NoReturn
 
 import typer
 import yaml
@@ -81,6 +81,8 @@ from rag_crucible.config import (
     BudgetDirectionError,
     CorpusChangedError,
     InvalidPolicySelectorError,
+    MetricPolicy,
+    MetricRegression,
     MissingQuestionsError,
     RunSpec,
     SpecError,
@@ -100,13 +102,13 @@ from rag_crucible.dataflow import (
     target_refusal,
 )
 from rag_crucible.eval import (
-    BaselineError,
+    GateVerdict,
     JudgeCacheMissError,
-    PolicyCheck,
+    PolicyVerdicts,
     QADatasetError,
-    check_recorded_baseline,
-    check_recorded_policy,
+    judge_policy,
     run_eval,
+    with_verdicts,
 )
 from rag_crucible.eval.policy import UnreadableResultError
 from rag_crucible.eval.report import (
@@ -119,7 +121,7 @@ from rag_crucible.eval.report import (
 )
 from rag_crucible.eval.retention import Retain
 from rag_crucible.eval.run import TargetAcknowledgements, namespaces_line, open_target
-from rag_crucible.eval.types import EvalRunResult, Metric
+from rag_crucible.eval.types import EvalRunResult
 from rag_crucible.extras import install_hint
 from rag_crucible.index import (
     IndexMeta,
@@ -747,8 +749,9 @@ def eval_command(
     disclosure, imports your code, checks what it imports, runs the isolation
     probe, and then the suites on your own system.
 
-    A spec's ``policy`` is checked once the report is written, and a failed
-    gate exits 1. Refused before anything runs (exit 2): a selector that
+    A spec's ``policy`` is judged once the suites are done. The report records
+    the verdict on each rule, and a failed gate exits 1 after it is written.
+    Refused before anything runs (exit 2): a selector that
     names no metric of a configured suite, a pinned baseline that is the
     ``results.json`` this run writes, and a regression rule that budgets
     only an improvement."""
@@ -767,14 +770,14 @@ def eval_command(
     ingestion = _ingest_report_or_exit(index_dir_for(spec.name))
     out_dir = out if out is not None else Path("results") / spec.name
 
-    result = _evaluate_or_exit(spec, index, ingestion)
+    result = with_verdicts(_evaluate_or_exit(spec, index, ingestion))
     written = write_report(result, out_dir, retain=retain.value)
     _print_suites(result)
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
     _say_retention(result, retain, out_dir)
     _say_index_exposure(spec)
     _say_why_no_plots(out_dir)
-    _enforce_policy(result.recorded_spec, {suite.suite: suite.metrics for suite in result.suites})
+    _enforce(result.policy_verdicts)
 
 
 @app.command()
@@ -819,7 +822,9 @@ def check(
     _require_finished_or_exit(run, result_path)
     if policy.baseline is not None:
         _require_comparable_or_exit(run, result_path, policy.baseline.result)
-    _enforce_policy({"policy": policy.model_dump(mode="json"), "corpus": run.corpus}, run.emitted)
+    _enforce(
+        judge_policy({"policy": policy.model_dump(mode="json"), "corpus": run.corpus}, run.emitted)
+    )
 
 
 def _require_finished_or_exit(run: CheckedRun, path: Path) -> None:
@@ -932,12 +937,13 @@ def _eval_target(
         outbound=_outbound_answered(yes), allow_store=allow_store, say=_say
     )
     result, _ = _run_target_or_exit(spec, spec_path.parent, acks)
+    result = with_verdicts(result)
     written = write_report(result, out_dir, retain=retain.value)
     _print_suites(result)
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
     _say_retention(result, retain, out_dir)
     _say_why_no_plots(out_dir)
-    _enforce_policy(result.recorded_spec, {suite.suite: suite.metrics for suite in result.suites})
+    _enforce(result.policy_verdicts)
 
 
 def _run_target_or_exit(
@@ -1030,35 +1036,34 @@ def _print_suites(result: EvalRunResult) -> None:
         typer.echo(target_line(result.target))
 
 
-def _enforce_policy(spec: Mapping[str, Any], emitted: Mapping[str, Sequence[Metric]]) -> None:
-    """Print configured gates after evidence is written, then fail CI if any
-    fail. ``spec`` is a run's spec as recorded, and ``emitted`` the metrics
-    each of its suites emitted. The metric gates print before the pinned
-    baseline is read, so a baseline that cannot be compared hides none of
-    them; it prints one ``error: invalid policy baseline`` line and exits 1."""
-    checks = check_recorded_policy(spec.get("policy"), emitted)
-    _say_gates(checks)
-    regressions: tuple[PolicyCheck, ...] | None
-    try:
-        regressions = check_recorded_baseline(spec, emitted)
-    except BaselineError as exc:
-        typer.echo(f"error: invalid policy baseline: {exc}", err=True)
-        regressions = None
-    _say_gates(regressions or ())
-    failed = sum(not check.passed for check in (*checks, *(regressions or ())))
+def _enforce(verdicts: PolicyVerdicts | None) -> None:
+    """Print a policy's verdicts, then fail CI if any rule failed or could not
+    be compared; None, no policy, prints nothing. Called after evidence is
+    written. The metric gates print before the word on a baseline that could
+    not be compared, which is one ``error: invalid policy baseline`` line."""
+    if verdicts is None:
+        return
+    for gate in verdicts.gates:
+        if isinstance(gate.rule, MetricPolicy):
+            _say_gate(gate)
+    if verdicts.baseline_error is not None:
+        typer.echo(f"error: invalid policy baseline: {verdicts.baseline_error}", err=True)
+    for gate in verdicts.gates:
+        if isinstance(gate.rule, MetricRegression) and gate.outcome != "not_compared":
+            _say_gate(gate)
+    failed = sum(gate.outcome == "failed" for gate in verdicts.gates)
     if failed:
         typer.echo(f"error: {failed} configured policy gate(s) failed", err=True)
-    if failed or regressions is None:
+    if not verdicts.passed:
         raise typer.Exit(code=1)
 
 
-def _say_gates(checks: Sequence[PolicyCheck]) -> None:
-    for check in checks:
-        typer.echo(f"policy {'PASS' if check.passed else 'FAIL'}: {check.message}")
+def _say_gate(gate: GateVerdict) -> None:
+    typer.echo(f"policy {'PASS' if gate.outcome == 'passed' else 'FAIL'}: {gate.line}")
 
 
 def _enforce_stored_policy(store: ResultStore, run_id: str, submitted: RunSpec) -> None:
-    """``_enforce_policy`` for a stored run: the policy its stored spec
+    """``_enforce`` for a stored run: the policy its stored spec
     records, against the metrics the store holds for it, by suite. A spec with
     no policy reads no result back, so a submit without one exits as it did
     before gates.
@@ -1067,7 +1072,9 @@ def _enforce_stored_policy(store: ResultStore, run_id: str, submitted: RunSpec) 
     names it. A run this command attached to was queued from another spec
     file of the same identity, and the identity names a pinned baseline by
     its digest, not its path: the stored spec may record a path that is gone
-    by now, while this command pinned the same bytes at its own."""
+    by now, while this command pinned the same bytes at its own. The run's
+    report was written by whoever ran it, and records what that process could
+    read, so it can say ``not_compared`` where this command compares."""
     spec = json.loads(store.get_spec_json(run_id))
     if spec.get("policy") is None:
         return
@@ -1075,15 +1082,16 @@ def _enforce_stored_policy(store: ResultStore, run_id: str, submitted: RunSpec) 
     stored = spec["policy"].get("baseline") if isinstance(spec["policy"], dict) else None
     if mine is not None and isinstance(stored, dict) and stored.get("sha256") == mine.sha256:
         stored["result"] = str(mine.result)
-    _enforce_policy(spec, store.get_results(run_id).metrics_by_suite())
+    _enforce(judge_policy(spec, store.get_results(run_id).metrics_by_suite()))
 
 
 def _say_policy_not_enforced(spec: RunSpec) -> None:
     """For ``--queue-only``: a worker has no exit status to fail."""
     if spec.policy is not None:
         typer.echo(
-            "note: a worker records this spec's policy but does not enforce it; once the run "
-            "is done, `rag-crucible check` on its results.json does, given this spec as --policy",
+            "note: a worker records the verdict on each rule of this spec's policy but does not "
+            "enforce it; once the run is done, `rag-crucible check` on its results.json does, "
+            "given this spec as --policy",
             err=True,
         )
 
@@ -1772,8 +1780,9 @@ def submit(
     A spec's ``policy`` selectors are checked before queuing (exit 2 for
     impossible selectors). The policy is then checked, as ``eval`` checks it, against the result
     the store holds once the run succeeded, and a failed gate exits 1. A
-    worker that runs a ``--queue-only`` run records the policy and enforces
-    none: ``rag-crucible check`` does, on the ``results.json`` it wrote. A
+    worker that runs a ``--queue-only`` run records the verdict on each rule
+    in its report and enforces none: ``rag-crucible check`` does, on the
+    ``results.json`` it wrote. A
     pinned baseline that changed after the spec was loaded is refused (exit 2,
     nothing queued).
     """

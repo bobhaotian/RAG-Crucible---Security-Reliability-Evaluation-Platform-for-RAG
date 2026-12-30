@@ -143,7 +143,8 @@ claimed the run first and wrote its report minimal.
 **What a minimal copy still holds** (stated limits, not oversights):
 
 - **Names and ids.** Corpus file names, the ids a target gave its passages, absolute
-  corpus and policy baseline paths in the embedded spec (which `spec_hash` covers), qids,
+  corpus and policy baseline paths in the embedded spec (which `spec_hash` covers; a
+  baseline that could not be compared is named by its path in `summary.md` too), qids,
   attack ids and the markers Crucible generated. A qid of a `.txt` question set is `q-`
   and 40 bits of the question's sha256, so it confirms a guessed question; given a
   question, a short gold answer can be recovered from its attack id by enumeration.

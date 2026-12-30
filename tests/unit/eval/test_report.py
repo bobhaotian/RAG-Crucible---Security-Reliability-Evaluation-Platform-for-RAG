@@ -15,8 +15,16 @@ import matplotlib
 import pytest
 from matplotlib.colors import to_hex
 
-from rag_crucible.config import FaithfulnessSuiteConfig, JudgeConfig, SuitesConfig
-from rag_crucible.eval import MetricState
+from rag_crucible.config import (
+    BaselinePolicy,
+    FaithfulnessSuiteConfig,
+    JudgeConfig,
+    MetricPolicy,
+    MetricRegression,
+    PolicyConfig,
+    SuitesConfig,
+)
+from rag_crucible.eval import MetricState, with_verdicts
 from rag_crucible.eval.catalog import CATALOG
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.report import (
@@ -1356,6 +1364,75 @@ def test_a_report_is_written_minimal_by_default_and_says_so(tmp_path: Path) -> N
         "results.json keeps every answer, question and claim as its records store them "
         "(retain: raw)"
     )
+
+
+def _policy_section(result: EvalRunResult) -> list[str]:
+    """The summary's sections before the first suite's: Policy's lines, or
+    none."""
+    _, *sections = render_summary(result).split("\n## ")
+    return sections[0].splitlines() if sections[0].startswith("Policy") else []
+
+
+def _with_policy(result: EvalRunResult, policy: PolicyConfig) -> EvalRunResult:
+    spec = result.spec.model_copy(update={"policy": policy})
+    return result.model_copy(update={"spec": spec, "spec_identity_json": None})
+
+
+def test_the_report_opens_with_the_verdict_on_each_rule(tmp_path: Path) -> None:
+    """Before any suite, since a failed CI job is what sends someone to it."""
+    mrr = {"suite": "retrieval", "metric": "mrr"}
+    rules = (
+        MetricPolicy(**mrr, variant="rerank=on", min_value=0.5),
+        MetricPolicy(**mrr, variant="rerank=off", min_value=0.55),
+    )
+    result = _measured_retrieval(tmp_path)
+    failing = with_verdicts(_with_policy(result, PolicyConfig(metrics=rules)))
+    assert _policy_section(failing) == [
+        "Policy",
+        "",
+        "The run fails its `policy`: 1 passed, 1 failed.",
+        "",
+        "- **PASS** retrieval/mrr \\[rerank=on\\]: 0.6000",
+        "- **FAIL** retrieval/mrr \\[rerank=off\\]: 0.5000; value 0.5 is below min\\_value 0.55",
+    ]
+    passing = with_verdicts(_with_policy(result, PolicyConfig(metrics=rules[:1])))
+    assert _policy_section(passing)[2] == "The run passes its `policy`: 1 passed."
+
+
+def test_the_report_says_a_baseline_was_not_compared_and_why(tmp_path: Path) -> None:
+    rule = MetricRegression(suite="retrieval", metric="mrr", variant="rerank=on", max_decrease=0.1)
+    gone = BaselinePolicy(result=tmp_path / "gone.json", sha256="0" * 64, metrics=(rule,))
+    result = with_verdicts(_with_policy(_measured_retrieval(tmp_path), PolicyConfig(baseline=gone)))
+    section = _policy_section(result)
+    assert section[2] == "The run fails its `policy`: 1 not compared."
+    assert section[4] == "- **NOT COMPARED** retrieval/mrr \\[rerank=on\\]"
+    assert section[6].startswith("The baseline could not be compared: cannot read ")
+
+
+def test_a_policy_with_no_verdict_recorded_says_so_and_never_reads_as_a_pass(
+    tmp_path: Path,
+) -> None:
+    rule = MetricPolicy(suite="retrieval", metric="mrr", variant="rerank=on", min_value=0.5)
+    policy = PolicyConfig(metrics=(rule,))
+    older = _with_policy(_measured_retrieval(tmp_path), policy)
+    assert _policy_section(older)[2] == (
+        "No verdict recorded: this result does not say how the run did by its `policy`; "
+        "`rag-crucible check` judges it."
+    )
+    broken = SuiteResult(suite="faithfulness", status="failed", metrics=(), records=(), error="x")
+    failed = older.model_copy(update={"suites": (*older.suites, broken)})
+    assert _policy_section(with_verdicts(failed))[2] == (
+        "No verdict recorded: a suite failed (faithfulness), and no gate is checked on a run "
+        "that failed."
+    )
+    for text in (render_summary(older), render_summary(failed)):
+        assert "PASS" not in text and "passes" not in text
+
+
+def test_a_run_with_no_policy_has_no_policy_section(tmp_path: Path) -> None:
+    result = _measured_retrieval(tmp_path)
+    assert _policy_section(result) == []
+    assert render_summary(with_verdicts(result)) == render_summary(result)
 
 
 def test_a_result_that_records_no_retention_renders_no_text_line(tmp_path: Path) -> None:

@@ -632,6 +632,16 @@ same result print the same lines. `check` takes its policy from a file and never
 run it judges, and exits 1 for a run that did not pass and 2 when nothing was judged; no
 other exit code tells the two apart, since it runs nothing that could fail on its own.
 
+The report of a gated run records the verdict on each rule (`EvalRunResult.policy_verdicts`,
+result schema 20; `with_verdicts` in the same module), a worker's report included: a worker
+has no exit status to fail, but it can say how the run did. The verdicts are set after
+`run_eval` returns and before the report is written, and nothing that scores sees them. A
+baseline that cannot be compared is an outcome of its own, `not_compared`, with why. A
+result with no verdict (no policy, a failed suite, or written before schema 20) says so and
+is never read as passed; the migration works none out, since what the run's own command
+printed is not known. The store does not hold them, so `GET /runs/{id}/results` and the
+dashboard do not show them.
+
 ---
 
 ## 9. Evaluation suites

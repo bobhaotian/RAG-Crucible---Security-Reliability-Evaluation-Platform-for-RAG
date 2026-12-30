@@ -143,7 +143,7 @@ def test_eval_runs_the_template_lab_spec_end_to_end(tmp_path: Path, args: list[s
     assert positions == sorted(positions)
 
     run = _result(out)
-    assert run.schema_version == RESULT_SCHEMA_VERSION == 19
+    assert run.schema_version == RESULT_SCHEMA_VERSION == 20
     assert {s.suite: s.status for s in run.suites} == dict.fromkeys(
         ("retrieval", "faithfulness", "security", "privacy"), "succeeded"
     )
@@ -566,6 +566,26 @@ def test_results_json_round_trips(tmp_path: Path) -> None:
     assert json.loads(run.model_dump_json()) == json.loads(raw)
 
 
+@pytest.mark.parametrize("min_value", [0.0, 2.0], ids=["passes", "fails"])
+def test_eval_of_a_target_records_and_enforces_its_policy(tmp_path: Path, min_value: float) -> None:
+    """`eval` on your own RAG gates as `eval` on a spec's pipeline does: the
+    report holds the line the command prints, and a failed gate exits 1."""
+    spec = _spec(tmp_path, f"{TEMPLATE}:build", app_dir=str(TEMPLATE.parent))
+    raw = yaml.safe_load(spec.read_text(encoding="utf-8"))
+    rule = {"suite": "faithfulness", "metric": "groundedness", "min_value": min_value}
+    raw["policy"] = {"metrics": [rule]}
+    spec.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    result = _eval(spec, tmp_path / "out")
+
+    failed = min_value == 2.0
+    assert result.exit_code == int(failed), result.output
+    recorded = _result(tmp_path / "out").policy_verdicts
+    assert recorded is not None and recorded.passed is not failed
+    printed = [line for line in result.stdout.splitlines() if line.startswith("policy ")]
+    assert printed == [f"policy {'FAIL' if failed else 'PASS'}: {recorded.gates[0].line}"]
+
+
 def test_submit_of_a_python_target_enforces_its_policy_after_the_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -587,6 +607,10 @@ def test_submit_of_a_python_target_enforces_its_policy_after_the_report(
     assert lines[-1].startswith("policy FAIL: faithfulness/groundedness: ")
     assert lines[-1].endswith(" is below min_value 2")
     assert "error: 1 configured policy gate(s) failed" in result.stderr.splitlines()
+    (report,) = (line.removeprefix("report: ") for line in lines if line.startswith("report: "))
+    recorded = _result(Path(report)).policy_verdicts
+    assert recorded is not None
+    assert [f"policy FAIL: {gate.line}" for gate in recorded.gates] == [lines[-1]]
 
 
 def test_target_load_is_named_in_the_notice_and_imported_with_the_target(tmp_path: Path) -> None:

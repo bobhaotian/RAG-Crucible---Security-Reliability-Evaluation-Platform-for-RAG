@@ -48,9 +48,9 @@ the worse end of the range those units leave it in, and any other metric with er
 units fails a value bound. `min_n` is compared with `n`, the units the metric scored, in
 the unit its entry in docs/metrics.md names (questions, attack trials, canary probes).
 `eval` and an inline `rag-crucible submit` enforce the policy; a worker
-(`submit --queue-only`) and `POST /runs` record it with the spec but enforce nothing,
-since they have no exit status: [`rag-crucible check`](#gate-a-run-that-is-already-done)
-gates those runs. The policy is part of the spec, so changing a threshold changes
+(`submit --queue-only`, `POST /runs`) records [the verdicts](#what-the-report-records) in
+its report but enforces nothing, since it has no exit status:
+[`rag-crucible check`](#gate-a-run-that-is-already-done) gates those runs. The policy is part of the spec, so changing a threshold changes
 `spec_hash`, and a `submit` queues a new run; `check` judges the run you have. Only a
 failed gate prints
 `error: N configured policy gate(s) failed` on stderr, and only a pinned baseline
@@ -113,6 +113,45 @@ unmeasured on either side. The metric gates print first: a baseline that cannot 
 holds other bytes or is not a result prints `error: invalid policy baseline: …` and
 exits 1, after the report is written.
 
+## What the report records
+
+The report of a run whose spec has a `policy` holds the verdict on each rule, so what a
+gate said does not live in a CI log alone. `summary.md` opens with it:
+
+```markdown
+## Policy
+
+The run fails its `policy`: 1 passed, 1 failed.
+
+- **PASS** retrieval/recall@5 \[rerank=on\]: 0.8393 (47/56, 95% CI 0.72–0.91)
+- **FAIL** retrieval/recall@1 \[rerank=on\]: 0.7500 (42/56, 95% CI 0.62–0.84); value 0.75 is below min\_value 0.8
+```
+
+`results.json` holds the same under `policy_verdicts`: `gates` has one entry per rule, the
+metric gates and then the baseline's regressions, in the spec's order.
+
+| Key | Holds |
+| --- | --- |
+| `rule` | The rule as the spec configures it |
+| `outcome` | `passed`, `failed` or `not_compared` |
+| `line` | What the command prints after `policy PASS:` or `policy FAIL:`; null for `not_compared` |
+
+A baseline that cannot be compared (gone, edited since it was pinned, or not a result)
+leaves every regression rule `not_compared`, with the reason in `baseline_error` beside
+`gates`. That is not a pass: the command exits 1.
+
+No `policy_verdicts` means no verdict was recorded, never that the run passed. A run with
+no `policy` has none, nor does a run with a failed suite, on which no gate is checked, nor
+any result written before result schema 20. `summary.md` says which of the last two it is.
+`rag-crucible check` writes nothing, so its verdicts are printed only, and the result
+store, `GET /runs/{id}/results` and the dashboard do not show recorded ones yet. Reports
+record verdicts from the release after 0.2.1 on.
+
+A `submit` that attaches to a run already queued from another copy of the spec prints its
+own reading of the baseline. The report is written by whichever process runs the job, from
+the path the queued copy named, so if that file is gone it says `not_compared` where the
+command compared.
+
 ## Gate a run that is already done
 
 `rag-crucible check` reads a finished run's `results.json` and a file of rules, and
@@ -132,7 +171,7 @@ recorded is not read.
 | The run came from | What gates it |
 | --- | --- |
 | `rag-crucible eval`, or `submit` run here | The spec's `policy`, when the run ends; `check`, any time after |
-| A worker (`submit --queue-only`, `POST /runs`) | `check`, on `results/<spec name>/<run id>/results.json`, which the worker writes |
+| A worker (`submit --queue-only`, `POST /runs`) | `check`, on `results/<spec name>/<run id>/results.json`, which the worker writes, with the verdicts on the spec's own `policy` in it |
 | The API, with no access to the worker's files | `check`, on the saved JSON of `GET /runs/{id}/results` |
 
 A `policy.baseline` works on either, since both say which corpus and question files the

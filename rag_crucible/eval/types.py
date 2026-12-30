@@ -63,6 +63,14 @@ in memory before a copy was made, so the policy changes no metric. ``None``:
 not recorded, on a result in memory and on one written before schema 19, whose
 records keep their text. A validator refuses a result whose text disagrees
 with its retention.
+
+**A gated run says how it did.** ``EvalRunResult.policy_verdicts`` (result
+schema 20) holds one ``GateVerdict`` per rule of the spec's ``policy``, with
+the line the command printed for it. A regression rule whose baseline could
+not be compared is ``not_compared``, neither passed nor failed. ``None``: no
+verdict recorded, on a run with no policy, on one with a failed suite (no gate
+is checked on it), and on every result written before schema 20, whatever
+policy its spec holds; never read as passed.
 """
 
 from __future__ import annotations
@@ -82,7 +90,7 @@ from pydantic import (
     model_validator,
 )
 
-from rag_crucible.config import RunSpec
+from rag_crucible.config import MetricPolicy, MetricRegression, RunSpec
 from rag_crucible.eval.stats import IntervalMethod, floor_limited, min_discordant
 from rag_crucible.ingest.build import IngestReport
 from rag_crucible.obs.aggregate import StageStats
@@ -164,7 +172,11 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #       AttackRecord, PrivacyRecord, CleanDefenseRecord, TargetRankingRecord).
 #       Written only when recorded; an older result reads it as None, and its
 #       records keep their text
-RESULT_SCHEMA_VERSION = 19
+#  20 — a run whose spec has a policy records the verdict on each of its rules
+#       (EvalRunResult.policy_verdicts: GateVerdict, PolicyVerdicts), written
+#       only when recorded; an older result reads it as None, whatever policy
+#       its spec holds
+RESULT_SCHEMA_VERSION = 20
 
 
 class _Unrecorded(enum.Enum):
@@ -1317,6 +1329,64 @@ class ToolManifest(StrictModel):
         return _without_unrecorded(handler(self), ("payload_versions",))
 
 
+def rule_label(rule: MetricPolicy | MetricRegression) -> str:
+    """The metric a policy rule is on, as its line names it:
+    ``retrieval/recall@5 [rerank=on]``."""
+    variant = f" [{rule.variant}]" if rule.variant else ""
+    return f"{rule.suite}/{rule.metric}{variant}"
+
+
+# not_compared: a regression rule whose baseline could not be compared.
+GateOutcome = Literal["passed", "failed", "not_compared"]
+
+
+class GateVerdict(StrictModel):
+    """One rule of a run's policy, as configured, and how the run did by it
+    (result schema 20)."""
+
+    rule: MetricPolicy | MetricRegression
+    outcome: GateOutcome
+    # What was printed after ``policy PASS:`` or ``policy FAIL:``; None on a
+    # rule that was not compared, which prints no line of its own.
+    line: str | None
+
+    @model_validator(mode="after")
+    def _line_present_exactly_when_judged(self) -> GateVerdict:
+        if (self.line is None) != (self.outcome == "not_compared"):
+            raise ValueError("a gate verdict has a line exactly when its rule was judged")
+        if self.outcome == "not_compared" and isinstance(self.rule, MetricPolicy):
+            raise ValueError("only a regression rule can be left not compared")
+        return self
+
+
+class PolicyVerdicts(StrictModel):
+    """The verdict on every rule of a run's policy, in the policy's order: the
+    metric gates, then the baseline's regressions."""
+
+    gates: tuple[GateVerdict, ...]
+    # Why the pinned baseline could not be compared; then every regression
+    # rule is not_compared.
+    baseline_error: str | None = None
+
+    @model_validator(mode="after")
+    def _regressions_not_compared_exactly_when_the_baseline_failed(self) -> PolicyVerdicts:
+        regressions = [g for g in self.gates if isinstance(g.rule, MetricRegression)]
+        unread = self.baseline_error is not None
+        if any((g.outcome == "not_compared") != unread for g in regressions):
+            raise ValueError(
+                "every regression rule is not_compared when baseline_error says why, and "
+                "none is when it is null"
+            )
+        if unread and not regressions:
+            raise ValueError("baseline_error is recorded on a policy with no regression rule")
+        return self
+
+    @property
+    def passed(self) -> bool:
+        """Whether every rule passed: one not compared did not."""
+        return all(gate.outcome == "passed" for gate in self.gates)
+
+
 class EvalRunResult(StrictModel):
     """Everything one evaluation run produced. Persisted as results.json in
     Phase 2; the Phase 3 result store decomposes the same model into tables.
@@ -1361,11 +1431,31 @@ class EvalRunResult(StrictModel):
     # The target a run of your own RAG measured (result schema 14); absent on
     # a managed run, whose system under test is the spec's pipeline.
     target: TargetRecord | None = None
+    # The verdict on each rule of the spec's policy (result schema 20), set by
+    # rag_crucible.eval.policy.with_verdicts before a report is written. None:
+    # not recorded, which is not "passed" (this module's docstring says when).
+    # Written only when recorded.
+    policy_verdicts: PolicyVerdicts | None = None
 
     @model_serializer(mode="wrap")
     @keeps_model_schema
     def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return _without_unrecorded(handler(self), ("target", "retention"))
+        return _without_unrecorded(handler(self), ("target", "retention", "policy_verdicts"))
+
+    @model_validator(mode="after")
+    def _one_verdict_per_rule_of_the_policy(self) -> EvalRunResult:
+        """Recorded verdicts are on the spec's own rules, each once and in
+        order, so a rule the run was not judged by cannot go unsaid."""
+        if self.policy_verdicts is None:
+            return self
+        policy = self.spec.policy
+        rules: list[MetricPolicy | MetricRegression] = []
+        if policy is not None:
+            rules += policy.metrics
+            rules += policy.baseline.metrics if policy.baseline is not None else ()
+        if [gate.rule for gate in self.policy_verdicts.gates] != rules:
+            raise ValueError("policy_verdicts does not hold one verdict per rule of spec.policy")
+        return self
 
     @model_validator(mode="after")
     def _text_matches_retention(self) -> EvalRunResult:
