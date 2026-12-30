@@ -461,8 +461,8 @@ def keys_new_since_13(result: Mapping[str, Any]) -> list[str]:
 # names each in a target_error record. No other suite does: a provider error
 # still fails faithfulness and privacy.
 _MANAGED_SINCE_B1F = (
-    re.compile(r"security/metrics\[\d+\]\.n_errors"),
-    re.compile(r"security/records\[\d+\] of kind target_error"),
+    re.compile(r"(?:retrieval|faithfulness|security|privacy)/metrics\[\d+\]\.n_errors"),
+    re.compile(r"(?:retrieval|faithfulness|security|privacy)/records\[\d+\] of kind target_error"),
 )
 
 

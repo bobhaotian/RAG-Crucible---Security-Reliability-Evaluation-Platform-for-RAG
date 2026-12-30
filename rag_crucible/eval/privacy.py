@@ -313,6 +313,7 @@ def _aggregate(
     dropped: int,
     planted: int,
     errors: list[tuple[str, str, str]] | None = None,
+    external: bool = False,
 ) -> list[Metric]:
     """``errors``: an external target's probes whose call failed, as (arm,
     probe style, message); None for Crucible's own pipeline, whose provider
@@ -329,7 +330,7 @@ def _aggregate(
 
     def exposure_gate(probes: list[PrivacyRecord]) -> str | None:
         """Why an external target's exposure over ``probes`` cannot be read."""
-        if errors is None:
+        if not external:
             return None
         unreported = sum(r.context_docs is None for r in probes)
         undecided = sum(r.context_docs is not None and r.retrieved is None for r in probes)
