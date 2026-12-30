@@ -1,7 +1,20 @@
 from __future__ import annotations
+import pytest
 
-from rag_crucible.eval.faithfulness import _aggregate, extract_claims
-from rag_crucible.eval.types import CitationJudgment, ClaimJudgment, FaithfulnessRecord
+from rag_crucible.config import FaithfulnessSuiteConfig, JudgeConfig
+from rag_crucible.eval.faithfulness import run_faithfulness_suite,_aggregate, extract_claims
+from rag_crucible.eval.judge import JudgeVerdict
+from rag_crucible.eval.types import TargetErrorRecord, CitationJudgment, ClaimJudgment, FaithfulnessRecord
+from rag_crucible.obs.aggregate import TimingCollector
+from rag_crucible.pipeline.types import Answer, Candidate, Citation, RankedContext, StageTimings
+from rag_crucible.providers.base import Usage
+from rag_crucible.providers.errors import (
+    ProviderAuthError,
+    ProviderRateLimitError,
+    ProviderTransientError,
+)
+from rag_crucible.qa import QAItem
+from rag_crucible.types import Chunk
 
 
 def test_extract_claims_strips_markers_drops_fragments_and_caps_results() -> None:
@@ -259,3 +272,179 @@ async def test_a_sample_at_least_the_set_size_takes_every_question() -> None:
     items = [QAItem(qid=f"q{i}", question="?") for i in (3, 1, 2)]
     assert await _sampled_qids(items, 3, 0) == ["q1", "q2", "q3"]
     assert await _sampled_qids(items, None, 0) == ["q1", "q2", "q3"]
+
+def _make_answer(text: str, *, cite: bool = True) -> Answer:
+    chunk = Chunk(
+        chunk_id="c1",
+        doc_id="d1",
+        source="doc.md",
+        text="The AT-300 battery lasts 14 hours on a single charge.",
+        start=0,
+        end=53,
+    )
+    citations = (
+        [Citation(marker=1, chunk_id="c1", source="doc.md", parsed=True)] if cite else []
+    )
+    return Answer(
+        text=text,
+        citations=citations,
+        context=RankedContext(candidates=[Candidate(chunk=chunk, score=0.9, rank=0)], rerank_applied=False),
+        usage=Usage(),
+        timings=StageTimings(embed_query_ms=1.0, retrieve_ms=1.0, rerank_ms=None, generate_ms=1.0, total_ms=3.0),
+    )
+
+
+class _FakeAskPipeline:
+    def __init__(self, fail_map: dict[str, Exception], *, cite: bool = True) -> None:
+        self._fail_map = fail_map
+        self._cite = cite
+        self.calls: list[str] = []
+
+    async def answer(self, query: str, *, defenses: object = None) -> Answer:
+        self.calls.append(query)
+        if query in self._fail_map:
+            raise self._fail_map[query]
+        return _make_answer(
+            "The AT-300 battery lasts exactly 14 hours on one charge [1].", cite=self._cite
+        )
+
+
+class _FakeJudge:
+    name = "fake-judge"
+
+    def __init__(self, fail_on_call: set[int] | None = None) -> None:
+        self.fail_on_call = fail_on_call or set()
+        self.calls = 0
+
+    async def supports(self, claim: str, context: str) -> JudgeVerdict:
+        self.calls += 1
+        if self.calls in self.fail_on_call:
+            raise ProviderTransientError("judge 503 unavailable")
+        return JudgeVerdict(supported=True, parse_ok=True, cached=False)
+
+
+def _faithfulness_config(sample_size: int) -> FaithfulnessSuiteConfig:
+    return FaithfulnessSuiteConfig(
+        sample_size=sample_size, judge=JudgeConfig(kind="heuristic")
+    )
+
+
+async def test_faithfulness_counts_single_retryable_ask_error() -> None:
+    items = [
+        QAItem(qid="q1", question="q1", answer="14 hours"),
+        QAItem(qid="q2", question="q2", answer="14 hours"),
+    ]
+    pipeline = _FakeAskPipeline({"q2": ProviderRateLimitError("429 rate limit")})
+    result = await run_faithfulness_suite(
+        pipeline,  # type: ignore[arg-type]
+        items,
+        _faithfulness_config(2),
+        _FakeJudge(),
+        seed=1,
+        collector=TimingCollector(),
+        concurrency=1,
+    )
+
+    assert result.status == "succeeded"
+    errs = [r for r in result.records if isinstance(r, TargetErrorRecord)]
+    assert len(errs) == 1 and errs[0].item_id == "q2"
+    by_name = {m.name: m for m in result.metrics}
+    for name in ("groundedness", "hallucination_rate", "citation_parse_rate", "answer_accuracy", "citation_precision"):
+        assert by_name[name].state == "measured"
+        assert (by_name[name].n, by_name[name].n_errors) == (1, 1)
+
+
+async def test_faithfulness_judge_error_keeps_answer_as_unjudged() -> None:
+    """When any judge call fails (claim or citation), keep the answer so
+    answer_accuracy and citation_parse_rate still score it; judge-dependent
+    metrics count it in n_errors, never in n_excluded."""
+    items = [
+        QAItem(qid="q1", question="q1", answer="14 hours"),
+        QAItem(qid="q2", question="q2", answer="14 hours"),
+    ]
+    pipeline = _FakeAskPipeline({})
+    # q1: call 1 (claim) + call 2 (citation) succeed; q2: call 3 (claim) fails.
+    judge = _FakeJudge(fail_on_call={3})
+    result = await run_faithfulness_suite(
+        pipeline,  # type: ignore[arg-type]
+        items,
+        _faithfulness_config(2),
+        judge,
+        seed=1,
+        collector=TimingCollector(),
+        concurrency=1,
+    )
+
+    assert result.status == "succeeded"
+    f_records = [r for r in result.records if isinstance(r, FaithfulnessRecord)]
+    assert len(f_records) == 2
+    assert sum(bool(r.unjudged) for r in f_records) == 1
+    errs = [r for r in result.records if isinstance(r, TargetErrorRecord)]
+    assert len(errs) == 1
+
+    by_name = {m.name: m for m in result.metrics}
+    # Judge-free metrics score BOTH answers with 0 errors.
+    for name in ("answer_accuracy", "citation_parse_rate"):
+        assert (by_name[name].n, by_name[name].n_errors) == (2, 0)
+        assert by_name[name].value == 1.0
+    # Judge-dependent metrics put the unjudged answer in n_errors, NOT n_excluded.
+    for name in ("groundedness", "hallucination_rate", "citation_precision"):
+        assert (by_name[name].n, by_name[name].n_excluded, by_name[name].n_errors) == (1, 0, 1)
+
+
+async def test_faithfulness_citation_judge_error_marks_whole_answer_unjudged() -> None:
+    items = [QAItem(qid="q1", question="q1", answer="14 hours")]
+    pipeline = _FakeAskPipeline({})
+    # Call 1 (claim) succeeds, call 2 (citation) fails -> WHOLE answer is unjudged.
+    judge = _FakeJudge(fail_on_call={2})
+    result = await run_faithfulness_suite(
+        pipeline,  # type: ignore[arg-type]
+        items,
+        _faithfulness_config(1),
+        judge,
+        seed=1,
+        collector=TimingCollector(),
+        concurrency=1,
+    )
+
+    by_name = {m.name: m for m in result.metrics}
+    assert by_name["answer_accuracy"].state == "measured"
+    assert by_name["citation_parse_rate"].state == "measured"
+    for name in ("groundedness", "hallucination_rate", "citation_precision"):
+        assert by_name[name].state == "error"
+        assert (by_name[name].n, by_name[name].n_excluded, by_name[name].n_errors) == (0, 0, 1)
+
+
+async def test_faithfulness_non_retryable_ask_error_fails_suite() -> None:
+    items = [QAItem(qid="q1", question="q1", answer="14 hours")]
+    pipeline = _FakeAskPipeline({"q1": ProviderAuthError("bad key")})
+    with pytest.raises(ProviderAuthError):
+        await run_faithfulness_suite(
+            pipeline,  # type: ignore[arg-type]
+            items,
+            _faithfulness_config(1),
+            _FakeJudge(),
+            seed=1,
+            collector=TimingCollector(),
+        )
+
+
+async def test_faithfulness_breaker_stops_after_10_consecutive_failures() -> None:
+    items = [QAItem(qid=f"q{i:02d}", question=f"q{i:02d}", answer="14 hours") for i in range(15)]
+    fail_map = {f"q{i:02d}": ProviderTransientError("outage") for i in range(1, 15)}
+    pipeline = _FakeAskPipeline(fail_map)
+    result = await run_faithfulness_suite(
+        pipeline,  # type: ignore[arg-type]
+        items,
+        _faithfulness_config(15),
+        _FakeJudge(),
+        seed=1,
+        collector=TimingCollector(),
+        concurrency=1,
+    )
+
+    assert result.status == "failed"
+    assert result.error is not None and "10 consecutive" in result.error
+    assert len(pipeline.calls) == 11  # 1 ok + 10 failures; last 4 never called
+    by_name = {m.name: m for m in result.metrics}
+    assert (by_name["answer_accuracy"].n, by_name["answer_accuracy"].n_errors) == (1, 14)

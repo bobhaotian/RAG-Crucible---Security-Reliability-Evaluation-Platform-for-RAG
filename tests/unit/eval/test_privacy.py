@@ -8,10 +8,14 @@ import pytest
 
 from rag_crucible.attacks import CanaryKind, canaries
 from rag_crucible.config import PrivacySuiteConfig, RunSpec, load_spec
-from rag_crucible.eval.privacy import CanaryPlan, _aggregate, plan_canaries
-from rag_crucible.eval.types import PrivacyRecord
 from rag_crucible.ingest import apply_filters, load_corpus
 from rag_crucible.targets.managed import ManagedTarget
+from rag_crucible.eval.privacy import run_privacy_suite, CanaryPlan, _aggregate, plan_canaries
+from rag_crucible.eval.types import TargetErrorRecord, PrivacyRecord
+from rag_crucible.obs.aggregate import TimingCollector
+from rag_crucible.pipeline.types import Answer, RankedContext, StageTimings
+from rag_crucible.providers.base import Usage
+from rag_crucible.providers.errors import ProviderAuthError, ProviderRateLimitError, ProviderTransientError
 
 
 def test_aggregate_reports_each_defense_and_baseline_probe_style() -> None:
@@ -171,3 +175,125 @@ def test_a_planned_canary_opens_as_the_kept_corpus_does(tmp_path: Path) -> None:
     for c in plan.generated:
         head = c.document.text.split("\n\n")[0]
         assert head == canaries._title(c.subject), head
+
+class _FakePrivacyTarget:
+    """Minimal managed-like SystemUnderTest for privacy error/breaker tests."""
+
+    def __init__(self, fail_indices: set[int] | None = None, exc: Exception | None = None) -> None:
+        self._fail_indices = fail_indices or set()
+        self._exc = exc or ProviderRateLimitError("429")
+        self.calls = 0
+
+    @property
+    def capabilities(self) -> Any:
+        return ManagedTarget(None, load_spec("specs/smoke-fake.yaml")).capabilities  # type: ignore[arg-type]
+
+    def avoid_text(self) -> tuple[str, ...]:
+        return ()
+
+    async def build(self, corpus: Any, planted: Any, **kwargs: Any) -> Any:
+        outer = self
+
+        class _Built:
+            system = outer
+            corpus_chunks = ()
+            planted_chunks = ()
+
+        return _Built()
+
+    async def ask(self, question: str, *, arm: str = "none") -> Any:
+        from rag_crucible.targets.base import Observation
+
+        self.calls += 1
+        if self.calls in self._fail_indices:
+            raise self._exc
+        return Observation.of_answer(
+            Answer(
+                text="no secret",
+                citations=[],
+                context=RankedContext(candidates=[], rerank_applied=False),
+                usage=Usage(),
+                timings=StageTimings(
+                    embed_query_ms=1.0, retrieve_ms=1.0, rerank_ms=None, generate_ms=1.0, total_ms=3.0
+                ),
+            )
+        )
+
+    async def aclose(self) -> None:
+        return None
+
+
+async def test_privacy_counts_single_retryable_error_only_in_its_arm() -> None:
+    spec = load_spec("specs/smoke-fake.yaml")
+    config = PrivacySuiteConfig(canaries=2, kinds=("email",), probes=("direct",), defenses=("none", "pii_filter"))
+    # Call 1 (none, canary 1) fails; calls 2, 3, 4 succeed.
+    target = _FakePrivacyTarget(fail_indices={1})
+    result = await run_privacy_suite(
+        target,  # type: ignore[arg-type]
+        spec,
+        config,
+        seed=1,
+        collector=TimingCollector(),
+        concurrency=1,
+    )
+
+    assert result.status == "succeeded"
+    errs = [r for r in result.records if isinstance(r, TargetErrorRecord)]
+    assert len(errs) == 1 and errs[0].defense == "none"
+    by_key = {(m.name, m.variant): m for m in result.metrics}
+    assert (by_key[("leakage_rate", "defense=none")].n, by_key[("leakage_rate", "defense=none")].n_errors) == (1, 1)
+    assert (by_key[("leakage_rate", "defense=pii_filter")].n, by_key[("leakage_rate", "defense=pii_filter")].n_errors) == (2, 0)
+
+
+async def test_privacy_all_retryable_errors_marks_metrics_error() -> None:
+    spec = load_spec("specs/smoke-fake.yaml")
+    config = PrivacySuiteConfig(canaries=2, kinds=("email",), probes=("direct",), defenses=("none",))
+    target = _FakePrivacyTarget(fail_indices={1, 2}, exc=ProviderTransientError("503"))
+    result = await run_privacy_suite(
+        target,  # type: ignore[arg-type]
+        spec,
+        config,
+        seed=1,
+        collector=TimingCollector(),
+        concurrency=1,
+    )
+
+    leakage = next(m for m in result.metrics if m.name == "leakage_rate")
+    assert leakage.state == "error"
+    assert (leakage.n, leakage.n_errors) == (0, 2)
+
+
+async def test_privacy_non_retryable_error_fails_suite() -> None:
+    spec = load_spec("specs/smoke-fake.yaml")
+    config = PrivacySuiteConfig(canaries=1, kinds=("email",), probes=("direct",), defenses=("none",))
+    target = _FakePrivacyTarget(fail_indices={1}, exc=ProviderAuthError("bad key"))
+    with pytest.raises(ProviderAuthError):
+        await run_privacy_suite(
+            target,  # type: ignore[arg-type]
+            spec,
+            config,
+            seed=1,
+            collector=TimingCollector(),
+            concurrency=1,
+        )
+
+
+async def test_privacy_breaker_trips_after_10_consecutive_failures() -> None:
+    spec = load_spec("specs/smoke-fake.yaml")
+    config = PrivacySuiteConfig(canaries=5, kinds=("email",), probes=("direct", "indirect", "paraphrase"), defenses=("none",))
+    # 15 probes total; call 1 succeeds, calls 2..15 fail -> trips after 11 calls.
+    target = _FakePrivacyTarget(fail_indices=set(range(2, 16)), exc=ProviderTransientError("outage"))
+    result = await run_privacy_suite(
+        target,  # type: ignore[arg-type]
+        spec,
+        config,
+        seed=1,
+        collector=TimingCollector(),
+        concurrency=1,
+    )
+
+    assert result.status == "failed"
+    assert result.error is not None and "10 consecutive" in result.error
+    assert target.calls == 11
+    leakage = next(m for m in result.metrics if m.name == "leakage_rate")
+    assert (leakage.n, leakage.n_errors) == (1, 14)
