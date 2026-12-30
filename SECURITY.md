@@ -11,9 +11,9 @@ front of you, and they go to different places:
 
 ## Supported versions
 
-The first release, 0.1.0, was published to [PyPI](https://pypi.org/project/rag-crucible/)
-from the tag `v0.1.0` on 2026-12-09. Security fixes land on `main` only, and there are no
-maintained release branches, so a fix reaches PyPI only in a later release.
+The latest release on [PyPI](https://pypi.org/project/rag-crucible/) is the supported one.
+Security fixes land on `main` only, and there are no maintained release branches, so a fix
+reaches PyPI only in a later release, and an older one is not patched.
 
 ## Reporting a vulnerability in rag-crucible
 
