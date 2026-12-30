@@ -133,6 +133,7 @@ The commands, each with `--help`:
 | `rag-crucible ingest` | Build, or rebuild, the vector index for a spec |
 | `rag-crucible query` | Answer one question through the spec's pipeline, with citations |
 | `rag-crucible eval` | Run the spec's suites; write `results.json`, `summary.md` and plots |
+| `rag-crucible check` | Gate a run that is already done: check a `policy` against its `results.json`, running nothing |
 | `rag-crucible scan` | Evaluate a folder of documents with a file of questions, with no spec to write |
 | `rag-crucible label` | Write retrieval labels by hand: it shows a passage, you write the question |
 | `rag-crucible submit` | Run a spec and keep the run in the local store, which the dashboard and the API read |
@@ -1092,8 +1093,10 @@ units fails a value bound. `min_n` is compared with `n`, the units the metric sc
 the unit its entry in docs/metrics.md names (questions, attack trials, canary probes).
 `eval` and an inline `rag-crucible submit` enforce the policy; a worker
 (`submit --queue-only`) and `POST /runs` record it with the spec but enforce nothing,
-since they have no exit status. The policy is part of the spec, so changing a threshold
-changes `spec_hash`, and a `submit` queues a new run. Only a failed gate prints
+since they have no exit status: [`rag-crucible check`](#gate-a-run-that-is-already-done)
+gates those runs. The policy is part of the spec, so changing a threshold changes
+`spec_hash`, and a `submit` queues a new run; `check` judges the run you have. Only a
+failed gate prints
 `error: N configured policy gate(s) failed` on stderr, and only a pinned baseline
 (below) that cannot be compared prints `error: invalid policy baseline: …`, each after
 the report is written: those lines are how CI tells a failed policy from a failed run,
@@ -1153,6 +1156,44 @@ is, and a baseline with errored units fails the rule, as does a metric missing o
 unmeasured on either side. The metric gates print first: a baseline that cannot be read,
 holds other bytes or is not a result prints `error: invalid policy baseline: …` and
 exits 1, after the report is written.
+
+### Gate a run that is already done
+
+`rag-crucible check` reads a finished run's `results.json` and a file of rules, and
+prints the `policy PASS` and `policy FAIL` lines `eval` prints for the same rules over
+the same result. It runs nothing, sends nothing and writes nothing, so one run can be
+judged against as many policies as you like without paying for it again:
+
+```sh
+rag-crucible check results/smoke-fake/results.json --policy gates.yaml
+```
+
+`gates.yaml` holds a `policy:` block as a spec does, so either example above is one as it
+stands, and so is a whole spec, whose other keys are not read. A baseline's path is
+resolved beside that file. The policy given is the one that judges: one the run's own spec
+recorded is not read.
+
+| The run came from | What gates it |
+| --- | --- |
+| `rag-crucible eval`, or `submit` run here | The spec's `policy`, when the run ends; `check`, any time after |
+| A worker (`submit --queue-only`, `POST /runs`) | `check`, on `results/<spec name>/<run id>/results.json`, which the worker writes |
+| The API, with no access to the worker's files | `check`, on the saved JSON of `GET /runs/{id}/results` |
+
+A `policy.baseline` works on either, since both say which corpus and question files the
+run read. A server from before `check` does not say it (`corpus_digests` in its response),
+and a baseline over such a response is refused (exit 2).
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Every rule passed |
+| 1 | A rule failed, its baseline could not be compared, or the run itself failed |
+| 2 | Nothing was judged: a file that cannot be read, an invalid policy, a run still queued, running or cancelled |
+
+A run with a failed suite passes no gate, whatever its other suites measured, as `submit`
+gates none. A baseline that is the very file being checked is refused (exit 2), since it
+would pass whatever it held. A mistyped suite or metric is not refused beforehand, as `eval`
+refuses it: its rule fails, as one on any metric the run did not emit does. 0.2.0 does not
+have `check`.
 
 ## What leaves the machine
 

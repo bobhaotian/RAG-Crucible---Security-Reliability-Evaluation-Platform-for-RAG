@@ -373,7 +373,7 @@ def test_submit_queue_only_says_a_worker_does_not_enforce_an_http_targets_policy
     result = runner.invoke(app, ["submit", str(spec), "--db", str(db), "--queue-only"])
     assert result.exit_code == 0, result.output
     assert (
-        "note: a worker records this spec's policy but does not enforce it; "
-        "`rag-crucible eval` or `rag-crucible submit` without --queue-only does"
+        "note: a worker records this spec's policy but does not enforce it; once the run "
+        "is done, `rag-crucible check` on its results.json does, given this spec as --policy"
     ) in result.stderr.splitlines()
     assert service.requests == []

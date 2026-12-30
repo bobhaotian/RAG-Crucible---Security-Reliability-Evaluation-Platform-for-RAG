@@ -661,6 +661,13 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _corpus_digests(spec_json: str) -> dict[str, str | None]:
+    """The digests of the corpus and question files a stored spec pinned; a
+    key the spec did not record is left out, not read as None."""
+    corpus = json.loads(spec_json).get("corpus") or {}
+    return {key: corpus[key] for key in ("documents_digest", "qa_digest") if key in corpus}
+
+
 class ResultStore:
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -1018,8 +1025,8 @@ class ResultStore:
     def get_results(self, run_id: str) -> RunResults:
         run = self.get_run(run_id)
         with self._connect() as conn:
-            (target_json,) = conn.execute(
-                "SELECT target_json FROM runs WHERE id = ?", (run_id,)
+            target_json, spec_json = conn.execute(
+                "SELECT target_json, spec_json FROM runs WHERE id = ?", (run_id,)
             ).fetchone()
             suite_rows = conn.execute(
                 "SELECT suite, status, error, summary_json FROM suite_results "
@@ -1072,6 +1079,7 @@ class ResultStore:
             target=(
                 TargetRecord.model_validate_json(target_json) if target_json is not None else None
             ),
+            corpus_digests=_corpus_digests(spec_json),
         )
 
     def get_records(

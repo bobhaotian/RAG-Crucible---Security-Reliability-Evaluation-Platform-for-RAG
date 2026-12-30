@@ -1,6 +1,6 @@
 """Typed configuration: the RunSpec and everything inside it."""
 
-from rag_crucible.config.loader import SpecError, load_spec
+from rag_crucible.config.loader import SpecError, load_policy, load_spec
 from rag_crucible.config.models import (
     AttackKindConfig,
     BaselinePolicy,
@@ -74,5 +74,6 @@ __all__ = [
     "SuitesConfig",
     "TargetConfig",
     "identity_json_of",
+    "load_policy",
     "load_spec",
 ]

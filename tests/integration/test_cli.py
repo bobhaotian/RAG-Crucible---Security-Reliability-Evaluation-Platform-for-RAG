@@ -595,8 +595,8 @@ def test_submit_queue_only_says_a_worker_does_not_enforce_the_policy(
 
     assert queued.exit_code == 0, queued.output
     assert (
-        "note: a worker records this spec's policy but does not enforce it; "
-        "`rag-crucible eval` or `rag-crucible submit` without --queue-only does"
+        "note: a worker records this spec's policy but does not enforce it; once the run "
+        "is done, `rag-crucible check` on its results.json does, given this spec as --policy"
     ) in queued.stderr.splitlines()
     assert "policy " not in queued.stdout
 
