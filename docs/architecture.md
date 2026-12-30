@@ -5,6 +5,44 @@ stage-by-stage data contracts; the rationale behind every decision lives in DESI
 
 ---
 
+## In one minute
+
+One core library (`rag_crucible/`) with thin shells around it: the CLI, the FastAPI
+service, and the dashboard. The load-bearing abstraction is the **provider
+interface**: `embed` / `rerank` / `generate` behind one async contract, with each
+pipeline stage selecting its provider independently in config — never in code
+([Model providers](providers.md)):
+
+```mermaid
+flowchart LR
+    A[/corpus<br/>.md .txt .pdf .html/] --> B[ingest<br/>filters · chunkers]
+    B --> C[(vector index<br/>FAISS · Qdrant)]
+    Q[query] --> P[RAG pipeline<br/>retrieve → rerank → generate]
+    C --> P
+    P --> R[answer + citations<br/>+ per-stage timings]
+    P --> E[eval suites<br/>retrieval · faithfulness<br/>security · privacy]
+    K[attacks<br/>poison · injection · canaries] -.->|seeded index| E
+    E -->|CLI + worker| F[results.json · summary.md · plots]
+    A3[rag-crucible submit<br/>inline worker] --> E
+    A2[FastAPI<br/>submit · poll · /query] --> W[worker<br/>SQLite queue] --> E
+    E -->|worker only| S[(SQLite<br/>result store)] --> D[dashboard]
+```
+
+An evaluation run is fully described by one YAML spec (see [specs/](../specs/)) —
+reproducible from the spec together with the code version, with the spec's `seed` sent
+to every generator and LLM judge. The local provider samples under it (only above
+temperature 0), the fake provider is deterministic without it, and the hosted providers
+treat it as best effort, so a hosted run is not guaranteed to repeat. A code change can
+alter what a spec does, and the [CHANGELOG](../CHANGELOG.md) says when. Each
+`results.json` names its code version in `tool`: the package version, the git commit and
+whether tracked files had uncommitted changes (`null` when the package was not loaded
+from a git checkout), Python, the platform, and the prompt and judge template versions.
+`summary.md` prints it under the spec hash. Results written before result schema 8 did
+not record it and read as `tool: null`, and the result store and dashboard do not keep
+it yet. Details, contracts, and trade-off rationale: [docs/DESIGN.md](DESIGN.md).
+
+---
+
 ## 1. System context
 
 ```mermaid

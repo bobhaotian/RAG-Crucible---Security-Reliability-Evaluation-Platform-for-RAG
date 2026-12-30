@@ -22,8 +22,8 @@ Everything else is kept, whatever the policy: every number, verdict, code and
 id, and some strings that name or quote something of the user's (``TEXT_FIELDS``
 says which, and why): corpus file names, a target's passage ids, qids and
 attack ids, absolute corpus paths in the embedded spec, and error text a target
-or a provider returned, which can quote what it was sent. README's "What it
-keeps" and SECURITY.md state them.
+or a provider returned, which can quote what it was sent. "What it keeps" in
+docs/data-handling.md and SECURITY.md state them.
 
 ``retained`` makes a copy through validation: it dumps the result, nulls the
 left-out values, sets ``retention`` and parses it back, so every validator runs
@@ -116,7 +116,7 @@ Kept = Literal["left_out", "kept"]
 # here, so a new one is classified before it ships.
 #
 # "names yours" below marks a kept string that names or quotes something of
-# the user's, a stated limit of minimal (README "What it keeps", SECURITY.md).
+# the user's, a stated limit of minimal (docs/data-handling.md, SECURITY.md).
 _ID = "an id or a hash Crucible computed"
 _CODE = "a name or code Crucible wrote"
 _ERROR = (

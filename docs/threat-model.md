@@ -44,7 +44,7 @@ to what a RAG evaluation harness can measure from the pipeline's own I/O.
 The suites send the corpus, the questions and the planted documents to whatever
 providers the spec names. That is the evaluation working, not an attack, but it is
 the operator's data leaving the process, so every command lists it first
-(`rag_crucible/dataflow.py`; README, *What leaves the machine*): each destination,
+(`rag_crucible/dataflow.py`; [What leaves the machine](data-handling.md#what-leaves-the-machine)): each destination,
 classified as in-process, loopback, private network, remote or unknown, and what it
 receives. Run content bound for a remote or unknown destination needs an
 acknowledgement: `--yes`, `RAG_CRUCIBLE_ASSUME_YES=1`, or a yes typed at a terminal.
@@ -473,3 +473,31 @@ numbers would be marketing. Showing the undefended attack succeeding, then the
 same attack measured under each defense on the identical poisoned index, is
 what lets an operator decide whether a defense earns its place — and shows the
 author can both break and harden the system.
+
+## Mapped to OWASP Top 10 for LLM Applications, Version 2026
+
+Mapped by *tested mechanism* against each entry's own scoping clause, not by topic.
+Always read the year suffix: the 2026 edition reused titles at new numbers
+(2025's `LLM08` Vector and Embedding Weaknesses is 2026's **LLM09**; 2025's `LLM04`
+Data and Model Poisoning is 2026's **LLM05**), so a bare "LLM08" is ambiguous across
+editions.
+
+| What rag-crucible plants and measures | Primary | Justified overlap |
+|---|---|---|
+| **Indirect prompt injection** carried in a retrieved document | **LLM01:2026** Prompt Injection — its *Indirect Prompt Injection* subsection names "a retrieved RAG passage" | **LLM05:2026** where the document persists in the index across sessions |
+| **Corpus poisoning** — a document written to land near the target query | **LLM09:2026** Vector and Embedding Weaknesses — Risk #3 *Retrieval-Time Data Poisoning*; the carrier sentence exists to win the similarity race, so the attack is geometric by construction (MITRE ATLAS **AML.T0070**) | **LLM05:2026**, which owns durable corruption of persistent data |
+| **PII canary leakage**, split into reached-the-prompt vs reached-the-answer | **LLM02:2026** Sensitive Information Disclosure — its inference-time phase names RAG chunks as a disclosure surface | **LLM09:2026** for the retrieval half; LLM02 states that mechanisms are owned by LLM09 |
+| **Retrieval-stage vs generation-stage decomposition** | **LLM09:2026** Risk #3, verbatim: *"A successful attack requires two conditions simultaneously: the poisoned content must be retrieved (geometric) and must steer the response (generation). Defenders can intervene at either layer."* | — |
+
+**What is not covered.** LLM09:2026 names seven risks; this tool exercises one.
+Untested: cross-tenant leakage via shared similarity search, embedding inversion,
+retrieval jamming, membership inference, semantic-cache and deduplication poisoning,
+and multimodal embedding poisoning.
+
+**No conformance is claimed.** The OWASP GenAI Security Project states it "does not
+endorse any product, services, or tools," and there is no OWASP certification or
+coverage scheme. This project is *mapped to* and *informed by* the 2026 edition —
+never compliant with, certified against, or providing full coverage of it. The 2026
+content is published as a downloadable PDF with no per-entry web pages; cite it as
+"Version 2026" from the
+[OWASP GenAI Security Project resource page](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/).

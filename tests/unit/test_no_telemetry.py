@@ -217,7 +217,7 @@ def test_the_readme_says_so() -> None:
 # time they load it: loading the cached MiniLM embedder tried 14 distinct requests
 # (sentence-transformers 5.5.1, transformers 5.11.0, huggingface_hub 1.16.1), and 6
 # with HF_HUB_OFFLINE=1.
-_HUB_DOCS = ("README.md", "SECURITY.md")
+_HUB_DOCS = ("README.md", "docs/data-handling.md", "SECURITY.md")
 _ONLY_THE_FIRST_DOWNLOAD = re.compile(
     r"(?<!not )\b(?:only|except)\b.*\bfirst(?:-run| run)?(?: model)? download", re.IGNORECASE
 )
@@ -248,7 +248,7 @@ def test_rag_crucible_does_not_load_models_cache_only() -> None:
                 offline.append(f"{where}:{node.lineno}: local_files_only")
     assert not offline, (
         f"rag-crucible now loads models cache-only ({offline}); measure what still reaches "
-        "the Hub, then update README.md, SECURITY.md and this test"
+        "the Hub, then update README.md, docs/data-handling.md, SECURITY.md and this test"
     )
 
 
@@ -333,8 +333,8 @@ def test_the_guard_recognises_each_sdk(name: str) -> None:
 
 
 def test_the_docs_name_the_sdks_the_guard_checks() -> None:
-    """README and CONTRIBUTING must not promise more than ``_SDK_NAMES`` covers."""
-    for doc in ("README.md", "CONTRIBUTING.md"):
+    """No doc may promise more than ``_SDK_NAMES`` covers."""
+    for doc in ("README.md", "docs/data-handling.md", "CONTRIBUTING.md"):
         text = (REPO_ROOT / doc).read_text(encoding="utf-8")
         assert "tests/unit/test_no_telemetry.py" in text, doc
         assert "SDKs it names" in text, f"{doc} must say the guard covers only named SDKs"

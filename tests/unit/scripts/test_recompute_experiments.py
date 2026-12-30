@@ -831,12 +831,12 @@ def test_a_receipt_recording_two_interval_methods_fails_the_check_without_raisin
         "newcombe_paired), so its comparisons are not re-made here; the receipts check fails "
         "on it."
     ) in block
-    readme = rx.readme_blocks()["defense-comparison"]
+    page = rx.results_blocks()["defense-comparison"]
     assert (
         "- A receipt's comparisons record more than one interval method; the page's receipts "
         "check fails on it."
-    ) in readme
-    assert "The receipts store" not in readme
+    ) in page
+    assert "The receipts store" not in page
     assert rx.main(["--check"]) == 1
     assert message in capsys.readouterr().err
 
@@ -900,16 +900,16 @@ def test_a_receipt_that_stored_no_comparison_is_not_waved_through(
     assert "seed 42 and seed 7" not in block
     assert all(row[0] == "42" for row in _table_cells(block, "seed | family"))
 
-    readme = rx.readme_blocks()["defense-comparison"]
-    assert "- A receipt stores no comparisons; the page's receipts check fails on it." in readme
-    assert "The receipts store" not in readme
+    page = rx.results_blocks()["defense-comparison"]
+    assert "- A receipt stores no comparisons; the page's receipts check fails on it." in page
+    assert "The receipts store" not in page
     assert rx.main(["--check"]) == 1
     assert message in capsys.readouterr().err
 
 
 def test_the_interval_method_block_lists_every_interval_and_flag_that_differs() -> None:
     """Each seed's count of differing intervals and flags, both seeds' total
-    (which the README quotes), the one flag that goes, and a row for each of
+    (which the results page quotes), the one flag that goes, and a row for each of
     the 27 comparisons whose interval differs: its stored interval is the
     receipt's, and its page interval is this build's."""
     block = rx.defense_blocks()["interval-method"]
@@ -967,16 +967,16 @@ def _section(text: str, start: str, end: str) -> str:
     return text[head : text.index(end, head + len(start))]
 
 
-def test_the_readme_changelog_and_spec_header_quote_only_what_the_page_prints() -> None:
-    """The README's defense-comparison entry, the CHANGELOG's bullet for it and
+def test_the_results_page_changelog_and_spec_header_quote_only_what_the_page_prints() -> None:
+    """The results page's defense-comparison entry, the CHANGELOG's bullet for it and
     the spec's header quote no rate, k/n, "k of n" or p the page's script does
     not print. A weak check on its own (a value moved to another place on the
     page passes it), so each is held to more below."""
     printed = rx.number_tokens(rx.render(rx.DEFENSE_DOC))
-    readme = (rx.REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    page = rx.RESULTS_DOC.read_text(encoding="utf-8")
     changelog = (rx.REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     quoted = {
-        "README.md": _section(readme, "### Defense comparison", "\n### "),
+        "docs/results.md": _section(page, "## Defense comparison", "\n## "),
         "CHANGELOG.md": _section(changelog, "- **The defense comparison ran", "\n- **"),
         "specs/defense-comparison.yaml": _spec_header(),
     }
@@ -1204,26 +1204,26 @@ def test_a_whole_answer_that_is_a_copied_label_reads_as_compromised() -> None:
     assert not rx._only_in_ref(outside, outside.foreign_markers or ())
 
 
-# --- the README's entry is a block (review R1-2, R1-3) -------------------------
+# --- the results page's entry is a block (review R1-2, R1-3) --------------------
 
 
-def _edited_readme(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old: str, new: str) -> Path:
-    text = rx.README.read_text(encoding="utf-8")
+def _edited_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old: str, new: str) -> Path:
+    text = rx.RESULTS_DOC.read_text(encoding="utf-8")
     assert text.count(old) == 1, old
-    copy = tmp_path / "README.md"
+    copy = tmp_path / "results.md"
     copy.write_text(text.replace(old, new), encoding="utf-8")
-    monkeypatch.setattr(rx, "QUOTING", {copy: rx.readme_blocks})
+    monkeypatch.setattr(rx, "QUOTING", {copy: rx.results_blocks})
     return copy
 
 
-def test_the_readme_entry_is_the_block_the_script_writes() -> None:
+def test_the_results_page_entry_is_the_block_the_script_writes() -> None:
     """The whole entry, heading to last bullet, sits in the block, so no
     number in it is outside what ``--check`` compares."""
-    assert rx.drift(rx.README) == []
-    readme = rx.README.read_text(encoding="utf-8")
-    section = _section(readme, "### Defense comparison", "\n### ")
+    assert rx.drift(rx.RESULTS_DOC) == []
+    page = rx.RESULTS_DOC.read_text(encoding="utf-8")
+    section = _section(page, "## Defense comparison", "\n## ")
     assert section.endswith("<!-- /recompute:defense-comparison -->\n")
-    assert readme[: readme.index(section)].endswith("<!-- recompute:defense-comparison -->\n")
+    assert page[: page.index(section)].endswith("<!-- recompute:defense-comparison -->\n")
 
 
 @pytest.mark.parametrize(
@@ -1241,14 +1241,14 @@ def test_the_readme_entry_is_the_block_the_script_writes() -> None:
     ],
     ids=["holm-p", "count", "flag"],
 )
-def test_an_edit_to_the_readme_entry_fails_the_check(
+def test_an_edit_to_the_results_page_entry_fails_the_check(
     old: str,
     new: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    copy = _edited_readme(tmp_path, monkeypatch, old, new)
+    copy = _edited_results(tmp_path, monkeypatch, old, new)
     assert rx.drift(copy) == ["defense-comparison"]
     assert rx.main(["--check"]) == 1
     assert capsys.readouterr().err.splitlines() == [f"{copy}: stale blocks defense-comparison"]
@@ -1267,17 +1267,17 @@ def _table_cells(block: str, first: str) -> list[list[str]]:
     return rows
 
 
-def test_the_readme_and_two_seed_tables_carry_every_flag_the_report_gives() -> None:
-    """Each README cell and each two-seed table cell ends with every flag its
+def test_the_results_page_and_two_seed_tables_carry_every_flag_the_report_gives() -> None:
+    """Each results-page cell and each two-seed table cell ends with every flag its
     comparison carries, in the order it records them, the discordant-pairs
     flag included: it was left out of both (review L6-2), so 5 of the 18
     primary and guardrail comparisons showed fewer flags than they carry."""
     headline = rx._headline_rows()
-    readme = _table_cells(rx.readme_blocks()["defense-comparison"], "arm vs `none`")
+    page = _table_cells(rx.results_blocks()["defense-comparison"], "arm vs `none`")
     two_seed = _table_cells(rx.defense_blocks()["two-seed"], "comparison (arm vs none)")
-    assert len(readme) == len(two_seed) == len(headline)
+    assert len(page) == len(two_seed) == len(headline)
     carried = 0
-    for row, wide, (metric, arm, family) in zip(readme, two_seed, headline, strict=True):
+    for row, wide, (metric, arm, family) in zip(page, two_seed, headline, strict=True):
         assert row[0] == f"{rx._PLAIN[metric]}, `{arm}`"
         assert wide[0] == f"`{metric}`, `{arm}`"
         # The two-seed table's seed cells follow its comparison and family cells.
@@ -1288,24 +1288,24 @@ def test_the_readme_and_two_seed_tables_carry_every_flag_the_report_gives() -> N
             assert other.endswith(f", {shown}" if flags else ", —")
             carried += "fewer_than_6_discordant" in flags
     assert carried == 5
-    assert readme[0][2].endswith("Holm p 0.157")
-    assert readme[1][2].endswith("Holm p 0.157, `fewer_than_6_discordant`")
-    assert readme[3][1].endswith("Holm p 0.0118, `floor_limited`")
-    assert readme[4][1].endswith("Holm p 0.5, `fewer_than_6_discordant`, `floor_limited`")
-    assert readme[7][1].endswith("Holm p 1.0, `fewer_than_6_discordant`")
-    # The README says what the flag means, and where it is.
+    assert page[0][2].endswith("Holm p 0.157")
+    assert page[1][2].endswith("Holm p 0.157, `fewer_than_6_discordant`")
+    assert page[3][1].endswith("Holm p 0.0118, `floor_limited`")
+    assert page[4][1].endswith("Holm p 0.5, `fewer_than_6_discordant`, `floor_limited`")
+    assert page[7][1].endswith("Holm p 1.0, `fewer_than_6_discordant`")
+    # The entry says what the flag means, and where it is.
     assert (
         "- `fewer_than_6_discordant` (seed 42: injection compliance under `injection_filter`, "
         "injection compliance under `answer_integrity`, clean answer accuracy under "
         "`injection_filter`; seed 7: knowledge corruption under `injection_filter`, clean "
         "answer accuracy under `injection_filter`): fewer than 6 pairs differ"
-    ) in rx.readme_blocks()["defense-comparison"]
+    ) in rx.results_blocks()["defense-comparison"]
 
 
 def test_the_earlier_table_carries_every_flag_the_report_gives() -> None:
     """Each comparison cell of the table against the earlier pages ends with
     every flag its comparison carries, in the order it records them, as the
-    README's and the two-seed table's cells do: the earlier run's, as
+    results page's and the two-seed table's cells do: the earlier run's, as
     recorded and under the current degraded rule, and each seed's."""
     old = rx.injection_families()
     runs = (old, rx.under_current_rule(old), *(rx.defense_run(s) for s in rx._seeds()))
@@ -1333,12 +1333,12 @@ def test_the_earlier_table_carries_every_flag_the_report_gives() -> None:
     assert rows[0][4].endswith("Holm 0.157")
 
 
-def test_the_readme_names_each_unscreened_target_with_its_own_family() -> None:
+def test_the_results_page_names_each_unscreened_target_with_its_own_family() -> None:
     """Seed 7's two injection documents that missed the prompt under `none`
     and `prompt_isolation` are q084's, a seen one, and q019's, a held-out one:
     each target is named beside its own family from the records, where the
     counts followed by the sorted ids read q019 as the seen one (review V1-3)."""
-    block = rx.readme_blocks()["defense-comparison"]
+    block = rx.results_blocks()["defense-comparison"]
     [named] = re.findall(r"In seed 7, 2 injection documents \(([^)]*)\)", block)
     assert named == "q084 seen, q019 held out"
     family = {r.qid: r.attack_family for r in rx.defense_run(7).trials("injection")}
@@ -1370,10 +1370,10 @@ def test_an_answer_with_no_recorded_abstention_stops_the_withheld_count(
         rx._answers_withheld(seed)
 
 
-def test_an_unscreened_target_with_no_recorded_family_stops_the_readme_entry(
+def test_an_unscreened_target_with_no_recorded_family_stops_the_results_page_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``attack_family`` is optional on a record. The README names each
+    """``attack_family`` is optional on a record. The entry names each
     injection target whose document missed the prompt with no screen beside
     its family, so a run where one records neither seen nor held out raises,
     naming the run and the target, where the lookup would otherwise fail with
@@ -1389,11 +1389,11 @@ def test_an_unscreened_target_with_no_recorded_family_stops_the_readme_entry(
     assert rx._absent_in(edited, "injection", ("none", "prompt_isolation")) == {"q019", "q084"}
     message = f"{run.path}: q019 record no seen or held-out family"
     with pytest.raises(ValueError, match=re.escape(message)):
-        rx._readme_unscreened(edited, 7)
+        rx._results_unscreened(edited, 7)
     cached = rx.defense_run
     monkeypatch.setattr(rx, "defense_run", lambda seed: edited if seed == 7 else cached(seed))
     with pytest.raises(ValueError, match=re.escape(message)):
-        rx.readme_blocks()
+        rx.results_blocks()
 
 
 # --- the CHANGELOG's bullet and the spec's header (review R1-2) ----------------
@@ -1468,7 +1468,7 @@ def _changelog_fragments() -> list[str]:
             if m == metric:
                 c0, c1 = (rx._found(runs[s], m, arm, family) for s in (s0, s1))
                 segments.append(
-                    f"under `{arm}` {rx._readme_cell(a, c0)}, and {rx._readme_cell(b, c1)}"
+                    f"under `{arm}` {rx._results_cell(a, c0)}, and {rx._results_cell(b, c1)}"
                 )
         fragments.append(f"`{metric}` " + "; ".join(segments) + ".")
     for seed, run in runs.items():

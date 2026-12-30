@@ -30,7 +30,7 @@ everything else.
 - A grader can clone the repo and get real numbers + plots from `make demo` on a
   laptop, with no keys. It is not offline: the first run downloads the models, and
   every run that loads one still sends the Hugging Face Hub requests SECURITY.md
-  lists; nothing enforces offline operation (README, *Offline use*).
+  lists; nothing enforces offline operation (`docs/data-handling.md`, *Offline use*).
 - Every evaluation run is reproducible from a single YAML spec.
 - Swapping providers (Cohere ↔ local ↔ OpenAI-compatible) is a config change, never a
   code change.
@@ -74,7 +74,7 @@ dependency rules): [architecture.md](architecture.md).
 
 ```
 rag-crucible/
-├── README.md                  # showcase doc: quickstart, measured results, architecture
+├── README.md                  # front page: what it is, how to try it, where the docs are
 ├── docs/
 │   ├── DESIGN.md              # this file
 │   ├── architecture.md        # mermaid diagrams + data contracts

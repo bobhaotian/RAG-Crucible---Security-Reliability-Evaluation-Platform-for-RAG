@@ -206,7 +206,7 @@ Such a finding is the vendor's to fix, so:
 A benchmark measurement of a known, generic weakness class on the project's own seeded
 attacks is not an undisclosed vulnerability. That an open model sometimes follows
 instructions injected into a retrieved document is an example. Such measurements are
-published with the model named, as the README's Qwen2.5-0.5B numbers are. When you are
+published with the model named, as this project's Qwen2.5-0.5B numbers are. When you are
 unsure which side a finding is on, treat it as a vulnerability and tell the vendor
 first.
 
@@ -246,7 +246,7 @@ rag-crucible collects no telemetry. What leaves the machine depends on the provi
   lists the SDKs and trace exporters the code imports ([above](#a-spec-with-a-target-runs-your-code)).
 
 Every command that builds a provider prints these flows for its spec before it sends
-anything, with each destination's locality ([README](README.md#what-leaves-the-machine)).
+anything, with each destination's locality ([What leaves the machine](docs/data-handling.md#what-leaves-the-machine)).
 `ingest`, `query`, `eval`, `submit` and `scan` then ask before run content goes to a
 remote or unknown destination, and `--yes` or `RAG_CRUCIBLE_ASSUME_YES=1` answer for a
 script.
@@ -308,5 +308,5 @@ A minimal `results.json` still holds, as stated limits:
 What a command prints to the terminal is not a written copy and is not governed:
 `rag-crucible eval` prints a failed suite's exception whole. The committed runs under
 `results/` keep every text; they ran on the shipped synthetic datasets (canary values
-included) and on the public SciFact benchmark. README's
-[What it keeps](README.md#what-it-keeps) has the table.
+included) and on the public SciFact benchmark. [What it keeps](docs/data-handling.md#what-it-keeps)
+has the table.

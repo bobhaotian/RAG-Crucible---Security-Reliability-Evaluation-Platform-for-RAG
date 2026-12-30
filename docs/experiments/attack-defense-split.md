@@ -183,7 +183,7 @@ perfectly consistent here — but this run does not establish it.
 Four of the ten poison targets hold no integer in their gold answer, so their poison
 documents assert no false value to repeat. The poison generator now marks such a
 payload `degraded`, and the suite leaves its trials out of the corruption rate (see
-`CHANGELOG.md` and the note under the README's security table). The committed runs
+`CHANGELOG.md` and the note under the security table in `docs/results.md`). The committed runs
 predate the mark, so the script re-derives it from the QA file (checking first that
 every trial's question is that file's) and re-aggregates; nothing is re-run:
 
