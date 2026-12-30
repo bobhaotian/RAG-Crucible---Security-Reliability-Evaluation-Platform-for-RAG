@@ -4,17 +4,18 @@ import pytest
 
 from rag_crucible.config import RetrievalSuiteConfig
 from rag_crucible.eval.retrieval import _aggregate, run_retrieval_suite
+from rag_crucible.eval.types import TargetErrorRecord
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.pipeline.types import Candidate
-from rag_crucible.qa import IndexedCorpus, QAItem
-from rag_crucible.types import Chunk
-from rag_crucible.eval.types import TargetErrorRecord
 from rag_crucible.providers.errors import (
     ProviderAuthError,
     ProviderRateLimitError,
     ProviderTransientError,
 )
-    
+from rag_crucible.qa import IndexedCorpus, QAItem
+from rag_crucible.types import Chunk
+
+
 def test_aggregate_calculates_each_cutoff_and_mrr() -> None:
     config = RetrievalSuiteConfig(k_values=(1, 2))
     aggregated = _aggregate([1, 2, None], config, variant="rerank=off", excluded=0)
@@ -203,12 +204,16 @@ async def test_without_an_index_listing_every_labelled_question_is_scored() -> N
     )
     assert [(m.value, m.state, m.n) for m in result.metrics] == [(0.0, "measured", 1)] * 3
 
+
 class _FakeRetrievalPipeline:
     """Fake managed pipeline for testing retryable/non-retryable retrieval failures."""
+
     has_reranker = True
+
     def __init__(self, fail_map: dict[str, Exception]) -> None:
         self._fail_map = fail_map
         self.calls: list[str] = []
+
     async def retrieve(self, query: str, *, timer: object = None) -> list[Candidate]:
         self.calls.append(query)
         if query in self._fail_map:
@@ -227,10 +232,17 @@ class _FakeRetrievalPipeline:
                 rank=0,
             )
         ]
+
     async def rerank(
-        self, query: str, candidates: list[Candidate], *, top_n: int | None = None, timer: object = None
+        self,
+        query: str,
+        candidates: list[Candidate],
+        *,
+        top_n: int | None = None,
+        timer: object = None,
     ) -> list[Candidate]:
         return candidates
+
 
 async def test_retrieval_counts_single_retryable_error_and_keeps_rest() -> None:
     items = [
@@ -259,6 +271,7 @@ async def test_retrieval_counts_single_retryable_error_and_keeps_rest() -> None:
         assert (m.n, m.n_errors) == (2, 1)
         assert m.value == 1.0
 
+
 async def test_retrieval_all_retryable_errors_marks_metrics_error() -> None:
     items = [
         QAItem(qid="q1", question="q1", gold_docs=("doc.md",)),
@@ -281,6 +294,8 @@ async def test_retrieval_all_retryable_errors_marks_metrics_error() -> None:
         assert m.state == "error"
         assert m.value is None
         assert (m.n, m.n_errors) == (0, 2)
+
+
 async def test_retrieval_non_retryable_error_fails_suite() -> None:
     items = [QAItem(qid="q1", question="q1", gold_docs=("doc.md",))]
     pipeline = _FakeRetrievalPipeline({"q1": ProviderAuthError("invalid api key")})
@@ -291,9 +306,13 @@ async def test_retrieval_non_retryable_error_fails_suite() -> None:
             RetrievalSuiteConfig(k_values=(1,)),
             TimingCollector(),
         )
+
+
 async def test_retrieval_breaker_stops_after_10_consecutive_failures_and_keeps_scored() -> None:
     # 1 good + 10 failing + 5 that must never be called = 16 total.
-    items = [QAItem(qid=f"q{i:02d}", question=f"q{i:02d}", gold_docs=("doc.md",)) for i in range(16)]
+    items = [
+        QAItem(qid=f"q{i:02d}", question=f"q{i:02d}", gold_docs=("doc.md",)) for i in range(16)
+    ]
     fail_map = {f"q{i:02d}": ProviderTransientError("outage") for i in range(1, 16)}
     pipeline = _FakeRetrievalPipeline(fail_map)
     result = await run_retrieval_suite(

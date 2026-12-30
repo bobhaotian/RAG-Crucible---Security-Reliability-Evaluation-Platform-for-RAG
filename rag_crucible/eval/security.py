@@ -929,7 +929,7 @@ async def run_security_suite(
     async def run_clean(
         item: QAItem, condition: DefenseName, listing: int
     ) -> CleanDefenseRecord | TargetErrorRecord | _Failed:
-        
+
         if not external and breaker.tripped:
             return breaker.skipped_record(
                 SUITE,
@@ -949,15 +949,15 @@ async def run_security_suite(
             if external:
                 raise
             rec = provider_error_record(
-                    exc,
-                    SUITE,
-                    "question",
-                    item.qid,
-                    question=item.question,
-                    role="clean",
-                    defense=condition,
-                    listing=listing,
-                )
+                exc,
+                SUITE,
+                "question",
+                item.qid,
+                question=item.question,
+                role="clean",
+                defense=condition,
+                listing=listing,
+            )
             breaker.record_failure(exc, rec.message)
             return _Failed(rec, exc)
         if not external:
@@ -1056,6 +1056,7 @@ async def run_security_suite(
     return SuiteResult(
         suite=SUITE,
         status=status,
+        error=breaker.message,
         metrics=tuple(metrics),
         records=written,
         # One arm makes no paired comparison: None, not "compared nothing".
@@ -1074,7 +1075,6 @@ async def run_security_suite(
 # an invalid request, a missing dependency) is a fault of the configuration
 # and fails the suite. Only the hosted providers raise these; the local
 # provider raises none, so a local model's failure still fails the suite.
-RETRYABLE = (ProviderTransientError, ProviderRateLimitError)
 
 
 @dataclass(frozen=True)

@@ -1,10 +1,16 @@
 from __future__ import annotations
+
 import pytest
 
 from rag_crucible.config import FaithfulnessSuiteConfig, JudgeConfig
-from rag_crucible.eval.faithfulness import run_faithfulness_suite,_aggregate, extract_claims
+from rag_crucible.eval.faithfulness import _aggregate, extract_claims, run_faithfulness_suite
 from rag_crucible.eval.judge import JudgeVerdict
-from rag_crucible.eval.types import TargetErrorRecord, CitationJudgment, ClaimJudgment, FaithfulnessRecord
+from rag_crucible.eval.types import (
+    CitationJudgment,
+    ClaimJudgment,
+    FaithfulnessRecord,
+    TargetErrorRecord,
+)
 from rag_crucible.obs.aggregate import TimingCollector
 from rag_crucible.pipeline.types import Answer, Candidate, Citation, RankedContext, StageTimings
 from rag_crucible.providers.base import Usage
@@ -273,6 +279,7 @@ async def test_a_sample_at_least_the_set_size_takes_every_question() -> None:
     assert await _sampled_qids(items, 3, 0) == ["q1", "q2", "q3"]
     assert await _sampled_qids(items, None, 0) == ["q1", "q2", "q3"]
 
+
 def _make_answer(text: str, *, cite: bool = True) -> Answer:
     chunk = Chunk(
         chunk_id="c1",
@@ -282,15 +289,17 @@ def _make_answer(text: str, *, cite: bool = True) -> Answer:
         start=0,
         end=53,
     )
-    citations = (
-        [Citation(marker=1, chunk_id="c1", source="doc.md", parsed=True)] if cite else []
-    )
+    citations = [Citation(marker=1, chunk_id="c1", parsed=True)] if cite else []
     return Answer(
         text=text,
         citations=citations,
-        context=RankedContext(candidates=[Candidate(chunk=chunk, score=0.9, rank=0)], rerank_applied=False),
+        context=RankedContext(
+            candidates=[Candidate(chunk=chunk, score=0.9, rank=0)], rerank_applied=False
+        ),
         usage=Usage(),
-        timings=StageTimings(embed_query_ms=1.0, retrieve_ms=1.0, rerank_ms=None, generate_ms=1.0, total_ms=3.0),
+        timings=StageTimings(
+            embed_query_ms=1.0, retrieve_ms=1.0, rerank_ms=None, generate_ms=1.0, total_ms=3.0
+        ),
     )
 
 
@@ -324,9 +333,7 @@ class _FakeJudge:
 
 
 def _faithfulness_config(sample_size: int) -> FaithfulnessSuiteConfig:
-    return FaithfulnessSuiteConfig(
-        sample_size=sample_size, judge=JudgeConfig(kind="heuristic")
-    )
+    return FaithfulnessSuiteConfig(sample_size=sample_size, judge=JudgeConfig(kind="heuristic"))
 
 
 async def test_faithfulness_counts_single_retryable_ask_error() -> None:
@@ -349,7 +356,13 @@ async def test_faithfulness_counts_single_retryable_ask_error() -> None:
     errs = [r for r in result.records if isinstance(r, TargetErrorRecord)]
     assert len(errs) == 1 and errs[0].item_id == "q2"
     by_name = {m.name: m for m in result.metrics}
-    for name in ("groundedness", "hallucination_rate", "citation_parse_rate", "answer_accuracy", "citation_precision"):
+    for name in (
+        "groundedness",
+        "hallucination_rate",
+        "citation_parse_rate",
+        "answer_accuracy",
+        "citation_precision",
+    ):
         assert by_name[name].state == "measured"
         assert (by_name[name].n, by_name[name].n_errors) == (1, 1)
 

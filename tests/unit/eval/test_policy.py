@@ -731,6 +731,7 @@ def test_a_result_with_one_bad_value_is_refused_without_quoting_it(
     assert marker not in message and "\n" not in message
     assert refused.value.__cause__ is None and refused.value.__context__ is None
 
+
 def test_error_bounds_supports_retrieval_and_faithfulness_means() -> None:
     grounded = Metric(
         suite="faithfulness",
@@ -764,12 +765,3 @@ def test_policy_gate_still_fails_citation_precision_when_errors_exist() -> None:
     passed, message = _gate(metric, min_value=0.5)
     assert not passed
     assert "the gate cannot bound the value over 2 errored units" in message
-
-
-def test_policy_gate_still_fails_citation_precision_when_errors_exist() -> None:
-    metric = _rate("faithfulness", "citation_precision", 8, 8, variant="", n_errors=2)
-    assert error_bounds(metric) is None
-    rule = MetricPolicy(suite="faithfulness", name="citation_precision", min_value=0.5)
-    check = _check(rule, {"faithfulness": [metric]})
-    assert not check.passed
-    assert "the gate cannot bound the value over 2 errored units" in check.message

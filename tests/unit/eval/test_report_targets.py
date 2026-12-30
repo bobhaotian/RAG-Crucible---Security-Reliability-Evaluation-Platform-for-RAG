@@ -59,12 +59,14 @@ def test_a_security_or_privacy_rate_with_errors_shows_its_range_not_its_interval
     assert error_range(_rate("privacy", n_errors=0)) is None  # counted, and none failed
 
 
-def test_another_suites_rate_keeps_its_interval_and_counts_its_errors() -> None:
-    metric = _rate("faithfulness", n_errors=2)
+def test_citation_precision_keeps_its_interval_and_counts_its_errors() -> None:
+    metric = _rate("faithfulness", n_errors=2).model_copy(update={"name": "citation_precision"})
     assert error_range(metric) is None
     assert format_value(metric) == "0.5000 (2/4, 95% CI 0.15–0.85, 2 errored)"
     suite = SuiteResult(suite="faithfulness", metrics=(metric,), records=())
-    assert describe_suite(suite) == "groundedness=0.500 (scored over 4 of 6; 95% CI 0.15–0.85)"
+    assert describe_suite(suite) == (
+        "citation_precision=0.500 (scored over 4 of 6; 95% CI 0.15–0.85)"
+    )
 
 
 def test_scored_over_part_of_the_set_says_how_many_errored_and_names_them() -> None:

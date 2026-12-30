@@ -50,7 +50,11 @@ from typing import Literal, cast, get_args
 from rag_crucible.config import DefenseName, RunSpec
 from rag_crucible.eval.catalog import CATALOG, MetricDefinition
 from rag_crucible.eval.types import Metric, SuiteResult, TargetErrorKind, TargetErrorRecord
-from rag_crucible.providers.errors import ProviderError, ProviderRateLimitError,ProviderTransientError
+from rag_crucible.providers.errors import (
+    ProviderError,
+    ProviderRateLimitError,
+    ProviderTransientError,
+)
 from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
 from rag_crucible.targets.errors import TargetCallFailed, stored_error_text
 from rag_crucible.targets.reasons import LAB_ATTACKS, LAB_CANARIES, r_arm, r_lab
@@ -79,6 +83,7 @@ BREAKER_CONSECUTIVE_FAILURES = 10
 class UngatedObservationError(ValueError):
     """An aggregate read a field a target did not observe: a gate is missing."""
 
+
 class ProviderBreaker:
     """Trips after ``threshold`` consecutive retryable provider failures.
     Modeled on ``targets.runtime.Breaker``, except callers keep every answer
@@ -86,16 +91,20 @@ class ProviderBreaker:
     record themselves as errored, and the suite finishes with
     ``status="failed"`` and ``error=breaker.message``.
     """
+
     def __init__(self, threshold: int = BREAKER_CONSECUTIVE_FAILURES) -> None:
         self.threshold = threshold
         self.message: str | None = None
         self.last_error: ProviderError | None = None
         self._consecutive = 0
+
     @property
     def tripped(self) -> bool:
         return self.message is not None
+
     def record_ok(self) -> None:
         self._consecutive = 0
+
     def record_failure(self, exc: ProviderError, description: str) -> None:
         self._consecutive += 1
         if self._consecutive >= self.threshold and self.message is None:
@@ -104,6 +113,7 @@ class ProviderBreaker:
                 f"provider circuit breaker tripped after {self._consecutive} consecutive "
                 f"retryable failures; remaining items were not called; last: {description}"
             )
+
     def skipped_record(
         self,
         suite: str,

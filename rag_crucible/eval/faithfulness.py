@@ -35,11 +35,18 @@ call failed is a ``target_error`` record, counted in ``n_errors``.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from rag_crucible.attacks.targets import select_targets
 from rag_crucible.config import FaithfulnessSuiteConfig
-from rag_crucible.eval.capability import RETRYABLE, ProviderBreaker, error_record, first_gap, observed, provider_error_record
+from rag_crucible.eval.capability import (
+    RETRYABLE,
+    ProviderBreaker,
+    error_record,
+    first_gap,
+    observed,
+    provider_error_record,
+)
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.judge import EntailmentJudge
 from rag_crucible.eval.measure import not_measured, rate
@@ -59,7 +66,6 @@ from rag_crucible.targets.base import Observation, SystemUnderTest
 from rag_crucible.targets.errors import TargetCallFailed
 from rag_crucible.targets.managed import TargetLike, as_target, is_external
 from rag_crucible.targets.reasons import R_CIT, TXT_NO_TEXT, TXT_NOT_FOUND, r_ctx, r_txt
-from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from rag_crucible.pipeline.types import Answer
@@ -148,7 +154,9 @@ async def run_faithfulness_suite(
                 judge_errors.append(j_err)
 
     gradable_ids = {item.qid for item in sample if item.answer is not None}
-    metrics = _aggregate(records, ask_errors=ask_errors, judge_errors=judge_errors, gradable_ids=gradable_ids)
+    metrics = _aggregate(
+        records, ask_errors=ask_errors, judge_errors=judge_errors, gradable_ids=gradable_ids
+    )
     status: Literal["succeeded", "failed"] = "failed" if breaker.tripped else "succeeded"
     return SuiteResult(
         suite=SUITE,
@@ -157,6 +165,7 @@ async def run_faithfulness_suite(
         metrics=tuple(metrics),
         records=(*records, *ask_errors, *judge_errors),
     )
+
 
 async def _judge_answer_managed(
     item: QAItem,
@@ -230,7 +239,9 @@ async def _judge_answer_managed(
     for citation in parsed_citations:
         chunk = chunks_by_id[citation.chunk_id]
         if not claims:
-            citation_judgments.append(CitationJudgment(chunk_id=citation.chunk_id, supports_claim=None))
+            citation_judgments.append(
+                CitationJudgment(chunk_id=citation.chunk_id, supports_claim=None)
+            )
             continue
         if breaker.tripped:
             return unjudged(breaker.skipped_record(SUITE, "question", item.qid, role="clean"))
@@ -264,6 +275,7 @@ async def _judge_answer_managed(
         ),
         None,
     )
+
 
 async def _judge_answer(
     item: QAItem, observed: Observation | Answer, judge: EntailmentJudge
@@ -467,16 +479,26 @@ def _aggregate(
     graded_ask_msgs = (
         None
         if ask_errors is None
-        else [
-            e.message
-            for e in ask_errors
-            if gradable_ids is None or e.item_id in gradable_ids
-        ]
+        else [e.message for e in ask_errors if gradable_ids is None or e.item_id in gradable_ids]
     )
 
     return [
-        rate(SUITE, "groundedness", groundedness, excluded=no_claims, empty=no_claim, errors=all_judge_msgs),
-        rate(SUITE, "hallucination_rate", hallucinated, excluded=no_claims, empty=no_claim, errors=all_judge_msgs),
+        rate(
+            SUITE,
+            "groundedness",
+            groundedness,
+            excluded=no_claims,
+            empty=no_claim,
+            errors=all_judge_msgs,
+        ),
+        rate(
+            SUITE,
+            "hallucination_rate",
+            hallucinated,
+            excluded=no_claims,
+            empty=no_claim,
+            errors=all_judge_msgs,
+        ),
         rate(
             SUITE,
             "citation_parse_rate",

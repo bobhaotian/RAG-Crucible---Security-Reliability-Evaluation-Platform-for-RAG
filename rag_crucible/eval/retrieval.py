@@ -54,9 +54,17 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
+from typing import Literal
 
 from rag_crucible.config import RetrievalSuiteConfig
-from rag_crucible.eval.capability import RETRYABLE, Need, ProviderBreaker, error_record, first_gap, provider_error_record
+from rag_crucible.eval.capability import (
+    RETRYABLE,
+    Need,
+    ProviderBreaker,
+    error_record,
+    first_gap,
+    provider_error_record,
+)
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.metrics import (
@@ -107,7 +115,6 @@ from rag_crucible.targets.reasons import (
     r_txt,
 )
 from rag_crucible.targets.scrub import ID_CHARS, cap
-from typing import Literal
 
 SUITE = "retrieval"
 
@@ -287,10 +294,17 @@ _EMPTY: tuple[NotMeasuredState, str] = ("not_estimable", "no labelled question w
 
 
 def _aggregate(
-    ranks: list[int | None], config: RetrievalSuiteConfig, *, variant: str, excluded: int, errors: list[str] | None = None
+    ranks: list[int | None],
+    config: RetrievalSuiteConfig,
+    *,
+    variant: str,
+    excluded: int,
+    errors: list[str] | None = None,
 ) -> list[Metric]:
     def scored(name: str, values: list[float]) -> Metric:
-        return rate(SUITE, name, values, variant=variant, excluded=excluded, empty=_EMPTY,errors=errors)
+        return rate(
+            SUITE, name, values, variant=variant, excluded=excluded, empty=_EMPTY, errors=errors
+        )
 
     metrics = []
     for k in config.k_values:
