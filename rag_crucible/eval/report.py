@@ -177,7 +177,10 @@ def interval_detail(metric: Metric) -> str:
 
 
 # The suites whose rates, with errors, are shown as the range they could take.
-_RANGED_SUITES = ("security", "privacy")
+_RANGED_SUITES = ("security", "privacy", "retrieval", "faithfulness")
+# Metrics whose unit is NOT one-per-question/answer: one failed answer can hold
+# several citations, so k/(n+e)..(k+e)/(n+e) would understate the error range.
+_UNRANGED_METRICS = frozenset({"citation_precision"})
 
 
 def error_range(metric: Metric) -> str | None:
@@ -194,11 +197,17 @@ def error_range(metric: Metric) -> str | None:
 
 
 def error_bounds(metric: Metric) -> tuple[float, float] | None:
-    """The two ends of ``error_range``, unrounded: ``k / (n + e)`` and
-    ``(k + e) / (n + e)``. None where it gives no range. A policy gate
+    """The two ends of ``error_range``, unrounded: ``total / (n + e)`` and
+    ``(total + e) / (n + e)``. None where it gives no range. A policy gate
     (``rag_crucible.eval.policy``) reads them."""
     e = metric.n_errors
-    if not e or metric.suite not in _RANGED_SUITES or metric.value is None or not metric.n:
+    if (
+        not e
+        or metric.suite not in _RANGED_SUITES
+        or metric.name in _UNRANGED_METRICS
+        or metric.value is None
+        or not metric.n
+    ):
         return None
     total = metric.k if metric.k is not None else metric.value * metric.n
     return total / (metric.n + e), (total + e) / (metric.n + e)
