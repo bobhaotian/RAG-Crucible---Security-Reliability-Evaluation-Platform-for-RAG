@@ -11,7 +11,8 @@ semantics:
   reduction of nDCG;
 - MRR      = 1/rank, 0 on miss.
 
-Graded multi-relevance nDCG is future work and is called out in the README.
+Graded multi-relevance nDCG is future work and is called out in
+docs/limitations.md.
 """
 
 from __future__ import annotations

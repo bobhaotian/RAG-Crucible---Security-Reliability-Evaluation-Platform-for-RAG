@@ -11,9 +11,9 @@ front of you, and they go to different places:
 
 ## Supported versions
 
-The first release, 0.1.0, was published to [PyPI](https://pypi.org/project/rag-crucible/)
-from the tag `v0.1.0` on 2026-12-09. Security fixes land on `main` only, and there are no
-maintained release branches, so a fix reaches PyPI only in a later release.
+The latest release on [PyPI](https://pypi.org/project/rag-crucible/) is the supported one.
+Security fixes land on `main` only, and there are no maintained release branches, so a fix
+reaches PyPI only in a later release, and an older one is not patched.
 
 ## Reporting a vulnerability in rag-crucible
 
@@ -87,7 +87,9 @@ There is no authentication, and:
 - a submitted spec's `policy.baseline.result` can name any file the API's process can
   read, and the 422 for a `policy.baseline.sha256` that does not match says whether the
   file exists and gives the first twelve hex digits of its SHA-256: enough to confirm a
-  guess at what a short file holds;
+  guess at what a short file holds. The worker that runs the spec reads the file too, and
+  its report under `results/` says whether it is a result and, if so, the value of each
+  metric the policy compares; no API response carries that;
 - a submitted spec can make the worker call any hosted provider whose key the worker
   holds, at your cost.
 
@@ -206,7 +208,7 @@ Such a finding is the vendor's to fix, so:
 A benchmark measurement of a known, generic weakness class on the project's own seeded
 attacks is not an undisclosed vulnerability. That an open model sometimes follows
 instructions injected into a retrieved document is an example. Such measurements are
-published with the model named, as the README's Qwen2.5-0.5B numbers are. When you are
+published with the model named, as this project's Qwen2.5-0.5B numbers are. When you are
 unsure which side a finding is on, treat it as a vulnerability and tell the vendor
 first.
 
@@ -246,7 +248,7 @@ rag-crucible collects no telemetry. What leaves the machine depends on the provi
   lists the SDKs and trace exporters the code imports ([above](#a-spec-with-a-target-runs-your-code)).
 
 Every command that builds a provider prints these flows for its spec before it sends
-anything, with each destination's locality ([README](README.md#what-leaves-the-machine)).
+anything, with each destination's locality ([What leaves the machine](docs/data-handling.md#what-leaves-the-machine)).
 `ingest`, `query`, `eval`, `submit` and `scan` then ask before run content goes to a
 remote or unknown destination, and `--yes` or `RAG_CRUCIBLE_ASSUME_YES=1` answer for a
 script.
@@ -293,7 +295,8 @@ the limits below cover.
 A minimal `results.json` still holds, as stated limits:
 
 - names and ids: corpus file names, the ids a target gave its passages, absolute corpus
-  and policy baseline paths in the embedded spec, qids (a `.txt` question set's qid is 40
+  and policy baseline paths in the embedded spec (and in `summary.md`, that of a baseline
+  that could not be compared), qids (a `.txt` question set's qid is 40
   bits of the question's sha256, which confirms a guessed question), attack ids (given a
   question, a short gold answer can be recovered from one by enumeration) and the
   markers Crucible generated;
@@ -308,5 +311,5 @@ A minimal `results.json` still holds, as stated limits:
 What a command prints to the terminal is not a written copy and is not governed:
 `rag-crucible eval` prints a failed suite's exception whole. The committed runs under
 `results/` keep every text; they ran on the shipped synthetic datasets (canary values
-included) and on the public SciFact benchmark. README's
-[What it keeps](README.md#what-it-keeps) has the table.
+included) and on the public SciFact benchmark. [What it keeps](docs/data-handling.md#what-it-keeps)
+has the table.

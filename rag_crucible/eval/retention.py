@@ -22,8 +22,8 @@ Everything else is kept, whatever the policy: every number, verdict, code and
 id, and some strings that name or quote something of the user's (``TEXT_FIELDS``
 says which, and why): corpus file names, a target's passage ids, qids and
 attack ids, absolute corpus paths in the embedded spec, and error text a target
-or a provider returned, which can quote what it was sent. README's "What it
-keeps" and SECURITY.md state them.
+or a provider returned, which can quote what it was sent. "What it keeps" in
+docs/data-handling.md and SECURITY.md state them.
 
 ``retained`` makes a copy through validation: it dumps the result, nulls the
 left-out values, sets ``retention`` and parses it back, so every validator runs
@@ -116,13 +116,14 @@ Kept = Literal["left_out", "kept"]
 # here, so a new one is classified before it ships.
 #
 # "names yours" below marks a kept string that names or quotes something of
-# the user's, a stated limit of minimal (README "What it keeps", SECURITY.md).
+# the user's, a stated limit of minimal (docs/data-handling.md, SECURITY.md).
 _ID = "an id or a hash Crucible computed"
 _CODE = "a name or code Crucible wrote"
 _ERROR = (
     "names yours: error text; Crucible's own names a question by its qid, but text a target "
     "or a provider returned can quote what it was sent (an echo of the question is replaced)"
 )
+_SELECTOR = "names yours: a policy rule's selector, as the spec holds it"
 TEXT_FIELDS: Final[dict[str, tuple[Kept, str]]] = {
     # The embedded spec, whole (EvalRunResult.spec): kept.
     "RunSpec": (
@@ -227,6 +228,23 @@ TEXT_FIELDS: Final[dict[str, tuple[Kept, str]]] = {
     ),
     "EvalRunResult.started_at": ("kept", "a time"),
     "EvalRunResult.finished_at": ("kept", "a time"),
+    # The policy's verdicts.
+    "MetricPolicy.suite": ("kept", _SELECTOR),
+    "MetricPolicy.metric": ("kept", _SELECTOR),
+    "MetricPolicy.variant": ("kept", _SELECTOR),
+    "MetricRegression.suite": ("kept", _SELECTOR),
+    "MetricRegression.metric": ("kept", _SELECTOR),
+    "MetricRegression.variant": ("kept", _SELECTOR),
+    "GateVerdict.line": (
+        "kept",
+        "a sentence Crucible wrote, of the rule and its metric; it can carry that metric's "
+        "reason, and so a target's first error",
+    ),
+    "PolicyVerdicts.baseline_error": (
+        "kept",
+        "names yours: the baseline's absolute path, and why it could not be compared, in "
+        "Crucible's words and the system's",
+    ),
     "ToolManifest.version": ("kept", _CODE),
     "ToolManifest.commit": ("kept", "Crucible's git commit"),
     "ToolManifest.python": ("kept", _CODE),

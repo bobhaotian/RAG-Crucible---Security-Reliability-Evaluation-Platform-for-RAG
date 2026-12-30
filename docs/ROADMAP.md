@@ -655,11 +655,13 @@ unmarked item is proposed.
     promotion.
     **In progress:** a `policy` in the spec, with a value bound and a minimum sample per
     metric (#62) and regression budgets against a byte-pinned baseline result (#68, #78),
-    which `eval` and an inline `submit` enforce. The baseline comparison is of two point
-    estimates, unpaired (#72); a result a worker or the API produced is not gated (#73);
-    a verdict is printed, not recorded (#74); and there is no JUnit or SARIF export (#76)
-    and no finding promotion. A rule's suite and metric name are checked before the run
-    (#77); its variant and cutoff are checked on the finished result.
+    which `eval` and an inline `submit` enforce, and `rag-crucible check` on the result of
+    a run that is already done, a worker's or the API's included (#73). The baseline
+    comparison is of two point estimates, unpaired (#72). The report records the verdict on
+    each rule (#74), which the store, the API and the dashboard do not show yet. There is
+    no JUnit or SARIF export (#76) and no finding promotion.
+    A rule's suite and metric name are checked before the run (#77); its variant and
+    cutoff are checked on the finished result.
 14. **P1 / plugins:** entry-point registry, version negotiation, conformance kit, and
     adapter template.
 15. **P1 / community:** contributor/governance templates, packaging split, release

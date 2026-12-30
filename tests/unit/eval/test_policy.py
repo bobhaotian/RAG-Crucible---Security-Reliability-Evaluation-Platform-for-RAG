@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from rag_crucible.config import (
     BaselinePolicy,
@@ -22,9 +23,12 @@ from rag_crucible.eval.policy import (
     check_policy,
     check_recorded_baseline,
     check_recorded_policy,
+    judge_policy,
+    with_verdicts,
 )
 from rag_crucible.eval.report import error_bounds
-from rag_crucible.eval.types import EvalRunResult, Metric
+from rag_crucible.eval.retention import retained
+from rag_crucible.eval.types import EvalRunResult, GateVerdict, Metric, PolicyVerdicts
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -730,6 +734,119 @@ def test_a_result_with_one_bad_value_is_refused_without_quoting_it(
     assert message.startswith(f"{tmp_path / 'baseline.json'} is not a result this build reads: ")
     assert marker not in message and "\n" not in message
     assert refused.value.__cause__ is None and refused.value.__context__ is None
+
+
+# ------------------------------------------------- what a gated run records
+
+RECALL = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on"}
+PASSES = MetricPolicy(**RECALL, min_value=0.0)
+FAILS = MetricPolicy(suite="faithfulness", metric="citation_correctness", min_value=0.5)
+
+
+def _gated(tmp_path: Path, *, candidate: float = 0.86) -> EvalRunResult:
+    """A result whose policy has a metric gate that passes, one that fails
+    (its metric was not measured), and one regression, from 0.9, by 0.05."""
+    result = _result_with_baseline(
+        tmp_path, baseline_value=0.9, candidate_value=candidate, budget=0.05
+    )
+    assert result.spec.policy is not None
+    policy = result.spec.policy.model_copy(update={"metrics": (PASSES, FAILS)})
+    return result.model_copy(update={"spec": result.spec.model_copy(update={"policy": policy})})
+
+
+def test_a_gated_run_records_one_verdict_per_rule_with_its_line(tmp_path: Path) -> None:
+    """The metric gates and then the regressions, each as configured, with the
+    words its check prints, and all of it still there in the copy a report
+    keeps, whichever text that leaves out."""
+    result = _gated(tmp_path)
+    verdicts = with_verdicts(result).policy_verdicts
+
+    assert verdicts is not None and result.spec.policy is not None
+    assert result.spec.policy.baseline is not None
+    checks = check_policy(result)
+    assert [gate.rule for gate in verdicts.gates] == [
+        PASSES,
+        FAILS,
+        *result.spec.policy.baseline.metrics,
+    ]
+    assert [gate.outcome for gate in verdicts.gates] == ["passed", "failed", "passed"]
+    assert [gate.line for gate in verdicts.gates] == [check.message for check in checks]
+    assert verdicts.baseline_error is None and not verdicts.passed
+    for policy in ("minimal", "raw"):
+        kept = retained(with_verdicts(result), policy)  # type: ignore[arg-type]
+        assert load_result_json(kept.model_dump_json()).policy_verdicts == verdicts
+
+
+def test_a_run_whose_every_rule_passes_records_that_it_passed(tmp_path: Path) -> None:
+    result = _result_with_baseline(tmp_path, baseline_value=0.9, candidate_value=0.9, budget=0.0)
+    verdicts = with_verdicts(result).policy_verdicts
+    assert verdicts is not None and verdicts.passed
+
+
+def test_a_baseline_that_cannot_be_compared_is_recorded_as_that_with_why(tmp_path: Path) -> None:
+    """Not failed, which would say the metric regressed, and not left out,
+    which would say nothing: the rule is there, not compared. The metric
+    gates are judged all the same."""
+    result = _gated(tmp_path)
+    assert result.spec.policy is not None and result.spec.policy.baseline is not None
+    result.spec.policy.baseline.result.write_text("changed", encoding="utf-8")
+
+    verdicts = with_verdicts(result).policy_verdicts
+
+    assert verdicts is not None and not verdicts.passed
+    assert [gate.outcome for gate in verdicts.gates] == ["passed", "failed", "not_compared"]
+    assert verdicts.gates[-1].rule == result.spec.policy.baseline.metrics[0]
+    assert verdicts.gates[-1].line is None
+    assert "changed after the spec pinned it" in (verdicts.baseline_error or "")
+
+
+def test_a_run_with_no_policy_or_a_failed_suite_records_no_verdict(tmp_path: Path) -> None:
+    """No verdict is not a pass: nothing is written for either."""
+    plain = load_result_json((ROOT / "results/smoke-fake/results.json").read_text(encoding="utf-8"))
+    assert with_verdicts(plain) == plain
+    assert judge_policy({"policy": None}, {}) is None and judge_policy({}, {}) is None
+    gated = _gated(tmp_path)
+    broken = gated.suites[0].model_copy(update={"status": "failed", "error": "stopped"})
+    failed = with_verdicts(gated.model_copy(update={"suites": (broken, *gated.suites[1:])}))
+    assert failed.policy_verdicts is None
+    assert "policy_verdicts" not in failed.model_dump(mode="json")
+
+
+@pytest.mark.parametrize("change", ["dropped", "reordered", "another", "no policy"])
+def test_a_result_whose_verdicts_are_not_on_its_own_rules_is_refused(
+    tmp_path: Path, change: str
+) -> None:
+    """A rule the run was judged by cannot go missing from the record."""
+    raw = with_verdicts(_gated(tmp_path)).model_dump(mode="json")
+    gates = raw["policy_verdicts"]["gates"]
+    if change == "dropped":
+        del gates[1]
+    elif change == "reordered":
+        gates[0], gates[1] = gates[1], gates[0]
+    elif change == "another":
+        gates[0]["rule"]["min_value"] = 0.99
+    else:
+        raw["spec"]["policy"] = None
+    with pytest.raises(ValidationError, match=r"one verdict per rule of spec\.policy"):
+        EvalRunResult.model_validate(raw)
+
+
+def test_a_verdict_that_contradicts_itself_is_refused() -> None:
+    regression = MetricRegression(**RECALL, max_decrease=0.1)
+    unread = GateVerdict(rule=regression, outcome="not_compared", line=None)
+    judged = GateVerdict(rule=regression, outcome="passed", line="x")
+    for rule, outcome, line in (
+        (PASSES, "passed", None),
+        (regression, "not_compared", "x"),
+        (PASSES, "not_compared", None),
+    ):
+        with pytest.raises(ValidationError):
+            GateVerdict(rule=rule, outcome=outcome, line=line)  # type: ignore[arg-type]
+    for gates, error in (((unread,), None), ((judged,), "gone"), ((unread, judged), "gone")):
+        with pytest.raises(ValidationError, match="not_compared when baseline_error says why"):
+            PolicyVerdicts(gates=gates, baseline_error=error)
+    with pytest.raises(ValidationError, match="no regression rule"):
+        PolicyVerdicts(gates=(), baseline_error="gone")
 
 
 def test_error_bounds_supports_retrieval_and_faithfulness_means() -> None:

@@ -44,6 +44,16 @@ move from. The baseline file is read, and checked against the
 ``BaselineError`` when it cannot be read, holds other bytes, or is not a
 result this build reads; a file that fails validation is described by its
 fields and never by its values (``_refusals``).
+
+``rag-crucible check`` runs these same checks on a run read back from a file
+(``rag_crucible.check``), against a policy given to it and not the one the
+run's spec recorded.
+
+``judge_policy`` runs both sets of checks and returns the verdict on every
+rule (``PolicyVerdicts``). Every command that gates a run prints from it, and
+``with_verdicts`` records it on a result before its report is written, so the
+lines a run printed are the lines its ``results.json`` holds. A run with a
+failed suite gets none: no gate is checked on a run that failed.
 """
 
 from __future__ import annotations
@@ -55,12 +65,21 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from rag_crucible.config import BaselinePolicy, MetricPolicy, MetricRegression, PolicyConfig
 from rag_crucible.eval.migrate import ResultSchemaError, load_result_json
 from rag_crucible.eval.report import error_bounds, format_value, unlike_samples
-from rag_crucible.eval.types import RESULT_SCHEMA_VERSION, UNRECORDED, EvalRunResult, Metric
+from rag_crucible.eval.types import (
+    RESULT_SCHEMA_VERSION,
+    UNRECORDED,
+    EvalRunResult,
+    GateOutcome,
+    GateVerdict,
+    Metric,
+    PolicyVerdicts,
+    rule_label,
+)
 
 # A regression budget is compared within this tolerance, not exactly: values
 # are stored to four places, so a float subtraction's error (0.85 - 0.9 is
@@ -73,6 +92,11 @@ class BaselineError(ValueError):
     """A pinned baseline that cannot be compared: it cannot be read, holds
     other bytes than ``policy.baseline.sha256`` pins (or none are pinned), or
     is not a result this build reads."""
+
+
+class UnreadableResultError(ValueError):
+    """Bytes that are not a result this build reads. Its text says why in
+    this module's words, and never in the file's (``why_unreadable``)."""
 
 
 @dataclass(frozen=True)
@@ -123,9 +147,49 @@ def check_recorded_baseline(
     return tuple(_compare(rule, emitted, baseline, corpus) for rule in pinned.metrics)
 
 
-def _label(rule: MetricPolicy | MetricRegression) -> str:
-    variant = f" [{rule.variant}]" if rule.variant else ""
-    return f"{rule.suite}/{rule.metric}{variant}"
+def judge_policy(
+    spec: Mapping[str, Any], emitted: Mapping[str, Sequence[Metric]]
+) -> PolicyVerdicts | None:
+    """The verdict on every rule of the policy a run's spec, as recorded,
+    holds, against the metrics each suite of the run emitted, keyed by suite;
+    None when it holds no policy. A baseline that cannot be compared is an
+    outcome here and not an error: its rules are ``not_compared``, and
+    ``baseline_error`` says why."""
+    recorded = spec.get("policy")
+    if recorded is None:
+        return None
+    checks = check_recorded_policy(recorded, emitted)
+    try:
+        checks += check_recorded_baseline(spec, emitted)
+    except BaselineError as exc:
+        baseline = PolicyConfig.model_validate(recorded).baseline
+        assert baseline is not None  # nothing else raises BaselineError
+        return PolicyVerdicts(
+            gates=(
+                *map(_verdict, checks),
+                *(
+                    GateVerdict(rule=rule, outcome="not_compared", line=None)
+                    for rule in baseline.metrics
+                ),
+            ),
+            baseline_error=str(exc),
+        )
+    return PolicyVerdicts(gates=tuple(map(_verdict, checks)))
+
+
+def with_verdicts(result: EvalRunResult) -> EvalRunResult:
+    """``result`` with the verdict on each rule of its spec's policy recorded.
+    As it is when the spec has no policy, or when a suite failed."""
+    if any(suite.status == "failed" for suite in result.suites):
+        return result
+    emitted = {suite.suite: suite.metrics for suite in result.suites}
+    verdicts = judge_policy(result.recorded_spec, emitted)
+    return result.model_copy(update={"policy_verdicts": verdicts})
+
+
+def _verdict(check: PolicyCheck) -> GateVerdict:
+    outcome: GateOutcome = "passed" if check.passed else "failed"
+    return GateVerdict(rule=check.rule, outcome=outcome, line=check.message)
 
 
 def _emitted_metric(
@@ -142,7 +206,7 @@ def _emitted_metric(
 
 
 def _check(rule: MetricPolicy, emitted: Mapping[str, Sequence[Metric]]) -> PolicyCheck:
-    label = _label(rule)
+    label = rule_label(rule)
     metric = _emitted_metric(rule, emitted)
     if metric is None:
         return PolicyCheck(
@@ -219,6 +283,16 @@ def _read_baseline(pinned: BaselinePolicy) -> EvalRunResult:
             f"{path} changed after the spec pinned it: pinned at {pinned.sha256[:12]}, "
             f"now {found[:12]}; nothing was compared with it"
         )
+    try:
+        return read_result(content)
+    except UnreadableResultError as exc:
+        why = str(exc)
+    raise BaselineError(f"{path} is not a result this build reads: {why}")
+
+
+def read_result(content: bytes) -> EvalRunResult:
+    """The result a file's bytes hold, of any supported schema version;
+    ``UnreadableResultError`` when they hold none."""
     # Not JSON, or not an object, or a newer schema (ResultSchemaError); JSON
     # nested past the parser's depth (RecursionError); a shape the migration
     # chain cannot walk (TypeError, AttributeError, KeyError); or one the
@@ -230,8 +304,8 @@ def _read_baseline(pinned: BaselinePolicy) -> EvalRunResult:
     try:
         return load_result_json(content.decode("utf-8"))
     except Exception as exc:
-        why = _unreadable(content, exc)
-    raise BaselineError(f"{path} is not a result this build reads: {why}")
+        why = why_unreadable(content, exc)
+    raise UnreadableResultError(why)
 
 
 _JSON_NAMES = {list: "array", str: "string", int: "number", float: "number", bool: "boolean"}
@@ -240,9 +314,9 @@ _JSON_NAMES = {list: "array", str: "string", int: "number", float: "number", boo
 _LARGEST_VERSION_SHOWN = 1_000_000
 
 
-def _unreadable(content: bytes, exc: Exception) -> str:
-    """Why a file is not a result, in this module's words and never the
-    file's. A file named as the baseline by mistake may hold anything, and an
+def why_unreadable(content: bytes, exc: Exception, model: type[BaseModel] = EvalRunResult) -> str:
+    """Why a file is not a result (a ``model``), in this module's words and
+    never the file's. A file named by mistake may hold anything, and an
     error raised while reading it can quote it: pydantic's text prints each
     input, a validator's message the value it refuses (``got -3``), a union's
     the tag it did not know, and the reader's own ``schema_version must be an
@@ -251,7 +325,7 @@ def _unreadable(content: bytes, exc: Exception) -> str:
     is an integer ``schema_version`` newer than this build reads, and below
     a million."""
     if isinstance(exc, ValidationError):
-        return _refusals(exc)
+        return _refusals(exc, model)
     if isinstance(exc, UnicodeDecodeError):
         return "it is not UTF-8 text"
     if isinstance(exc, RecursionError):
@@ -273,7 +347,7 @@ def _unreadable(content: bytes, exc: Exception) -> str:
     return f"it does not have a result's shape ({type(exc).__name__} while reading it)"
 
 
-def _refusals(exc: ValidationError, shown: int = 3) -> str:
+def _refusals(exc: ValidationError, model: type[BaseModel], shown: int = 3) -> str:
     """How a file failed validation as a result, on one line, in words that
     come from the schema and from pydantic and never from the file: the names
     of required fields it lacks, and every other error's pydantic type
@@ -288,7 +362,7 @@ def _refusals(exc: ValidationError, shown: int = 3) -> str:
         loc = error["loc"]
         if error["type"] == "missing" and loc and isinstance(loc[-1], str):
             missing.append(loc[-1])  # the name the schema requires, not one the file gave
-        elif loc and loc[0] in EvalRunResult.model_fields:
+        elif loc and loc[0] in model.model_fields:
             kinds[f"{error['type']} under {loc[0]}"] += 1
         else:
             kinds[error["type"]] += 1
@@ -314,7 +388,7 @@ def _compare(
     """One regression rule: the candidate's metric among ``emitted``, against
     the baseline's, over the files the candidate's recorded ``corpus`` names
     by digest."""
-    label = _label(rule)
+    label = rule_label(rule)
     other = _other_sample(corpus, baseline)
     if other is not None:
         return PolicyCheck(

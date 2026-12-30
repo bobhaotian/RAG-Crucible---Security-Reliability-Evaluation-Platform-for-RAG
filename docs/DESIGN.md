@@ -30,7 +30,7 @@ everything else.
 - A grader can clone the repo and get real numbers + plots from `make demo` on a
   laptop, with no keys. It is not offline: the first run downloads the models, and
   every run that loads one still sends the Hugging Face Hub requests SECURITY.md
-  lists; nothing enforces offline operation (README, *Offline use*).
+  lists; nothing enforces offline operation (`docs/data-handling.md`, *Offline use*).
 - Every evaluation run is reproducible from a single YAML spec.
 - Swapping providers (Cohere ↔ local ↔ OpenAI-compatible) is a config change, never a
   code change.
@@ -74,7 +74,7 @@ dependency rules): [architecture.md](architecture.md).
 
 ```
 rag-crucible/
-├── README.md                  # showcase doc: quickstart, measured results, architecture
+├── README.md                  # front page: what it is, how to try it, where the docs are
 ├── docs/
 │   ├── DESIGN.md              # this file
 │   ├── architecture.md        # mermaid diagrams + data contracts
@@ -596,7 +596,7 @@ FastAPI, thin layer over the runner and store:
 | `POST /runs` | submit a RunSpec (JSON body; the CLI handles YAML files) → `{run_id}` |
 | `GET /runs` | list runs (status, name, created_at) |
 | `GET /runs/{id}` | status + metric summary |
-| `GET /runs/{id}/results` | full results: metrics, suite summaries, timings |
+| `GET /runs/{id}/results` | full results: metrics, suite summaries, timings, and the digests of the corpus and question files the run read (`corpus_digests`) |
 | `GET /runs/{id}/records?suite=` | per-item evidence (paginated) |
 | `POST /query` | live RAG query through a configured pipeline → `Answer` with citations and stage timings |
 | `GET /health` | liveness + store/index connectivity |
@@ -623,6 +623,24 @@ authentication, so it is trusted-local only (§16).
 The CLI (`rag-crucible` via Typer) fronts the same core library directly — `rag-crucible
 ingest`, `rag-crucible query`, `rag-crucible eval specs/demo.yaml`, and `make demo` for all three — so
 the spine works end-to-end in Phase 1 before the API exists.
+
+A `policy` is enforced by a command with an exit status to fail: `eval` and an inline
+`submit` as the run ends, and `rag-crucible check` on a run that is already done, from its
+`results.json` or from the JSON of `GET /runs/{id}/results` (`rag_crucible/check.py`). All
+three call one implementation (`rag_crucible/eval/policy.py`), so the same rules over the
+same result print the same lines. `check` takes its policy from a file and never from the
+run it judges, and exits 1 for a run that did not pass and 2 when nothing was judged; no
+other exit code tells the two apart, since it runs nothing that could fail on its own.
+
+The report of a gated run records the verdict on each rule (`EvalRunResult.policy_verdicts`,
+result schema 20; `with_verdicts` in the same module), a worker's report included: a worker
+has no exit status to fail, but it can say how the run did. The verdicts are set after
+`run_eval` returns and before the report is written, and nothing that scores sees them. A
+baseline that cannot be compared is an outcome of its own, `not_compared`, with why. A
+result with no verdict (no policy, a failed suite, or written before schema 20) says so and
+is never read as passed; the migration works none out, since what the run's own command
+printed is not known. The store does not hold them, so `GET /runs/{id}/results` and the
+dashboard do not show them.
 
 ---
 

@@ -482,6 +482,13 @@ def _policy_spec_file(tiny_corpus: Path, tmp_path: Path, name: str) -> Path:
     return path
 
 
+def _verdicts(report: Path) -> dict[str, Any]:
+    """The policy's verdicts a report's results.json holds."""
+    raw = json.loads((report / "results.json").read_text(encoding="utf-8"))
+    recorded: dict[str, Any] = raw["policy_verdicts"]
+    return recorded
+
+
 def test_submit_enforces_the_policy_on_the_stored_result_after_the_report(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -504,7 +511,9 @@ def test_submit_enforces_the_policy_on_the_stored_result_after_the_report(
     assert "error: 1 configured policy gate(s) failed" in submitted.stderr.splitlines()
     (row,) = ResultStore(db_path).list_runs()
     assert row.status == "succeeded"
-    assert (tmp_path / "results" / "cli-submit-policy" / row.id / "results.json").is_file()
+    # The report holds the line printed from the store's copy of the metrics.
+    (gate,) = _verdicts(tmp_path / "results" / "cli-submit-policy" / row.id)["gates"]
+    assert (gate["outcome"], f"policy FAIL: {gate['line']}") == ("failed", lines[fail])
 
 
 def test_submit_compares_the_stored_result_with_a_pinned_baseline(
@@ -582,6 +591,12 @@ def test_submit_attached_to_a_queued_run_reads_its_own_copy_of_the_baseline(
     (line,) = [line for line in attached.stdout.splitlines() if line.startswith("policy ")]
     assert line.startswith("policy PASS: retrieval/recall@5 [rerank=on]: candidate ")
     assert "invalid policy baseline" not in attached.stderr
+    # The report is the queued run's, judged by the spec that queued it, whose
+    # copy is gone: it says so, and not that the rule passed.
+    (row,) = ResultStore(Path(db)).list_runs()
+    recorded = _verdicts(tmp_path / "results" / "cli-attach-baseline" / row.id)
+    assert [gate["outcome"] for gate in recorded["gates"]] == ["not_compared"]
+    assert "cannot read " in recorded["baseline_error"]
 
 
 def test_submit_queue_only_says_a_worker_does_not_enforce_the_policy(
@@ -595,10 +610,41 @@ def test_submit_queue_only_says_a_worker_does_not_enforce_the_policy(
 
     assert queued.exit_code == 0, queued.output
     assert (
-        "note: a worker records this spec's policy but does not enforce it; "
-        "`rag-crucible eval` or `rag-crucible submit` without --queue-only does"
+        "note: a worker records the verdict on each rule of this spec's policy but does not "
+        "enforce it; once the run is done, `rag-crucible check` on its results.json does, given "
+        "this spec as --policy"
     ) in queued.stderr.splitlines()
     assert "policy " not in queued.stdout
+
+
+def test_a_worker_records_a_failed_gate_in_the_report_of_a_run_that_succeeds(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gate says how good the run's numbers are, not whether it ran: the
+    row is succeeded, the worker exits 0 and its report holds the verdict
+    `check` prints over it."""
+    monkeypatch.chdir(tmp_path)
+    spec_path = _policy_spec_file(tiny_corpus, tmp_path, "cli-worker-verdict")
+    db = str(tmp_path / "worker.db")
+    queued = runner.invoke(app, ["submit", str(spec_path), "--queue-only", "--db", db])
+    assert queued.exit_code == 0, queued.output
+
+    worked = runner.invoke(app, ["worker", "--once", "--db", db])
+
+    assert worked.exit_code == 0, worked.output
+    (row,) = ResultStore(Path(db)).list_runs()
+    assert row.status == "succeeded"
+    report = tmp_path / "results" / "cli-worker-verdict" / row.id
+    (gate,) = _verdicts(report)["gates"]
+    assert gate["outcome"] == "failed"
+    assert "The run fails its `policy`: 1 failed." in (report / "summary.md").read_text(
+        encoding="utf-8"
+    )
+    checked = runner.invoke(
+        app, ["check", str(report / "results.json"), "--policy", str(spec_path)]
+    )
+    assert checked.exit_code == 1
+    assert checked.stdout.splitlines() == [f"policy FAIL: {gate['line']}"]
 
 
 def test_submit_refuses_a_baseline_that_changed_after_the_spec_was_loaded(

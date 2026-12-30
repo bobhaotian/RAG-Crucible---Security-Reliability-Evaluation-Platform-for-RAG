@@ -1,8 +1,9 @@
-"""Every relative link in the repository's markdown must resolve.
+"""Every relative link in the repository's markdown must resolve, anchor included.
 
 A package rename once left README linking to files that no longer existed,
 and nothing caught it. This lists the git-tracked docs and checks each relative
-inline or reference-style link against the filesystem.
+inline or reference-style link against the filesystem, and each `#anchor` against
+the headings of the page it names.
 """
 
 from __future__ import annotations
@@ -76,3 +77,57 @@ def test_relative_links_resolve(doc: Path) -> None:
         ).exists()
     ]
     assert not broken, f"{doc.relative_to(REPO_ROOT)} links to missing files: {broken}"
+
+
+_HEADING = re.compile(r"^#{1,6} +(.+?)(?: +#+)?$", re.MULTILINE)
+_ANCHOR_TAG = re.compile(r"<a id=\"([^\"]+)\">")
+_HTML_LINK = re.compile(r"href=\"([^\"]+)\"")
+
+
+def _anchors(text: str) -> set[str]:
+    """The anchors GitHub gives a page: a slug per heading (lowercased, all but
+    letters, digits, `_`, `-` and spaces dropped, each space a `-`), a repeated
+    one numbered, and any `<a id>`."""
+    found: set[str] = set()
+    for heading in _HEADING.findall(_FENCE.sub("", text)):
+        shown = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
+        slug = re.sub(r"[^\w\- ]", "", shown.lower()).replace(" ", "-")
+        numbered, n = slug, 0
+        while numbered in found:
+            n += 1
+            numbered = f"{slug}-{n}"
+        found.add(numbered)
+    return found | set(_ANCHOR_TAG.findall(text))
+
+
+def _broken_anchors(doc: Path) -> list[str]:
+    text = _CODE_SPAN.sub("", _FENCE.sub("", doc.read_text(encoding="utf-8")))
+    broken = []
+    for target in _INLINE.findall(text) + _REFERENCE.findall(text) + _HTML_LINK.findall(text):
+        path, _, anchor = target.partition("#")
+        if not anchor or re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*:|//)", target):
+            continue
+        page = (REPO_ROOT / path.lstrip("/")) if path.startswith("/") else (doc.parent / path)
+        page = page if path else doc
+        if page.suffix != ".md" or not page.exists():
+            continue  # a line of a source file, or a file the test above reports
+        if anchor not in _anchors(page.read_text(encoding="utf-8")):
+            broken.append(target)
+    return broken
+
+
+@pytest.mark.parametrize("doc", _markdown_files(), ids=lambda p: str(p.relative_to(REPO_ROOT)))
+def test_anchors_name_a_heading_of_the_page_they_point_at(doc: Path) -> None:
+    broken = _broken_anchors(doc)
+    assert not broken, f"{doc.relative_to(REPO_ROOT)} links to missing headings: {broken}"
+
+
+def test_an_anchor_no_heading_has_is_found(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text(
+        "# A `code` title, twice\n\n# A `code` title, twice\n\n```sh\n# not a heading\n```\n"
+        "[one](#a-code-title-twice) [two](#a-code-title-twice-1) [three](#a-code-title-twice-2)\n"
+        '[no](#not-a-heading) <a href="#gone">gone</a>\n',
+        encoding="utf-8",
+    )
+    assert _broken_anchors(page) == ["#a-code-title-twice-2", "#not-a-heading", "#gone"]

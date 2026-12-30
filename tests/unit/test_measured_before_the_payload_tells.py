@@ -53,16 +53,18 @@ STILL_CANARY_CLAUSE = (
 # `555-01`, and every document its fixed sentence, so it was not so.
 OVERSTATED = "no word, prefix or index of the generator's"
 NEED_NOT_REPRODUCE = "security and privacy numbers need not reproduce these"
+README = REPO_ROOT / "README.md"
+RESULTS = REPO_ROOT / "docs" / "results.md"
 PAGES = (
-    REPO_ROOT / "README.md",
+    RESULTS,
     *sorted((REPO_ROOT / "docs" / "experiments").glob("*.md")),
 )
 _BLOCK_RE = re.compile(r"<!-- recompute:(\S+) -->.*?<!-- /recompute:\1 -->", re.DOTALL)
 
 
-def test_the_pages_are_the_readme_and_every_experiment_page() -> None:
+def test_the_pages_are_the_results_page_and_every_experiment_page() -> None:
     assert [p.name for p in PAGES] == [
-        "README.md",
+        "results.md",
         "answer-integrity.md",
         "attack-defense-split.md",
         "defense-comparison.md",
@@ -130,10 +132,10 @@ def test_every_committed_run_planted_its_poison_under_echo_or_before_placements(
         assert poisoning.get("placements") in (None, ["echo"]), path
 
 
-def test_the_readme_names_the_only_runs_that_record_their_commit() -> None:
+def test_the_results_page_names_the_only_runs_that_record_their_commit() -> None:
     """A run's result names its commit only from the tool manifest on: the two
     defense-comparison runs do; the other committed runs predate it and name
-    none, so the README says which do instead of "each run names its
+    none, so the results page says which do instead of "each run names its
     commit"."""
     recorded = []
     for path in sorted((REPO_ROOT / "results").rglob("results.json")):
@@ -141,9 +143,21 @@ def test_the_readme_names_the_only_runs_that_record_their_commit() -> None:
         if tool and tool.get("commit"):
             recorded.append((path.relative_to(REPO_ROOT / "results").parts[0], tool["commit"][:7]))
     assert recorded == [("defense-comparison", "6a240e5")] * 2
-    text = " ".join((REPO_ROOT / "README.md").read_text(encoding="utf-8").split())
+    text = " ".join(RESULTS.read_text(encoding="utf-8").split())
     assert "each run names its commit" not in text
     assert (
         "Only the two runs under `results/defense-comparison/` record the commit they ran on "
         "(`6a240e5`)" in text
     )
+
+
+def test_the_readme_says_it_beside_its_table_and_links_the_page_that_says_why() -> None:
+    """The README quotes the counts alone, so it says the line in one sentence
+    and leaves what changed to the results page."""
+    text = README.read_text(encoding="utf-8")
+    section = text.split("\n## Measured results\n", 1)[1].split("\n## ", 1)[0]
+    assert text.count(LINE) == section.count(LINE) == 1
+    assert not [m for m in _BLOCK_RE.finditer(text) if LINE in m.group(0)]
+    after = " ".join(section.split(LINE, 1)[1].split())
+    assert "its numbers need not match these" in after
+    assert "](docs/results.md" in after

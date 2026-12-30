@@ -62,7 +62,7 @@ from rag_crucible.dataflow import (
     refusal,
     render_disclosure,
 )
-from rag_crucible.eval import run_eval
+from rag_crucible.eval import run_eval, with_verdicts
 from rag_crucible.eval.report import write_report
 from rag_crucible.eval.run import TargetAcknowledgements, namespaces_line, open_target
 from rag_crucible.eval.types import DEFAULT_RETAIN, EvalRunResult, RetainPolicy
@@ -281,9 +281,12 @@ def _persist(
     # reruns from overwriting one another. Report generation is part of
     # successful job completion: if it fails, the already-persisted database
     # evidence survives and the run is marked failed with an actionable error.
+    # The report records the policy's verdicts; the store does not yet, and a
+    # failed gate fails no run here: the submitting command's exit status, or
+    # `rag-crucible check`'s, does that.
     store.save_result(claimed.id, result)
     report_dir = submitted_run_results_dir(spec.name, claimed.id)
-    written = write_report(result, report_dir, retain=retain)
+    written = write_report(with_verdicts(result), report_dir, retain=retain)
     logger.info(
         "run %s wrote %d report artifact(s) to %s",
         claimed.id,

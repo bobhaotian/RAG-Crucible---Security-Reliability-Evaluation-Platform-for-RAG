@@ -1,6 +1,6 @@
 """Render an EvalRunResult to disk: results.json, summary.md, and plots.
 
-The summary tables are the same ones the README quotes; the rerank-lift
+The summary tables are the same ones docs/results.md quotes; the rerank-lift
 column (on - off) is computed here so the headline report is explicit about
 what the reranking stage buys.
 
@@ -37,6 +37,10 @@ so the two policies write the same summary.md but for its ``- text:`` header
 line, which names the policy (``read_retention`` reads it back), and the same
 plots. A result that records no retention (one written before schema 19)
 has no such line.
+
+A run whose spec has a policy opens with a "Policy" section (result schema
+20): whether the run passes, and each rule's verdict with the line the command
+printed for it. One with no verdict recorded says that, and why.
 
 The faithfulness section names the judge the run recorded, so the heuristic
 judge's groundedness (token containment, no model) does not read as a model's
@@ -99,6 +103,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from decimal import ROUND_CEILING, Decimal
 from functools import partial
@@ -123,12 +128,14 @@ from rag_crucible.eval.types import (
     FaithfulnessRecord,
     FunnelCount,
     FunnelRow,
+    GateOutcome,
     Metric,
     PairedComparison,
     RetainPolicy,
     SampleSize,
     SuiteResult,
     TargetErrorRecord,
+    rule_label,
 )
 from rag_crucible.providers.fake import fake_summary, stand_ins
 from rag_crucible.targets.lab import UNCONFIRMED_NOTE
@@ -596,6 +603,7 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
     if plots_note is not None:
         lines.append(f"{_PLOTS_LINE}{plots_note}")
     lines.append("")
+    lines += _policy_lines(result)
     for name, table in (
         ("retrieval", _retrieval_table),
         ("faithfulness", partial(_faithfulness_table, judged_by=_judged_by(result))),
@@ -625,6 +633,45 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
     if result.stage_stats:
         lines += _latency_table(result)
     return "\n".join(lines) + "\n"
+
+
+_OUTCOMES: dict[GateOutcome, str] = {
+    "passed": "PASS",
+    "failed": "FAIL",
+    "not_compared": "NOT COMPARED",
+}
+
+
+def _policy_lines(result: EvalRunResult) -> list[str]:
+    """The verdict on each rule of the run's policy, first in the report: it
+    is what a failed CI job is opened for. A policy with no verdict recorded
+    says so, since a report that kept quiet would read as a pass. Empty for a
+    run with no policy, whose report is unchanged."""
+    verdicts = result.policy_verdicts
+    if verdicts is None:
+        if result.recorded_setting("policy") in (None, UNRECORDED):
+            return []
+        failed = [suite.suite for suite in result.suites if suite.status == "failed"]
+        why = (
+            f"a suite failed ({', '.join(failed)}), and no gate is checked on a run that failed"
+            if failed
+            else "this result does not say how the run did by its `policy`; `rag-crucible check` "
+            "judges it"
+        )
+        return ["## Policy", "", f"No verdict recorded: {why}.", ""]
+    counts = Counter(gate.outcome for gate in verdicts.gates)
+    counted = ", ".join(
+        f"{counts[outcome]} {outcome.replace('_', ' ')}" for outcome in _OUTCOMES if counts[outcome]
+    )
+    verdict = "The run passes its `policy`" if verdicts.passed else "The run fails its `policy`"
+    lines = ["## Policy", "", f"{verdict}: {counted}.", ""]
+    lines += [
+        f"- **{_OUTCOMES[gate.outcome]}** {_plain(gate.line or rule_label(gate.rule))}"
+        for gate in verdicts.gates
+    ]
+    if verdicts.baseline_error is not None:
+        lines += ["", f"The baseline could not be compared: {_plain(verdicts.baseline_error)}."]
+    return [*lines, ""]
 
 
 # How summary.md names each interval method, and what it is.

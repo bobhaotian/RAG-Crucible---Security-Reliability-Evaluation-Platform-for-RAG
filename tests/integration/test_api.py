@@ -367,7 +367,7 @@ def test_a_pinned_baseline_that_is_gone_is_refused_with_422(
 def test_an_absolute_judge_cache_is_not_read_at_submission(
     client: TestClient, tiny_corpus: Path, tmp_path: Path, mode: str, status: str
 ) -> None:
-    """What README and DESIGN §8 say: only the corpus and QA file are read
+    """What docs/service.md and DESIGN §8 say: only the corpus and QA file are read
     when a spec is posted. judge.mode=auto creates a missing cache, so it must
     be accepted; under cached, a missing one fails the run in the worker."""
     cache = tmp_path / "not-yet" / "judgments.jsonl"
