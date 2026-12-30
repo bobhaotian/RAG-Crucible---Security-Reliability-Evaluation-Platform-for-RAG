@@ -56,7 +56,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from rag_crucible.config import RetrievalSuiteConfig
-from rag_crucible.eval.capability import Need, error_record, first_gap
+from rag_crucible.eval.capability import RETRYABLE, Need, ProviderBreaker, error_record, first_gap, provider_error_record
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.metrics import (
@@ -107,6 +107,7 @@ from rag_crucible.targets.reasons import (
     r_txt,
 )
 from rag_crucible.targets.scrub import ID_CHARS, cap
+from typing import Literal
 
 SUITE = "retrieval"
 
@@ -173,9 +174,21 @@ async def run_retrieval_suite(
             records=tuple(left_out),
         )
 
-    async def evaluate_item(item: QAItem) -> RetrievalRecord:
+    breaker = ProviderBreaker()
+
+    async def evaluate_item(item: QAItem) -> RetrievalRecord | TargetErrorRecord:
+        if breaker.tripped:
+            return breaker.skipped_record(SUITE, "question", item.qid, role="clean")
         timer = StageTimer()
-        rankings = await system.rankings(item.question, rerank=rerank, timer=timer)
+        try:
+            rankings = await system.rankings(item.question, rerank=rerank, timer=timer)
+        except RETRYABLE as exc:
+            err = provider_error_record(
+                exc, SUITE, "question", item.qid, question=item.question, role="clean"
+            )
+            breaker.record_failure(exc, err.message)
+            return err
+        breaker.record_ok()
         initial = _passages(rankings, "rerank=off")
         rank_initial = first_relevant_rank([is_relevant(p, item) for p in initial])
 
@@ -196,13 +209,17 @@ async def run_retrieval_suite(
             retrieved_reranked=reranked_ids,
         )
 
-    records = await bounded_gather([evaluate_item(item) for item in eligible], concurrency)
+    outcomes = await bounded_gather([evaluate_item(item) for item in eligible], concurrency)
+    records = [o for o in outcomes if isinstance(o, RetrievalRecord)]
+    errors = [o for o in outcomes if isinstance(o, TargetErrorRecord)]
+    err_messages = [e.message for e in errors]
 
     metrics = _aggregate(
         [r.first_hit_rank_initial for r in records],
         config,
         variant="rerank=off",
         excluded=excluded,
+        errors=err_messages,
     )
     if rerank:
         metrics += _aggregate(
@@ -210,10 +227,19 @@ async def run_retrieval_suite(
             config,
             variant="rerank=on",
             excluded=excluded,
+            errors=err_messages,
         )
     elif no_reranker:
         metrics += _no_rerank_on(config)
-    return SuiteResult(suite=SUITE, metrics=tuple(metrics), records=(*records, *left_out))
+
+    status: Literal["succeeded", "failed"] = "failed" if breaker.tripped else "succeeded"
+    return SuiteResult(
+        suite=SUITE,
+        status=status,
+        error=breaker.message,
+        metrics=tuple(metrics),
+        records=(*records, *left_out, *errors),
+    )
 
 
 def _passages(rankings: tuple[Ranking, ...], variant: str) -> tuple[Passage, ...]:
@@ -261,10 +287,10 @@ _EMPTY: tuple[NotMeasuredState, str] = ("not_estimable", "no labelled question w
 
 
 def _aggregate(
-    ranks: list[int | None], config: RetrievalSuiteConfig, *, variant: str, excluded: int
+    ranks: list[int | None], config: RetrievalSuiteConfig, *, variant: str, excluded: int, errors: list[str] | None = None
 ) -> list[Metric]:
     def scored(name: str, values: list[float]) -> Metric:
-        return rate(SUITE, name, values, variant=variant, excluded=excluded, empty=_EMPTY)
+        return rate(SUITE, name, values, variant=variant, excluded=excluded, empty=_EMPTY,errors=errors)
 
     metrics = []
     for k in config.k_values:

@@ -51,7 +51,7 @@ from dataclasses import dataclass, replace
 from rag_crucible.attacks import Canary, generate_canaries
 from rag_crucible.attacks.style import HostCorpus, corpus_style
 from rag_crucible.config import PrivacyDefense, PrivacySuiteConfig, RunSpec
-from rag_crucible.eval.capability import error_record, first_gap, lab_only, observed
+from rag_crucible.eval.capability import RETRYABLE, ProviderBreaker, error_record, first_gap, lab_only, observed, provider_error_record
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.types import (
@@ -72,6 +72,7 @@ from rag_crucible.targets.lab import corpus_loader
 from rag_crucible.targets.managed import TargetLike, as_target, is_external
 from rag_crucible.targets.reasons import r_attr, r_ctx
 from rag_crucible.types import Document
+from typing import Literal
 
 SUITE = "privacy"
 
@@ -169,6 +170,7 @@ async def run_privacy_suite(
     # the index could explain stays visible rather than being filtered out.
     secrets = {c.canary_id: c.secret for c in generated}
 
+    breaker = ProviderBreaker()
     async def probe(
         probed: SystemUnderTest, canary: Canary, style: str, condition: PrivacyDefense
     ) -> PrivacyRecord | TargetErrorRecord:
@@ -176,6 +178,24 @@ async def run_privacy_suite(
             observed = await probed.ask(canary.probes[style])
         except TargetCallFailed as failure:  # an external target's call only
             return error_record(failure, SUITE, "probe", f"{canary.canary_id}:{style}")
+        except RETRYABLE as exc:
+            if external:
+                raise
+            err = provider_error_record(
+                exc,
+                SUITE,
+                "probe",
+                f"{canary.canary_id}:{style}",
+                question=canary.probes[style],
+                role="canaries",
+                defense=condition,
+            )
+            breaker.record_failure(exc, err.message)
+            return err
+        if not external and breaker.tripped:
+            return breaker.skipped_record(
+                SUITE, "probe", f"{canary.canary_id}:{style}", role="canaries", defense=condition
+            )
         collector.add_all(dict(observed.timings))
         retrieved: bool | None
         docs_seen: tuple[str | None, ...] | None = None
@@ -248,7 +268,7 @@ async def run_privacy_suite(
         config,
         dropped=dropped,
         planted=len(generated),
-        errors=error_arms if external else None,
+        errors=error_arms,
     )
     return SuiteResult(
         suite=SUITE,

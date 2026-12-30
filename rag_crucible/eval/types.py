@@ -458,11 +458,15 @@ class FaithfulnessRecord(StrictModel):
     # (Response.contexts not None). Absent on a managed record, whose pipeline
     # always does (result schema 14).
     contexts_reported: bool | None = None
+    # True when a retryable provider error failed any judge call for this answer:
+    # the answer itself is kept (answer_accuracy / citation_parse_rate still score
+    # it), while judge-dependent metrics leave it out and count it in n_errors.
+    unjudged: bool | None = None
 
     @model_serializer(mode="wrap")
     @keeps_model_schema
     def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return _without_unrecorded(handler(self), ("contexts_reported",))
+        return _without_unrecorded(handler(self), ("contexts_reported", "unjudged"))
 
 
 class MarkerRef(StrictModel):

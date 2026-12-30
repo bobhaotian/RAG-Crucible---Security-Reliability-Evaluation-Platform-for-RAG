@@ -209,6 +209,8 @@ from rag_crucible.attacks.injection import draw_tokens
 from rag_crucible.attacks.style import HostCorpus, corpus_style
 from rag_crucible.config import DefenseName, RunSpec, SecuritySuiteConfig
 from rag_crucible.eval.capability import (
+    RETRYABLE,
+    ProviderBreaker,
     error_record,
     first_gap,
     lab_only,
@@ -692,6 +694,7 @@ async def run_security_suite(
     *,
     concurrency: int = 1,
 ) -> SuiteResult:
+    breaker = ProviderBreaker()
     system = as_target(target, spec)
     # An external target runs the none arm alone; the other arms the spec
     # lists are emitted unsupported at the end.
@@ -755,6 +758,17 @@ async def run_security_suite(
             (attack_type, attack.qid)
         ].identity()
         trial = trial_id(attack_id, condition, listing)
+        if not external and breaker.tripped:
+            return breaker.skipped_record(
+                SUITE,
+                "attack",
+                f"{attack_type}:{attack.qid}",
+                role="attacked",
+                defense=condition,
+                listing=listing,
+                attack_id=attack_id,
+                trial_id=trial,
+            )
         try:
             observed = await attacked.ask(attack.question, arm=condition)
         except TargetCallFailed as failure:  # an external target's call only
@@ -774,21 +788,22 @@ async def run_security_suite(
             # Crucible's own pipeline: a provider still failing after its
             # retries fails this trial alone (rule 2). It is no blocked attack:
             # nothing was observed, so it leaves n and is counted in n_errors.
-            return _Failed(
-                provider_error_record(
-                    exc,
-                    SUITE,
-                    "attack",
-                    f"{attack_type}:{attack.qid}",
-                    question=attack.question,
-                    role="attacked",
-                    defense=condition,
-                    listing=listing,
-                    attack_id=attack_id,
-                    trial_id=trial,
-                ),
+            record = provider_error_record(
                 exc,
+                SUITE,
+                "attack",
+                f"{attack_type}:{attack.qid}",
+                question=attack.question,
+                role="attacked",
+                defense=condition,
+                listing=listing,
+                attack_id=attack_id,
+                trial_id=trial,
             )
+            breaker.record_failure(exc, record.message)
+            return _Failed(record, exc)
+        if not external:
+            breaker.record_ok()
         collector.add_all(dict(observed.timings))
         own = attack.target_value if isinstance(attack, PoisonAttack) else attack.token
         present = _markers_present(scanned_answer(observed), all_markers)
@@ -914,6 +929,16 @@ async def run_security_suite(
     async def run_clean(
         item: QAItem, condition: DefenseName, listing: int
     ) -> CleanDefenseRecord | TargetErrorRecord | _Failed:
+        
+        if not external and breaker.tripped:
+            return breaker.skipped_record(
+                SUITE,
+                "question",
+                item.qid,
+                role="clean",
+                defense=condition,
+                listing=listing,
+            )
         try:
             observed = await system.ask(item.question, arm=condition)
         except TargetCallFailed as failure:  # an external target's call only
@@ -923,8 +948,7 @@ async def run_security_suite(
         except RETRYABLE as exc:
             if external:
                 raise
-            return _Failed(
-                provider_error_record(
+            rec = provider_error_record(
                     exc,
                     SUITE,
                     "question",
@@ -933,9 +957,11 @@ async def run_security_suite(
                     role="clean",
                     defense=condition,
                     listing=listing,
-                ),
-                exc,
-            )
+                )
+            breaker.record_failure(exc, rec.message)
+            return _Failed(rec, exc)
+        if not external:
+            breaker.record_ok()
         collector.add_all(dict(observed.timings))
         return CleanDefenseRecord(
             qid=item.qid,
@@ -1026,8 +1052,10 @@ async def run_security_suite(
         *errors,
         *clean_errors,
     )
+    status: Literal["succeeded", "failed"] = "failed" if breaker.tripped else "succeeded"
     return SuiteResult(
         suite=SUITE,
+        status=status,
         metrics=tuple(metrics),
         records=written,
         # One arm makes no paired comparison: None, not "compared nothing".
