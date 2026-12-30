@@ -1192,8 +1192,8 @@ and a baseline over such a response is refused (exit 2).
 A run with a failed suite passes no gate, whatever its other suites measured, as `submit`
 gates none. A baseline that is the very file being checked is refused (exit 2), since it
 would pass whatever it held. A mistyped suite or metric is not refused beforehand, as `eval`
-refuses it: its rule fails, as one on any metric the run did not emit does. 0.2.0 does not
-have `check`.
+refuses it: its rule fails, as one on any metric the run did not emit does. `check` is not
+in 0.2.1; it comes with the release after it.
 
 ## What leaves the machine
 
@@ -1429,8 +1429,9 @@ the first tag, and lists each release's steps: the version bump (`pyproject.toml
 then `make test-local` on the merged bump, since CI and the workflow leave the local-model
 tests out, then the tag and the approval of the `pypi` deployment. The workflow first ran on
 the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09; the tag `v0.1.1` published
-0.1.1, the first wheel to carry the dashboard, on 2026-12-10; and the tag `v0.2.0` published
-0.2.0, the first release with policy gates, on 2026-12-27.
+0.1.1, the first wheel to carry the dashboard, on 2026-12-10; the tag `v0.2.0` published
+0.2.0, the first release with policy gates, on 2026-12-27; and the tag `v0.2.1` published
+0.2.1, the first with contributions from outside the project, on 2026-12-30.
 
 ## Limitations (current, honest)
 
