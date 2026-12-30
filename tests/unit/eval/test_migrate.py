@@ -1502,7 +1502,7 @@ def test_the_18_to_19_step_only_moves_the_version() -> None:
     before = json.loads(json.dumps(raw))
     assert _MIGRATIONS[_BEFORE_RETENTION](json.loads(json.dumps(raw))) == before
     migrated = migrate_raw(json.loads(json.dumps(raw)))
-    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 19
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION
     before.pop("schema_version")
     assert migrated == before
 
@@ -1566,4 +1566,79 @@ def test_a_build_that_reads_up_to_18_refuses_a_schema_19_result(
     raw["retention"] = _MINIMAL
     monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_RETENTION)
     with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 19;"):
+        migrate_raw(raw)
+
+
+# --- schema 20: a gated run records the verdict on each of its rules
+
+# The last schema whose results recorded no verdict. Renumber it with
+# `_migrate_19_to_20` if the version is renumbered.
+_BEFORE_VERDICTS = 19
+
+_RULE = {"suite": "retrieval", "metric": "recall@5", "variant": "rerank=on", "min_value": 0.5}
+
+
+def _schema_19_artifact() -> dict[str, Any]:
+    """A schema-19 result whose spec has a policy: older than the record of
+    its verdicts, as every gated run of 0.2.0 and 0.2.1 is."""
+    raw = _schema_18_artifact()
+    raw["schema_version"] = _BEFORE_VERDICTS
+    raw["retention"] = {"policy": "raw", "left_out": []}
+    raw["spec"]["policy"] = {"metrics": [_RULE]}
+    raw["spec_identity_json"] = None
+    return raw
+
+
+def test_the_19_to_20_step_only_moves_the_version() -> None:
+    """No verdict is worked out from the policy and the metrics the result
+    holds: what its command printed is not known (rule 1)."""
+    from rag_crucible.eval.migrate import _MIGRATIONS
+
+    raw = _schema_19_artifact()
+    before = json.loads(json.dumps(raw))
+    assert _MIGRATIONS[_BEFORE_VERDICTS](json.loads(json.dumps(raw))) == before
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 20
+    before.pop("schema_version")
+    assert migrated == before
+
+
+def test_a_schema_19_result_with_a_policy_reads_its_verdicts_as_unrecorded() -> None:
+    result = load_result_json(json.dumps(_schema_19_artifact()))
+    assert result.spec.policy is not None
+    assert result.policy_verdicts is None
+    assert "policy_verdicts" not in json.loads(result.model_dump_json())
+
+
+def test_recorded_verdicts_round_trip_at_schema_20() -> None:
+    raw = _schema_19_artifact()
+    raw["schema_version"] = RESULT_SCHEMA_VERSION
+    verdict = {"rule": _RULE, "outcome": "failed", "line": "retrieval/recall@5: 0.4"}
+    raw["policy_verdicts"] = {"gates": [verdict], "baseline_error": None}
+    result = load_result_json(json.dumps(raw))
+    assert result.policy_verdicts is not None and not result.policy_verdicts.passed
+    written = json.loads(result.model_dump_json())["policy_verdicts"]
+    assert written["gates"][0]["outcome"] == "failed"
+    assert written["gates"][0]["line"] == "retrieval/recall@5: 0.4"
+    assert written["gates"][0]["rule"] == _RULE | {"max_value": None, "min_n": None}
+
+
+@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+def test_every_committed_result_records_no_verdict(path: Path) -> None:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw.get("schema_version", 1) <= _BEFORE_VERDICTS
+    assert "policy_verdicts" not in raw
+    assert load_result_file(path).policy_verdicts is None
+
+
+def test_a_build_that_reads_up_to_19_refuses_a_schema_20_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rag_crucible.eval import migrate
+
+    raw = _schema_19_artifact()
+    raw["schema_version"] = _BEFORE_VERDICTS + 1
+    raw["policy_verdicts"] = {"gates": [], "baseline_error": None}
+    monkeypatch.setattr(migrate, "RESULT_SCHEMA_VERSION", _BEFORE_VERDICTS)
+    with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 20;"):
         migrate_raw(raw)

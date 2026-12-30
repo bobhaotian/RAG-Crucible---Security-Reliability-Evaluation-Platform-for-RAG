@@ -87,7 +87,9 @@ There is no authentication, and:
 - a submitted spec's `policy.baseline.result` can name any file the API's process can
   read, and the 422 for a `policy.baseline.sha256` that does not match says whether the
   file exists and gives the first twelve hex digits of its SHA-256: enough to confirm a
-  guess at what a short file holds;
+  guess at what a short file holds. The worker that runs the spec reads the file too, and
+  its report under `results/` says whether it is a result and, if so, the value of each
+  metric the policy compares; no API response carries that;
 - a submitted spec can make the worker call any hosted provider whose key the worker
   holds, at your cost.
 
@@ -293,7 +295,8 @@ the limits below cover.
 A minimal `results.json` still holds, as stated limits:
 
 - names and ids: corpus file names, the ids a target gave its passages, absolute corpus
-  and policy baseline paths in the embedded spec, qids (a `.txt` question set's qid is 40
+  and policy baseline paths in the embedded spec (and in `summary.md`, that of a baseline
+  that could not be compared), qids (a `.txt` question set's qid is 40
   bits of the question's sha256, which confirms a guessed question), attack ids (given a
   question, a short gold answer can be recovered from one by enumeration) and the
   markers Crucible generated;

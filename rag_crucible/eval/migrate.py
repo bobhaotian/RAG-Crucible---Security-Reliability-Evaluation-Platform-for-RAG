@@ -378,6 +378,24 @@ def _migrate_18_to_19(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_19_to_20(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 19 → 20: a gated run records the verdict on each of its rules.
+
+    Nothing to fill in. The key schema 20 adds,
+    ``EvalRunResult.policy_verdicts``, is optional and reads as ``None`` when
+    absent, "no verdict recorded". A result older than this can hold a policy
+    in its spec, since policies are older than the record of their verdicts,
+    and its metrics would answer the metric gates again. They are not judged
+    here (rule 1): the rule's line today need not be the one its command
+    printed, and a baseline it pinned may hold other bytes by now.
+    ``rag-crucible check`` judges such a run on request. The step only moves
+    the version, so a build that reads up to 19 refuses a result written at 20
+    as written by a newer version, rather than failing on a key it does not
+    know.
+    """
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -399,6 +417,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     16: _migrate_16_to_17,
     17: _migrate_17_to_18,
     18: _migrate_18_to_19,
+    19: _migrate_19_to_20,
 }
 
 

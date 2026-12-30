@@ -123,6 +123,7 @@ _ERROR = (
     "names yours: error text; Crucible's own names a question by its qid, but text a target "
     "or a provider returned can quote what it was sent (an echo of the question is replaced)"
 )
+_SELECTOR = "names yours: a policy rule's selector, as the spec holds it"
 TEXT_FIELDS: Final[dict[str, tuple[Kept, str]]] = {
     # The embedded spec, whole (EvalRunResult.spec): kept.
     "RunSpec": (
@@ -227,6 +228,23 @@ TEXT_FIELDS: Final[dict[str, tuple[Kept, str]]] = {
     ),
     "EvalRunResult.started_at": ("kept", "a time"),
     "EvalRunResult.finished_at": ("kept", "a time"),
+    # The policy's verdicts.
+    "MetricPolicy.suite": ("kept", _SELECTOR),
+    "MetricPolicy.metric": ("kept", _SELECTOR),
+    "MetricPolicy.variant": ("kept", _SELECTOR),
+    "MetricRegression.suite": ("kept", _SELECTOR),
+    "MetricRegression.metric": ("kept", _SELECTOR),
+    "MetricRegression.variant": ("kept", _SELECTOR),
+    "GateVerdict.line": (
+        "kept",
+        "a sentence Crucible wrote, of the rule and its metric; it can carry that metric's "
+        "reason, and so a target's first error",
+    ),
+    "PolicyVerdicts.baseline_error": (
+        "kept",
+        "names yours: the baseline's absolute path, and why it could not be compared, in "
+        "Crucible's words and the system's",
+    ),
     "ToolManifest.version": ("kept", _CODE),
     "ToolManifest.commit": ("kept", "Crucible's git commit"),
     "ToolManifest.python": ("kept", _CODE),

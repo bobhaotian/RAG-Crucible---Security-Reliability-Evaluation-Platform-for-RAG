@@ -172,6 +172,28 @@ async def test_report_writes_json_summary_and_plots(tiny_corpus: Path, tmp_path:
     assert "p95 ms" in summary
 
 
+def _recorded(out: Path) -> dict[str, Any]:
+    """The verdicts ``out``'s results.json holds."""
+    recorded: dict[str, Any] = json.loads((out / "results.json").read_text(encoding="utf-8"))[
+        "policy_verdicts"
+    ]
+    return recorded
+
+
+def _as_printed(verdicts: dict[str, Any]) -> list[str]:
+    """The ``policy`` lines a command prints for the verdicts a file holds."""
+    said = {"passed": "PASS", "failed": "FAIL"}
+    return [
+        f"policy {said[gate['outcome']]}: {gate['line']}"
+        for gate in verdicts["gates"]
+        if gate["outcome"] != "not_compared"
+    ]
+
+
+def _printed(stdout: str) -> list[str]:
+    return [line for line in stdout.splitlines() if line.startswith("policy ")]
+
+
 def test_cli_eval_smoke(tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     spec = _eval_spec(tiny_corpus, tmp_path, name="cli-eval")
@@ -215,7 +237,10 @@ def test_cli_policy_failure_exits_one_after_writing_evidence(
     assert result.exit_code == 1
     assert "policy FAIL: retrieval/recall@5 [rerank=on]" in result.output
     assert "1 configured policy gate(s) failed" in result.output
-    assert Path("policy-out/results.json").is_file()
+    recorded = _recorded(Path("policy-out"))
+    assert _as_printed(recorded) == _printed(result.stdout) and len(recorded["gates"]) == 1
+    summary = Path("policy-out/summary.md").read_text(encoding="utf-8")
+    assert "The run fails its `policy`: 1 failed." in summary
 
 
 def test_cli_compares_against_a_pinned_baseline(
@@ -303,6 +328,10 @@ def test_cli_a_baseline_that_is_not_a_result_fails_after_the_metric_gates(
     assert result.output.count("invalid policy baseline") == 1
     assert "baseline.json is not a result this build reads" in result.output
     assert "configured policy gate(s) failed" not in result.output
+    recorded = _recorded(Path("out"))
+    assert [gate["outcome"] for gate in recorded["gates"]] == ["passed", "not_compared"]
+    assert _as_printed(recorded) == _printed(result.stdout)
+    assert f"error: invalid policy baseline: {recorded['baseline_error']}" in result.stderr
 
 
 def test_cli_a_baseline_edited_during_the_run_keeps_the_report_and_fails_closed(
@@ -394,6 +423,8 @@ def test_cli_a_regression_between_two_seeds_fails_its_budget(
     ), line
     assert ", baseline 0.8000 (4/5, " in line
     assert line.endswith(", delta +0.2000 (≠ n 6 vs 5); increase 0.2 exceeds max_increase 0.1")
+    assert _as_printed(_recorded(Path("candidate"))) == [line]
+    assert "policy_verdicts" not in json.loads(Path("baseline/results.json").read_text())
     assert "1 configured policy gate(s) failed" in result.output
 
 

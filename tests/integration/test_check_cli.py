@@ -146,6 +146,8 @@ def test_a_workers_run_is_gated_from_its_file_and_from_the_api(
     asyncio.run(worker_loop(ResultStore(tmp_path / "runs.db"), drain=True))
     fetched.write_bytes(client.get(f"/runs/{run_id}/results").content)
     written = tmp_path / "results" / "queued" / run_id / "results.json"
+    # The queued spec has no policy: check's verdicts are its own, not the run's.
+    assert "policy_verdicts" not in json.loads(written.read_text(encoding="utf-8"))
     from_api, from_file = _check(fetched, gates), _check(written, gates)
     _other_questions(baseline)
     other_api, other_file = _check(fetched, gates), _check(written, gates)
