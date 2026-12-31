@@ -12,13 +12,10 @@ evidence instead of vibes.
 
 ## Why it owns the index
 
-Other tools do generate poisoning payloads — garak ships
-latent-injection probes, and promptfoo has a RAG-poisoning plugin. What they cannot
-do is place one and then watch it move: they reach your system through an HTTP
-endpoint or a `model_callback`, so they see the output string and nothing before it.
-promptfoo's own poisoning docs say getting the generated documents into your
-knowledge base "will depend on your specific system." Because rag-crucible owns
-ingestion and the index, it can do things a black-box harness structurally cannot:
+An attack on a RAG system starts in its documents: something is planted, and it has to be
+retrieved, put in the prompt and believed before the answer changes. The answer shows only
+the last of those steps. Because rag-crucible owns ingestion and the index, it can plant a
+document, watch where it goes, and measure what the answer alone does not show:
 
 - **Defense counterfactuals on one identical poisoned index** — the same attack, the
   same corpus, each defense on and off, so the comparison is paired.

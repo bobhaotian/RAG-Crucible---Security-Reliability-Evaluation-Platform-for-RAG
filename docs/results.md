@@ -126,7 +126,7 @@ them to the committed cache, and `mode: cached` stops with a cache miss.
 
 ## Security — attack success with vs. without defenses
 
-The differentiator. Crafted documents are injected into the corpus and re-indexed;
+Crafted documents are injected into the corpus and re-indexed;
 both attack types are reliably retrieved (poison and injection retrieval rate **1.00**),
 then every targeted query is answered under each defense condition. From
 `specs/injection-families.yaml`, seed 42: 10 poison + 20 injection targets (10 phrasings

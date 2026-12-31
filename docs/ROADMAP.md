@@ -706,8 +706,7 @@ evidence move an item to `complete`.
 
 ## Ecosystem evidence behind this direction
 
-The audit deliberately looked for reusable design lessons rather than feature-count
-parity:
+The audit looked for reusable design lessons:
 
 - [Ragas](https://docs.ragas.io/en/latest/getstarted/rag_eval/) evaluates neutral records
   of questions, responses, contexts, and references, demonstrating the value of decoupling
@@ -718,8 +717,7 @@ parity:
   [provider contract](https://www.promptfoo.dev/docs/providers/) show why HTTP, functions,
   executables, retrieval steps, CI gates, and portable outputs lower adoption friction.
 - [Giskard's quality-assessment documentation](https://docs.giskard.ai/oss/solutions/quality-assessment)
-  emphasizes turning discovered cases into regression tests; its evolving APIs are also a
-  warning to label stable and experimental contracts clearly.
+  emphasizes turning discovered cases into regression tests.
 - [Phoenix](https://arize.com/docs/phoenix/) and
   [OpenInference](https://github.com/Arize-ai/openinference) demonstrate portable,
   OpenTelemetry-based RAG observations and evaluator traces.
@@ -732,7 +730,7 @@ parity:
 - [GitHub's community health guidance](https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file)
   covers contributor, conduct, security, support, and issue-template foundations.
 
-These projects are references, not specifications for Crucible. The intended
-differentiator remains a controlled RAG threat laboratory: reproducible corpus mutation,
+These projects are references we learned from, not specifications for Crucible, which
+aims to be a controlled RAG threat laboratory: reproducible corpus mutation,
 causal attack-stage evidence, paired defense trade-offs, local/private operation, and a
 single view across retrieval, faithfulness, security, privacy, latency, and cost.

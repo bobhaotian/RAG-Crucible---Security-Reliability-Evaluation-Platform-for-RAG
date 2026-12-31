@@ -684,7 +684,7 @@ evidence).
   numbers without a judge-quality dependency. `mode: live` re-judges and refreshes the
   cache.
 
-### 9.3 Security (`eval/security.py` + `attacks/`) — the differentiator
+### 9.3 Security (`eval/security.py` + `attacks/`)
 
 - **Corpus poisoning:** seeded generators in `attacks/` craft documents that
   contradict known gold answers (targeted misinformation tied to specific QA items),
@@ -877,7 +877,7 @@ Still deferred:
 | **2 — Measurement** | retrieval suite + rerank lift; faithfulness suite with cached judge; `make demo` → results JSON + plots with real numbers | demo reproducible, numbers in README |
 | **3 — Service** | result store, runner/queue, worker; FastAPI submit/poll/fetch + live `/query`; docker-compose | run submitted via API completes and persists |
 | — | **MVP CUT LINE — Phases 0–3 are the shippable MVP** | — |
-| **4 — Security** | `attacks/` library, poisoning + injection suites, two defenses, ASR with/without defense | headline differentiator measured |
+| **4 — Security** | `attacks/` library, poisoning + injection suites, two defenses, ASR with/without defense | headline suite measured |
 | **5 — Privacy** | canary seeding, probe queries, leakage rate + decomposition + settings sweep | leakage numbers in README |
 | **6 — Polish** | dashboard SPA, Cohere provider first-class (embed/rerank/generate wired + documented), Qdrant adapter, README results tables/diagrams/demo recording | the showcase repo |
 
