@@ -14,9 +14,8 @@
   <img alt="API keys: not required" src="https://img.shields.io/badge/API%20keys-not%20required-6c5ce7">
 </p>
 
-**Other red-teaming tools can tell you a planted document changed the answer.
-rag-crucible tells you whether it was even retrieved — and whether your defense
-is what stopped it.**
+**Plant an attack in a RAG system's documents and follow it: was it retrieved, did it
+reach the model, did it change the answer — and which defense stopped it, at what cost?**
 
 It builds the vector index it then attacks — planting poisoned documents,
 indirect-injection payloads, and PII canaries into an index built from *your*
@@ -183,9 +182,8 @@ be measured says why instead of reading 0. Definitions: [docs/metrics.md](docs/m
 
 ## Why own the index
 
-garak and promptfoo generate poisoning payloads too. But they reach your system through an
-endpoint or a callback, so they see the answer and nothing before it. rag-crucible builds the
-index, so it can also show:
+An attack on a RAG system starts in its documents, long before the answer. rag-crucible
+builds the index, so it can show more than the answer alone does:
 
 - **The same attack with each defense on and off**, on one identical poisoned index, so the
   comparison is paired.
