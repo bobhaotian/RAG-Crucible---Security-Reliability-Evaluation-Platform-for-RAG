@@ -233,7 +233,8 @@ async def _judge_answer_managed(
             )
             breaker.record_failure(exc, err.message)
             return unjudged(err)
-        breaker.record_ok()
+        if not verdict.cached:  # a cached verdict called nobody
+            breaker.record_ok()
         judgments.append(
             ClaimJudgment(
                 claim=claim,
@@ -263,7 +264,8 @@ async def _judge_answer_managed(
                 )
                 breaker.record_failure(exc, err.message)
                 return unjudged(err)
-            breaker.record_ok()
+            if not verdict.cached:
+                breaker.record_ok()
             if verdict.supported:
                 supports = True
                 break

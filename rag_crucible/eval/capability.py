@@ -75,7 +75,12 @@ ErrorRole = Literal["clean", "attacked", "canaries"]
 _ERROR_KINDS = get_args(TargetErrorKind)
 _ERROR_ROLES = get_args(ErrorRole)
 
-# Retryable errors `providers.retry.with_retries` re-raises once attempts are spent.
+# The provider errors ``with_retries`` re-raises once its attempts are spent
+# (rag_crucible/providers/retry.py): a managed unit they fail is recorded as
+# failed, and the suite goes on. Every other provider error (auth, an invalid
+# request, a missing dependency) is a fault of the configuration and fails the
+# suite. Only the hosted providers raise these; the local provider raises none,
+# so a local model's failure still fails the suite.
 RETRYABLE = (ProviderTransientError, ProviderRateLimitError)
 BREAKER_CONSECUTIVE_FAILURES = 10
 
@@ -86,6 +91,7 @@ class UngatedObservationError(ValueError):
 
 class ProviderBreaker:
     """Trips after ``threshold`` consecutive retryable provider failures.
+
     Modeled on ``targets.runtime.Breaker``, except callers keep every answer
     already scored: once tripped, remaining items skip the provider call,
     record themselves as errored, and the suite finishes with

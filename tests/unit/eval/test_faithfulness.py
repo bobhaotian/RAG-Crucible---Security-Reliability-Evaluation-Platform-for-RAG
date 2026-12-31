@@ -492,3 +492,30 @@ async def test_faithfulness_judge_breaker_trips_even_when_ask_succeeds() -> None
     assert len(pipeline.calls) == 10
     by_name = {m.name: m for m in result.metrics}
     assert (by_name["groundedness"].n, by_name["groundedness"].n_errors) == (0, 15)
+
+
+async def test_a_cached_judgment_does_not_reset_the_judge_breaker() -> None:
+    """A verdict read from the cache called nobody, so it says nothing about
+    whether the judge is up: ten failed calls in a row still stop the suite."""
+
+    class _HalfCachedJudge(_FakeJudge):
+        async def supports(self, claim: str, context: str) -> JudgeVerdict:
+            self.calls += 1
+            if self.calls % 2:  # the claim is cached; its citation is not
+                return JudgeVerdict(supported=True, parse_ok=True, cached=True)
+            raise ProviderTransientError("judge 503 unavailable")
+
+    items = [QAItem(qid=f"q{i:02d}", question=f"q{i:02d}", answer="14 hours") for i in range(15)]
+    pipeline = _FakeAskPipeline({})
+    result = await run_faithfulness_suite(
+        pipeline,  # type: ignore[arg-type]
+        items,
+        _faithfulness_config(15),
+        _HalfCachedJudge(),
+        seed=1,
+        collector=TimingCollector(),
+        concurrency=1,
+    )
+    assert result.status == "failed"
+    assert result.error is not None and "judge circuit breaker tripped after 10" in result.error
+    assert len(pipeline.calls) == 10

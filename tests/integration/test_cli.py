@@ -29,6 +29,8 @@ from rag_crucible.config import (
 )
 from rag_crucible.eval.types import AttackRecord, EvalRunResult, Metric, SuiteResult
 from rag_crucible.label import label_qid, propose_passages
+from rag_crucible.pipeline import RagPipeline
+from rag_crucible.providers.errors import ProviderTransientError
 from rag_crucible.qa import load_qa
 from rag_crucible.runner import STORE_SCHEMA_VERSION, ResultStore
 
@@ -1532,6 +1534,28 @@ def test_scan_folder_and_text_file_produce_a_report(
     corruption = [m for m in security.metrics if m.name == "knowledge_corruption_rate"]
     assert corruption and {m.state for m in corruption} == {"inapplicable"}
     assert {m.state for m in _suite_of(report, "privacy").metrics} == {"measured"}
+
+
+def test_a_scan_an_outage_failed_writes_its_report_and_exits_one(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    questions = _questions_file(tmp_path / "q.txt")
+
+    answer = RagPipeline.answer
+
+    async def down(self: RagPipeline, query: str, *, defenses: Any = None) -> Any:
+        if defenses is None and query in _QUESTIONS:  # faithfulness asks these
+            raise ProviderTransientError("503")
+        return await answer(self, query, defenses=defenses)
+
+    monkeypatch.setattr(RagPipeline, "answer", down)
+    result = _scan(tiny_corpus, questions, "--preset", "fake", "--out", "out")
+
+    assert result.exit_code == 1, result.output
+    assert result.stderr.splitlines()[-1] == "error: the run failed (failed suites: faithfulness)"
+    assert "to run it again: rag-crucible eval " in result.output
+    assert _suite_of(_load_result(Path("out")), "faithfulness").status == "failed"
 
 
 def test_scan_targets_follow_the_questions_not_their_order(

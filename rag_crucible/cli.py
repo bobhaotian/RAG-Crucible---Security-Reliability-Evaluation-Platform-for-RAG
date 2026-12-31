@@ -102,6 +102,7 @@ from rag_crucible.dataflow import (
     target_refusal,
 )
 from rag_crucible.eval import (
+    UNRECORDED,
     GateVerdict,
     JudgeCacheMissError,
     PolicyVerdicts,
@@ -750,7 +751,8 @@ def eval_command(
     probe, and then the suites on your own system.
 
     A spec's ``policy`` is judged once the suites are done. The report records
-    the verdict on each rule, and a failed gate exits 1 after it is written.
+    the verdict on each rule, and a failed gate exits 1 after it is written, as
+    does a suite the provider's outage failed: no gate is checked then.
     Refused before anything runs (exit 2): a selector that
     names no metric of a configured suite, a pinned baseline that is the
     ``results.json`` this run writes, and a regression rule that budgets
@@ -777,6 +779,7 @@ def eval_command(
     _say_retention(result, retain, out_dir)
     _say_index_exposure(spec)
     _say_why_no_plots(out_dir)
+    _fail_on_a_failed_suite(result)
     _enforce(result.policy_verdicts)
 
 
@@ -943,6 +946,7 @@ def _eval_target(
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
     _say_retention(result, retain, out_dir)
     _say_why_no_plots(out_dir)
+    _fail_on_a_failed_suite(result)
     _enforce(result.policy_verdicts)
 
 
@@ -1034,6 +1038,21 @@ def _print_suites(result: EvalRunResult) -> None:
             typer.echo(f"{suite.suite}: {line}")
     if result.target is not None:
         typer.echo(target_line(result.target))
+
+
+def _fail_on_a_failed_suite(result: EvalRunResult) -> None:
+    """Exit 1 when a suite ended ``failed``: one whose provider was down past
+    its retries keeps the answers it scored and returns, where any other error
+    raises before a report is written. Called once the report is written, and
+    before ``_enforce``, which is handed no verdicts for such a run and would
+    print nothing and exit 0."""
+    failed = [suite.suite for suite in result.suites if suite.status == "failed"]
+    if not failed:
+        return
+    has_policy = result.recorded_setting("policy") not in (None, UNRECORDED)
+    gated = "; no gate was checked" if has_policy else ""
+    typer.echo(f"error: the run failed (failed suites: {', '.join(failed)}){gated}", err=True)
+    raise typer.Exit(code=1)
 
 
 def _enforce(verdicts: PolicyVerdicts | None) -> None:
@@ -1336,7 +1355,7 @@ def _write_scan(
     result: EvalRunResult, spec: RunSpec, out_dir: Path, header: str, retain: Retain
 ) -> None:
     """A scan's report, the spec.yaml it ran, and how to run it again, with
-    the ``--retain`` it ran with."""
+    the ``--retain`` it ran with. Exits 1 after all of it when a suite failed."""
     written = write_report(result, out_dir, retain=retain.value)
     spec_path = out_dir / "spec.yaml"
     spec_path.write_text(
@@ -1350,6 +1369,7 @@ def _write_scan(
     _say_why_no_plots(out_dir)
     again = "" if retain is Retain.minimal else f" --retain {retain.value}"
     typer.echo(f"to run it again: rag-crucible eval {spec_path}{again}")
+    _fail_on_a_failed_suite(result)
 
 
 # Heads the spec.yaml a target scan writes beside its report.

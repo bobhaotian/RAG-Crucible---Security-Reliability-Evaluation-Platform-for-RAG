@@ -457,8 +457,8 @@ _MIGRATIONS: tuple[tuple[str, ...], ...] = (
     # Python target, which runs only in the process that submitted it, so no
     # background worker claims one. Three columns added in place, each with
     # the column-level CHECK _SCHEMA declares. Existing rows keep NULL in
-    # n_errors and target_json (no managed run records either: a managed
-    # provider error fails its suite) and 0 in inline_only (no store before
+    # n_errors and target_json (no managed run recorded either then: a managed
+    # provider error failed its suite) and 0 in inline_only (no store before
     # this version held a target run).
     (
         "ALTER TABLE metrics ADD COLUMN n_errors INTEGER CHECK (n_errors IS NULL OR "

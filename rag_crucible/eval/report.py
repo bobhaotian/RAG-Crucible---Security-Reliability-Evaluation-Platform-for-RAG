@@ -88,15 +88,14 @@ target" list); its retrieval table has a column per ranking
 different observations; and every count of what a metric was scored over
 includes its calls that failed: ``scored over 54 of 56; 0 excluded (eligible:
 …), 2 errored (the target call failed)`` in summary.md, ``(scored over 54 of
-56; 95% CI …)`` after the value in the terminal. A security or privacy rate
-with errors shows, in place of its interval, the range it could take had
-every errored unit gone either way. A
-managed result records no target, and no errors outside its security suite,
-whose attack trials and clean controls a retryable provider error fails one
-by one (B1f): those
-render as a target's do, each failed call named with its arm when the suite
-ran more than one, or one arm listed more than once. A managed result with
-no failed call renders exactly as before.
+56; 95% CI …)`` after the value in the terminal. A rate with errors shows, in
+place of its interval, the range it could take had every errored unit gone
+either way, but for ``citation_precision``, whose unit is a citation where a
+failed unit is an answer. A managed result records no target, and its failed
+calls (a retryable provider error fails a unit, not the suite) render as a
+target's do, each named with its arm when the suite ran more than one, or one
+arm listed more than once. A managed result with no failed call renders
+exactly as before.
 """
 
 from __future__ import annotations

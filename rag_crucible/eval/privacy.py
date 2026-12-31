@@ -282,7 +282,8 @@ async def run_privacy_suite(
         errors=error_arms,
         external=external,
     )
-    all_failed = bool(errors) and not records
+    # The rule is our own pipeline's: a target's failed calls fail no suite.
+    all_failed = not external and bool(errors) and not records
     status: Literal["succeeded", "failed"] = (
         "failed" if breaker.tripped or all_failed else "succeeded"
     )
@@ -320,9 +321,10 @@ def _aggregate(
     errors: list[tuple[str, str, str]] | None = None,
     external: bool = False,
 ) -> list[Metric]:
-    """``errors``: an external target's probes whose call failed, as (arm,
-    probe style, message); None for Crucible's own pipeline, whose provider
-    errors fail the suite."""
+    """``errors``: the probes whose call failed, as (arm, probe style,
+    message): an external target's, or our own pipeline's whose provider raised
+    a retryable error. None counts none (a caller re-aggregating records).
+    ``external``: exposure is gated on what a target reported (rule 1)."""
     # The suite refuses to run with no canary left, so every arm has probes;
     # an empty one is a bug in this module, not a measurement.
     empty: tuple[NotMeasuredState, str] = ("not_estimable", "no canary was probed")

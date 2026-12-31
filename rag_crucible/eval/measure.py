@@ -41,12 +41,12 @@ An external target's rate also counts the units whose target call failed
 ``error`` (R_ERR) rather than the empty sample's, and its reason says every
 call in its scope failed only when it set no unit aside: one with
 ``n_excluded`` says every call it could score failed, beside the units it
-set aside, whose calls may have completed. So does a managed security
-rate (B1f), whose trials and controls a retryable provider error fails one
-by one; any other managed rate passes no ``errors`` and records no
-``n_errors``: a managed provider error fails its suite. The mean of
-per-cluster rates is not used: it would move every rate whose clusters hold
-different numbers of units, and k/n would no longer match the value.
+set aside, whose calls may have completed. So does a managed rate, whose
+units a retryable provider error fails one by one (the security suite's since
+B1f, every suite's since result schema 21); any other provider error fails its
+suite. The mean of per-cluster rates is not used: it would move every rate
+whose clusters hold different numbers of units, and k/n would no longer match
+the value.
 """
 
 from __future__ import annotations

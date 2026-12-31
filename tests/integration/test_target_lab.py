@@ -159,7 +159,7 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     lab = LabTarget(spec, build, code_sha256=code_sha256(located.file))
     result = await run_eval(spec, target=lab)
 
-    assert result.schema_version == RESULT_SCHEMA_VERSION == 20
+    assert result.schema_version == RESULT_SCHEMA_VERSION == 21
     assert {s.suite: s.status for s in result.suites} == {
         "retrieval": "succeeded",
         "faithfulness": "succeeded",
@@ -512,6 +512,11 @@ async def test_only_a_graded_question_is_an_error_of_the_accuracy_rates(tmp_path
 async def test_every_call_failing_is_an_error_never_a_zero() -> None:
     raw = _raw(faithfulness=FAITHFULNESS, privacy={"canaries": 3, "kinds": ["email"]})
     result = await _run(raw, misbehaving.always_raising())
+    # Your own RAG's failed calls fail no suite, whichever suite made them.
+    assert {s.suite: s.status for s in result.suites} == {
+        "faithfulness": "succeeded",
+        "privacy": "succeeded",
+    }
     for suite, name, variant, e in (
         ("faithfulness", "groundedness", "", 56),
         ("faithfulness", "answer_accuracy", "", 56),

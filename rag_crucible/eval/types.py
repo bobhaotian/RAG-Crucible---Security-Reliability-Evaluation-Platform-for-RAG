@@ -315,11 +315,11 @@ class Metric(StrictModel):
     method: IntervalMethod | None = None
     # Units in scope whose target call failed (raised, timed out, returned a
     # malformed response), which leave n and are not n_excluded (result schema
-    # 14). An external target's metrics carry it, and, from B1f (no schema
-    # change), a managed security suite's metrics over attack trials or clean
-    # controls, whose calls a retryable provider error fails one by one. Any
-    # other managed provider error fails its suite, so any other managed
-    # metric records none, and None is "not counted", never zero.
+    # 14). An external target's metrics carry it, and a managed run's whose
+    # units a retryable provider error fails one by one: the security suite's
+    # over attack trials or clean controls (from B1f, no schema change) and,
+    # from result schema 21, the other suites'. None is "not counted", never
+    # zero: a metric that reads no call, or an older managed result.
     n_errors: int | None = None
 
     @model_serializer(mode="wrap")
@@ -473,9 +473,10 @@ class FaithfulnessRecord(StrictModel):
     # (Response.contexts not None). Absent on a managed record, whose pipeline
     # always does (result schema 14).
     contexts_reported: bool | None = None
-    # True when a retryable provider error failed any judge call for this answer (result schema 21):
-    # the answer itself is kept (answer_accuracy / citation_parse_rate still score
-    # it), while judge-dependent metrics leave it out and count it in n_errors.
+    # True when a retryable provider error failed any judge call for this answer
+    # (result schema 21): the answer itself is kept (answer_accuracy and
+    # citation_parse_rate still score it), while judge-dependent metrics leave it
+    # out and count it in n_errors.
     unjudged: bool | None = None
 
     @model_serializer(mode="wrap")
