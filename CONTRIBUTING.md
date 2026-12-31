@@ -178,8 +178,9 @@ then `make test-local` on the merged bump, which runs only the local-model tests
 the workflow leave out, then the tag and the approval of the `pypi` deployment. The workflow first ran on
 the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09; the tag `v0.1.1` published
 0.1.1, the first wheel to carry the dashboard, on 2026-12-10; the tag `v0.2.0` published
-0.2.0, the first release with policy gates, on 2026-12-27; and the tag `v0.2.1` published
-0.2.1, the first with contributions from outside the project, on 2026-12-30.
+0.2.0, the first release with policy gates, on 2026-12-27; the tag `v0.2.1` published
+0.2.1, the first with contributions from outside the project, on 2026-12-30; and the tag
+`v0.3.0` published 0.3.0, the first with `rag-crucible check`, on the same day.
 
 ## Questions
 
