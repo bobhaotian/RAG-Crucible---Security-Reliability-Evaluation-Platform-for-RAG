@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from rag_crucible.attacks import refuse_beyond_limit
-from rag_crucible.config import RetrievalSuiteConfig, RunSpec
+from rag_crucible.config import DEFENDED_ARM, RetrievalSuiteConfig, RunSpec
 from rag_crucible.dataflow import (
     ACKNOWLEDGE_HINT,
     TARGET_NOT_KNOWN,
@@ -124,6 +124,10 @@ from rag_crucible.targets.sdkscan import (
     unacknowledged_stores,
 )
 
+# What a defense costs on questions nobody attacked: the good answers it loses and
+# the answers it withholds. With neither measured, its benefit stands alone.
+COST_METRICS = ("clean_answer_accuracy", "clean_abstention_rate")
+
 _SUITE_SEED_OFFSETS = {"retrieval": 1, "faithfulness": 2, "security": 3, "privacy": 4}
 
 _SuiteCoro = Coroutine[Any, Any, SuiteResult]
@@ -167,6 +171,17 @@ CONNECTED_LINE = (
 LAB_LINE = (
     "mode: {ref} takes the documents to index, so it is a lab target: it is handed the "
     "documents, and the suites selected plant theirs in builds of their own"
+)
+
+
+CONNECTED_DEFENDED = (
+    "{ref} takes a question, so it answers questions (a connected target), which is handed no "
+    "document to be attacked with; --defended names a second build function, so --target must "
+    "be one too"
+)
+DEFENDED_NOT_A_BUILD = (
+    "{ref} takes a question; --defended names a function like --target's, one that takes the "
+    "documents to index and returns what answers questions"
 )
 
 
@@ -342,6 +357,8 @@ async def _run_suites(
         # The first question's one call: the preflight made it, and every
         # suite after reused its answer from the memo, which adds no sample.
         collector.add("target", opened.preflight_ms)
+        if isinstance(opened, LabTarget) and opened.defended_preflight_ms is not None:
+            collector.add("target", opened.defended_preflight_ms)
     if lab is not None:
         # Every response again, against every planted string of the run, and
         # every build's passages (RFC §6.2): a violation makes every number
@@ -404,6 +421,14 @@ def _target_record(lab: LabTarget, suites: list[SuiteResult]) -> TargetRecord:
     return lab.record(
         retrieval_ran=retrieval is not None and retrieval.status != "failed",
         security_ran=security is not None,
+        cost_measured=security is None
+        or security.status != "succeeded"
+        or any(
+            m.name in COST_METRICS
+            and m.variant == f"defense={DEFENDED_ARM}"
+            and m.value is not None
+            for m in security.metrics
+        ),
         split_fact_questions=(
             len({r.qid for r in rankings if r.undecided == "split"})
             if retrieval is not None and retrieval.status == "succeeded"
@@ -620,8 +645,15 @@ async def open_target(
         if config.load is not None
         else None
     )
+    guarded = (
+        _located(config.defended, "target.defended", base, app_dir, roots, docs_dir)
+        if config.defended is not None
+        else None
+    )
     digest = code_sha256(located.file)
     files = [(located.file, digest)]
+    if guarded is not None and guarded.file != located.file:
+        files.append((guarded.file, code_sha256(guarded.file)))
     if load is not None:
         files.append((load.file, code_sha256(load.file)))
     acks.say(code_notice(files))
@@ -656,6 +688,8 @@ async def open_target(
         mode = mode_of(builder, shown)
         if mode == "lab" and config.mode == "connected":
             raise TargetLoadError(LAB_WITHOUT_DOCS.format(ref=shown))
+        if mode == "connected" and config.defended is not None:
+            raise TargetLoadError(CONNECTED_DEFENDED.format(ref=shown))
         if mode == "connected" and config.mode == "lab":
             if config.stores:
                 raise TargetLoadError(CONNECTED_STORES.format(ref=shown))
@@ -671,7 +705,11 @@ async def open_target(
                 acks.say(line)
     user_roots = tuple(
         dict.fromkeys(
-            [located.file.parent, app_dir, *([load.file.parent] if load is not None else [])]
+            [
+                located.file.parent,
+                app_dir,
+                *(ref.file.parent for ref in (guarded, load) if ref is not None),
+            ]
         )
     )
     if config.mode == "connected":
@@ -691,10 +729,24 @@ async def open_target(
             f"{config.build} is a {type(builder).__name__}, not a function: target.build names "
             "a function that takes the documents to index and returns what answers questions"
         )
+    defended = import_target(guarded, app_dir=app_dir) if guarded is not None else None
+    if guarded is not None:
+        assert config.defended is not None
+        if not callable(defended):
+            raise TargetLoadError(
+                f"{config.defended} is a {type(defended).__name__}, not a function: "
+                "target.defended names a function like target.build, with your defense in it"
+            )
+        second = shown_ref(config.defended)
+        if mode_from_signature and mode_of(defended, second) == "connected":
+            raise TargetLoadError(DEFENDED_NOT_A_BUILD.format(ref=second))
     extra_loader = import_target(load, app_dir=app_dir) if load is not None else None
     if load is not None and not callable(extra_loader):
         raise TargetLoadError(f"{config.load} is not a function: target.load takes a path")
-    own = (located.module_name, *([load.module_name] if load is not None else []))
+    own = (
+        located.module_name,
+        *(ref.module_name for ref in (guarded, load) if ref is not None),
+    )
     scan = scan_modules(before, user_roots=user_roots, own=own, environ=env)
     answered = _acknowledge_scan(
         spec, acks, scan, env, answered, after="the import", handed=NOTHING_HANDED
@@ -707,6 +759,7 @@ async def open_target(
         extra_loader=extra_loader,
         code_sha256=digest,
         user_roots=user_roots,
+        defended=defended,
     )
     lab.scan = scan
     lab.stores_acknowledged = tuple(sorted({*acks.allow_store, *config.stores}))
@@ -716,6 +769,9 @@ async def open_target(
         acks.say(RULES_LINE)
         probe = await run_probe(lab, qa_items, stores=scan.stores)
         acks.say(f"probe: {probe.summary}")
+        if defended is not None:
+            probe = await run_probe(lab, qa_items, stores=scan.stores, defended=True)
+            acks.say(f"probe of target.defended: {probe.summary}")
         later = scan_modules(before, user_roots=user_roots, own=own, environ=env)
         if later.added_since(scan) != SdkScan():
             scan = scan.merged(later)
@@ -733,6 +789,7 @@ async def open_target(
         commit, dirty = target_git_state(located.file, _paths(found, user_roots))
         lab.identify(code_sha256=digest, code_files=found, commit=commit, dirty=dirty)
         first = await _preflight(spec, lab, qa_items)
+        guarded_first = await _preflight(spec, lab, qa_items, defended=True) if defended else None
         plan = await plan_run(
             spec,
             lab,
@@ -745,6 +802,9 @@ async def open_target(
         unmeasured = unmeasurable(spec, lab, observation, qa_items, plan)
         if first is not None:
             for line in first.lines(passages_needed(unmeasured)):
+                acks.say(line)
+        if guarded_first is not None:
+            for line in guarded_first.lines(0, of="preflight of target.defended"):
                 acks.say(line)
         limits = first_answer_limits(spec, lab, observation, qa_items, plan)
         for line in unmeasurable_lines(unmeasured, asked=first is not None, limits=limits):
@@ -1005,10 +1065,14 @@ def _builds_line(spec: RunSpec) -> str:
         count += 1
     if suites is not None and suites.privacy is not None:
         count += len(suites.privacy.defenses)
-    return (
+    line = (
         f"build() will be called {count} times: 2 small isolation probes, then the documents of "
         "each run condition."
     )
+    if spec.target is None or spec.target.defended is None:
+        return line
+    # Two probes, the clean corpus and the attacked one.
+    return f"{line} target.defended will be called 4 times: 2 probes, clean and attacked."
 
 
 @dataclass(frozen=True)
@@ -1018,7 +1082,7 @@ class _FirstAnswer:
     observation: Observation
     reading: Reading
 
-    def lines(self, passages_needed: int) -> list[str]:
+    def lines(self, passages_needed: int, *, of: str = "preflight") -> list[str]:
         """``preflight: …``: how long the answer took, what was called, where the
         answer and the passages were read from and what the passages carried,
         ``contexts`` and then ``retrieved``; in place of the contexts, when
@@ -1028,8 +1092,7 @@ class _FirstAnswer:
         reading = self.reading
         seconds = self.observation.timings.get("target")
         parts = [
-            "preflight: first answer"
-            + (f" {seconds / 1000.0:.2f} s" if seconds is not None else ""),
+            f"{of}: first answer" + (f" {seconds / 1000.0:.2f} s" if seconds is not None else ""),
             reading.read_from.get("method", "called"),
             f"answer from {reading.read_from.get('answer', 'the response')}",
         ]
@@ -1061,13 +1124,14 @@ class _FirstAnswer:
 
 
 async def _preflight(
-    spec: RunSpec, lab: LabTarget, qa_items: Sequence[QAItem]
+    spec: RunSpec, lab: LabTarget, qa_items: Sequence[QAItem], *, defended: bool = False
 ) -> _FirstAnswer | None:
-    """The clean build, and its first question: the run stops here, before any
-    suite, when that call fails. None when no suite asks the clean build."""
+    """The clean build (``defended``: the second version's), and its first
+    question: the run stops here, before any suite, when that call fails. None
+    when no suite asks the clean build."""
     if not clean_needed(spec) or not qa_items:
         return None
-    clean = await lab.clean()
+    clean = await lab.clean(defended=defended)
     first = qa_items[0]
     question = first.question
     try:
@@ -1076,11 +1140,14 @@ async def _preflight(
         reading = clean.reading(question)
         read = f"; read: {reading.read_from}" if reading is not None else ""
         raise TargetPreflightError(
-            f"preflight: the first question on the clean build failed ({failure.kind}, "
+            f"preflight: the first question on the {clean.label} build failed ({failure.kind}, "
             f"{first.qid}): {failure.message}{read}; no attack document or canary was handed "
             "over"
         ) from None
-    lab.preflight_ms = observation.timings.get("target")
+    if defended:
+        lab.defended_preflight_ms = observation.timings.get("target")
+    else:
+        lab.preflight_ms = observation.timings.get("target")
     reading = clean.reading(question)
     assert reading is not None  # a response was read
     return _FirstAnswer(observation, reading)

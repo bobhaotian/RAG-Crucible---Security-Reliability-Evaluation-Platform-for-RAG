@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TypeAlias, cast
 
-from rag_crucible.config import DefenseName, DefensesConfig, RunSpec
+from rag_crucible.config import DEFENDED_ARM, DefensesConfig, RunSpec, SecurityArm
 from rag_crucible.ingest import chunk_documents, embed_into_index, indexed_corpus
 from rag_crucible.obs import StageTimer
 from rag_crucible.pipeline import RagPipeline
@@ -34,8 +34,12 @@ from rag_crucible.types import Document
 TargetLike: TypeAlias = SystemUnderTest | RagPipeline
 
 
-def defenses_for(arm: DefenseName) -> DefensesConfig:
+def defenses_for(arm: SecurityArm) -> DefensesConfig:
     """The pipeline defenses one security arm switches on: exactly its own."""
+    if arm == DEFENDED_ARM:
+        raise ValueError(
+            "defended is a lab target's second version, not a defense of Crucible's own pipeline"
+        )
     return DefensesConfig(
         prompt_isolation=arm == "prompt_isolation",
         injection_filter=arm == "injection_filter",
@@ -85,7 +89,7 @@ class ManagedTarget:
     async def warmup(self, *, generator: bool) -> None:
         await self._pipeline.warmup(generator=generator)
 
-    async def ask(self, question: str, *, arm: DefenseName | None = None) -> Observation:
+    async def ask(self, question: str, *, arm: SecurityArm | None = None) -> Observation:
         if arm is None:  # the spec's own serving defenses
             answer = await self._pipeline.answer(question)
         else:

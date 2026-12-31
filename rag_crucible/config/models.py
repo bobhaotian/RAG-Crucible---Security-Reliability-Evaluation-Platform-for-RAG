@@ -17,7 +17,7 @@ import json
 from collections.abc import Mapping
 from difflib import get_close_matches
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from pydantic import (
     BaseModel,
@@ -220,6 +220,11 @@ DefenseName = Literal[
     "injection_filter",
     "answer_integrity",
 ]
+# The arm of a lab target's second version, `target.defended`: your own defense,
+# in your own code. It is no defense of Crucible's pipeline, which never runs it.
+DefendedArm = Literal["defended"]
+DEFENDED_ARM: Final[DefendedArm] = "defended"
+SecurityArm = DefenseName | DefendedArm
 
 
 class AttackKindConfig(StrictConfig):
@@ -317,7 +322,8 @@ class SecuritySuiteConfig(StrictConfig):
     injection: InjectionConfig = InjectionConfig()
     # Each named condition is evaluated and reported as its own variant, so
     # attack success is shown with and without each defense.
-    defenses: tuple[DefenseName, ...] = ("none", "prompt_isolation", "injection_filter")
+    # `defended` is the second version of a lab target (`target.defended`).
+    defenses: tuple[SecurityArm, ...] = ("none", "prompt_isolation", "injection_filter")
     # Poison and injection targets are drawn independently from the same QA pool,
     # so they overlap by chance. On an overlapping question both attack documents
     # echo it and compete for the same retrieval slots, and the two trials become
@@ -536,7 +542,7 @@ class PolicyConfig(StrictConfig):
 # spec that does not set it, so a lab spec dumps as it did before they existed.
 _HTTP_KEYS = ("method", "headers", "params", "body", "response", "retries")
 _CONNECTED_KEYS = ("id_prefix",)
-_OMITTED_WHEN_ABSENT = ("build", "answer", "url", *_HTTP_KEYS, *_CONNECTED_KEYS)
+_OMITTED_WHEN_ABSENT = ("build", "defended", "answer", "url", *_HTTP_KEYS, *_CONNECTED_KEYS)
 # What an HTTP target defaults to (RFC §3.3, §2.5): a minute per call, four
 # calls in flight, two retries of a transient failure, and a POST.
 HTTP_TIMEOUT_S = 60.0
@@ -567,6 +573,10 @@ class TargetConfig(StrictConfig):
     - ``url``: a connected HTTP target (RFC §3.3), an endpoint you already run,
       which Crucible only sends questions, one JSON request each.
 
+    A lab target may name a second version of itself, ``defended``: the same RAG
+    with your defense in it. The security suite builds both over the same planted
+    documents, asks both the same questions and compares them as pairs.
+
     A connected target is handed no document: Crucible plants nothing in it, so
     its security and privacy suites are skipped. Nothing here is imported or
     read when a spec validates. ``rag-crucible eval``, ``scan --target`` and
@@ -580,6 +590,8 @@ class TargetConfig(StrictConfig):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     build: str | None = Field(default=None, min_length=1)  # path/to/file.py:attr or pkg.mod:attr
+    # Another function like build: your RAG with your defense, compared with build.
+    defended: str | None = Field(default=None, min_length=1)
     answer: str | None = Field(default=None, min_length=1)  # the same, a connected function
     url: str | None = None  # an HTTP endpoint (connected)
     app_dir: Path | None = None  # first on sys.path for a module ref
@@ -652,6 +664,7 @@ class TargetConfig(StrictConfig):
             )
         if kind != "build":
             for key, why in (
+                ("defended", "is a second build(), your RAG with your defense"),
                 ("load", "reads corpus files for build()"),
                 ("build_timeout_s", "bounds a call of build()"),
             ):
@@ -815,6 +828,18 @@ NO_NONE_ARM = (
     "security.defenses must include none: an external target is measured as built, under "
     "the none arm; the other arms are defenses inside Crucible's own pipeline"
 )
+DEFENDED_WITHOUT_TARGET = (
+    "security.defenses lists defended, the arm of a lab target's second version: name that "
+    "version with target.defended (a function like target.build, with your defense in it)"
+)
+DEFENDED_WITHOUT_SECURITY = (
+    "target.defended is compared with target.build under attack, which the security suite "
+    "does, and this run does not include it; add the security suite, or drop target.defended"
+)
+DEFENDED_ARMS = (
+    "with target.defended, security.defenses is [none, defended], your RAG as it is and with "
+    "your defense, in that order; leave security.defenses out to get it"
+)
 NO_DOCUMENTS = (
     "corpus.documents is required: it is the folder {what}; only a connected target "
     "(target.answer or target.url), which is handed no document, may leave it out"
@@ -823,6 +848,13 @@ FILTERS_WITH_CONNECTED = (
     "ingest.{key} filters the documents handed to build(), and a connected target is handed "
     "none; drop it"
 )
+
+
+def _names_defended(target: object) -> bool:
+    """Whether a target block, raw or validated, names a second version."""
+    if isinstance(target, TargetConfig):
+        return target.defended is not None
+    return isinstance(target, Mapping) and target.get("defended") is not None
 
 
 class RunSpec(StrictConfig):
@@ -879,7 +911,9 @@ class RunSpec(StrictConfig):
             security = suites.get("security")
             if isinstance(security, Mapping):
                 security = dict(security)
-                security.setdefault("defenses", ("none",))
+                security.setdefault(
+                    "defenses", ("none", DEFENDED_ARM) if _names_defended(target) else ("none",)
+                )
                 suites["security"] = security
             raw["suites"] = suites
         return raw
@@ -893,6 +927,15 @@ class RunSpec(StrictConfig):
                 else "whose documents are handed to build()"
             )
             raise ValueError(NO_DOCUMENTS.format(what=what))
+        security = self.suites.security if self.suites is not None else None
+        arms = security.defenses if security is not None else ()
+        if self.target is not None and self.target.defended is not None:
+            if security is None:
+                raise ValueError(DEFENDED_WITHOUT_SECURITY)
+            if arms != ("none", DEFENDED_ARM):
+                raise ValueError(DEFENDED_ARMS)
+        elif DEFENDED_ARM in arms:
+            raise ValueError(DEFENDED_WITHOUT_TARGET)
         if self.target is None:
             if self.pipeline is None:
                 raise ValueError(

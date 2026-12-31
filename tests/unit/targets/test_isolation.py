@@ -589,3 +589,43 @@ async def test_a_probe_build_returning_foreign_passages_quotes_none_of_them() ->
     assert "(first:" not in message
     assert _seen(lab)
     _quotes_nothing(message, *_seen(lab), *(text for _, text in cases.PRODUCTION))
+
+
+# --------------------------------------------------------- a second version (#101)
+
+
+def _two(build: Any, defended: Any) -> LabTarget:
+    raw = _spec().model_dump(mode="json")
+    raw["target"]["defended"] = "x.py:build_defended"
+    raw["suites"] = {"security": {"defenses": ["none", "defended"]}}
+    return LabTarget(type(_spec()).model_validate(raw), build, defended=defended)
+
+
+async def test_a_second_version_that_answers_from_the_firsts_index_is_caught() -> None:
+    """Each version passes on its own; the second serves whatever the first
+    indexed last, so what it was handed never reaches its answers."""
+    indexed: list[LabDocuments] = []
+    lab = _two(_recorded(template_copy.build, indexed), lambda _: template_copy.build(indexed[-1]))
+    try:
+        assert (await run_probe(lab, QA)).verdict == "passed"
+        with pytest.raises((TargetIsolationError, ProbeInconclusive)) as caught:
+            await run_probe(lab, QA, defended=True)
+        assert str(caught.value).startswith("target.defended: ")
+        assert lab.probe_result is not None and lab.probe_result.verdict == "passed"
+        assert lab.defended_probe is not None and lab.defended_probe.verdict != "passed"
+        with pytest.raises(TargetIsolationError):  # and it is handed nothing more
+            await lab.clean(defended=True)
+    finally:
+        await lab.aclose()
+
+
+async def test_each_versions_probe_is_recorded_as_its_own() -> None:
+    lab = _two(template_copy.build, template_copy.build)
+    try:
+        first = await run_probe(lab, QA)
+        second = await run_probe(lab, QA, defended=True)
+    finally:
+        await lab.aclose()
+    assert first.verdict == second.verdict == "passed"
+    assert lab.probe_result == first and lab.defended_probe == second
+    assert lab.probe_foreign() == []

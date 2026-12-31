@@ -179,7 +179,10 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #  21 — FaithfulnessRecord gains optional unjudged (True when a retryable judge
 #       error left the answer unjudged), omitted when unset; managed retrieval,
 #       faithfulness and privacy metrics also write n_errors (0 when none failed)
-RESULT_SCHEMA_VERSION = 21
+#  22 — a lab target may have a second version (target.defended), attacked as the
+#       arm `defended` and compared with `none` as pairs; TargetRecord gains
+#       defended_ref and defended_repeatable, written only for such a target
+RESULT_SCHEMA_VERSION = 22
 
 
 class _Unrecorded(enum.Enum):

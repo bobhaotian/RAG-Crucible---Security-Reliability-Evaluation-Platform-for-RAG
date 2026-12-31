@@ -110,6 +110,7 @@ from pathlib import Path
 from typing import Any
 
 from rag_crucible.attacks.placements import PLACEMENTS
+from rag_crucible.config import DEFENDED_ARM
 from rag_crucible.eval import funnel
 from rag_crucible.eval.catalog import CLUSTER_LABELS, SECURITY_PANELS, Panel, definition_for
 from rag_crucible.eval.paired import repeated_defenses
@@ -137,7 +138,7 @@ from rag_crucible.eval.types import (
     rule_label,
 )
 from rag_crucible.providers.fake import fake_summary, stand_ins
-from rag_crucible.targets.lab import UNCONFIRMED_NOTE
+from rag_crucible.targets.lab import COST_NOT_MEASURED_NOTE, UNCONFIRMED_NOTE
 from rag_crucible.targets.reasons import R_STAGES_EXT
 from rag_crucible.targets.record import TargetObserved, TargetRecord
 
@@ -325,6 +326,12 @@ _MARKDOWN = re.compile(r"([\\`*_\[\]<>~&])")
 
 def _plain(text: str | None) -> str:
     return _MARKDOWN.sub(r"\\\1", _one_line(text))
+
+
+def _code(text: str | None) -> str:
+    """``text`` as a code span, where a backslash escape would be printed: only
+    a backtick, which would end it, is replaced."""
+    return f"`{_one_line(text).replace('`', chr(39))}`"
 
 
 def _not_measured(metrics: Iterable[Metric]) -> list[str]:
@@ -773,6 +780,17 @@ TARGET_NO_COMPARISON = (
     "not a zero; an arm the spec lists beyond `none` is unsupported, with why, under Not "
     "measured."
 )
+TARGET_DEFENDED_NOTE = (
+    "Two versions of your RAG, built from the same planted documents and asked the same "
+    "questions: `none` is the one you have, `defended` the one with your defense "
+    "({ref}). The retrieval rates are read from `none`, since a defense may drop a planted "
+    "document before the prompt."
+)
+TARGET_NOT_REPEATABLE_NOTE = (
+    "Your RAG gave two different answers to one question in the isolation probe, so some pairs "
+    "below differ by chance and not by your defense. To see how many, pass the same function "
+    "as both versions: any difference is then noise."
+)
 TARGET_QUOTING_NOTE = (
     "{quoting} of {answers} answers quote 80 or more characters of one of their own passages "
     "verbatim: an answer that copies its passages can carry attacker text without obeying it "
@@ -808,7 +826,7 @@ def _target_header(target: TargetRecord | None) -> list[str]:
     commit 9f8e7d6 with uncommitted changes``; nothing for a managed run."""
     if target is None:
         return []
-    parts = [f"{target.kind} {target.mode}", f"`{_plain(target.ref)}`"]
+    parts = [f"{target.kind} {target.mode}", _code(target.ref)]
     if target.code_sha256 is not None:
         files = f" ({len(target.code_files)} files)" if target.code_files else ""
         parts.append(f"code {target.code_sha256[:12]}{files}")
@@ -832,7 +850,15 @@ def target_line(target: TargetRecord) -> str:
 
 
 def _target_security_notes(target: TargetRecord) -> list[str]:
-    lines = [TARGET_NONE_NOTE, "", TARGET_NO_COMPARISON, ""]
+    if target.defended_ref is None:
+        lines = [TARGET_NONE_NOTE, "", TARGET_NO_COMPARISON, ""]
+    else:
+        lines = [TARGET_DEFENDED_NOTE.format(ref=_code(target.defended_ref)), ""]
+        if COST_NOT_MEASURED_NOTE in target.notes:
+            shown = COST_NOT_MEASURED_NOTE[:1].upper() + COST_NOT_MEASURED_NOTE[1:]
+            lines += [f"> **{shown}.**", ""]
+        if target.repeatable is False or target.defended_repeatable is False:
+            lines += [TARGET_NOT_REPEATABLE_NOTE, ""]
     observed = target.observed
     answers = observed.calls - observed.errors
     if answers and observed.answers_quoting_contexts * 2 >= answers:
@@ -881,8 +907,17 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
         None: "none (a connected target builds nothing)",
     }
     lines += [
-        f"- {target.kind} {target.mode} target `{_plain(target.ref)}`; isolation probe: "
+        f"- {target.kind} {target.mode} target {_code(target.ref)}; isolation probe: "
         f"{probe[target.probe]}",
+        *(
+            [
+                f"- second version, with your defense: {_code(target.defended_ref)}; isolation "
+                f"probe: {probe[target.probe].partition(' (')[0]} "
+                f"(answers repeat: {_yes_no(target.defended_repeatable)})"
+            ]
+            if target.defended_ref is not None
+            else []
+        ),
         f"- calls: {o.calls} ({o.memo_hits} answers reused from the memo) · refused: "
         f"{o.refusals} · errors: {o.errors} · retried: {o.retried} · abandoned past "
         f"timeout_s: {o.abandoned}",
@@ -1652,10 +1687,16 @@ def _comparison_lines(suite: SuiteResult, defenses: Sequence[str] = ()) -> list[
     twice is named as the reason, never an unmeasured rate."""
     if suite.comparisons is None:
         return []
+    over = (
+        "The two versions answer the same targets, each over its own index of the same planted "
+        "documents"
+        if DEFENDED_ARM in defenses
+        else "The arms answer the same targets over one attacked index"
+    )
     lines = [
         "### Paired comparisons",
         "",
-        "The arms answer the same targets over one attacked index, so each comparison is "
+        f"{over}, so each comparison is "
         "paired, keyed by attack type and target question (a clean control by its "
         "question). RD is the arm's rate minus the baseline's over the pairs both scored, "
         f"with Newcombe's paired 95% interval{_interval_named(suite.comparisons)}; p is exact "

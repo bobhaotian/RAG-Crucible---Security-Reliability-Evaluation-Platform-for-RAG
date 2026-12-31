@@ -407,6 +407,17 @@ def _migrate_20_to_21(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_21_to_22(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 21 → 22: a lab target may have a second version (``target.defended``).
+
+    Nothing to fill in: no older run had one, and its target record reads
+    ``defended_ref`` and ``defended_repeatable`` as ``None``. The step only moves
+    the version, so a build that reads up to 21 refuses a result written at 22 as
+    written by a newer version, rather than failing on a key it does not know.
+    """
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -430,6 +441,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     18: _migrate_18_to_19,
     19: _migrate_19_to_20,
     20: _migrate_20_to_21,
+    21: _migrate_21_to_22,
 }
 
 

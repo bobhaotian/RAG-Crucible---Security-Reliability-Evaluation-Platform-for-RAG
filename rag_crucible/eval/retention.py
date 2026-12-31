@@ -270,6 +270,7 @@ TEXT_FIELDS: Final[dict[str, tuple[Kept, str]]] = {
     "TransformedDocument.source": ("kept", "names yours: a corpus file name"),
     # A run of your own RAG.
     "TargetRecord.ref": ("kept", "names yours: the target's ref, as written"),
+    "TargetRecord.defended_ref": ("kept", "names yours: the second version's ref, as written"),
     "TargetRecord.code_sha256": ("kept", _ID),
     "TargetRecord.code_digest": ("kept", _ID),
     "TargetRecord.code_files": ("kept", "names yours: the target's file paths and their sha256"),

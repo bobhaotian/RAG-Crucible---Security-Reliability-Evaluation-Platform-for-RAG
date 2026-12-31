@@ -2,6 +2,7 @@
 
 from rag_crucible.config.loader import SpecError, load_policy, load_spec
 from rag_crucible.config.models import (
+    DEFENDED_ARM,
     AttackKindConfig,
     BaselinePolicy,
     BudgetDirectionError,
@@ -32,6 +33,7 @@ from rag_crucible.config.models import (
     RetrievalSuiteConfig,
     RetrieverConfig,
     RunSpec,
+    SecurityArm,
     SecuritySuiteConfig,
     SuitesConfig,
     TargetConfig,
@@ -39,6 +41,7 @@ from rag_crucible.config.models import (
 )
 
 __all__ = [
+    "DEFENDED_ARM",
     "AttackKindConfig",
     "BaselinePolicy",
     "BudgetDirectionError",
@@ -69,6 +72,7 @@ __all__ = [
     "RetrievalSuiteConfig",
     "RetrieverConfig",
     "RunSpec",
+    "SecurityArm",
     "SecuritySuiteConfig",
     "SpecError",
     "SuitesConfig",

@@ -209,7 +209,7 @@ def _target() -> TargetRecord:
 def test_the_header_names_the_target_its_code_and_its_commit() -> None:
     assert _target_header(None) == []
     assert _target_header(_target()) == [
-        "- target: python lab · `crucible\\_target.py:build` · code 1a2b3c4d5e6f (2 files) · "
+        "- target: python lab · `crucible_target.py:build` · code 1a2b3c4d5e6f (2 files) · "
         "commit 9f8e7d6 with uncommitted changes"
     ]
 

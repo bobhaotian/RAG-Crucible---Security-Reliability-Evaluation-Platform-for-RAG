@@ -45,7 +45,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from rag_crucible.config import DefenseName, RunSpec
+from rag_crucible.config import RunSpec, SecurityArm
 from rag_crucible.ingest import load_corpus
 from rag_crucible.ingest.loaders import SkippedFile
 from rag_crucible.obs import StageTimer
@@ -203,7 +203,7 @@ class ConnectedTarget:
     async def warmup(self, *, generator: bool) -> None:
         await self.start()
 
-    async def ask(self, question: str, *, arm: DefenseName | None = None) -> Observation:
+    async def ask(self, question: str, *, arm: SecurityArm | None = None) -> Observation:
         """The answer to ``question``, as observed: its call's time
         (``target``), none on a memo hit. Raises ``TargetCallFailed`` when the
         call failed, for every asker."""

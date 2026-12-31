@@ -16,6 +16,9 @@ from rag_crucible.config import MissingQuestionsError, RunSpec, SpecError, load_
 from rag_crucible.config.models import (
     CHUNKER_WITH_CONNECTED,
     CHUNKER_WITH_TARGET,
+    DEFENDED_ARMS,
+    DEFENDED_WITHOUT_SECURITY,
+    DEFENDED_WITHOUT_TARGET,
     INDEX_WITH_CONNECTED,
     INDEX_WITH_TARGET,
     NO_NONE_ARM,
@@ -110,6 +113,56 @@ def test_a_target_spec_must_keep_the_none_arm() -> None:
     with pytest.raises(ValidationError) as caught:
         RunSpec.model_validate(raw)
     assert NO_NONE_ARM in str(caught.value)
+
+
+def test_a_second_version_sets_the_two_arms_it_is_compared_under() -> None:
+    raw = _lab(target={"build": "x.py:build", "defended": "x.py:build_defended"})
+    raw["suites"]["security"] = {}
+    security = RunSpec.model_validate(raw).suites.security  # type: ignore[union-attr]
+    assert security is not None and security.defenses == ("none", "defended")
+
+
+@pytest.mark.parametrize(
+    "defenses",
+    [
+        ["none"],
+        ["defended"],
+        ["defended", "none"],
+        ["none", "defended", "defended"],
+        ["none", "defended", "prompt_isolation"],
+    ],
+)
+def test_a_second_version_is_compared_with_the_first_and_nothing_else(defenses: list[str]) -> None:
+    raw = _lab(target={"build": "x.py:build", "defended": "x.py:build_defended"})
+    raw["suites"]["security"] = {"defenses": defenses}
+    with pytest.raises(ValidationError) as caught:
+        RunSpec.model_validate(raw)
+    assert DEFENDED_ARMS in str(caught.value)
+
+
+def test_a_second_version_needs_the_security_suite() -> None:
+    raw = _lab(target={"build": "x.py:build", "defended": "x.py:build_defended"})
+    raw["suites"].pop("security", None)
+    with pytest.raises(ValidationError) as caught:
+        RunSpec.model_validate(raw)
+    assert DEFENDED_WITHOUT_SECURITY in str(caught.value)
+
+
+@pytest.mark.parametrize("raw", [_lab(), _managed()], ids=["lab", "managed"])
+def test_the_defended_arm_needs_a_second_version(raw: dict[str, Any]) -> None:
+    raw["suites"]["security"] = {"defenses": ["none", "defended"]}
+    with pytest.raises(ValidationError) as caught:
+        RunSpec.model_validate(raw)
+    assert DEFENDED_WITHOUT_TARGET in str(caught.value)
+
+
+@pytest.mark.parametrize("key", ["answer", "url"])
+def test_a_connected_target_has_no_second_version(key: str) -> None:
+    raw = _lab()
+    ref = "x.py:ask" if key == "answer" else "http://localhost:8000/ask"
+    raw["target"] = {key: ref, "defended": "x.py:build_defended"}
+    with pytest.raises(ValidationError, match=r"target\.defended is a second build\(\)"):
+        RunSpec.model_validate(raw)
 
 
 @pytest.mark.parametrize("key", ["method", "headers", "params", "body", "response", "retries"])

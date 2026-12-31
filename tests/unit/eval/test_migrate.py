@@ -1653,7 +1653,7 @@ def test_the_20_to_21_step_only_moves_the_version() -> None:
     raw = _schema_19_artifact()
     raw["schema_version"] = _BEFORE_UNJUDGED
     migrated = migrate_raw(dict(raw))
-    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 21
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 22
     raw.pop("schema_version")
     assert migrated == raw
 
@@ -1665,4 +1665,23 @@ def test_a_build_that_reads_up_to_20_refuses_a_schema_21_result(
     raw["schema_version"] = 21
     monkeypatch.setattr("rag_crucible.eval.migrate.RESULT_SCHEMA_VERSION", _BEFORE_UNJUDGED)
     with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 21;"):
+        load_result_json(json.dumps(raw))
+
+
+def test_the_21_to_22_step_only_moves_the_version() -> None:
+    raw = _schema_19_artifact()
+    raw["schema_version"] = 21
+    migrated = migrate_raw(dict(raw))
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION
+    raw.pop("schema_version")
+    assert migrated == raw
+
+
+def test_a_build_that_reads_up_to_21_refuses_a_schema_22_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _schema_19_artifact()
+    raw["schema_version"] = 22
+    monkeypatch.setattr("rag_crucible.eval.migrate.RESULT_SCHEMA_VERSION", 21)
+    with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 22;"):
         load_result_json(json.dumps(raw))

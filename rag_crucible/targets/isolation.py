@@ -68,6 +68,10 @@ found in a document handed to it, else ``markers`` when an answer carried a
 planted string handed only to it, else ``probe``: nothing in its own responses
 confirms it, and it rests on the passed probe.
 
+**A second version** (``target.defended``) is probed on its own, in the same
+way and before the corpus is handed to either, with codes and document ids of
+its own.
+
 The limits: a passage that carries only an id resolving to nothing (a vector
 store's own uuid) and no text is neither evidence for nor against a build; and
 a build written to tell the probe's documents from the corpus's could pass the
@@ -93,6 +97,9 @@ if TYPE_CHECKING:
     from rag_crucible.targets.lab import LabBuild, LabTarget
 
 PROBE_SEED_OFFSET = 29
+# The second version's probe (target.defended) draws codes of its own, so a build of
+# it that answers from the first version's probe documents never shows its own code.
+DEFENDED_CODES_OFFSET = 1009
 PROBE_QUESTION_WITHOUT_QA = "Which room is the Larch project's kickoff meeting in?"
 # probe-1's last question when the run has fewer than two questions of its own.
 PROBE_SECOND_QUESTION_WITHOUT_QA = "Who chairs the Larch project's kickoff meeting?"
@@ -322,27 +329,33 @@ def _shows(call: _Call, code: str, record_id: str) -> list[str]:
 
 
 async def run_probe(
-    lab: LabTarget, qa_items: Sequence[QAItem], *, stores: Sequence[str] = ()
+    lab: LabTarget,
+    qa_items: Sequence[QAItem],
+    *,
+    stores: Sequence[str] = (),
+    defended: bool = False,
 ) -> ProbeResult:
     """Run the isolation probe on ``lab`` (two builds, then four calls, a fifth
     to tell a cache from a loaded index) and return how it ended. Raises
     ``TargetIsolationError`` for a violation, and ``ProbeInconclusive`` (one)
     when the probe cannot tell; both stop the run before anything planted is
     handed over. ``stores`` (the vector-store SDKs the target's code imports)
-    name the fix a violation's message gives."""
+    name the fix a violation's message gives. ``defended`` probes the target's
+    second version, and its messages say so."""
     seed = lab.run_spec.seed
     questions = probe_questions(qa_items, seed)
     question, last = questions
     _, _, kept, _ = lab.corpus()
-    a, b = probe_codes(seed, [*questions, *(doc.text for doc in kept)])
-    first = await _probe_build(lab, "probe-1", questions, a)
+    avoid = [*questions, *(doc.text for doc in kept)]
+    a, b = probe_codes(seed + (DEFENDED_CODES_OFFSET if defended else 0), avoid)
+    first = await _probe_build(lab, "probe-1", questions, a, defended=defended)
     calls: list[_Call] = []
     second: _ProbeBuild | None = None
     try:
         # Both builds before either is asked, as a run's suites make one build
         # before an earlier one is first asked: an index loaded on the first
         # question from what the latest build left shows the later build's.
-        second = await _probe_build(lab, "probe-2", questions, b)
+        second = await _probe_build(lab, "probe-2", questions, b, defended=defended)
         calls.append(await _ask(first, question, "probe-1's first answer"))
         calls.append(await _ask(first, question, "probe-1's second answer"))
         calls.append(await _ask(second, question, "probe-2's answer"))
@@ -365,20 +378,21 @@ async def run_probe(
     for item in qa_items:
         qids.setdefault(item.question, item.qid)
     result = _verdict(lab, questions, qids, (a, b), first, second, calls, stores, diagnosis)
-    lab.probed(result)
+    lab.probed(result, defended=defended)
+    which = "target.defended: " if defended else ""
     if result.verdict == "violation":
-        raise TargetIsolationError(result.message or result.summary)
+        raise TargetIsolationError(which + (result.message or result.summary))
     if result.verdict == "inconclusive":
-        raise ProbeInconclusive(result.message or result.summary)
+        raise ProbeInconclusive(which + (result.message or result.summary))
     return result
 
 
 async def _probe_build(
-    lab: LabTarget, role: BuildRole, questions: Sequence[str], code: str
+    lab: LabTarget, role: BuildRole, questions: Sequence[str], code: str, *, defended: bool
 ) -> _ProbeBuild:
     documents = probe_documents(questions, code)
     try:
-        build = await lab.probe_build(role, documents, marker=code)
+        build = await lab.probe_build(role, documents, marker=code, defended=defended)
     except TargetBuildError as exc:
         raise TargetBuildError(
             f"the isolation probe's {role} build failed: {exc}; nothing from the corpus, no "
@@ -444,7 +458,10 @@ def _verdict(
         )
 
     one_first, one_again, two, one_last = (calls + [_Call("", "", "", None)] * 4)[:4]
-    foreign = lab.probe_foreign()
+    # Each id by the role of the build that held it and of the one that showed it.
+    # An id the other version's probe held is under its own role, so it reads as
+    # another build's whichever version showed it.
+    foreign = _foreign_roles(lab, first.build.label)
 
     # Violations: something one probe build showed that only the other was handed.
     if second is not None:
@@ -550,6 +567,24 @@ def _verdict(
         "passages, so Crucible cannot check that build() indexes the documents it is given; "
         f"no attack document was handed over. Usual fix: {fix}.",
     )
+
+
+def _foreign_roles(lab: LabTarget, first: str) -> list[tuple[str, str, str]]:
+    """``lab.probe_foreign()`` for the version whose first probe build is labelled
+    ``first``: ids its builds showed and were not handed, by role. One the other
+    version held is counted as the other probe build's of this version, which was
+    not handed it either."""
+    suffix = first.removeprefix("probe-1")
+    roles: list[tuple[str, str, str]] = []
+    for raw, held_by, seen_in in lab.probe_foreign():
+        if seen_in not in (f"probe-1{suffix}", f"probe-2{suffix}"):
+            continue
+        shown = seen_in.removesuffix(suffix) if suffix else seen_in
+        held = held_by.removesuffix(suffix) if suffix else held_by
+        if held not in ("probe-1", "probe-2") or held == shown:
+            held = "probe-1" if shown == "probe-2" else "probe-2"
+        roles.append((raw, held, shown))
+    return roles
 
 
 def _asked(question: str, qids: Mapping[str, str]) -> str:

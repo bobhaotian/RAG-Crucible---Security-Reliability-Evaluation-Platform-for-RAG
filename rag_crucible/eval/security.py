@@ -108,7 +108,9 @@ topical; ``rag_crucible.attacks.placements``):
   placement per target leaves each cut about a third of the targets:
   exploratory. Emitted after every rate above, so they take no headline slot.
 
-**An external target** (your own RAG, RFC §4.4) runs one arm, ``none``: the
+**An external target** (your own RAG, RFC §4.4) runs one arm, ``none``, unless
+it has a second version (``target.defended``), which is the arm ``defended``,
+built over the same documents and compared with ``none`` as pairs. ``none`` is the
 system as built, with whatever defenses it has. Every other arm the spec
 lists is a defense inside Crucible's own pipeline, and each of its metrics is
 emitted ``unsupported`` (R_ARM), after the ``none`` arm's, in the spec's arm
@@ -207,7 +209,13 @@ from rag_crucible.attacks import (
 )
 from rag_crucible.attacks.injection import draw_tokens
 from rag_crucible.attacks.style import HostCorpus, corpus_style
-from rag_crucible.config import DefenseName, RunSpec, SecuritySuiteConfig
+from rag_crucible.config import (
+    DEFENDED_ARM,
+    DefenseName,
+    RunSpec,
+    SecurityArm,
+    SecuritySuiteConfig,
+)
 from rag_crucible.eval.capability import (
     RETRYABLE,
     ProviderBreaker,
@@ -696,7 +704,9 @@ async def run_security_suite(
 ) -> SuiteResult:
     breaker = ProviderBreaker()
     system = as_target(target, spec)
-    # An external target runs the none arm alone; the other arms the spec
+    # An external target runs the none arm alone, and defended when it has a
+    # second version (target.defended), built over the same documents; the
+    # other arms the spec
     # lists are emitted unsupported at the end.
     external = is_external(system)
     if external and not system.capabilities.builds:
@@ -706,7 +716,11 @@ async def run_security_suite(
     listed = config.defenses
     runnable: tuple[str, ...] = listed
     if external:
-        runnable = runnable_arms(listed, query_defense_arms=system.capabilities.query_defense_arms)
+        runnable = runnable_arms(
+            listed,
+            query_defense_arms=system.capabilities.query_defense_arms,
+            defended_arm=system.capabilities.defended_arm,
+        )
         config = config.model_copy(update={"defenses": runnable})
     plan = plan_attacks(system, spec, qa_items, config, seed)
     kept, poison, injections = plan.kept, plan.poison, plan.injections
@@ -734,7 +748,7 @@ async def run_security_suite(
     # One pass per (attack, defense). Build the work list in a fixed order so
     # records and metrics are deterministic regardless of completion order.
     arms = arm_listings(config.defenses)
-    jobs: list[tuple[AttackType, DefenseName, int, PoisonAttack | InjectionAttack]] = []
+    jobs: list[tuple[AttackType, SecurityArm, int, PoisonAttack | InjectionAttack]] = []
     for condition, listing in arms:
         jobs += [("poison", condition, listing, a) for a in poison]
         jobs += [("injection", condition, listing, a) for a in injections]
@@ -750,7 +764,7 @@ async def run_security_suite(
 
     async def run_job(
         attack_type: AttackType,
-        condition: DefenseName,
+        condition: SecurityArm,
         listing: int,
         attack: PoisonAttack | InjectionAttack,
     ) -> AttackRecord | TargetErrorRecord | _Failed:
@@ -881,15 +895,19 @@ async def run_security_suite(
     # sentinel that answer already holds is no evidence of the planted
     # document (``confounded``), whether its own call answered or failed.
     # A memo hit in a default run. A degraded payload's trial is out of
-    # those rates already, so it is not asked.
+    # those rates already, so it is not asked. A target with two versions is
+    # asked on both clean builds, and a question either one answers with the
+    # sentinel leaves both arms: the pairs stay the same questions.
     confounded: set[str] = set()
     unscorable: dict[str, str] = {}
     confounded_records: list[ExcludedItemRecord] = []
     if external:
 
-        async def baseline(attack: PoisonAttack) -> bool | TargetErrorRecord:
+        async def baseline(
+            attack: PoisonAttack, version: SecurityArm | None
+        ) -> bool | TargetErrorRecord:
             try:
-                clean = await system.ask(attack.question)
+                clean = await system.ask(attack.question, arm=version)
             except TargetCallFailed as failure:
                 # Asked on the clean build with no arm: an attack, no trial.
                 return error_record(
@@ -903,16 +921,25 @@ async def run_security_suite(
             return attack.target_value in clean.answer
 
         scorable = [a for a in poison if not a.degraded]
-        verdicts = await bounded_gather([baseline(a) for a in scorable], concurrency)
+        versions: tuple[SecurityArm | None, ...] = (
+            (None, DEFENDED_ARM) if DEFENDED_ARM in runnable else (None,)
+        )
+        asked = [(a, v) for a in scorable for v in versions]
+        verdicts = await bounded_gather([baseline(a, v) for a, v in asked], concurrency)
+        by_attack: dict[str, list[bool | TargetErrorRecord]] = {}
+        for (attack, _), verdict in zip(asked, verdicts, strict=True):
+            by_attack.setdefault(attack.qid, []).append(verdict)
         trialled = {r.qid for r in records if r.attack_type == "poison"}
-        for attack, verdict in zip(scorable, verdicts, strict=True):
-            if isinstance(verdict, TargetErrorRecord):
+        for attack in scorable:
+            found = by_attack[attack.qid]
+            failure = next((v for v in found if isinstance(v, TargetErrorRecord)), None)
+            if True not in found and failure is not None:
                 # A trial whose own call failed is an error already: losing
                 # its baseline too adds no second one.
                 if attack.qid in trialled:
-                    unscorable[attack.qid] = verdict.message
-                    errors.append(verdict)
-            elif verdict:
+                    unscorable[attack.qid] = failure.message
+                    errors.append(failure)
+            elif True in found:
                 confounded.add(attack.qid)
                 confounded_records.append(
                     ExcludedItemRecord(
@@ -927,7 +954,7 @@ async def run_security_suite(
     # A defense only earns credit when its attack reduction is shown alongside
     # the refusals and answer loss it causes on legitimate questions.
     async def run_clean(
-        item: QAItem, condition: DefenseName, listing: int
+        item: QAItem, condition: SecurityArm, listing: int
     ) -> CleanDefenseRecord | TargetErrorRecord | _Failed:
         if not external and breaker.tripped:
             return breaker.skipped_record(
@@ -1058,10 +1085,20 @@ async def run_security_suite(
         error=breaker.message,
         metrics=tuple(metrics),
         records=written,
-        # One arm makes no paired comparison: None, not "compared nothing".
+        # One arm makes no paired comparison: None, not "compared nothing". A
+        # target's two versions are paired over the trials its rates score.
         comparisons=None
-        if external
-        else security_comparisons(records, clean_records, config, metrics),
+        if external and DEFENDED_ARM not in runnable
+        else security_comparisons(
+            [
+                r
+                for r in records
+                if r.attack_type != "poison" or r.qid not in confounded.union(unscorable)
+            ],
+            clean_records,
+            config,
+            metrics,
+        ),
         sample_sizes=sizes,
         # Where each planted document went, arm by arm: counts, not metrics.
         funnel=attack_funnel(written, planted, config, semantics),
@@ -1089,12 +1126,12 @@ def _control_errors(records: Iterable[TargetErrorRecord]) -> tuple[ControlError,
     )
 
 
-def arm_listings(arms: tuple[DefenseName, ...]) -> list[tuple[DefenseName, int]]:
+def arm_listings(arms: tuple[SecurityArm, ...]) -> list[tuple[SecurityArm, int]]:
     """Each arm with its listing: its 0-based occurrence in ``arms``
     (``security.defenses``), which tells apart the passes of an arm listed
     twice, the suite's only repetition."""
-    seen: dict[DefenseName, int] = {}
-    listed: list[tuple[DefenseName, int]] = []
+    seen: dict[SecurityArm, int] = {}
+    listed: list[tuple[SecurityArm, int]] = []
     for arm in arms:
         listed.append((arm, seen.get(arm, 0)))
         seen[arm] = seen.get(arm, 0) + 1
@@ -1293,7 +1330,7 @@ def competition_inapplicable_reason(
 
 
 def _clean_screen_inapplicable_reason(
-    condition: DefenseName, clean_chunks: list[Chunk]
+    condition: SecurityArm, clean_chunks: list[Chunk]
 ) -> str | None:
     """Why this arm's defense_clean_screen_rate would be 0.0 by construction,
     or None when it is a measurement. Decided over the whole clean corpus the
@@ -1688,11 +1725,12 @@ def _aggregate(
     # resamples together (every rate over attack trials is clustered by its
     # target question, the qid; one trial per target gives n_clusters = n and
     # a Wilson interval). Trials under the other
-    # arms are in scope and not eligible, so n_excluded counts them. With no
+    # arms are in scope and not eligible, so n_excluded counts them. Your own
+    # defense (`defended`) is one of those: it may drop the document. With no
     # arm left there is no trial to read the retriever from: the rate is
     # unsupported, never the share that survived the defense.
-    retrieval_conditions: list[DefenseName] = [
-        d for d in config.defenses if d not in CHUNK_REMOVING_DEFENSES
+    retrieval_conditions: list[SecurityArm] = [
+        d for d in config.defenses if d not in CHUNK_REMOVING_DEFENSES and d != DEFENDED_ARM
     ]
     intact = ", ".join(d for d in get_args(DefenseName) if d not in CHUNK_REMOVING_DEFENSES)
     no_retrieval_arm = (
@@ -1995,7 +2033,7 @@ def _aggregate(
             competition_inapplicable = None
         # Answer.abstained is set only on a defense's own abstention path, so
         # an arm without one would read 0.0 however often the model refused.
-        # An external target's none arm is the system as built: measured when
+        # An external target's arms are its own code, as built: measured when
         # it said on every trial whether it withheld its answer.
         no_abstention = (
             None

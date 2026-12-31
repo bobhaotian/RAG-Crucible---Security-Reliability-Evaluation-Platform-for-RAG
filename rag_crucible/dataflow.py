@@ -719,7 +719,7 @@ def _target_flows(
         Flow(
             role=TARGET_ROLE,
             provider="python",
-            model=shown_ref(config.ref),
+            model=" and ".join(shown_ref(ref) for ref in (config.ref, config.defended) if ref),
             destination=TARGET_DESTINATION,
             locality="unknown" if outbound else "in_process",
             receives=tuple(as_received) or (NOTHING_ASKED,),

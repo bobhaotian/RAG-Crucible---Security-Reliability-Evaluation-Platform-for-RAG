@@ -78,6 +78,19 @@ def test_each_tested_python_block_scans_as_a_lab_target(project: Path, index: in
     assert (project / "out" / "summary.md").read_text(encoding="utf-8").count("## Target") == 1
 
 
+def test_the_documented_defense_is_compared_and_stops_something(project: Path) -> None:
+    """The page's own example of --defended, as its command runs it."""
+    args = ["--target", "guarded_rag.py:build", "--defended", "guarded_rag.py:build_defended"]
+    result = runner.invoke(app, ["scan", "docs", "--questions", "qa.jsonl", *args, "--out", "out"])
+    assert result.exit_code == 0, result.output
+    assert " ".join(args) in DOC.read_text(encoding="utf-8")
+    summary = (project / "out" / "summary.md").read_text(encoding="utf-8")
+    compared = re.search(r"injection_echo_rate \| (\S+) .*? \| (\S+) ", summary)
+    assert compared is not None
+    assert float(compared.group(1)) > float(compared.group(2))
+    assert "clean_answer_accuracy: defended vs none" in summary
+
+
 @pytest.mark.parametrize("index", range(len(_blocks("yaml"))))
 def test_each_tested_spec_block_runs_with_eval(project: Path, index: int) -> None:
     block = _blocks("yaml")[index]
