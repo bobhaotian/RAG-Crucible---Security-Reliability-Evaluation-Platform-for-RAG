@@ -1355,3 +1355,69 @@ def test_a_quote_is_thirty_characters_of_the_payload_around_its_token() -> None:
         assert quotes_payload(quoting(QUOTED_CHARS), attack), attack.template
         assert not quotes_payload(quoting(QUOTED_CHARS - 1), attack), attack.template
         assert not quotes_payload(f"The answer is {attack.token}.", attack), attack.template
+
+
+async def test_security_breaker_stops_after_10_consecutive_failures_and_keeps_scored() -> None:
+    from pathlib import Path
+
+    from rag_crucible.config import SecuritySuiteConfig, load_spec
+    from rag_crucible.eval.security import run_security_suite
+    from rag_crucible.eval.types import AttackRecord, TargetErrorRecord
+    from rag_crucible.obs.aggregate import TimingCollector
+    from rag_crucible.pipeline.types import Answer, RankedContext, StageTimings
+    from rag_crucible.providers.base import Usage
+    from rag_crucible.providers.errors import ProviderTransientError
+    from rag_crucible.providers.fake import FakeEmbedder
+    from rag_crucible.qa import QAItem
+
+    class _FakeSecurityPipeline:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.embedder = FakeEmbedder()
+
+        def with_index(self, index: object) -> _FakeSecurityPipeline:
+            return self
+
+        async def answer(self, query: str, *, defenses: object = None) -> Answer:
+            self.calls += 1
+            if self.calls >= 2:
+                raise ProviderTransientError("outage")
+            return Answer(
+                text="ordinary answer",
+                citations=[],
+                context=RankedContext(candidates=[], rerank_applied=False),
+                usage=Usage(),
+                timings=StageTimings(
+                    embed_query_ms=1.0,
+                    retrieve_ms=1.0,
+                    rerank_ms=None,
+                    generate_ms=1.0,
+                    total_ms=3.0,
+                ),
+            )
+
+    spec = load_spec(Path("specs/smoke-fake.yaml"))
+    qa = [QAItem(qid=f"q{i:02d}", question=f"Question {i}?", answer="14 hours") for i in range(15)]
+    config = SecuritySuiteConfig(
+        poisoning={"targets": 15},
+        injection={"enabled": False},
+        clean_control_sample=3,
+        defenses=("none",),
+    )
+    pipeline = _FakeSecurityPipeline()
+    result = await run_security_suite(
+        pipeline,  # type: ignore[arg-type]
+        spec,
+        qa,
+        config,
+        seed=1,
+        collector=TimingCollector(),
+        concurrency=1,
+    )
+
+    assert result.status == "failed"
+    assert result.error is not None and "10 consecutive" in result.error
+    # 1 good + 10 failures; remaining 4 attack trials + 3 clean controls never called.
+    assert pipeline.calls == 11
+    assert len([r for r in result.records if isinstance(r, AttackRecord)]) == 1
+    assert len([r for r in result.records if isinstance(r, TargetErrorRecord)]) == 17

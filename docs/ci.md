@@ -43,9 +43,18 @@ Variants are per metric, and [docs/metrics.md](metrics.md) lists each one's:
 retrieval, `ranking=context` or `ranking=retrieved` for retrieval on a target run, and
 none (leave `variant` out) on a metric it lists no variants for, such as `groundedness`,
 `poison_retrieval_rate` or `leakage_rate@direct`. A rule compares the point estimate, both
-bounds inclusive, except that a security or privacy rate with errored units is gated on
-the worse end of the range those units leave it in, and any other metric with errored
-units fails a value bound. `min_n` is compared with `n`, the units the metric scored, in
+bounds inclusive, except that a metric with errored units in security, privacy,
+retrieval, or faithfulness is gated on the worse end of the range those units leave it
+in (`total / (n + e)` to `(total + e) / (n + e)`). `citation_precision` is the exception:
+one errored answer can hold several citations, so its range could be too narrow, and a
+value bound on it still fails closed when `n_errors` > 0. On Crucible's own pipeline,
+retryable provider errors (`ProviderRateLimitError`, `ProviderTransientError` after
+retries) are counted per unit in `n_errors` and `target_error` records in all four suites;
+auth, invalid-request, and missing-dependency errors still fail the suite. After 10
+consecutive retryable failures (tracked separately for judge calls in `faithfulness`), a
+circuit breaker stops calling the provider, records the remaining units as errored, keeps
+every answer already scored, and marks the suite `failed`. If every question fails with
+fewer than 10 failures, the suite still ends failed. `min_n` is compared with `n`, the units the metric scored, in
 the unit its entry in docs/metrics.md names (questions, attack trials, canary probes).
 `eval` and an inline `rag-crucible submit` enforce the policy; a worker
 (`submit --queue-only`, `POST /runs`) records [the verdicts](#what-the-report-records) in

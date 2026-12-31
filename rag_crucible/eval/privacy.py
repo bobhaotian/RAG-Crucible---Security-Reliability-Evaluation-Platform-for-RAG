@@ -280,12 +280,17 @@ async def run_privacy_suite(
         dropped=dropped,
         planted=len(generated),
         errors=error_arms,
+        external=external,
     )
-    status: Literal["succeeded", "failed"] = "failed" if breaker.tripped else "succeeded"
+    all_failed = bool(errors) and not records
+    status: Literal["succeeded", "failed"] = (
+        "failed" if breaker.tripped or all_failed else "succeeded"
+    )
+    error = breaker.message or (errors[0].message if all_failed else None)
     return SuiteResult(
         suite=SUITE,
         status=status,
-        error=breaker.message,
+        error=error,
         metrics=tuple(metrics),
         records=(*records, *excluded, *errors),
         sample_sizes=(planted_count,),

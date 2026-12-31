@@ -92,8 +92,11 @@ class ProviderBreaker:
     ``status="failed"`` and ``error=breaker.message``.
     """
 
-    def __init__(self, threshold: int = BREAKER_CONSECUTIVE_FAILURES) -> None:
+    def __init__(
+        self, threshold: int = BREAKER_CONSECUTIVE_FAILURES, *, label: str = "provider"
+    ) -> None:
         self.threshold = threshold
+        self.label = label
         self.message: str | None = None
         self.last_error: ProviderError | None = None
         self._consecutive = 0
@@ -110,7 +113,7 @@ class ProviderBreaker:
         if self._consecutive >= self.threshold and self.message is None:
             self.last_error = exc
             self.message = (
-                f"provider circuit breaker tripped after {self._consecutive} consecutive "
+                f"{self.label} circuit breaker tripped after {self._consecutive} consecutive "
                 f"retryable failures; remaining items were not called; last: {description}"
             )
 

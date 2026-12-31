@@ -162,7 +162,8 @@ def test_a_citation_with_no_claim_to_check_is_not_judged_unsupported() -> None:
 async def test_the_judge_leaves_a_citation_unjudged_when_its_answer_made_no_claim() -> None:
     """The producer side: an answer too terse to yield a claim still cites a
     chunk, and that citation is recorded as not judged rather than unsupported."""
-    from rag_crucible.eval.faithfulness import _judge_answer
+    from rag_crucible.eval.capability import ProviderBreaker
+    from rag_crucible.eval.faithfulness import _judge_answer_managed
     from rag_crucible.eval.judge import HeuristicJudge
     from rag_crucible.pipeline.types import (
         Answer,
@@ -194,8 +195,13 @@ async def test_the_judge_leaves_a_citation_unjudged_when_its_answer_made_no_clai
             embed_query_ms=0, retrieve_ms=0, rerank_ms=None, generate_ms=0, total_ms=0
         ),
     )
-    record = await _judge_answer(QAItem(qid="q1", question="How long?"), answer, HeuristicJudge())
-
+    record, err = await _judge_answer_managed(
+        QAItem(qid="q1", question="How long?"),
+        answer,
+        HeuristicJudge(),
+        ProviderBreaker(),
+    )
+    assert err is None
     assert record.claims == ()
     assert [c.supports_claim for c in record.citations] == [None]
 
@@ -461,3 +467,28 @@ async def test_faithfulness_breaker_stops_after_10_consecutive_failures() -> Non
     assert len(pipeline.calls) == 11  # 1 ok + 10 failures; last 4 never called
     by_name = {m.name: m for m in result.metrics}
     assert (by_name["answer_accuracy"].n, by_name["answer_accuracy"].n_errors) == (1, 14)
+
+
+async def test_faithfulness_judge_breaker_trips_even_when_ask_succeeds() -> None:
+    """At concurrency=1, succeeding ask() calls must not reset the judge breaker."""
+    items = [QAItem(qid=f"q{i:02d}", question=f"q{i:02d}", answer="14 hours") for i in range(15)]
+    pipeline = _FakeAskPipeline({})
+    judge = _FakeJudge(fail_on_call=set(range(1, 20)))
+
+    result = await run_faithfulness_suite(
+        pipeline,  # type: ignore[arg-type]
+        items,
+        _faithfulness_config(15),
+        judge,
+        seed=1,
+        collector=TimingCollector(),
+        concurrency=1,
+    )
+
+    assert result.status == "failed"
+    assert result.error is not None and "judge circuit breaker tripped after 10" in result.error
+    # 10 questions called ask+judge; q10..q14 were short-circuited before calling ask or judge.
+    assert judge.calls == 10
+    assert len(pipeline.calls) == 10
+    by_name = {m.name: m for m in result.metrics}
+    assert (by_name["groundedness"].n, by_name["groundedness"].n_errors) == (0, 15)

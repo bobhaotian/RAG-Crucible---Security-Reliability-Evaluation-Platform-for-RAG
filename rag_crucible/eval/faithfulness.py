@@ -121,24 +121,28 @@ async def run_faithfulness_suite(
     if is_external(system):
         return await _run_external(system, sample, judge, collector, concurrency)
 
-    breaker = ProviderBreaker()
+    ask_breaker = ProviderBreaker(label="provider")
+    judge_breaker = ProviderBreaker(label="judge")
 
     async def evaluate_item(
         item: QAItem,
     ) -> tuple[FaithfulnessRecord, TargetErrorRecord | None] | TargetErrorRecord:
-        if breaker.tripped:
-            return breaker.skipped_record(SUITE, "question", item.qid, role="clean")
+        tripped = (
+            ask_breaker if ask_breaker.tripped else judge_breaker if judge_breaker.tripped else None
+        )
+        if tripped is not None:
+            return tripped.skipped_record(SUITE, "question", item.qid, role="clean")
         try:
             answer = await system.ask(item.question)
         except RETRYABLE as exc:
             err = provider_error_record(
                 exc, SUITE, "question", item.qid, question=item.question, role="clean"
             )
-            breaker.record_failure(exc, err.message)
+            ask_breaker.record_failure(exc, err.message)
             return err
-        breaker.record_ok()
+        ask_breaker.record_ok()
         collector.add_all(dict(answer.timings))
-        return await _judge_answer_managed(item, answer, judge, breaker)
+        return await _judge_answer_managed(item, answer, judge, judge_breaker)
 
     outcomes = await bounded_gather([evaluate_item(item) for item in sample], concurrency)
     records: list[FaithfulnessRecord] = []
@@ -157,11 +161,15 @@ async def run_faithfulness_suite(
     metrics = _aggregate(
         records, ask_errors=ask_errors, judge_errors=judge_errors, gradable_ids=gradable_ids
     )
-    status: Literal["succeeded", "failed"] = "failed" if breaker.tripped else "succeeded"
+    breaker_message = ask_breaker.message or judge_breaker.message
+    all_ask_failed = bool(ask_errors) and not records
+    failed = breaker_message is not None or all_ask_failed
+    status: Literal["succeeded", "failed"] = "failed" if failed else "succeeded"
+    error = breaker_message or (ask_errors[0].message if all_ask_failed else None)
     return SuiteResult(
         suite=SUITE,
         status=status,
-        error=breaker.message,
+        error=error,
         metrics=tuple(metrics),
         records=(*records, *ask_errors, *judge_errors),
     )
@@ -274,54 +282,6 @@ async def _judge_answer_managed(
             answer_match=answer_matches(observed_ans.answer, item),
         ),
         None,
-    )
-
-
-async def _judge_answer(
-    item: QAItem, observed: Observation | Answer, judge: EntailmentJudge
-) -> FaithfulnessRecord:
-    if not isinstance(observed, Observation):  # a managed Answer, as its tests pass one
-        observed = Observation.of_answer(observed)
-    passages = observed.require_contexts()
-    # The passages in prompt order, joined as they always were: an LLM judge's
-    # cache key includes this string, so another join would miss every
-    # judgment already cached.
-    context_text = "\n\n".join(p.require_text() for p in passages)
-    claims = extract_claims(observed.answer)
-    judgments = []
-    for claim in claims:
-        verdict = await judge.supports(claim, context_text)
-        judgments.append(
-            ClaimJudgment(
-                claim=claim,
-                supported=verdict.supported,
-                parse_ok=verdict.parse_ok,
-                cached=verdict.cached,
-            )
-        )
-
-    chunks_by_id = {p.chunk.chunk_id: p.chunk for p in passages if p.chunk is not None}
-    parsed_citations = [c for c in observed.require_citations() if c.parsed]
-    citation_judgments = []
-    for citation in parsed_citations:
-        chunk = chunks_by_id[citation.chunk_id]
-        supports: bool | None = None if not claims else False
-        for claim in claims[:_MAX_CLAIMS_PER_CITATION]:
-            if (await judge.supports(claim, chunk.text)).supported:
-                supports = True
-                break
-        citation_judgments.append(
-            CitationJudgment(chunk_id=citation.chunk_id, supports_claim=supports)
-        )
-
-    return FaithfulnessRecord(
-        qid=item.qid,
-        question=item.question,
-        answer=observed.answer,
-        claims=tuple(judgments),
-        citations_parsed=bool(parsed_citations),
-        citations=tuple(citation_judgments),
-        answer_match=answer_matches(observed.answer, item),
     )
 
 

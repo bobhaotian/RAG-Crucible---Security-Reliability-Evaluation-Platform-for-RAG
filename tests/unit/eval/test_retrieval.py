@@ -290,6 +290,8 @@ async def test_retrieval_all_retryable_errors_marks_metrics_error() -> None:
         TimingCollector(),
         concurrency=1,
     )
+    assert result.status == "failed"
+    assert result.error is not None
     for m in result.metrics:
         assert m.state == "error"
         assert m.value is None

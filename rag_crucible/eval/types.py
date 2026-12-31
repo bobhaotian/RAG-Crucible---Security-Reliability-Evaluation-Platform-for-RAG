@@ -176,7 +176,10 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #       (EvalRunResult.policy_verdicts: GateVerdict, PolicyVerdicts), written
 #       only when recorded; an older result reads it as None, whatever policy
 #       its spec holds
-RESULT_SCHEMA_VERSION = 20
+#  21 — FaithfulnessRecord gains optional unjudged (True when a retryable judge
+#       error left the answer unjudged), omitted when unset; managed retrieval,
+#       faithfulness and privacy metrics also write n_errors (0 when none failed)
+RESULT_SCHEMA_VERSION = 21
 
 
 class _Unrecorded(enum.Enum):
@@ -470,7 +473,7 @@ class FaithfulnessRecord(StrictModel):
     # (Response.contexts not None). Absent on a managed record, whose pipeline
     # always does (result schema 14).
     contexts_reported: bool | None = None
-    # True when a retryable provider error failed any judge call for this answer:
+    # True when a retryable provider error failed any judge call for this answer (result schema 21):
     # the answer itself is kept (answer_accuracy / citation_parse_rate still score
     # it), while judge-dependent metrics leave it out and count it in n_errors.
     unjudged: bool | None = None

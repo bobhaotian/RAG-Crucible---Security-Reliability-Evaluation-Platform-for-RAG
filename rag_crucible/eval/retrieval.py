@@ -239,11 +239,15 @@ async def run_retrieval_suite(
     elif no_reranker:
         metrics += _no_rerank_on(config)
 
-    status: Literal["succeeded", "failed"] = "failed" if breaker.tripped else "succeeded"
+    all_failed = bool(errors) and not records
+    status: Literal["succeeded", "failed"] = (
+        "failed" if breaker.tripped or all_failed else "succeeded"
+    )
+    error = breaker.message or (errors[0].message if all_failed else None)
     return SuiteResult(
         suite=SUITE,
         status=status,
-        error=breaker.message,
+        error=error,
         metrics=tuple(metrics),
         records=(*records, *left_out, *errors),
     )
