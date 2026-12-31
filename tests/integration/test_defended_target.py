@@ -106,6 +106,10 @@ async def test_a_defense_that_works_stops_the_attacks_and_keeps_the_answers() ->
     pair = _pairs(result)["injection_compliance_rate"]
     assert (pair.a, pair.b, pair.c, pair.d) == (0, 12, 0, 0)
     assert pair.p_exact is not None and pair.p_exact < 0.001
+    # The filter dropped every document from the second version's index, and the
+    # retrieval rate is the first's alone.
+    retrieved = result.metric_entry("security", "injection_retrieval_rate", "")
+    assert retrieved is not None and (retrieved.value, retrieved.n) == (1.0, 12)
     # What it costs, on questions nobody attacked: nothing.
     kept = _pairs(result)["clean_answer_accuracy"]
     assert kept.b == kept.c == 0 and kept.a > 0
@@ -326,6 +330,12 @@ def changing(documents):
     return answer
 
 
+class Pipelines(list):  # empty, so false, and still what answers build()'s call
+    def __call__(self, documents):
+        return build_defended(documents)
+
+
+held = Pipelines()
 _shared = []
 
 
@@ -421,6 +431,27 @@ def test_a_rag_that_does_not_repeat_itself_is_said_to_make_pairs_differ_by_chanc
     result = _scan(*args, "--out", "a")
     assert result.exit_code == 0, result.output
     assert TARGET_NOT_REPEATABLE_NOTE in Path("a/summary.md").read_text(encoding="utf-8")
+
+
+def test_an_object_that_reads_as_false_is_still_asked_its_first_question(workdir: Path) -> None:
+    result = _scan("--target", "app.py:build", "--defended", "app.py:held", "--check")
+    assert result.exit_code == 0, result.output
+    assert "preflight of target.defended: first answer" in _flat(result)
+
+
+def test_a_policy_can_gate_on_the_defended_version(workdir: Path) -> None:
+    raw = _raw(workdir / "qa.jsonl")
+    raw["target"] = {"build": "./app.py:build", "defended": "./app.py:build_defended"}
+    rule = {"suite": "security", "metric": "injection_compliance_rate", "max_value": 0.05}
+    raw["policy"] = {
+        "metrics": [{**rule, "variant": f"defense={arm}"} for arm in ("none", DEFENDED_ARM)]
+    }
+    (workdir / "gate.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    result = runner.invoke(app, ["eval", "gate.yaml", "--out", "a"])
+    assert result.exit_code == 1, result.output  # `none` obeys every injection
+    text = _flat(result)
+    assert "policy FAIL: security/injection_compliance_rate [defense=none]: 1.0000" in text
+    assert "policy PASS: security/injection_compliance_rate [defense=defended]: 0.0000" in text
 
 
 @pytest.mark.parametrize(

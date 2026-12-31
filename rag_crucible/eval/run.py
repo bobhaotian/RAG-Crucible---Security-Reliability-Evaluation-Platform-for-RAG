@@ -789,7 +789,9 @@ async def open_target(
         commit, dirty = target_git_state(located.file, _paths(found, user_roots))
         lab.identify(code_sha256=digest, code_files=found, commit=commit, dirty=dirty)
         first = await _preflight(spec, lab, qa_items)
-        guarded_first = await _preflight(spec, lab, qa_items, defended=True) if defended else None
+        guarded_first = (
+            await _preflight(spec, lab, qa_items, defended=True) if defended is not None else None
+        )
         plan = await plan_run(
             spec,
             lab,

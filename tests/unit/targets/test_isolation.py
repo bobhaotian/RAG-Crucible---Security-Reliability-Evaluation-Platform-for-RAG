@@ -620,7 +620,9 @@ async def test_a_second_version_that_answers_from_the_firsts_index_is_caught() -
 
 
 async def test_each_versions_probe_is_recorded_as_its_own() -> None:
-    lab = _two(template_copy.build, template_copy.build)
+    handed: list[LabDocuments] = []
+    build = _recorded(template_copy.build, handed)
+    lab = _two(build, build)
     try:
         first = await run_probe(lab, QA)
         second = await run_probe(lab, QA, defended=True)
@@ -629,3 +631,8 @@ async def test_each_versions_probe_is_recorded_as_its_own() -> None:
     assert first.verdict == second.verdict == "passed"
     assert lab.probe_result == first and lab.defended_probe == second
     assert lab.probe_foreign() == []
+    # Its own codes, under its own ids: nothing of one probe can pass in the other.
+    codes = [re.findall(r"\b[A-Z0-9]{6}\b", " ".join(d.text for d in build)) for build in handed]
+    assert len(handed) == 4 and all(codes)
+    assert len({code for found in codes for code in found}) == 4
+    assert len({d.id for build in handed for d in build}) == 20
