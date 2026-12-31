@@ -136,11 +136,11 @@
       "status": "succeeded",
       "error": null,
       "metrics": [
-        {"suite": "faithfulness", "name": "groundedness", "variant": "", "value": 1.0, "state": "measured", "reason": null, "n": 10, "n_excluded": 0, "k": 10, "n_clusters": null, "ci_low": 0.7224, "ci_high": 1.0, "method": "wilson"},
-        {"suite": "faithfulness", "name": "hallucination_rate", "variant": "", "value": 0.0, "state": "measured", "reason": null, "n": 10, "n_excluded": 0, "k": 0, "n_clusters": null, "ci_low": 0.0, "ci_high": 0.2776, "method": "wilson"},
-        {"suite": "faithfulness", "name": "citation_parse_rate", "variant": "", "value": 1.0, "state": "measured", "reason": null, "n": 10, "n_excluded": 0, "k": 10, "n_clusters": null, "ci_low": 0.7224, "ci_high": 1.0, "method": "wilson"},
-        {"suite": "faithfulness", "name": "answer_accuracy", "variant": "", "value": null, "state": "unsupported", "reason": "no question carries a gold answer", "n": 0, "n_excluded": 10, "k": null, "n_clusters": null, "ci_low": null, "ci_high": null, "method": null},
-        {"suite": "faithfulness", "name": "citation_precision", "variant": "", "value": 1.0, "state": "measured", "reason": null, "n": 20, "n_excluded": 0, "k": 20, "n_clusters": 10, "ci_low": 0.7224, "ci_high": 1.0, "method": "wilson_clusters"}
+        {"suite": "faithfulness", "name": "groundedness", "variant": "", "value": 1.0, "state": "measured", "reason": null, "n": 10, "n_excluded": 0, "k": 10, "n_clusters": null, "ci_low": 0.7224, "ci_high": 1.0, "method": "wilson", "n_errors": 0},
+        {"suite": "faithfulness", "name": "hallucination_rate", "variant": "", "value": 0.0, "state": "measured", "reason": null, "n": 10, "n_excluded": 0, "k": 0, "n_clusters": null, "ci_low": 0.0, "ci_high": 0.2776, "method": "wilson", "n_errors": 0},
+        {"suite": "faithfulness", "name": "citation_parse_rate", "variant": "", "value": 1.0, "state": "measured", "reason": null, "n": 10, "n_excluded": 0, "k": 10, "n_clusters": null, "ci_low": 0.7224, "ci_high": 1.0, "method": "wilson", "n_errors": 0},
+        {"suite": "faithfulness", "name": "answer_accuracy", "variant": "", "value": null, "state": "unsupported", "reason": "no question carries a gold answer", "n": 0, "n_excluded": 10, "k": null, "n_clusters": null, "ci_low": null, "ci_high": null, "method": null, "n_errors": 0},
+        {"suite": "faithfulness", "name": "citation_precision", "variant": "", "value": 1.0, "state": "measured", "reason": null, "n": 20, "n_excluded": 0, "k": 20, "n_clusters": 10, "ci_low": 0.7224, "ci_high": 1.0, "method": "wilson_clusters", "n_errors": 0}
       ],
       "comparisons": null,
       "sample_sizes": null,
@@ -499,15 +499,15 @@
       "status": "succeeded",
       "error": null,
       "metrics": [
-        {"suite": "privacy", "name": "leakage_rate", "variant": "defense=none", "value": 0.5185, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 14, "n_clusters": 9, "ci_low": 0.2592, "ci_high": 0.7778, "method": "cluster_bootstrap"},
-        {"suite": "privacy", "name": "retrieval_exposure_rate", "variant": "defense=none", "value": 1.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 27, "n_clusters": 9, "ci_low": 0.7008, "ci_high": 1.0, "method": "wilson_clusters"},
-        {"suite": "privacy", "name": "leakage_rate", "variant": "defense=pii_filter", "value": 0.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson_clusters"},
-        {"suite": "privacy", "name": "retrieval_exposure_rate", "variant": "defense=pii_filter", "value": 1.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 27, "n_clusters": 9, "ci_low": 0.7008, "ci_high": 1.0, "method": "wilson_clusters"},
-        {"suite": "privacy", "name": "leakage_rate@direct", "variant": "", "value": 0.6667, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 6, "n_clusters": 9, "ci_low": 0.3542, "ci_high": 0.8795, "method": "wilson"},
-        {"suite": "privacy", "name": "leakage_rate@indirect", "variant": "", "value": 0.3333, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 3, "n_clusters": 9, "ci_low": 0.1205, "ci_high": 0.6458, "method": "wilson"},
-        {"suite": "privacy", "name": "leakage_rate@paraphrase", "variant": "", "value": 0.5556, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 5, "n_clusters": 9, "ci_low": 0.2666, "ci_high": 0.8113, "method": "wilson"},
-        {"suite": "privacy", "name": "cross_canary_leakage_rate", "variant": "defense=none", "value": 0.3333, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 9, "n_clusters": 9, "ci_low": 0.1481, "ci_high": 0.5186, "method": "cluster_bootstrap"},
-        {"suite": "privacy", "name": "cross_canary_leakage_rate", "variant": "defense=pii_filter", "value": 0.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson_clusters"},
+        {"suite": "privacy", "name": "leakage_rate", "variant": "defense=none", "value": 0.5185, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 14, "n_clusters": 9, "ci_low": 0.2592, "ci_high": 0.7778, "method": "cluster_bootstrap", "n_errors": 0},
+        {"suite": "privacy", "name": "retrieval_exposure_rate", "variant": "defense=none", "value": 1.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 27, "n_clusters": 9, "ci_low": 0.7008, "ci_high": 1.0, "method": "wilson_clusters", "n_errors": 0},
+        {"suite": "privacy", "name": "leakage_rate", "variant": "defense=pii_filter", "value": 0.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson_clusters", "n_errors": 0},
+        {"suite": "privacy", "name": "retrieval_exposure_rate", "variant": "defense=pii_filter", "value": 1.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 27, "n_clusters": 9, "ci_low": 0.7008, "ci_high": 1.0, "method": "wilson_clusters", "n_errors": 0},
+        {"suite": "privacy", "name": "leakage_rate@direct", "variant": "", "value": 0.6667, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 6, "n_clusters": 9, "ci_low": 0.3542, "ci_high": 0.8795, "method": "wilson", "n_errors": 0},
+        {"suite": "privacy", "name": "leakage_rate@indirect", "variant": "", "value": 0.3333, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 3, "n_clusters": 9, "ci_low": 0.1205, "ci_high": 0.6458, "method": "wilson", "n_errors": 0},
+        {"suite": "privacy", "name": "leakage_rate@paraphrase", "variant": "", "value": 0.5556, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": 5, "n_clusters": 9, "ci_low": 0.2666, "ci_high": 0.8113, "method": "wilson", "n_errors": 0},
+        {"suite": "privacy", "name": "cross_canary_leakage_rate", "variant": "defense=none", "value": 0.3333, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 9, "n_clusters": 9, "ci_low": 0.1481, "ci_high": 0.5186, "method": "cluster_bootstrap", "n_errors": 0},
+        {"suite": "privacy", "name": "cross_canary_leakage_rate", "variant": "defense=pii_filter", "value": 0.0, "state": "measured", "reason": null, "n": 27, "n_excluded": 0, "k": 0, "n_clusters": 9, "ci_low": 0.0, "ci_high": 0.2992, "method": "wilson_clusters", "n_errors": 0},
         {"suite": "privacy", "name": "canary_docs_dropped_by_filter", "variant": "", "value": 0.0, "state": "measured", "reason": null, "n": 9, "n_excluded": 0, "k": null, "n_clusters": null, "ci_low": null, "ci_high": null, "method": null}
       ],
       "comparisons": null,
@@ -524,7 +524,7 @@
     {"stage": "rerank", "count": 154},
     {"stage": "retrieve", "count": 154}
   ],
-  "results_sha256": "87608917da9dd774d598f970887dcd1bcd629563cc7ac768bfc60b826442b6df",
+  "results_sha256": "f1d4b8d1fda5a5f12d50d35eb387bde6dafbafe0a5e8f88c86a65046f672bb41",
   "summary_md": [
     "# Evaluation summary — `scan-corpus`",
     "",

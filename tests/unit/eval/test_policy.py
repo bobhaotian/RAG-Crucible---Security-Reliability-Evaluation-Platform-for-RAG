@@ -26,6 +26,7 @@ from rag_crucible.eval.policy import (
     judge_policy,
     with_verdicts,
 )
+from rag_crucible.eval.report import error_bounds
 from rag_crucible.eval.retention import retained
 from rag_crucible.eval.types import EvalRunResult, GateVerdict, Metric, PolicyVerdicts
 
@@ -263,14 +264,14 @@ def test_a_rate_with_errored_units_is_gated_on_its_low_end_for_min_value() -> No
     )
 
 
-def test_another_suites_metric_with_errored_units_fails_a_value_bound_closed() -> None:
-    """Its report gives it no range over the errored units, so a value bound
-    fails closed; a min_n alone still reads the units it scored."""
-    metric = _rate("retrieval", "recall@1", 4, 4, variant="ranking=context", n_errors=3)
+def test_citation_precision_with_errored_units_fails_a_value_bound_closed() -> None:
+    """citation_precision counts citations, not answers: one errored answer can
+    hold several citations, so a value bound fails closed; min_n still reads n."""
+    metric = _rate("faithfulness", "citation_precision", 4, 4, variant="", n_errors=3)
 
     assert _gate(metric, min_value=0.0) == (
         False,
-        "retrieval/recall@1 [ranking=context]: 1.0000 (4/4, 3 errored); "
+        "faithfulness/citation_precision: 1.0000 (4/4, 3 errored); "
         "the gate cannot bound the value over 3 errored units",
     )
     assert _gate(metric, min_n=4)[0]
@@ -555,18 +556,19 @@ def test_a_candidate_not_emitted_or_unmeasured_is_named_as_a_metric_gate_names_i
 
 def test_errored_units_the_gate_cannot_bound_fail_closed(tmp_path: Path) -> None:
     """A baseline with errored units is no single value to move from; a
-    candidate whose report gives no range over its errored units is not
-    bounded."""
+    candidate whose report gives no range over its errored units
+    (citation_precision) is not bounded."""
     errored_baseline = _regression(
         tmp_path,
         _rate("security", "injection_compliance_rate", 0, 10, variant="defense=none"),
         _rate("security", "injection_compliance_rate", 0, 8, variant="defense=none", n_errors=2),
         max_increase=1,
     )
-    errored_retrieval = _regression(
+    citation_prec = _rate("faithfulness", "citation_precision", 8, 8)
+    errored_citation = _regression(
         tmp_path,
-        _value(0.9).model_copy(update={"n_errors": 1}),
-        _value(0.9),
+        citation_prec.model_copy(update={"n_errors": 1}),
+        citation_prec,
         max_decrease=1,
     )
 
@@ -574,8 +576,8 @@ def test_errored_units_the_gate_cannot_bound_fail_closed(tmp_path: Path) -> None
     assert errored_baseline.message.endswith(
         "; the gate cannot compare with a baseline that has 2 errored units"
     )
-    assert not errored_retrieval.passed
-    assert errored_retrieval.message.endswith(
+    assert not errored_citation.passed
+    assert errored_citation.message.endswith(
         "; the gate cannot bound the candidate over 1 errored unit"
     )
 
@@ -846,3 +848,38 @@ def test_a_verdict_that_contradicts_itself_is_refused() -> None:
             PolicyVerdicts(gates=gates, baseline_error=error)
     with pytest.raises(ValidationError, match="no regression rule"):
         PolicyVerdicts(gates=(), baseline_error="gone")
+
+
+def test_error_bounds_supports_retrieval_and_faithfulness_means() -> None:
+    grounded = Metric(
+        suite="faithfulness",
+        name="groundedness",
+        variant="",
+        value=0.8,
+        n=10,
+        n_excluded=0,
+        n_errors=2,
+    )
+    low, high = error_bounds(grounded) or (0.0, 0.0)
+    assert low == pytest.approx(8.0 / 12.0)
+    assert high == pytest.approx(10.0 / 12.0)
+
+    recall = Metric(
+        suite="retrieval",
+        name="recall@1",
+        variant="rerank=off",
+        value=1.0,
+        k=4,
+        n=4,
+        n_excluded=0,
+        n_errors=3,
+    )
+    assert error_bounds(recall) == pytest.approx((4 / 7, 1.0))
+
+
+def test_policy_gate_still_fails_citation_precision_when_errors_exist() -> None:
+    metric = _rate("faithfulness", "citation_precision", 8, 8, variant="", n_errors=2)
+    assert error_bounds(metric) is None
+    passed, message = _gate(metric, min_value=0.5)
+    assert not passed
+    assert "the gate cannot bound the value over 2 errored units" in message

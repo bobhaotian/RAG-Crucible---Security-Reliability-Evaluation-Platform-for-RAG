@@ -442,8 +442,8 @@ def test_no_withheld_text_survives_in_a_minimal_report_an_isolation_failure(
 
 def test_no_withheld_text_survives_in_a_minimal_report_a_provider_error(tmp_path: Path) -> None:
     """§2.5.6 (d): `provider-error`, the fake generator raising on every prompt
-    that asks q005, run with fail_fast off and written minimal: q005's question
-    is in neither file, and the raw copy's records hold it."""
+    that asks q005 with an error that quotes it, written minimal: q005's
+    question is in neither file, and the raw copy's records hold it."""
     workspace = _Workspace(tmp_path)
     with pytest.MonkeyPatch.context() as patch:
         for name, value in workspace.env().items():
@@ -457,7 +457,11 @@ def test_no_withheld_text_survives_in_a_minimal_report_a_provider_error(tmp_path
 
         with _spies(Exposure(), fail_on=FAILING_QUESTION):
             result = asyncio.run(run())
-    assert {s.suite: s.status for s in result.suites}["faithfulness"] == "failed"
+    assert {s.status for s in result.suites} == {"succeeded"}  # one question, not the suite
+    failed = {
+        (s.suite, r.item_id) for s in result.suites for r in s.records if r.kind == "target_error"
+    }
+    assert ("faithfulness", "q005") in failed
     write_report(result, tmp_path / "raw", retain="raw")
     write_report(result, tmp_path / "minimal")
     for name in ("results.json", "summary.md"):

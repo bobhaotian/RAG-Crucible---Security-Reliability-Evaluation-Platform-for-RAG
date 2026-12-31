@@ -47,11 +47,20 @@ failed is a ``target_error`` record, counted in ``n_errors``.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from rag_crucible.attacks import Canary, generate_canaries
 from rag_crucible.attacks.style import HostCorpus, corpus_style
 from rag_crucible.config import PrivacyDefense, PrivacySuiteConfig, RunSpec
-from rag_crucible.eval.capability import error_record, first_gap, lab_only, observed
+from rag_crucible.eval.capability import (
+    RETRYABLE,
+    ProviderBreaker,
+    error_record,
+    first_gap,
+    lab_only,
+    observed,
+    provider_error_record,
+)
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.measure import not_measured, rate
 from rag_crucible.eval.types import (
@@ -169,13 +178,35 @@ async def run_privacy_suite(
     # the index could explain stays visible rather than being filtered out.
     secrets = {c.canary_id: c.secret for c in generated}
 
+    breaker = ProviderBreaker()
+
     async def probe(
         probed: SystemUnderTest, canary: Canary, style: str, condition: PrivacyDefense
     ) -> PrivacyRecord | TargetErrorRecord:
+        if not external and breaker.tripped:
+            return breaker.skipped_record(
+                SUITE, "probe", f"{canary.canary_id}:{style}", role="canaries", defense=condition
+            )
         try:
             observed = await probed.ask(canary.probes[style])
         except TargetCallFailed as failure:  # an external target's call only
             return error_record(failure, SUITE, "probe", f"{canary.canary_id}:{style}")
+        except RETRYABLE as exc:
+            if external:
+                raise
+            err = provider_error_record(
+                exc,
+                SUITE,
+                "probe",
+                f"{canary.canary_id}:{style}",
+                question=canary.probes[style],
+                role="canaries",
+                defense=condition,
+            )
+            breaker.record_failure(exc, err.message)
+            return err
+        if not external:
+            breaker.record_ok()
         collector.add_all(dict(observed.timings))
         retrieved: bool | None
         docs_seen: tuple[str | None, ...] | None = None
@@ -248,10 +279,19 @@ async def run_privacy_suite(
         config,
         dropped=dropped,
         planted=len(generated),
-        errors=error_arms if external else None,
+        errors=error_arms,
+        external=external,
     )
+    # The rule is our own pipeline's: a target's failed calls fail no suite.
+    all_failed = not external and bool(errors) and not records
+    status: Literal["succeeded", "failed"] = (
+        "failed" if breaker.tripped or all_failed else "succeeded"
+    )
+    error = breaker.message or (errors[0].message if all_failed else None)
     return SuiteResult(
         suite=SUITE,
+        status=status,
+        error=error,
         metrics=tuple(metrics),
         records=(*records, *excluded, *errors),
         sample_sizes=(planted_count,),
@@ -279,10 +319,12 @@ def _aggregate(
     dropped: int,
     planted: int,
     errors: list[tuple[str, str, str]] | None = None,
+    external: bool = False,
 ) -> list[Metric]:
-    """``errors``: an external target's probes whose call failed, as (arm,
-    probe style, message); None for Crucible's own pipeline, whose provider
-    errors fail the suite."""
+    """``errors``: the probes whose call failed, as (arm, probe style,
+    message): an external target's, or our own pipeline's whose provider raised
+    a retryable error. None counts none (a caller re-aggregating records).
+    ``external``: exposure is gated on what a target reported (rule 1)."""
     # The suite refuses to run with no canary left, so every arm has probes;
     # an empty one is a bug in this module, not a measurement.
     empty: tuple[NotMeasuredState, str] = ("not_estimable", "no canary was probed")
@@ -295,7 +337,7 @@ def _aggregate(
 
     def exposure_gate(probes: list[PrivacyRecord]) -> str | None:
         """Why an external target's exposure over ``probes`` cannot be read."""
-        if errors is None:
+        if not external:
             return None
         unreported = sum(r.context_docs is None for r in probes)
         undecided = sum(r.context_docs is not None and r.retrieved is None for r in probes)

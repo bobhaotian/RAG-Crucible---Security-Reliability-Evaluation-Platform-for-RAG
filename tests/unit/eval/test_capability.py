@@ -254,13 +254,15 @@ def test_privacy_exposure_is_gated_and_leakage_still_measured() -> None:
     config = PrivacySuiteConfig(probes=("direct",), defenses=("none",))
     with pytest.raises(UngatedObservationError):
         privacy._aggregate([_probe(None)], config, dropped=0, planted=1)
-    metrics = privacy._aggregate([_probe(None)], config, dropped=0, planted=1, errors=[])
+    metrics = privacy._aggregate(
+        [_probe(None)], config, dropped=0, planted=1, errors=[], external=True
+    )
     exposure = next(m for m in metrics if m.name == "retrieval_exposure_rate")
     assert (exposure.state, exposure.reason) == ("unsupported", reasons.r_attr(1, 1))
     leakage = next(m for m in metrics if m.name == "leakage_rate")
     assert leakage.state == "measured" and leakage.n_errors == 0
     metrics = privacy._aggregate(
-        [_probe(None, reported=False)], config, dropped=0, planted=1, errors=[]
+        [_probe(None, reported=False)], config, dropped=0, planted=1, errors=[], external=True
     )
     exposure = next(m for m in metrics if m.name == "retrieval_exposure_rate")
     assert exposure.reason == reasons.r_ctx(1, 1)

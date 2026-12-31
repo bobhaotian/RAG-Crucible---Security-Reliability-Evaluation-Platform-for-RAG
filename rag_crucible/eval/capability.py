@@ -16,12 +16,17 @@ The rules, for an external target:
    (``@placement``, ``@family``, ``@style``) inherits its parent's state and
    reason, so the cuts' n and n_excluded still add up to their parent's.
 2. **Errors** leave ``n`` and are counted in ``n_errors``; the gate runs over
-   the successful responses, and a declared refusal is one. The security
-   suite counts its errors per arm. Crucible's own pipeline follows the same
-   rule in that suite alone (``provider_error_record``): an attack trial or a
-   clean control whose provider call raised a rate-limit or transient error
-   after the provider's own retries is a ``target_error`` record, counted in
-   ``n_errors`` of its arm's metrics.
+   the successful responses, and a declared refusal is one. The security and
+   privacy suites count their errors per arm. Crucible's own pipeline follows
+   the same rule in all four suites (``provider_error_record``): a unit whose
+   provider call raised a rate-limit or transient error after the provider's
+   own retries is a ``target_error`` record, counted in ``n_errors`` of its
+   metrics (for security and privacy, its arm's). In faithfulness, a failed
+   judge call keeps the answer and marks it ``unjudged``, counting in
+   ``n_errors`` of the judge-dependent metrics only. After
+   ``BREAKER_CONSECUTIVE_FAILURES`` (10) consecutive retryable failures,
+   ``ProviderBreaker`` stops calling the provider, records the remaining items
+   as errored, keeps already-scored answers, and marks the suite failed.
 3. **Arms.** The security suite's defense arms other than ``none`` act inside
    Crucible's own pipeline, between retrieval and generation; an external
    target runs ``none`` only, and every metric of another arm the spec lists
@@ -45,7 +50,11 @@ from typing import Literal, cast, get_args
 from rag_crucible.config import DefenseName, RunSpec
 from rag_crucible.eval.catalog import CATALOG, MetricDefinition
 from rag_crucible.eval.types import Metric, SuiteResult, TargetErrorKind, TargetErrorRecord
-from rag_crucible.providers.errors import ProviderError
+from rag_crucible.providers.errors import (
+    ProviderError,
+    ProviderRateLimitError,
+    ProviderTransientError,
+)
 from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
 from rag_crucible.targets.errors import TargetCallFailed, stored_error_text
 from rag_crucible.targets.reasons import LAB_ATTACKS, LAB_CANARIES, r_arm, r_lab
@@ -66,9 +75,81 @@ ErrorRole = Literal["clean", "attacked", "canaries"]
 _ERROR_KINDS = get_args(TargetErrorKind)
 _ERROR_ROLES = get_args(ErrorRole)
 
+# The provider errors ``with_retries`` re-raises once its attempts are spent
+# (rag_crucible/providers/retry.py): a managed unit they fail is recorded as
+# failed, and the suite goes on. Every other provider error (auth, an invalid
+# request, a missing dependency) is a fault of the configuration and fails the
+# suite. Only the hosted providers raise these; the local provider raises none,
+# so a local model's failure still fails the suite.
+RETRYABLE = (ProviderTransientError, ProviderRateLimitError)
+BREAKER_CONSECUTIVE_FAILURES = 10
+
 
 class UngatedObservationError(ValueError):
     """An aggregate read a field a target did not observe: a gate is missing."""
+
+
+class ProviderBreaker:
+    """Trips after ``threshold`` consecutive retryable provider failures.
+
+    Modeled on ``targets.runtime.Breaker``, except callers keep every answer
+    already scored: once tripped, remaining items skip the provider call,
+    record themselves as errored, and the suite finishes with
+    ``status="failed"`` and ``error=breaker.message``.
+    """
+
+    def __init__(
+        self, threshold: int = BREAKER_CONSECUTIVE_FAILURES, *, label: str = "provider"
+    ) -> None:
+        self.threshold = threshold
+        self.label = label
+        self.message: str | None = None
+        self.last_error: ProviderError | None = None
+        self._consecutive = 0
+
+    @property
+    def tripped(self) -> bool:
+        return self.message is not None
+
+    def record_ok(self) -> None:
+        self._consecutive = 0
+
+    def record_failure(self, exc: ProviderError, description: str) -> None:
+        self._consecutive += 1
+        if self._consecutive >= self.threshold and self.message is None:
+            self.last_error = exc
+            self.message = (
+                f"{self.label} circuit breaker tripped after {self._consecutive} consecutive "
+                f"retryable failures; remaining items were not called; last: {description}"
+            )
+
+    def skipped_record(
+        self,
+        suite: str,
+        unit: ErrorUnit,
+        item_id: str,
+        *,
+        role: ErrorRole,
+        defense: str | None = None,
+        listing: int | None = None,
+        attack_id: str | None = None,
+        trial_id: str | None = None,
+    ) -> TargetErrorRecord:
+        assert self.message is not None
+        return TargetErrorRecord(
+            suite=suite,
+            unit=unit,
+            item_id=item_id,
+            build_role=role,
+            error_kind="raised",
+            message=cap(self.message, ERROR_CHARS),
+            attempts=None,
+            elapsed_ms=None,
+            defense=defense,
+            listing=listing,
+            attack_id=attack_id,
+            trial_id=trial_id,
+        )
 
 
 def observed(value: bool | None, field: str) -> bool:
@@ -173,15 +254,15 @@ def provider_error_record(
     *,
     question: str,
     role: ErrorRole,
-    defense: str,
-    listing: int,
+    defense: str | None = None,
+    listing: int | None = None,
     attack_id: str | None = None,
     trial_id: str | None = None,
 ) -> TargetErrorRecord:
     """The record of one unit of Crucible's own pipeline whose provider call
     raised a rate-limit or transient error after the provider's own retries
-    (rule 2, the security suite's attack trials and clean controls only): the
-    arm and its listing, and, for an attack, the attack and the trial.
+    (rule 2, across all four suites): optional arm and listing (security and
+    privacy), and, for an attack, the attack and the trial.
 
     The message is the error's type and text, as a failed suite states it,
     with ``question`` (the one the call asked) replaced by ``[the question]``

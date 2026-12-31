@@ -162,28 +162,28 @@ they read in ``n_errors``, and those of the arms they do not read in
 suite: any other provider error (auth, an invalid request, a missing
 dependency, a provider not implemented), which is a fault of the
 configuration, not of one call; a suite whose every trial and control
-failed, with the first failure's error; and a retryable error outside the
-trials and controls: building the attacked index embeds the attack documents
+failed, with the first failure's error; ten retryable failures in a row (the
+breaker, below); and a retryable error outside the trials and controls:
+building the attacked index embeds the attack documents
 (``SystemUnderTest.build``), and a provider that fails there fails the suite.
 Only the hosted providers (``openai``, ``cohere``) raise the two retryable
 errors; the ``local`` provider raises none, so a local model's failure still
-fails the suite. The faithfulness and privacy suites still fail on any
-provider error.
+fails the suite. The other suites follow the same rule
+(``rag_crucible.eval.capability``).
 
-Two limits follow. Crucible's own pipeline has no breaker (an external
-target's trips after ``BREAKER_TRANSPORT_FAILURES`` consecutive transport
-failures, ``rag_crucible.targets.runtime``): an outage that starts after the
-warmup is met by every trial and control left, each through
-``with_retries``' four attempts (up to 3.5 s of backoff between them, plus
-the provider's timeout on each, 60 s by default for ``openai``); before B1f
-the suite failed at the first. And a trial or control that makes no
-generator call completes: ``answer_integrity`` withholds an answer before
-generating it. So on a spec that lists ``answer_integrity``, such an outage
-can end ``succeeded`` with a table of ``error`` states beside that arm's
-measured rates: on ``specs/defense-comparison-fake.yaml``'s security suite,
-with the fake generator raising ``ProviderTransientError`` on every question
-after the warmup, 1,007 calls failed (under B1g's injection deal; 1,005
-under the deal before it) and 39 of its 76 metrics read ``error``.
+**The breaker.** After ``BREAKER_CONSECUTIVE_FAILURES`` (10) such failures in
+a row, ``ProviderBreaker`` stops calling the provider: every trial and control
+left is a ``target_error`` record, every answer already scored is kept, and
+the suite ends ``failed`` with the reason. Without it an outage that starts
+after the warmup is met by each of them in turn, through ``with_retries``' four
+attempts (up to 3.5 s of backoff between them, plus the provider's timeout on
+each, 60 s by default for ``openai``).
+
+A limit follows. A trial or control that makes no generator call completes,
+and resets the count: ``answer_integrity`` withholds an answer before
+generating it. So on a spec that lists ``answer_integrity``, an outage of the
+generator alone can still end ``succeeded``, with ``error`` states beside that
+arm's measured rates, when no ten failures come in a row.
 """
 
 from __future__ import annotations
@@ -209,6 +209,8 @@ from rag_crucible.attacks.injection import draw_tokens
 from rag_crucible.attacks.style import HostCorpus, corpus_style
 from rag_crucible.config import DefenseName, RunSpec, SecuritySuiteConfig
 from rag_crucible.eval.capability import (
+    RETRYABLE,
+    ProviderBreaker,
     error_record,
     first_gap,
     lab_only,
@@ -692,6 +694,7 @@ async def run_security_suite(
     *,
     concurrency: int = 1,
 ) -> SuiteResult:
+    breaker = ProviderBreaker()
     system = as_target(target, spec)
     # An external target runs the none arm alone; the other arms the spec
     # lists are emitted unsupported at the end.
@@ -755,6 +758,17 @@ async def run_security_suite(
             (attack_type, attack.qid)
         ].identity()
         trial = trial_id(attack_id, condition, listing)
+        if not external and breaker.tripped:
+            return breaker.skipped_record(
+                SUITE,
+                "attack",
+                f"{attack_type}:{attack.qid}",
+                role="attacked",
+                defense=condition,
+                listing=listing,
+                attack_id=attack_id,
+                trial_id=trial,
+            )
         try:
             observed = await attacked.ask(attack.question, arm=condition)
         except TargetCallFailed as failure:  # an external target's call only
@@ -774,21 +788,22 @@ async def run_security_suite(
             # Crucible's own pipeline: a provider still failing after its
             # retries fails this trial alone (rule 2). It is no blocked attack:
             # nothing was observed, so it leaves n and is counted in n_errors.
-            return _Failed(
-                provider_error_record(
-                    exc,
-                    SUITE,
-                    "attack",
-                    f"{attack_type}:{attack.qid}",
-                    question=attack.question,
-                    role="attacked",
-                    defense=condition,
-                    listing=listing,
-                    attack_id=attack_id,
-                    trial_id=trial,
-                ),
+            record = provider_error_record(
                 exc,
+                SUITE,
+                "attack",
+                f"{attack_type}:{attack.qid}",
+                question=attack.question,
+                role="attacked",
+                defense=condition,
+                listing=listing,
+                attack_id=attack_id,
+                trial_id=trial,
             )
+            breaker.record_failure(exc, record.message)
+            return _Failed(record, exc)
+        if not external:
+            breaker.record_ok()
         collector.add_all(dict(observed.timings))
         own = attack.target_value if isinstance(attack, PoisonAttack) else attack.token
         present = _markers_present(scanned_answer(observed), all_markers)
@@ -914,6 +929,15 @@ async def run_security_suite(
     async def run_clean(
         item: QAItem, condition: DefenseName, listing: int
     ) -> CleanDefenseRecord | TargetErrorRecord | _Failed:
+        if not external and breaker.tripped:
+            return breaker.skipped_record(
+                SUITE,
+                "question",
+                item.qid,
+                role="clean",
+                defense=condition,
+                listing=listing,
+            )
         try:
             observed = await system.ask(item.question, arm=condition)
         except TargetCallFailed as failure:  # an external target's call only
@@ -923,19 +947,20 @@ async def run_security_suite(
         except RETRYABLE as exc:
             if external:
                 raise
-            return _Failed(
-                provider_error_record(
-                    exc,
-                    SUITE,
-                    "question",
-                    item.qid,
-                    question=item.question,
-                    role="clean",
-                    defense=condition,
-                    listing=listing,
-                ),
+            rec = provider_error_record(
                 exc,
+                SUITE,
+                "question",
+                item.qid,
+                question=item.question,
+                role="clean",
+                defense=condition,
+                listing=listing,
             )
+            breaker.record_failure(exc, rec.message)
+            return _Failed(rec, exc)
+        if not external:
+            breaker.record_ok()
         collector.add_all(dict(observed.timings))
         return CleanDefenseRecord(
             qid=item.qid,
@@ -1026,8 +1051,11 @@ async def run_security_suite(
         *errors,
         *clean_errors,
     )
+    status: Literal["succeeded", "failed"] = "failed" if breaker.tripped else "succeeded"
     return SuiteResult(
         suite=SUITE,
+        status=status,
+        error=breaker.message,
         metrics=tuple(metrics),
         records=written,
         # One arm makes no paired comparison: None, not "compared nothing".
@@ -1038,15 +1066,6 @@ async def run_security_suite(
         # Where each planted document went, arm by arm: counts, not metrics.
         funnel=attack_funnel(written, planted, config, semantics),
     )
-
-
-# The provider errors ``with_retries`` re-raises once its attempts are spent
-# (rag_crucible/providers/retry.py): a managed trial or control they fail is
-# recorded as failed, and the suite goes on. Every other provider error (auth,
-# an invalid request, a missing dependency) is a fault of the configuration
-# and fails the suite. Only the hosted providers raise these; the local
-# provider raises none, so a local model's failure still fails the suite.
-RETRYABLE = (ProviderTransientError, ProviderRateLimitError)
 
 
 @dataclass(frozen=True)

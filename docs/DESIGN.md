@@ -293,14 +293,14 @@ A small shared taxonomy so the runner can be generic:
 - `ProviderAuthError` — fail fast, never retry, name the env var.
 - `ProviderRateLimitError`, `ProviderTransientError` — retried by a shared wrapper:
   capped exponential backoff + jitter, budget configurable per run, retries counted in
-  run telemetry. Once its attempts are spent, the security suite records the attack
-  trial or clean control as a `target_error` of its arm, counted in that arm's
-  `n_errors` (B1f); the suite still fails when every trial and control failed, and on
-  such an error outside them (building the attacked index embeds the attack
-  documents); the other suites fail. Crucible's own pipeline has no breaker: an outage
-  that starts after the warmup costs each remaining trial and control its full retry
-  budget, and on a spec that lists `answer_integrity`, whose withheld answers make no
-  generator call, it can end `succeeded` with a table of `error` states.
+  run telemetry. Once its attempts are spent, each suite records the question, attack
+  trial, clean control or probe as a `target_error`, counted in `n_errors` of its metrics
+  (of its arm's, in security and privacy), and goes on. A failed judge call keeps the
+  answer and marks it `unjudged`. After 10 such failures in a row, counted apart for the
+  judge, `ProviderBreaker` stops the calls: the units left are recorded as errored, every
+  answer already scored is kept, and the suite ends `failed` with the reason. A suite
+  whose every call failed ends `failed` too, as does one with such an error while building
+  an index. The report is still written, and the command exits 1 with no gate checked.
 - `ProviderInvalidRequestError` — bug or bad config; fails the suite, as a fault of the
   configuration.
 

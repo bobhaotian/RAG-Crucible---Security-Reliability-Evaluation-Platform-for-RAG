@@ -88,15 +88,14 @@ target" list); its retrieval table has a column per ranking
 different observations; and every count of what a metric was scored over
 includes its calls that failed: ``scored over 54 of 56; 0 excluded (eligible:
 …), 2 errored (the target call failed)`` in summary.md, ``(scored over 54 of
-56; 95% CI …)`` after the value in the terminal. A security or privacy rate
-with errors shows, in place of its interval, the range it could take had
-every errored unit gone either way. A
-managed result records no target, and no errors outside its security suite,
-whose attack trials and clean controls a retryable provider error fails one
-by one (B1f): those
-render as a target's do, each failed call named with its arm when the suite
-ran more than one, or one arm listed more than once. A managed result with
-no failed call renders exactly as before.
+56; 95% CI …)`` after the value in the terminal. A rate with errors shows, in
+place of its interval, the range it could take had every errored unit gone
+either way, but for ``citation_precision``, whose unit is a citation where a
+failed unit is an answer. A managed result records no target, and its failed
+calls (a retryable provider error fails a unit, not the suite) render as a
+target's do, each named with its arm when the suite ran more than one, or one
+arm listed more than once. A managed result with no failed call renders
+exactly as before.
 """
 
 from __future__ import annotations
@@ -184,7 +183,10 @@ def interval_detail(metric: Metric) -> str:
 
 
 # The suites whose rates, with errors, are shown as the range they could take.
-_RANGED_SUITES = ("security", "privacy")
+_RANGED_SUITES = ("security", "privacy", "retrieval", "faithfulness")
+# Metrics whose unit is NOT one-per-question/answer: one failed answer can hold
+# several citations, so k/(n+e)..(k+e)/(n+e) would understate the error range.
+_UNRANGED_METRICS = frozenset({"citation_precision"})
 
 
 def error_range(metric: Metric) -> str | None:
@@ -201,11 +203,17 @@ def error_range(metric: Metric) -> str | None:
 
 
 def error_bounds(metric: Metric) -> tuple[float, float] | None:
-    """The two ends of ``error_range``, unrounded: ``k / (n + e)`` and
-    ``(k + e) / (n + e)``. None where it gives no range. A policy gate
+    """The two ends of ``error_range``, unrounded: ``total / (n + e)`` and
+    ``(total + e) / (n + e)``. None where it gives no range. A policy gate
     (``rag_crucible.eval.policy``) reads them."""
     e = metric.n_errors
-    if not e or metric.suite not in _RANGED_SUITES or metric.value is None or not metric.n:
+    if (
+        not e
+        or metric.suite not in _RANGED_SUITES
+        or metric.name in _UNRANGED_METRICS
+        or metric.value is None
+        or not metric.n
+    ):
         return None
     total = metric.k if metric.k is not None else metric.value * metric.n
     return total / (metric.n + e), (total + e) / (metric.n + e)

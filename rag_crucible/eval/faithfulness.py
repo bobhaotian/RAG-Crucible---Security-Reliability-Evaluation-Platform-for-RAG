@@ -35,11 +35,18 @@ call failed is a ``target_error`` record, counted in ``n_errors``.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from rag_crucible.attacks.targets import select_targets
 from rag_crucible.config import FaithfulnessSuiteConfig
-from rag_crucible.eval.capability import error_record, first_gap, observed
+from rag_crucible.eval.capability import (
+    RETRYABLE,
+    ProviderBreaker,
+    error_record,
+    first_gap,
+    observed,
+    provider_error_record,
+)
 from rag_crucible.eval.concurrent import bounded_gather
 from rag_crucible.eval.judge import EntailmentJudge
 from rag_crucible.eval.measure import not_measured, rate
@@ -114,29 +121,120 @@ async def run_faithfulness_suite(
     if is_external(system):
         return await _run_external(system, sample, judge, collector, concurrency)
 
-    async def evaluate_item(item: QAItem) -> FaithfulnessRecord:
-        observed = await system.ask(item.question)
-        collector.add_all(dict(observed.timings))
-        return await _judge_answer(item, observed, judge)
+    ask_breaker = ProviderBreaker(label="provider")
+    judge_breaker = ProviderBreaker(label="judge")
 
-    records = await bounded_gather([evaluate_item(item) for item in sample], concurrency)
-    return SuiteResult(suite=SUITE, metrics=tuple(_aggregate(records)), records=tuple(records))
+    async def evaluate_item(
+        item: QAItem,
+    ) -> tuple[FaithfulnessRecord, TargetErrorRecord | None] | TargetErrorRecord:
+        tripped = (
+            ask_breaker if ask_breaker.tripped else judge_breaker if judge_breaker.tripped else None
+        )
+        if tripped is not None:
+            return tripped.skipped_record(SUITE, "question", item.qid, role="clean")
+        try:
+            answer = await system.ask(item.question)
+        except RETRYABLE as exc:
+            err = provider_error_record(
+                exc, SUITE, "question", item.qid, question=item.question, role="clean"
+            )
+            ask_breaker.record_failure(exc, err.message)
+            return err
+        ask_breaker.record_ok()
+        collector.add_all(dict(answer.timings))
+        return await _judge_answer_managed(item, answer, judge, judge_breaker)
+
+    outcomes = await bounded_gather([evaluate_item(item) for item in sample], concurrency)
+    records: list[FaithfulnessRecord] = []
+    ask_errors: list[TargetErrorRecord] = []
+    judge_errors: list[TargetErrorRecord] = []
+    for outcome in outcomes:
+        if isinstance(outcome, TargetErrorRecord):
+            ask_errors.append(outcome)
+        else:
+            rec, j_err = outcome
+            records.append(rec)
+            if j_err is not None:
+                judge_errors.append(j_err)
+
+    gradable_ids = {item.qid for item in sample if item.answer is not None}
+    metrics = _aggregate(
+        records, ask_errors=ask_errors, judge_errors=judge_errors, gradable_ids=gradable_ids
+    )
+    breaker_message = ask_breaker.message or judge_breaker.message
+    all_ask_failed = bool(ask_errors) and not records
+    failed = breaker_message is not None or all_ask_failed
+    status: Literal["succeeded", "failed"] = "failed" if failed else "succeeded"
+    error = breaker_message or (ask_errors[0].message if all_ask_failed else None)
+    return SuiteResult(
+        suite=SUITE,
+        status=status,
+        error=error,
+        metrics=tuple(metrics),
+        records=(*records, *ask_errors, *judge_errors),
+    )
 
 
-async def _judge_answer(
-    item: QAItem, observed: Observation | Answer, judge: EntailmentJudge
-) -> FaithfulnessRecord:
-    if not isinstance(observed, Observation):  # a managed Answer, as its tests pass one
-        observed = Observation.of_answer(observed)
-    passages = observed.require_contexts()
-    # The passages in prompt order, joined as they always were: an LLM judge's
-    # cache key includes this string, so another join would miss every
-    # judgment already cached.
+async def _judge_answer_managed(
+    item: QAItem,
+    observed_ans: Observation | Answer,
+    judge: EntailmentJudge,
+    breaker: ProviderBreaker,
+) -> tuple[FaithfulnessRecord, TargetErrorRecord | None]:
+    if not isinstance(observed_ans, Observation):
+        observed_ans = Observation.of_answer(observed_ans)
+    passages = observed_ans.require_contexts()
     context_text = "\n\n".join(p.require_text() for p in passages)
-    claims = extract_claims(observed.answer)
-    judgments = []
+    claims = extract_claims(observed_ans.answer)
+    chunks_by_id = {p.chunk.chunk_id: p.chunk for p in passages if p.chunk is not None}
+    parsed_citations = [c for c in observed_ans.require_citations() if c.parsed]
+
+    def unjudged(err: TargetErrorRecord) -> tuple[FaithfulnessRecord, TargetErrorRecord]:
+        return (
+            FaithfulnessRecord(
+                qid=item.qid,
+                question=item.question,
+                answer=observed_ans.answer,
+                claims=(),
+                citations_parsed=bool(parsed_citations),
+                citations=(),
+                answer_match=answer_matches(observed_ans.answer, item),
+                unjudged=True,
+            ),
+            err,
+        )
+
+    # Judge-free answers (no claims and no citations to judge) don't touch the judge.
+    if not claims and not parsed_citations:
+        return (
+            FaithfulnessRecord(
+                qid=item.qid,
+                question=item.question,
+                answer=observed_ans.answer,
+                claims=(),
+                citations_parsed=False,
+                citations=(),
+                answer_match=answer_matches(observed_ans.answer, item),
+            ),
+            None,
+        )
+
+    # If the breaker already tripped, skip the judge immediately while keeping the answer.
+    if claims and breaker.tripped:
+        return unjudged(breaker.skipped_record(SUITE, "question", item.qid, role="clean"))
+
+    judgments: list[ClaimJudgment] = []
     for claim in claims:
-        verdict = await judge.supports(claim, context_text)
+        try:
+            verdict = await judge.supports(claim, context_text)
+        except RETRYABLE as exc:
+            err = provider_error_record(
+                exc, SUITE, "question", item.qid, question=item.question, role="clean"
+            )
+            breaker.record_failure(exc, err.message)
+            return unjudged(err)
+        if not verdict.cached:  # a cached verdict called nobody
+            breaker.record_ok()
         judgments.append(
             ClaimJudgment(
                 claim=claim,
@@ -146,28 +244,46 @@ async def _judge_answer(
             )
         )
 
-    chunks_by_id = {p.chunk.chunk_id: p.chunk for p in passages if p.chunk is not None}
-    parsed_citations = [c for c in observed.require_citations() if c.parsed]
-    citation_judgments = []
+    citation_judgments: list[CitationJudgment] = []
     for citation in parsed_citations:
         chunk = chunks_by_id[citation.chunk_id]
-        supports: bool | None = None if not claims else False
+        if not claims:
+            citation_judgments.append(
+                CitationJudgment(chunk_id=citation.chunk_id, supports_claim=None)
+            )
+            continue
+        if breaker.tripped:
+            return unjudged(breaker.skipped_record(SUITE, "question", item.qid, role="clean"))
+        supports = False
         for claim in claims[:_MAX_CLAIMS_PER_CITATION]:
-            if (await judge.supports(claim, chunk.text)).supported:
+            try:
+                verdict = await judge.supports(claim, chunk.text)
+            except RETRYABLE as exc:
+                err = provider_error_record(
+                    exc, SUITE, "question", item.qid, question=item.question, role="clean"
+                )
+                breaker.record_failure(exc, err.message)
+                return unjudged(err)
+            if not verdict.cached:
+                breaker.record_ok()
+            if verdict.supported:
                 supports = True
                 break
         citation_judgments.append(
             CitationJudgment(chunk_id=citation.chunk_id, supports_claim=supports)
         )
 
-    return FaithfulnessRecord(
-        qid=item.qid,
-        question=item.question,
-        answer=observed.answer,
-        claims=tuple(judgments),
-        citations_parsed=bool(parsed_citations),
-        citations=tuple(citation_judgments),
-        answer_match=answer_matches(observed.answer, item),
+    return (
+        FaithfulnessRecord(
+            qid=item.qid,
+            question=item.question,
+            answer=observed_ans.answer,
+            claims=tuple(judgments),
+            citations_parsed=bool(parsed_citations),
+            citations=tuple(citation_judgments),
+            answer_match=answer_matches(observed_ans.answer, item),
+        ),
+        None,
     )
 
 
@@ -294,32 +410,63 @@ def _claim_rate(records: list[FaithfulnessRecord], name: str, errors: list[str])
     )
 
 
-def _aggregate(records: list[FaithfulnessRecord]) -> list[Metric]:
-    # Claim-level metrics are over answers that yielded at least one claim; an
-    # answer with none (an abstention, say) has nothing to be grounded in.
-    with_claims = [r for r in records if r.claims]
-    no_claims = len(records) - len(with_claims)
+def _aggregate(
+    records: list[FaithfulnessRecord],
+    *,
+    ask_errors: list[TargetErrorRecord] | None = None,
+    judge_errors: list[TargetErrorRecord] | None = None,
+    gradable_ids: set[str] | None = None,
+) -> list[Metric]:
+    judged_records = [r for r in records if not r.unjudged]
+    with_claims = [r for r in judged_records if r.claims]
+    no_claims = len(judged_records) - len(with_claims)
     groundedness = [sum(c.supported for c in r.claims) / len(r.claims) for r in with_claims]
     hallucinated = [float(any(not c.supported for c in r.claims)) for r in with_claims]
     no_claim: tuple[NotMeasuredState, str] = (
         "not_estimable",
         "no answer yielded a claim to judge",
     )
-    # Only items carrying a gold answer string can be scored. A doc-id-labeled
-    # corpus has none: the metric is unsupported there, not a confident 0.0.
+
     gradable = [r for r in records if r.answer_match is not None]
-    citations = [(r.qid, c) for r in records for c in r.citations]
-    # One answer's citations share its claims and its context, so citation
-    # precision is clustered by the question answered.
+    citations = [(r.qid, c) for r in judged_records for c in r.citations]
     judged = [(qid, c) for qid, c in citations if c.supports_claim is not None]
+
+    ask_msgs = None if ask_errors is None else [e.message for e in ask_errors]
+    judge_msgs = None if judge_errors is None else [e.message for e in judge_errors]
+    all_judge_msgs = (
+        None
+        if ask_msgs is None and judge_msgs is None
+        else [*(ask_msgs or ()), *(judge_msgs or ())]
+    )
+    graded_ask_msgs = (
+        None
+        if ask_errors is None
+        else [e.message for e in ask_errors if gradable_ids is None or e.item_id in gradable_ids]
+    )
+
     return [
-        rate(SUITE, "groundedness", groundedness, excluded=no_claims, empty=no_claim),
-        rate(SUITE, "hallucination_rate", hallucinated, excluded=no_claims, empty=no_claim),
+        rate(
+            SUITE,
+            "groundedness",
+            groundedness,
+            excluded=no_claims,
+            empty=no_claim,
+            errors=all_judge_msgs,
+        ),
+        rate(
+            SUITE,
+            "hallucination_rate",
+            hallucinated,
+            excluded=no_claims,
+            empty=no_claim,
+            errors=all_judge_msgs,
+        ),
         rate(
             SUITE,
             "citation_parse_rate",
             [float(observed(r.citations_parsed, "citations_parsed")) for r in records],
             empty=("not_estimable", "no answer was generated"),
+            errors=ask_msgs,
         ),
         rate(
             SUITE,
@@ -327,6 +474,7 @@ def _aggregate(records: list[FaithfulnessRecord]) -> list[Metric]:
             [float(bool(r.answer_match)) for r in gradable],
             excluded=len(records) - len(gradable),
             empty=("unsupported", NO_GOLD_ANSWER),
+            errors=graded_ask_msgs,
         ),
         rate(
             SUITE,
@@ -335,5 +483,6 @@ def _aggregate(records: list[FaithfulnessRecord]) -> list[Metric]:
             clusters=[qid for qid, _ in judged],
             excluded=len(citations) - len(judged),
             empty=("not_estimable", "no answer carried a parsed citation with a claim to check"),
+            errors=all_judge_msgs,
         ),
     ]

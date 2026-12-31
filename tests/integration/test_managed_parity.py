@@ -74,19 +74,22 @@ def test_the_goldens_are_not_vacuous() -> None:
         golden = _golden(f"{run}.json")
         statuses = {s["suite"]: s["status"] for s in golden["suites"]}
         if run == "provider-error":
-            # q005's transient error fails faithfulness, which fails on any
-            # provider error; the security suite records it per call (B1f),
-            # and the command line, which stops at the first failed suite,
-            # still exits 1 and writes nothing.
+            # q005's transient error fails its own question, trial and control
+            # and no suite, so the command line writes its report and exits 0.
             assert statuses == {
                 "retrieval": "succeeded",
-                "faithfulness": "failed",
+                "faithfulness": "succeeded",
                 "security": "succeeded",
                 "privacy": "succeeded",
             }
-            assert golden["cli"][0]["exit_code"] == 1 and golden["eval_command_wrote"] == []
-            security = next(s for s in golden["suites"] if s["suite"] == "security")
-            assert security["metrics"] and security["records"] > 0
+            assert golden["cli"][0]["exit_code"] == 0
+            assert "results.json" in golden["eval_command_wrote"]
+            errors = {
+                s["suite"]: max(m.get("n_errors") or 0 for m in s["metrics"])
+                for s in golden["suites"]
+            }
+            assert errors["faithfulness"] == 1 and errors["security"] > 0
+            assert errors["retrieval"] == errors["privacy"] == 0  # neither asks q005
             continue
         assert set(statuses.values()) <= {"succeeded", "skipped"}, run
         assert any(s["metrics"] for s in golden["suites"]), run
@@ -147,11 +150,11 @@ def test_the_new_key_check_finds_every_key_schema_14_adds() -> None:
     ]
 
 
-def test_a_managed_result_may_hold_only_what_its_security_suite_counts_since_b1f() -> None:
-    """Since B1f a managed security suite writes n_errors on its metrics and
-    a target_error record for each call a retryable provider error failed;
-    every other key schema 14 added, and those two in any other suite, still
-    fail the snapshot."""
+def test_a_managed_result_may_hold_only_the_failed_calls_its_suites_count() -> None:
+    """Every managed suite writes n_errors on its metrics and a target_error
+    record for each call a retryable provider error failed (the security suite
+    since B1f, the others since schema 21); every other key schema 14 added
+    still fails the snapshot, in any suite."""
     result = {
         "target": None,
         "suites": [
@@ -167,7 +170,10 @@ def test_a_managed_result_may_hold_only_what_its_security_suite_counts_since_b1f
             {
                 "suite": "faithfulness",
                 "metrics": [{"name": "groundedness", "n_errors": 1}],
-                "records": [{"kind": "target_error"}],
+                "records": [
+                    {"kind": "target_error"},
+                    {"kind": "faithfulness", "contexts_reported": True},
+                ],
             },
         ],
     }
@@ -175,8 +181,7 @@ def test_a_managed_result_may_hold_only_what_its_security_suite_counts_since_b1f
         "target",
         "security/records[1].context_docs",
         "security/records[2].quoted",
-        "faithfulness/metrics[0].n_errors",
-        "faithfulness/records[0] of kind target_error",
+        "faithfulness/records[1].contexts_reported",
     ]
 
 

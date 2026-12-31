@@ -31,16 +31,16 @@ which the goldens hold, and, where the wider interval reaches 0, in an
 golden's flag moves) and the temporary directory, which every absolute path
 is rewritten under as ``<root>``. Every managed result is also checked to hold
 no key result schema 14 added for a run of your own RAG
-(``keys_new_since_13``) but those its security suite writes since B1f
+(``keys_new_since_13``) but the failed calls its suites count
 (``managed_keys_since_13``): those keys are written only when recorded, and a
 managed run records none of the rest. From result schema 16 a managed result
 also holds, on each attack record, its attack's identity and where its planted
 document went (``AttackRecord.stages``), which the records' sha256 covers.
-From B1f (no schema change) its security suite counts its failed calls per
-arm: each metric over attack trials or clean controls carries ``n_errors``, 0
-in every run but ``provider-error``, whose security suite now succeeds with
-q005's injection trial and clean control a ``target_error`` record in each
-arm.
+Each suite counts its failed calls (the security suite from B1f, per arm; the
+others from schema 21): its metrics carry ``n_errors``, 0 in every run but
+``provider-error``, whose suites all succeed: q005's injection trial and clean
+control are a ``target_error`` record in each arm, and so is its faithfulness
+question.
 
 Every report is written as a user's command would write it, under a retention
 (result schema 19, ``rag_crucible.eval.retention``): the in-process runs, and
@@ -455,21 +455,19 @@ def keys_new_since_13(result: Mapping[str, Any]) -> list[str]:
     return found
 
 
-# What a managed result has held since B1f of what schema 14 added: its security
-# suite counts its failed calls (a retryable provider error after retries)
-# per arm, in n_errors on each metric over attack trials or clean controls, and
-# names each in a target_error record. No other suite does: a provider error
-# still fails faithfulness and privacy.
+# What a managed result holds of what schema 14 added: each suite counts its
+# failed calls (a retryable provider error after retries) in n_errors on the
+# metrics they left, and names each in a target_error record. The security suite
+# has since B1f, the others since result schema 21.
 _MANAGED_SINCE_B1F = (
-    re.compile(r"security/metrics\[\d+\]\.n_errors"),
-    re.compile(r"security/records\[\d+\] of kind target_error"),
+    re.compile(r"(?:retrieval|faithfulness|security|privacy)/metrics\[\d+\]\.n_errors"),
+    re.compile(r"(?:retrieval|faithfulness|security|privacy)/records\[\d+\] of kind target_error"),
 )
 
 
 def managed_keys_since_13(result: Mapping[str, Any]) -> list[str]:
-    """``keys_new_since_13`` of a managed result, less what its security
-    suite writes since B1f (``_MANAGED_SINCE_B1F``): empty for a managed
-    result."""
+    """``keys_new_since_13`` of a managed result, less the failed calls its
+    suites count (``_MANAGED_SINCE_B1F``): empty for a managed result."""
     return [
         key
         for key in keys_new_since_13(result)
@@ -946,15 +944,15 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
             code, cli = _cli_record(
                 ["eval", str(spec), "--out", str(command_out), "--retain", "raw"], workspace
             )
-        # The failed suites' other items keep running once one fails, so their
-        # prompts and stage counts depend on scheduling: neither is recorded.
+        # Neither the prompts nor the stage counts are recorded: this run pins
+        # how a failed call is counted and reported.
         record |= _report_record(report, workspace, exposure, stage_counts=False)
         record["cli"] = [cli]
         record["eval_command_wrote"] = (
             sorted(p.name for p in command_out.iterdir()) if command_out.exists() else []
         )
-        if code != 1:
-            raise RuntimeError(f"eval exited {code}, not 1")
+        if code != 0:  # one question failed, which fails no suite
+            raise RuntimeError(f"eval exited {code}: {cli['output']}")
         return record
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,9 @@ from rag_crucible.eval import EvalRunResult, run_eval
 from rag_crucible.eval.report import write_report
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
+from rag_crucible.providers import GenerateResult, GenParams, Message
+from rag_crucible.providers.errors import ProviderTransientError
+from rag_crucible.providers.fake import FakeGenerator
 
 from ..conftest import make_fake_spec
 
@@ -241,6 +245,53 @@ def test_cli_policy_failure_exits_one_after_writing_evidence(
     assert _as_printed(recorded) == _printed(result.stdout) and len(recorded["gates"]) == 1
     summary = Path("policy-out/summary.md").read_text(encoding="utf-8")
     assert "The run fails its `policy`: 1 failed." in summary
+
+
+@pytest.mark.parametrize("gated", [True, False], ids=["policy", "no-policy"])
+def test_cli_a_suite_an_outage_failed_exits_one_after_the_report(
+    tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gated: bool
+) -> None:
+    """A suite whose every call failed ends ``failed`` rather than raising, so
+    the report is written with what the others measured. The command still
+    exits 1, and says that no gate was checked: the rule here would pass."""
+    monkeypatch.chdir(tmp_path)
+    spec = _eval_spec(tiny_corpus, tmp_path, name="cli-outage")
+    if gated:
+        rule = MetricPolicy(suite="retrieval", metric="recall@5", variant="rerank=on", min_value=0)
+        spec = spec.model_copy(update={"policy": PolicyConfig(metrics=(rule,))})
+    spec_path = tmp_path / "outage.yaml"
+    spec_path.write_text(yaml.safe_dump(spec.model_dump(mode="json")), encoding="utf-8")
+
+    generate = FakeGenerator.generate
+
+    async def down(
+        self: FakeGenerator, messages: Sequence[Message], *, params: GenParams
+    ) -> GenerateResult:
+        asked = [r["question"] for r in TINY_QA if str(r["question"]) in messages[-1].content]
+        if not asked:  # the warmup: the outage starts after it
+            return await generate(self, messages, params=params)
+        raise ProviderTransientError(f"503 for {asked[0]!r}")
+
+    runner = CliRunner()
+    assert runner.invoke(app, ["ingest", str(spec_path)]).exit_code == 0
+    monkeypatch.setattr(FakeGenerator, "generate", down)
+    result = runner.invoke(app, ["eval", str(spec_path), "--out", "out"])
+
+    assert result.exit_code == 1, result.output
+    said = "error: the run failed (failed suites: faithfulness)"
+    assert result.stderr.splitlines()[-1] == said + ("; no gate was checked" if gated else "")
+    assert "policy PASS" not in result.output
+    recorded = json.loads(Path("out/results.json").read_text(encoding="utf-8"))
+    assert {s["suite"]: s["status"] for s in recorded["suites"]} == {
+        "retrieval": "succeeded",
+        "faithfulness": "failed",
+    }
+    assert recorded.get("policy_verdicts") is None
+    summary = Path("out/summary.md").read_text(encoding="utf-8")
+    assert ("No verdict recorded: a suite failed (faithfulness)" in summary) is gated
+    # The provider's error quoted each question; the report's copy names none.
+    for row in TINY_QA:
+        assert row["question"] not in json.dumps(recorded) + summary
 
 
 def test_cli_compares_against_a_pinned_baseline(

@@ -176,7 +176,10 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #       (EvalRunResult.policy_verdicts: GateVerdict, PolicyVerdicts), written
 #       only when recorded; an older result reads it as None, whatever policy
 #       its spec holds
-RESULT_SCHEMA_VERSION = 20
+#  21 — FaithfulnessRecord gains optional unjudged (True when a retryable judge
+#       error left the answer unjudged), omitted when unset; managed retrieval,
+#       faithfulness and privacy metrics also write n_errors (0 when none failed)
+RESULT_SCHEMA_VERSION = 21
 
 
 class _Unrecorded(enum.Enum):
@@ -312,11 +315,11 @@ class Metric(StrictModel):
     method: IntervalMethod | None = None
     # Units in scope whose target call failed (raised, timed out, returned a
     # malformed response), which leave n and are not n_excluded (result schema
-    # 14). An external target's metrics carry it, and, from B1f (no schema
-    # change), a managed security suite's metrics over attack trials or clean
-    # controls, whose calls a retryable provider error fails one by one. Any
-    # other managed provider error fails its suite, so any other managed
-    # metric records none, and None is "not counted", never zero.
+    # 14). An external target's metrics carry it, and a managed run's whose
+    # units a retryable provider error fails one by one: the security suite's
+    # over attack trials or clean controls (from B1f, no schema change) and,
+    # from result schema 21, the other suites'. None is "not counted", never
+    # zero: a metric that reads no call, or an older managed result.
     n_errors: int | None = None
 
     @model_serializer(mode="wrap")
@@ -470,11 +473,16 @@ class FaithfulnessRecord(StrictModel):
     # (Response.contexts not None). Absent on a managed record, whose pipeline
     # always does (result schema 14).
     contexts_reported: bool | None = None
+    # True when a retryable provider error failed any judge call for this answer
+    # (result schema 21): the answer itself is kept (answer_accuracy and
+    # citation_parse_rate still score it), while judge-dependent metrics leave it
+    # out and count it in n_errors.
+    unjudged: bool | None = None
 
     @model_serializer(mode="wrap")
     @keeps_model_schema
     def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return _without_unrecorded(handler(self), ("contexts_reported",))
+        return _without_unrecorded(handler(self), ("contexts_reported", "unjudged"))
 
 
 class MarkerRef(StrictModel):
