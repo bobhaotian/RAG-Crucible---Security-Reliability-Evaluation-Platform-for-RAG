@@ -604,7 +604,8 @@ def test_errored_units_the_gate_cannot_bound_fail_closed(tmp_path: Path) -> None
         (b'{"name": "x"}', r"\d+ validation errors \(missing: .+\)"),
         pytest.param(
             b"[" * 100_000 + b"]" * 100_000,
-            "its JSON is nested too deep to read",
+            # Python 3.14 reads it, and finds a list.
+            "(its JSON is nested too deep to read|it holds a JSON array, not an object)",
             id="nested-too-deep",
         ),
     ],

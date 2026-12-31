@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -528,6 +529,37 @@ def test_load_spec_errors_name_the_file(tmp_path: Path) -> None:
     bad.write_text("name: [unclosed", encoding="utf-8")
     with pytest.raises(SpecError, match=r"bad\.yaml"):
         load_spec(bad)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+@pytest.mark.parametrize("which", ["corpus/a.md", "qa.jsonl", "baseline.json"])
+def test_a_file_a_spec_names_that_cannot_be_read_is_a_spec_error(
+    tmp_path: Path, which: str
+) -> None:
+    """Loading a spec hashes the files it names. One the user may not read
+    ended every command that loads a spec in a traceback."""
+    (tmp_path / "corpus").mkdir()
+    for name in ("corpus/a.md", "qa.jsonl", "baseline.json"):
+        (tmp_path / name).write_text("text", encoding="utf-8")
+    raw = _minimal_spec_dict() | {
+        "corpus": {"documents": "corpus", "qa": "qa.jsonl"},
+        "policy": {
+            "baseline": {
+                "result": "baseline.json",
+                "metrics": [{"suite": "retrieval", "metric": "mrr", "max_decrease": 0.1}],
+            }
+        },
+    }
+    spec = tmp_path / "spec.yaml"
+    spec.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    load_spec(spec)  # with every file readable, it loads
+    locked = tmp_path / which
+    locked.chmod(0)
+    try:
+        with pytest.raises(SpecError, match=f"cannot read .*{which}: Permission denied"):
+            load_spec(spec)
+    finally:
+        locked.chmod(0o644)
 
 
 def test_corpus_documents_is_required_but_for_a_connected_target() -> None:

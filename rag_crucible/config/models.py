@@ -1202,9 +1202,16 @@ def identity_json_of(raw: Mapping[str, Any]) -> str:
 
 
 def _file_digest(path: Path) -> str:
+    """``path``'s SHA-256. ValueError when it is missing or cannot be read: every
+    caller refuses a ValueError in one line, and an OSError would end in a
+    traceback and exit 1, which reads as a failed gate."""
     if not path.is_file():
         raise ValueError(f"content file not found: {path}")
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        content = path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"cannot read {path}: {exc.strerror}") from exc
+    return hashlib.sha256(content).hexdigest()
 
 
 def _directory_digest(root: Path) -> str:

@@ -27,6 +27,66 @@ A missing or unmeasured metric fails closed, and a missing one's line names the 
 the run did emit under that name; a spec with no `policy` keeps the existing exit behavior.
 `min_value`, `max_value`, and `min_n` may be combined in one rule.
 
+## A GitHub Actions workflow to copy
+
+It runs as written, on the `fake` provider and with no keys. In your repository, run
+`rag-crucible init rag`, which writes an example spec and its dataset, and add this rule at the
+end of `rag/specs/smoke-fake.yaml`. It passes; at `min_value: 0.90` it fails:
+
+```yaml
+policy:
+  metrics:
+    - {suite: retrieval, metric: recall@5, variant: rerank=on, min_value: 0.80}
+```
+
+Commit the `rag` folder and this file, and once it works, point `SPEC` at a spec of your own:
+
+```yaml
+# .github/workflows/rag-gate.yml
+name: rag-gate
+on: pull_request
+
+permissions:
+  contents: read
+
+env:
+  SPEC: rag/specs/smoke-fake.yaml
+
+jobs:
+  rag-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install "rag-crucible==0.3.0"
+      - run: rag-crucible ingest "$SPEC"
+      - run: rag-crucible eval "$SPEC" --out rag-report
+      - name: Show the verdicts on the run's page
+        if: ${{ !cancelled() && hashFiles('rag-report/summary.md') != '' }}
+        run: cat rag-report/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && hashFiles('rag-report/results.json') != '' }}
+        with:
+          name: rag-report
+          path: rag-report
+```
+
+- **A failed rule fails the `eval` step,** and the last two steps still run: the job's page
+  opens with [the verdict on each rule](#what-the-report-records), and the whole report is an
+  artifact to download. With no report, the run itself failed, and the `eval` step's log says why.
+- **Pin the version,** as above. A new release can change an attack or a template, and with it
+  the numbers a threshold was set on.
+- **On a public repository the job's page and the artifact are public.** A report leaves out
+  questions, answers and claims unless you pass `--retain raw`, and still names your files
+  ([What it keeps](data-handling.md#what-it-keeps)).
+- **For your own RAG** (a spec with a `target`), drop the `ingest` step. Where a run sends
+  content to a remote provider or URL, add `--yes` to `eval`: a CI job cannot answer the
+  question it asks first.
+
+## What a rule checks
+
 Before a run starts, `eval`, `submit` (including `--queue-only`) and
 `POST /runs` check both absolute and baseline policy selectors against the metric
 catalog and the spec's configured suites. An unknown suite, an unconfigured suite
@@ -154,7 +214,7 @@ no `policy` has none, nor does a run with a failed suite, on which no gate is ch
 any result written before result schema 20. `summary.md` says which of the last two it is.
 `rag-crucible check` writes nothing, so its verdicts are printed only, and the result
 store, `GET /runs/{id}/results` and the dashboard do not show recorded ones yet. Reports
-record verdicts from the release after 0.2.1 on.
+record verdicts from 0.3.0 on.
 
 A `submit` that attaches to a run already queued from another copy of the spec prints its
 own reading of the baseline. The report is written by whichever process runs the job, from
@@ -172,7 +232,7 @@ judged against as many policies as you like without paying for it again:
 rag-crucible check results/smoke-fake/results.json --policy gates.yaml
 ```
 
-`gates.yaml` holds a `policy:` block as a spec does, so either example above is one as it
+`gates.yaml` holds a `policy:` block as a spec does, so any example above is one as it
 stands, and so is a whole spec, whose other keys are not read. A baseline's path is
 resolved beside that file. The policy given is the one that judges: one the run's own spec
 recorded is not read.
@@ -196,5 +256,5 @@ and a baseline over such a response is refused (exit 2).
 A run with a failed suite passes no gate, whatever its other suites measured, as `submit`
 gates none. A baseline that is the very file being checked is refused (exit 2), since it
 would pass whatever it held. A mistyped suite or metric is not refused beforehand, as `eval`
-refuses it: its rule fails, as one on any metric the run did not emit does. `check` is not
-in 0.2.1; it comes with the release after it.
+refuses it: its rule fails, as one on any metric the run did not emit does. `check` is in
+rag-crucible from 0.3.0 on.
