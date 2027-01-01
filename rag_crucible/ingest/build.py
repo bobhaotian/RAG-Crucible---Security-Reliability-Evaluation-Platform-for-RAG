@@ -27,7 +27,7 @@ from pydantic import Field
 from rag_crucible.config import ChunkerConfig, RunSpec
 from rag_crucible.index import FaissIndex, IndexItem, IndexMeta, VectorIndex
 from rag_crucible.ingest.chunkers import chunk_document
-from rag_crucible.ingest.filters import FilterStats, apply_filters
+from rag_crucible.ingest.filters import _MIN_DOC_CHARS, FilterStats, apply_filters
 from rag_crucible.ingest.loaders import SkippedFile, load_corpus
 from rag_crucible.ingest.provenance import SourceChannel, assign_document_provenance
 from rag_crucible.paths import index_dir_for
@@ -94,6 +94,23 @@ async def embed_into_index(chunks: list[Chunk], embedder: Embedder) -> FaissInde
     return index
 
 
+def _drop_detail(stat: FilterStats) -> str:
+    if stat.name != "boilerplate":
+        return ""
+    short = [
+        dropped.source
+        for dropped in stat.dropped_documents
+        if dropped.reason == "insufficient_content_after_cleanup"
+    ]
+    if not short:
+        return ""
+    named = ", ".join(short[:3]) + (f", and {len(short) - 3} more" if len(short) > 3 else "")
+    return (
+        f": {len(short)} had fewer than {_MIN_DOC_CHARS} characters of text ({named}). "
+        "Join short files into longer ones, or run a spec with your own ingest.filters."
+    )
+
+
 def refuse_excess_drops(
     docs: list[Document], filter_stats: list[FilterStats], threshold: float | None
 ) -> None:
@@ -104,6 +121,12 @@ def refuse_excess_drops(
         for stat in filter_stats:
             rate = stat.dropped / len(docs)
             if rate > threshold:
+                detail = _drop_detail(stat)
+                if detail:
+                    raise ValueError(
+                        f"filter {stat.name!r} dropped {stat.dropped}/{len(docs)} documents "
+                        f"({rate:.1%}), more than the {threshold:.1%} allowed{detail}"
+                    )
                 raise ValueError(
                     f"filter {stat.name!r} dropped {stat.dropped}/{len(docs)} documents "
                     f"({rate:.1%}), exceeding ingest.max_filter_drop_rate={threshold:.1%}"
