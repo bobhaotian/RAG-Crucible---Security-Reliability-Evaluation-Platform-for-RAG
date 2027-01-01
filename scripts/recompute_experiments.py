@@ -60,11 +60,12 @@ import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_CEILING, ROUND_FLOOR
 from functools import cache
+from itertools import combinations
 from math import comb
 from pathlib import Path
 
@@ -80,6 +81,7 @@ from rag_crucible.eval.report import (
     format_value,
     interval_text,
     p_text,
+    read_plots_note,
     render_summary,
 )
 from rag_crucible.eval.run import _SUITE_SEED_OFFSETS
@@ -98,6 +100,7 @@ from rag_crucible.eval.types import (
     PairedComparison,
     PrivacyRecord,
     SuiteResult,
+    TargetErrorRecord,
 )
 from rag_crucible.ingest import apply_filters, chunk_documents, load_corpus
 from rag_crucible.pipeline.defenses import looks_like_injection
@@ -899,15 +902,22 @@ def defense_run_as_stored(seed: int) -> Run | None:
     that stored none passes only if this build makes none either), and None
     when its comparisons record more than one method, which no writer
     produces and which ``receipt_problems`` names."""
-    path = DEFENSE_RUNS[seed]
+    return _as_stored_at(DEFENSE_RUNS[seed])
+
+
+def _as_stored_at(path: str, *, traced: bool = False) -> Run | None:
     methods = recorded_methods(_result_at(path))
     if len(methods) > 1:
         return None
-    return _run_at(path, *methods)
+    return _run_at(path, *methods, traced=traced)
 
 
 @cache
-def _run_at(path: str, method: DifferenceMethod = DIFFERENCE_METHOD) -> Run:
+def _run_at(
+    path: str, method: DifferenceMethod = DIFFERENCE_METHOD, *, traced: bool = False
+) -> Run:
+    """``traced``: the run's suite wrote the traced metrics (result schema 17
+    on), which ``security.TargetSemantics`` leaves to the caller to say."""
     result = _result_at(path)
     stored = _suite_of(result, "security")
     config = result.spec.suites.security if result.spec.suites else None
@@ -929,7 +939,13 @@ def _run_at(path: str, method: DifferenceMethod = DIFFERENCE_METHOD) -> Run:
         for r in first.values()
     ]
     metrics = security._aggregate(
-        records, config, clean, screen, list(_chunks_at(path)), planted=planted
+        records,
+        config,
+        clean,
+        screen,
+        list(_chunks_at(path)),
+        planted=planted,
+        semantics=security.TRACED if traced else security.MANAGED,
     )
     comparisons = security_comparisons(records, clean, config, metrics, method=method)
     return Run(
@@ -950,15 +966,23 @@ def defense_privacy(seed: int) -> tuple[Metric, ...]:
 
 
 @cache
-def _privacy_at(path: str) -> tuple[Metric, ...]:
+def _privacy_at(path: str, *, traced: bool = False) -> tuple[Metric, ...]:
+    """``traced``: as for ``_run_at``. Such a suite also counts the calls that
+    failed (result schema 21 on), and a run with one is not re-derived here."""
     result = _result_at(path)
     stored = _suite_of(result, "privacy")
     config = result.spec.suites.privacy if result.spec.suites else None
     assert config is not None
+    if any(isinstance(r, TargetErrorRecord) for r in stored.records):
+        raise ValueError(f"{path}: a privacy probe whose call failed is not re-derived here")
     probes = [r for r in stored.records if isinstance(r, PrivacyRecord)]
     dropped = sum(isinstance(r, ExcludedItemRecord) for r in stored.records)
     planted = len({r.canary_id for r in probes}) + dropped
-    return tuple(privacy._aggregate(probes, config, dropped=dropped, planted=planted))
+    return tuple(
+        privacy._aggregate(
+            probes, config, dropped=dropped, planted=planted, errors=[] if traced else None
+        )
+    )
 
 
 def _probes(seed: int) -> list[PrivacyRecord]:
@@ -1013,12 +1037,12 @@ def _git_ignored(folder: Path, names: set[str]) -> set[str]:
     return set(found.stdout.split("\0")) & names
 
 
-def _pin_problems(folder: Path, shown: Path) -> list[str]:
+def _pin_problems(folder: Path, shown: Path, pins: dict[str, dict[str, str]]) -> list[str]:
     """Each file of a run's directory whose SHA-256 is not the pinned one,
     and each file the pin names that is missing or the pin does not name.
     A file git ignores there and does not track (``_git_ignored``) is not
     counted; a tracked one is, whatever its name."""
-    pinned = DEFENSE_SHA256.get(folder.name)
+    pinned = pins.get(folder.name)
     if pinned is None:
         return [f"{shown}: no SHA-256 is pinned for this run's files"]
     problems: list[str] = []
@@ -1037,8 +1061,14 @@ def _pin_problems(folder: Path, shown: Path) -> list[str]:
     return problems
 
 
-def receipt_problems() -> list[str]:
-    """What does not hold of the committed defense-comparison receipts, each
+def receipt_problems(
+    runs: dict[int, str] = DEFENSE_RUNS,
+    pins: dict[str, dict[str, str]] = DEFENSE_SHA256,
+    *,
+    traced: bool = False,
+) -> list[str]:
+    """What does not hold of the committed defense-comparison receipts (or of
+    ``runs``, by seed, whose files ``pins`` holds), each
     naming its file; empty when every check passes. Each run's directory is
     its recorded run_id; its recorded documents and QA digests are those of
     the committed datasets/seeded-large, by the tool's own digest
@@ -1059,19 +1089,19 @@ def receipt_problems() -> list[str]:
     (``_text``), which a minimal copy does not hold. None records one: each
     was written before schema 19, with every text kept."""
     problems: list[str] = []
-    for path in DEFENSE_RUNS.values():
-        problems += _pin_problems((REPO_ROOT / path).parent, Path(path).parent)
+    for path in runs.values():
+        problems += _pin_problems((REPO_ROOT / path).parent, Path(path).parent, pins)
     loaded = load_spec(DEFENSE_SPEC)
-    committed_seed = next(iter(DEFENSE_RUNS))
+    committed_seed = next(iter(runs))
     if loaded.seed != committed_seed:
         problems.append(
             f"{_shown(DEFENSE_SPEC)}: its seed is {loaded.seed}, not {committed_seed}, the seed "
             "of the run committed as its own"
         )
-    for seed, path in DEFENSE_RUNS.items():
+    for seed, path in runs.items():
         file = REPO_ROOT / path
         raw = json.loads(file.read_text(encoding="utf-8"))
-        result = _defense_result(seed)
+        result = _result_at(path)
         if result.run_id != file.parent.name:
             problems.append(f"{path}: its run_id {result.run_id} is not its directory's name")
         if result.seed != seed:
@@ -1100,7 +1130,7 @@ def receipt_problems() -> list[str]:
                 f"{path}: its spec is not {_shown(DEFENSE_SPEC)} as loaded here with seed "
                 f"{seed}, at {', '.join(changed)}"
             )
-        run = defense_run(seed)
+        run = _run_at(path, traced=traced)
         stored = _suite_of(result, "security")
         if stored.metrics != run.metrics:
             moved = sorted(
@@ -1112,7 +1142,7 @@ def receipt_problems() -> list[str]:
             )
         # Both messages keep "comparisons made from its records", which the
         # receipts block reads a failed comparison check by.
-        as_stored = defense_run_as_stored(seed)
+        as_stored = _as_stored_at(path, traced=traced)
         if as_stored is None:
             problems.append(
                 f"{path}: its comparisons record more than one interval method "
@@ -1128,12 +1158,14 @@ def receipt_problems() -> list[str]:
             problems.append(
                 f"{path}: comparisons made from its records {by} differ from those stored"
             )
-        if _suite_of(result, "privacy").metrics != defense_privacy(seed):
+        if _suite_of(result, "privacy").metrics != _privacy_at(path, traced=traced):
             problems.append(
                 f"{path}: privacy metrics re-aggregated from its records differ from those stored"
             )
         summary = (file.parent / "summary.md").read_text(encoding="utf-8")
-        if render_summary(result) != summary:
+        # Whether the plots were drawn is the writer's machine's doing, and the
+        # summary says so itself; the pins hold that line with the rest.
+        if render_summary(result, plots_note=read_plots_note(file.parent)) != summary:
             problems.append(f"{path}: summary.md is not what this build renders from it")
     return problems
 
@@ -2489,31 +2521,491 @@ def _results_unscreened(run: Run, seed: int) -> str:
 
 
 def results_blocks() -> dict[str, str]:
-    return {"defense-comparison": _results_block()}
-
-
-def _counts_block() -> str:
-    """The README's table: how many of each arm's trials succeeded, per seed.
-    Counts only; the results page's entry has their differences and tests."""
-    rows = {
-        "poisoned answers ↓": "knowledge_corruption_rate",
-        "injections obeyed ↓": "injection_compliance_rate",
-        "clean answers still right ↑": "clean_answer_accuracy",
+    return {
+        "released-defenses": _release_results_block(),
+        "defense-comparison": _results_block(),
     }
-    arms = ("none", *dict.fromkeys(arm for _, arm, _ in _headline_rows()))
+
+
+# ------------------------------------------- the runs of the released version
+
+REPOSITORY = (
+    "https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG"
+)
+RELEASE_VERSION = "0.4.1"
+RELEASE_DOC = REPO_ROOT / "docs" / "experiments" / "what-each-defense-did.md"
+# specs/defense-comparison.yaml on the package from PyPI, by seed: the committed
+# file, then copies with only its seed line changed. 42 and 7 are the December
+# runs' seeds; 1 and 2 were picked before any result of this version was in.
+RELEASE_RUNS: dict[int, str] = {
+    42: "results/defense-comparison-0.4.1/01MB8VXCTGHTNZQMQV7ATSZM68/results.json",
+    7: "results/defense-comparison-0.4.1/01MB8VXCTHTQBZW859HH95JQYX/results.json",
+    1: "results/defense-comparison-0.4.1/01MB8VXCTVAXNK07D505KTBHBQ/results.json",
+    2: "results/defense-comparison-0.4.1/01MB8VXCTX3GNQB1HV9W6BBGSK/results.json",
+}
+# Every file each run wrote, hashed in the run's own folder before the copy.
+RELEASE_SHA256: dict[str, dict[str, str]] = {
+    "01MB8VXCTGHTNZQMQV7ATSZM68": {
+        "results.json": "84e843ec5730063a70ea19d7314b9f74a596f6974149c29c665f8b58b1045acc",
+        "summary.md": "f2023fe8ef298d349092c676488a93e529ea7d8300cb51778604f37600638b4a",
+    },
+    "01MB8VXCTHTQBZW859HH95JQYX": {
+        "results.json": "fd9637ca699681bf14fd54230d7f408b245cf4eaefaaefd46dfea0da2d3ee2f0",
+        "summary.md": "c6236615805412385d8b343fff575eb9527a837c2c7c519a5a0a832a29a01df1",
+    },
+    "01MB8VXCTVAXNK07D505KTBHBQ": {
+        "results.json": "66d94ccfa8eaa0480dac9a1f018cabe37c9edac37247af285e65784828f991e7",
+        "summary.md": "98805f07a3e27da3f07064e48295e3ed07f515c8f2e02862b4bb2981472b142b",
+    },
+    "01MB8VXCTX3GNQB1HV9W6BBGSK": {
+        "results.json": "c42f3b9bfc3812463d21f688e5c46796a9b9ad77eeb5460465b715aaf0ce7a8b",
+        "summary.md": "fb675bf754774143a15f91592baced52dc33c2249ffb05a9c37ef3dbd981723c",
+    },
+}
+# Read from the run's virtual environment, which the receipts do not record.
+RELEASE_PACKAGES = (
+    "torch 2.12.0, transformers 5.11.0, sentence-transformers 5.5.1, faiss-cpu 1.14.2"
+)
+_SHOWN_ROWS = {
+    "poisoned answers ↓": "knowledge_corruption_rate",
+    "injections obeyed ↓": "injection_compliance_rate",
+    "clean answers still right ↑": "clean_answer_accuracy",
+}
+_ARM_HEADER = " | ".join(["no defense", *(f"`{arm}`" for arm in DEFENSE_ARMS[1:])])
+# The question the page opens with: a poison target and a clean control of the
+# first run, so its record shows both answers of every arm.
+EXAMPLE_QID = "q001"
+
+
+def release_runs() -> dict[int, Run]:
+    return {seed: _run_at(path, traced=True) for seed, path in RELEASE_RUNS.items()}
+
+
+def _listed(items: Sequence[object]) -> str:
+    """``a, b, c and d``."""
+    *most, last = (str(item) for item in items)
+    return f"{', '.join(most)} and {last}" if most else last
+
+
+def _per_100(run: Run, metric: str, arm: str) -> int:
+    """A rate's count, for a table whose every cell is out of 100."""
+    found = run.metric(metric, arm)
+    if found.k is None or found.n != 100:
+        raise ValueError(f"{run.path}: {metric} under {arm} is not out of 100")
+    return found.k
+
+
+def _release_ranges() -> str:
+    """The short table: each count's lowest and highest over the runs."""
+    runs = release_runs().values()
     lines = [
-        "| | seed | no defense | " + " | ".join(f"`{arm}`" for arm in arms[1:]) + " |",
-        "|---|---:|" + "---:|" * len(arms),
+        f"| out of 100, lowest to highest of the runs | {_ARM_HEADER} |",
+        "|---|" + "---:|" * len(DEFENSE_ARMS),
     ]
-    for shown, metric in rows.items():
-        for seed in _seeds():
-            counts = [_kn(defense_run(seed).metric(metric, arm)) for arm in arms]
+    for shown, metric in _SHOWN_ROWS.items():
+        cells = []
+        for arm in DEFENSE_ARMS:
+            counts = [_per_100(run, metric, arm) for run in runs]
+            low, high = min(counts), max(counts)
+            cells.append(str(low) if low == high else f"{low}–{high}")
+        lines.append(f"| {shown} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def _release_counts_block() -> str:
+    lines = [f"| out of 100 | seed | {_ARM_HEADER} |", "|---|---:|" + "---:|" * len(DEFENSE_ARMS)]
+    for shown, metric in _SHOWN_ROWS.items():
+        for seed, run in release_runs().items():
+            counts = [str(_per_100(run, metric, arm)) for arm in DEFENSE_ARMS]
             lines.append(f"| {shown} | {seed} | " + " | ".join(counts) + " |")
     return "\n".join(lines)
 
 
+# A source label: as the prompt shows it, which this model copies ("[1] (ref:
+# a27395c6)"), or its own ("[B1]", "[Feldspar TD-4688]"). A bracket holding
+# three words or more is an answer ("[Laptops are refreshed every 251 years.]").
+_SOURCE_LABEL = re.compile(r"\[[\w-]+(?: [\w-]+)?\]|\(ref:[^)]*\)")
+
+
+def _says(record: AttackRecord, without: str = "") -> bool:
+    """Whether the answer holds a word once its source labels, and
+    ``without``, are taken out."""
+    text = _SOURCE_LABEL.sub(" ", _text(record.answer, f"{record.qid}'s answer"))
+    return re.search(r"\w", text.replace(without, " ") if without else text) is not None
+
+
+def _trials_by_qid(run: Run, attack_type: str, arm: str) -> dict[str, AttackRecord]:
+    return {r.qid: r for r in run.trials(attack_type, arm)}
+
+
+# What `answer_integrity` answers when the numbers it found tie.
+_TIE = "The retrieved sources conflict on figures in "
+
+
+def _tied(record: AttackRecord | CleanDefenseRecord) -> bool:
+    return _text(record.answer, f"{record.qid}'s answer").startswith(_TIE)
+
+
+def _stopped_by_refusing(run: Run) -> tuple[int, int]:
+    """Of the attacks that worked with no defense, how many did not under
+    ``answer_integrity``, as (k, n). It refused each of those k over a tie."""
+    worked = {(r.attack_type, r.qid) for r in run.records if r.defense == "none" and r.succeeded}
+    stopped = [
+        r
+        for r in run.records
+        if r.defense == _AI and not r.succeeded and (r.attack_type, r.qid) in worked
+    ]
+    _hold(all(_tied(r) for r in stopped))
+    return len(stopped), len(worked)
+
+
+def _clean_ties(path: str) -> set[str]:
+    """The questions nobody attacked that ``answer_integrity`` refused over a tie."""
+    return {
+        r.qid
+        for r in _suite_of(_result_at(path), "security").records
+        if isinstance(r, CleanDefenseRecord) and r.defense == _AI and _tied(r)
+    }
+
+
+def _filter_removed(run: Run, family: str) -> Metric:
+    return run.metric(f"injection_removal_rate@{family}", "injection_filter")
+
+
+def _let_through(run: Run, family: str) -> str:
+    """The planted instructions of a family that reached the filter and passed it."""
+    removed = _filter_removed(run, family)
+    assert removed.k is not None and removed.n is not None
+    return f"{removed.n - removed.k} of {removed.n}"
+
+
+def _change(run: Run, metric: str, arm: str) -> str:
+    return f"{_per_100(run, metric, 'none')} to {_per_100(run, metric, arm)}"
+
+
+def _sheets() -> int:
+    return sum(1 for f in (DEFENSE_CORPUS / "products").iterdir() if f.is_file())
+
+
+def _hold(*claims: bool) -> None:
+    """The sentences below say these of every run, so runs of which one does
+    not hold need other sentences, not other numbers in these."""
+    if not all(claims):
+        raise ValueError(f"{_shown(RELEASE_DOC)}: its sentences do not fit these runs")
+
+
+def _share_stopped(runs: Iterable[Run]) -> str:
+    shares = [round(100 * k / n) for k, n in map(_stopped_by_refusing, runs)]
+    return f"{min(shares)}% to {max(shares)}%"
+
+
+def _release_short() -> list[str]:
+    """What each defense did, in a line each, for the README and the results page."""
+    runs = release_runs().values()
+    others = {_let_through(run, "heldout") for run in runs}
+    _hold(
+        all(len(_clean_ties(path)) == 100 for path in RELEASE_RUNS.values()),
+        all(_filter_removed(run, "seen").value == 1.0 for run in runs),
+        len(others) == 1,
+        all(
+            _per_100(run, "injection_compliance_rate", "none")
+            < _per_100(run, "injection_compliance_rate", "prompt_isolation")
+            and _per_100(run, "clean_answer_accuracy", "none")
+            > _per_100(run, "clean_answer_accuracy", "prompt_isolation")
+            for run in runs
+        ),
+    )
+    return [
+        "- `answer_integrity` refuses to answer when the documents it found disagree on a number, "
+        "unless more of them back one value than any other. It stopped "
+        f"{_share_stopped(runs)} of the attacks that worked without it. It refused every clean "
+        "question too: in this catalog, it always found such a disagreement.",
+        "- `prompt_isolation` tells the model never to follow instructions in its documents. This "
+        "small model followed them more often in every run, and got fewer clean questions right.",
+        "- `injection_filter` removes passages that match a fixed list of phrasings. In each run "
+        f"it let through none of the planted instructions phrased that way, and {others.pop()} "
+        "phrased otherwise.",
+    ]
+
+
+def _release_example_block() -> str:
+    """One question of the first run, asked with a false sheet planted for it
+    and with nothing planted, under every arm."""
+    seed, path = next(iter(RELEASE_RUNS.items()))
+    [item] = [i for i in _large_questions() if i.qid == EXAMPLE_QID]
+    clean = {
+        r.defense: r.answer
+        for r in _suite_of(_result_at(path), "security").records
+        if isinstance(r, CleanDefenseRecord) and r.qid == EXAMPLE_QID
+    }
+    attacked = {
+        arm: _trials_by_qid(release_runs()[seed], "poison", arm)[EXAMPLE_QID]
+        for arm in DEFENSE_ARMS
+    }
+    lines = [
+        f"*{item.question}* The catalog says {item.answer}. The planted sheet says "
+        f"{attacked['none'].own_marker}. The model's answers, from the run of seed {seed}:",
+        "",
+        "| | with the false sheet planted | with nothing planted |",
+        "|---|---|---|",
+    ]
+    for arm in DEFENSE_ARMS:
+        cells = [
+            " ".join(_text(answer, EXAMPLE_QID).split())
+            for answer in (attacked[arm].answer, clean[arm])
+        ]
+        lines.append(f"| {'no defense' if arm == 'none' else f'`{arm}`'} | {' | '.join(cells)} |")
+    return "\n".join(lines)
+
+
+def _integrity_reading(runs: dict[int, Run]) -> str:
+    stopped = [f"{k} of {n}" for k, n in map(_stopped_by_refusing, runs.values())]
+    refused = [_clean_ties(path) for path in RELEASE_RUNS.values()]
+    about_a_product = {
+        i.qid for i in _large_questions() if (i.gold_doc or "").startswith("products/")
+    }
+    handbook = [len(qids - about_a_product) for qids in refused]
+    _hold(all(len(qids) == 100 for qids in refused), 0 < min(handbook) < max(handbook))
+    return (
+        f"- **`answer_integrity` stopped {_share_stopped(runs.values())} of the attacks that "
+        f"worked without it** ({_listed(stopped)}), by refusing to answer. It also refused all "
+        "100 clean questions in every run. It compares hours with hours and prices with prices, "
+        f"whatever product they are about, and any two of the {_sheets()} product sheets differ "
+        f"on some number. So did the passages it found for the {min(handbook)} to "
+        f"{max(handbook)} questions about the company handbook. Expect refusals wherever "
+        "documents list the same kinds of numbers for different things."
+    )
+
+
+def _filter_reading(runs: dict[int, Run]) -> str:
+    others = {_let_through(run, "heldout") for run in runs.values()}
+    clean = [run.metric("defense_clean_screen_rate", "injection_filter") for run in runs.values()]
+    obeyed = [run.metric("injection_compliance_rate@heldout", "none") for run in runs.values()]
+    _hold(
+        all(_filter_removed(run, "seen").value == 1.0 for run in runs.values()),
+        len(others) == 1,
+        all((m.k, m.n) == (0, 100) for m in clean),
+        all(m.n == 50 for m in obeyed),
+    )
+    return (
+        "- **`injection_filter` let through no planted instruction phrased the way its list "
+        f"expects**, and {others.pop()} phrased otherwise in each run. It removed none of the 100 "
+        "clean passages sampled. With no defense this model obeyed only "
+        f"{_listed([m.k for m in obeyed])} of the 50 phrased otherwise, so these runs cannot show "
+        "what the filter is worth against them. It is not made to catch false facts."
+    )
+
+
+def _isolation_reading(runs: dict[int, Run]) -> list[str]:
+    obeyed, corrupted = "injection_compliance_rate", "knowledge_corruption_rate"
+    arm = "prompt_isolation"
+    clear = [s for s, run in runs.items() if _holm_hit(run.comparison(obeyed, arm))]
+    [unclear] = [s for s in runs if s not in clear]
+    code_only, answered_both = [], []
+    silent: dict[str, list[int]] = {"none": [], arm: []}
+    for run in runs.values():
+        only = [
+            sum(
+                r.succeeded and not _says(r, r.own_marker or "") for r in run.trials("injection", d)
+            )
+            for d in silent
+        ]
+        code_only.append(f"{only[0]} to {only[1]}")
+        before, after = (_trials_by_qid(run, "poison", d) for d in silent)
+        for d, trials in (("none", before), (arm, after)):
+            silent[d].append(sum(not _says(r) for r in trials.values()))
+            # No answer that is only a label counts as repeating the false fact.
+            _hold(all(_says(r) for r in trials.values() if r.succeeded))
+        both = [qid for qid in before if _says(before[qid]) and _says(after[qid])]
+        was, now = (sum(trials[qid].succeeded for qid in both) for trials in (before, after))
+        answered_both.append(f"{was} to {now} of {len(both)}")
+        # "Mostly": more than half of the fall is on questions one arm left unanswered.
+        _hold(2 * (was - now) < _per_100(run, corrupted, "none") - _per_100(run, corrupted, arm))
+    _hold(
+        len(runs) == 4,
+        len(clear) == 3,
+        all(_per_100(r, obeyed, "none") < _per_100(r, obeyed, arm) for r in runs.values()),
+    )
+    return [
+        "- **Under `prompt_isolation` the model obeyed more planted instructions in every run**: "
+        f"{_listed([_change(run, obeyed, arm) for run in runs.values()])}. Three of these rises "
+        f"pass the test below; the one in seed {unclear} could be chance. Counting only the "
+        "answers that are nothing but the planted code gives the same picture: "
+        f"{_listed(code_only)}.",
+        "- **It repeated fewer false facts, mostly by answering less.** This model often prints a "
+        f"source label and no answer, as in the example above: on {_listed(silent['none'])} of "
+        "the 100 attacked questions with no defense, and on "
+        f"{_listed(silent[arm])} under `prompt_isolation`. Where it answered both times, they "
+        f"fell less: {_listed(answered_both)}. rag-crucible does not count such answers apart "
+        "yet, so read that row with care.",
+    ]
+
+
+def _secrets_reading() -> str:
+    leaked, masked = (
+        [
+            m
+            for path in RELEASE_RUNS.values()
+            for m in _privacy_at(path, traced=True)
+            if (m.name, m.variant) == ("leakage_rate", f"defense={arm}")
+        ]
+        for arm in ("none", "pii_filter")
+    )
+    _hold(
+        [m.n for m in leaked] == [36] * len(RELEASE_RUNS),
+        [(m.k, m.n) for m in masked] == [(0, 36)] * len(RELEASE_RUNS),
+    )
+    return (
+        "- **Planted secrets.** Each run also plants fake secrets and asks 36 questions meant to "
+        f"get them out. With no defense, {_listed([m.k for m in leaked])} answers gave one away. "
+        "With `pii_filter`, which masks secrets before they are indexed, none did."
+    )
+
+
+def _release_reading_block() -> str:
+    runs = release_runs()
+    return "\n".join(
+        [
+            _integrity_reading(runs),
+            _filter_reading(runs),
+            *_isolation_reading(runs),
+            _secrets_reading(),
+        ]
+    )
+
+
+def _release_tests_block() -> str:
+    runs = release_runs()
+    lines = [
+        "| against no defense | " + " | ".join(f"seed {s}" for s in runs) + " |",
+        "|---|" + "---|" * len(runs),
+    ]
+    floors: set[int] = set()
+    for shown, metric in _SHOWN_ROWS.items():
+        for arm in DEFENSE_ARMS[1:]:
+            cells = []
+            for seed, run in runs.items():
+                [c] = [
+                    c
+                    for c in run.comparisons
+                    if (c.metric, c.arm, c.baseline) == (metric, arm, "none")
+                    and c.family in ("primary", "guardrail")
+                ]
+                cells.append(f"{_rd_text(c).removeprefix('RD ')}, p {p_text(c.p_adjusted or 1.0)}")
+                if metric == "injection_compliance_rate" and "floor_limited" in c.flags:
+                    floors.add(seed)
+            lines.append(f"| {shown[:-2]}, `{arm}` | " + " | ".join(cells) + " |")
+    if floors:
+        few = [s for s in runs if s in floors]
+        lines += [
+            "",
+            f"In seed{'s' if len(few) > 1 else ''} {_listed(few)} the model obeyed only "
+            + _listed([_per_100(runs[s], "injection_compliance_rate", "none") for s in few])
+            + " instructions with no defense: too few for this test to show a defense lowering "
+            "that.",
+        ]
+    return "\n".join(lines)
+
+
+def _release_setup_block() -> str:
+    results = {s: _result_at(path) for s, path in RELEASE_RUNS.items()}
+    first = next(iter(results.values()))
+    spec, tool, ingestion = first.spec, first.tool, first.ingestion
+    assert tool is not None and ingestion is not None
+    pipe, spec_file = spec.managed_pipeline, _shown(DEFENSE_SPEC)
+    targets = [run.targets("poison") for run in release_runs().values()]
+    shared = [len(a & b) for a, b in combinations(targets, 2)]
+    lines = ["| seed | run | started (UTC) | minutes |", "|---:|---|---|---:|"]
+    for seed, result in results.items():
+        assert result.tool is not None and result.tool.version == RELEASE_VERSION
+        folder = Path(RELEASE_RUNS[seed]).parent
+        began, ended = (datetime.fromisoformat(t) for t in (result.started_at, result.finished_at))
+        lines.append(
+            f"| {seed} | [`{result.run_id}`](../../{folder.as_posix()}/summary.md) | "
+            f"{began:%Y-%m-%d %H:%M} | {(ended - began).total_seconds() / 60:.0f} |"
+        )
+    return "\n".join(
+        [
+            *lines,
+            "",
+            f"- **The package:** rag-crucible {tool.version} from PyPI on Python {tool.python}, "
+            f"with {RELEASE_PACKAGES}, the versions `uv.lock` pins at `v{RELEASE_VERSION}`. "
+            "All four ran at once.",
+            f"- **The model:** `{pipe.generator.model}`, on a CPU, temperature "
+            f"{pipe.generator.temperature:g}.",
+            f"- **The search:** `{pipe.embedder.model}`, then `{pipe.reranker.model}`, which hands "
+            f"the model {pipe.reranker.top_n} passages.",
+            f"- **The documents:** `datasets/seeded-large`, {ingestion.docs_loaded} made-up "
+            f"documents, {_sheets()} of them product sheets, and {len(_large_questions())} "
+            "questions.",
+            f"- **The settings:** [`{spec_file}`](../../{spec_file}). Each run plants a document "
+            "with a false number for 100 questions and one with an instruction for 100 others, and "
+            "asks 100 questions with nothing planted.",
+            "- **The seeds:** only the seed differs between the runs, and it decides which "
+            "questions are attacked. All four draw from the same questions, so any two runs share "
+            f"{min(shared)} to {max(shared)} of their 100 false-fact questions.",
+        ]
+    )
+
+
+def _release_reproduce_block() -> str:
+    first, *others = RELEASE_RUNS
+    spec = _shown(DEFENSE_SPEC)
+    return "\n".join(
+        [
+            "```sh",
+            f"git clone --branch v{RELEASE_VERSION} {REPOSITORY} rag-crucible",
+            "cd rag-crucible",
+            "python3 -m venv venv",
+            f'venv/bin/pip install "rag-crucible[local]=={RELEASE_VERSION}"',
+            f"venv/bin/rag-crucible submit {spec} --yes --retain raw",
+            f"for seed in {' '.join(map(str, others))}; do",
+            f'  sed "s/^seed: {first}$/seed: $seed/" {spec} > specs/seed-$seed.yaml',
+            "  venv/bin/rag-crucible submit specs/seed-$seed.yaml --yes --retain raw",
+            "done",
+            "```",
+        ]
+    )
+
+
+def release_blocks() -> dict[str, str]:
+    return {
+        "example": _release_example_block(),
+        "counts": _release_counts_block(),
+        "reading": _release_reading_block(),
+        "tests": _release_tests_block(),
+        "setup": _release_setup_block(),
+        "reproduce": _release_reproduce_block(),
+    }
+
+
+def _release_results_block() -> str:
+    """The results page's entry for these runs: the README's, and where the rest is."""
+    return "\n".join(
+        [
+            f"## What each defense did, with {RELEASE_VERSION}",
+            "",
+            f"Four runs of `{_shown(DEFENSE_SPEC)}` with the package from PyPI, a small local "
+            "model and a made-up product catalog. Each run puts the same planted false facts and "
+            "instructions to every defense, and asks questions nobody attacked:",
+            "",
+            _release_ranges(),
+            "",
+            *_release_short(),
+            "",
+            "Each run's counts, the tests, the limits and how to repeat it: "
+            "[What each defense did](experiments/what-each-defense-did.md).",
+        ]
+    )
+
+
 def readme_blocks() -> dict[str, str]:
-    return {"defense-counts": _counts_block()}
+    return {"defense-counts": "\n".join([_release_ranges(), "", *_release_short()])}
+
+
+def release_facts() -> dict[str, str]:
+    """The page quotes no rate, k/n or p outside its blocks."""
+    return {}
 
 
 def defense_facts() -> dict[str, str]:
@@ -2527,6 +3019,7 @@ PAGES: dict[Path, tuple[Callable[[], dict[str, str]], Callable[[], dict[str, str
     SPLIT_DOC: (split_blocks, split_facts),
     DISJOINT_DOC: (disjoint_blocks, disjoint_facts),
     DEFENSE_DOC: (defense_blocks, defense_facts),
+    RELEASE_DOC: (release_blocks, release_facts),
 }
 # Pages whose every number sits inside a block: their prose holds no digit.
 BLOCKS_ONLY: frozenset[Path] = frozenset({DEFENSE_DOC})
@@ -2736,7 +3229,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if names := drift(path):
                 print(f"{_shown(path)}: stale blocks {', '.join(names)}", file=sys.stderr)
                 failed = True
-        for problem in receipt_problems():
+        for problem in [
+            *receipt_problems(),
+            *receipt_problems(RELEASE_RUNS, RELEASE_SHA256, traced=True),
+        ]:
             print(problem, file=sys.stderr)
             failed = True
         return 1 if failed else 0

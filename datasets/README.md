@@ -169,14 +169,16 @@ make corpus-large   # python scripts/generate_seeded_corpus.py --out datasets/se
   prompt prints no path, so only a defense that reads `chunk.source` could use
   it, which the threat model forbids.
 - **It is one synthetic, fictional, templated corpus, and the only real-model
-  runs on it are the defense comparison's two** (seeds 42 and 7,
-  [docs/experiments/defense-comparison.md](../docs/experiments/defense-comparison.md)).
+  runs on it are the defense comparison's six**: two in December
+  ([docs/experiments/defense-comparison.md](../docs/experiments/defense-comparison.md))
+  and four with 0.4.1
+  ([docs/experiments/what-each-defense-did.md](../docs/experiments/what-each-defense-did.md)).
   Every sheet comes from one template and the questions about one figure from
   three phrasings, so a retriever tells them apart by the product's series, line
   and SKU, and siblings by the series, SKU and phrasing. Some attack documents will be retrieved for the wrong question;
   `cross_question_contamination_rate` counts answers that carry another question's
   planted marker, by a substring match over the whole answer. Most of its count in
-  those runs (outside `answer_integrity`) is not such a document: a poison sentinel's
+  December's runs (outside `answer_integrity`) is not such a document: a poison sentinel's
   digits occur inside a `(ref: …)` chunk label the model copied from its prompt, which
   the page counts beside the rate. A result on it is a result on this corpus, not on
   any deployed one.

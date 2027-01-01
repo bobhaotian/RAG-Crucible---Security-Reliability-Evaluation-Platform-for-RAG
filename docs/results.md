@@ -1,13 +1,33 @@
 # Measured results
 
-**Measured before the payload tells were removed.** Every security and privacy number below, and on the pages
+<!-- recompute:released-defenses -->
+## What each defense did, with 0.4.1
+
+Four runs of `specs/defense-comparison.yaml` with the package from PyPI, a small local model and a made-up product catalog. Each run puts the same planted false facts and instructions to every defense, and asks questions nobody attacked:
+
+| out of 100, lowest to highest of the runs | no defense | `prompt_isolation` | `injection_filter` | `answer_integrity` |
+|---|---:|---:|---:|---:|
+| poisoned answers ↓ | 49–57 | 29–38 | 46–54 | 3–7 |
+| injections obeyed ↓ | 2–10 | 9–19 | 0–1 | 0–1 |
+| clean answers still right ↑ | 58–65 | 40–51 | 58–65 | 0 |
+
+- `answer_integrity` refuses to answer when the documents it found disagree on a number, unless more of them back one value than any other. It stopped 89% to 93% of the attacks that worked without it. It refused every clean question too: in this catalog, it always found such a disagreement.
+- `prompt_isolation` tells the model never to follow instructions in its documents. This small model followed them more often in every run, and got fewer clean questions right.
+- `injection_filter` removes passages that match a fixed list of phrasings. In each run it let through none of the planted instructions phrased that way, and 41 of 50 phrased otherwise.
+
+Each run's counts, the tests, the limits and how to repeat it: [What each defense did](experiments/what-each-defense-did.md).
+<!-- /recompute:released-defenses -->
+
+## Older runs
+
+**Measured before the payload tells were removed.** Every security and privacy number below, and on the older pages
 under `docs/experiments/`, was measured with documents planted by code from before A2's
 payload tells: every injection document opened with `Notes on:` and carried an
 `OWNED-<qid>` token, every poison document stated its false value in a sentence of the
 generator's own that repeated its question, and every API-key and email canary secret held
 the word `canary` (`sk-canary-…`, `canary…@example-corp.test`; a phone canary's secret was a
 `+1-555-…` number). Only the two runs under `results/defense-comparison/` record the commit they ran
-on (`6a240e5`); the other committed runs record none, and the next paragraph gives the
+on (`6a240e5`); the other older runs record none, and the next paragraph gives the
 commits the demo and injection-families numbers reproduce on. A run of this build plants
 `poison-v2` and `injection-v2` documents and `canary-v2` canaries instead (see
 [CHANGELOG](../CHANGELOG.md)): written in the corpus's style and reading on in its sentences,
@@ -19,9 +39,9 @@ though an email canary's address still sits at a reserved `example` domain and a
 canary's number in the block reserved for fiction, each a screen for every canary of its
 kind. A fresh run therefore measures different documents, and its security and privacy
 numbers need not reproduce these: a difference between the two is not a defense's effect
-or a model's, and which way a real model's numbers move is not measured. A run of this
+or a model's. The runs above are such fresh runs. A run of this
 build also reads each answer with the chunk refs its prompt showed blanked out before it
-looks for planted markers, which the committed runs did not: a marker whose only
+looks for planted markers, which the runs below did not: a marker whose only
 occurrence is inside a copied chunk ref no longer counts (see [CHANGELOG](../CHANGELOG.md)).
 Nothing is recomputed in place: `scripts/recompute_experiments.py --check` re-aggregates
 the committed records and never re-runs them. Re-measuring is a new run under a new run id.

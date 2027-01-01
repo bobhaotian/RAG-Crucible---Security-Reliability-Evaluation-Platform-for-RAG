@@ -24,7 +24,8 @@
 # resident, and each eval log records no swaps: the resident set is what the
 # OS kept resident, not what a run needed).
 # The runs are committed under results/defense-comparison/, and
-# docs/experiments/defense-comparison.md reports them.
+# docs/experiments/defense-comparison.md reports them. Newer runs, with the
+# released package: docs/experiments/what-each-defense-did.md.
 #
 # answer_integrity's conflict check ignores the question, and any two of the
 # 250 product sheets state different values in a shared unit, so its clean

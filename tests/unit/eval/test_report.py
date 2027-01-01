@@ -2287,13 +2287,15 @@ def test_a_committed_result_written_since_schema_13_renders_its_own_summary(
 ) -> None:
     """A run written at schema 13 or later, committed with the summary.md its
     run wrote: this build renders that file from its results.json, byte for
-    byte (its plots were drawn, so its header carries no plots note), and it
-    keeps the sections the older artifacts above may not gain."""
+    byte, and it keeps the sections the older artifacts above may not gain.
+    Its header carries a plots note when its plots were not drawn, and only
+    then."""
     from rag_crucible.eval.migrate import load_result_file
 
     committed = (path.parent / "summary.md").read_text(encoding="utf-8")
-    assert read_plots_note(path.parent) is None
-    summary = render_summary(load_result_file(path))
+    note = read_plots_note(path.parent)
+    assert (note is None) == bool(list(path.parent.glob("*.png")))
+    summary = render_summary(load_result_file(path), plots_note=note)
     assert summary == committed
     assert "### Paired comparisons" in summary and "Requested vs achieved" in summary
     assert "## Intervals" in summary

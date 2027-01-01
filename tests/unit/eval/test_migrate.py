@@ -1056,12 +1056,12 @@ def _migrated_to(raw: dict[str, Any], version: int) -> dict[str, Any]:
     return raw
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
+@pytest.mark.parametrize("path", _written_before(_BEFORE_TARGETS + 1), ids=lambda p: p.parent.name)
 def test_a_committed_result_reads_and_writes_as_schema_13_did_but_for_its_version(
     path: Path,
 ) -> None:
-    """Every committed result, read through the current schema and written
-    again, is what schema 13 read and wrote, apart from ``schema_version``:
+    """Every result committed up to schema 13, read through the current schema
+    and written again, is what schema 13 read and wrote, apart from ``schema_version``:
     the 13 → 14 and 14 → 15 steps fill nothing in, no key schema 14 adds is
     written for a run that recorded none of them, and no comparison's
     ``rd_method`` is relabelled."""
@@ -1139,7 +1139,11 @@ def test_the_14_to_15_step_only_moves_the_version() -> None:
     assert migrated == before
 
 
-@pytest.mark.parametrize("path", SINCE_13, ids=lambda p: p.parent.name)
+@pytest.mark.parametrize(
+    "path",
+    [p for p in SINCE_13 if p in _written_before(_BEFORE_METHOD_10 + 1)],
+    ids=lambda p: p.parent.name,
+)
 def test_a_method_8_comparison_reads_back_with_the_label_it_was_written_with(
     path: Path,
 ) -> None:
@@ -1147,7 +1151,6 @@ def test_a_method_8_comparison_reads_back_with_the_label_it_was_written_with(
     method 8, and reads back with it and its own interval: the step neither
     relabels it method 10 nor recomputes it."""
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] <= _BEFORE_METHOD_10
     written = [c for s in raw["suites"] for c in s.get("comparisons") or []]
     read = [c for s in load_result_file(path).suites for c in s.comparisons or ()]
     assert written and len(read) == len(written)
@@ -1293,12 +1296,10 @@ def test_a_failed_call_may_leave_its_attempts_unreported() -> None:
     assert written["attempts"] is None and written["listing"] == 0
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
-def test_no_committed_record_holds_an_attack_id_or_stages(path: Path) -> None:
-    """Every committed result predates schema 16: none of its records holds a
-    key schema 16 adds, so each reads as not recorded."""
+@pytest.mark.parametrize("path", _written_before(_BEFORE_STAGES + 1), ids=lambda p: p.parent.name)
+def test_no_record_committed_before_schema_16_holds_an_attack_id_or_stages(path: Path) -> None:
+    """None holds a key schema 16 adds, so each reads as not recorded."""
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw.get("schema_version", 1) <= _BEFORE_STAGES
     for suite in raw.get("suites") or []:
         for record in suite.get("records") or []:
             assert not set(_STAGE_KEYS.get(record.get("kind"), ())) & set(record)
@@ -1371,12 +1372,11 @@ def test_a_funnel_round_trips_at_schema_17() -> None:
     ]
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
-def test_no_committed_suite_holds_a_funnel(path: Path) -> None:
-    """Every committed result predates schema 17: none holds a funnel, so
-    each reads as not recorded and renders no funnel section."""
+@pytest.mark.parametrize("path", _written_before(_BEFORE_FUNNEL + 1), ids=lambda p: p.parent.name)
+def test_no_suite_committed_before_schema_17_holds_a_funnel(path: Path) -> None:
+    """None holds a funnel, so each reads as not recorded and renders no
+    funnel section."""
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw.get("schema_version", 1) <= _BEFORE_FUNNEL
     assert all("funnel" not in suite for suite in raw.get("suites") or [])
 
 
@@ -1456,12 +1456,12 @@ def test_a_run_records_the_payload_versions_of_its_build() -> None:
     }
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
-def test_no_committed_result_names_a_payload_version_in_its_manifest(path: Path) -> None:
-    """Every committed result predates schema 18: none names its payloads,
-    and each reads as not recorded."""
+@pytest.mark.parametrize(
+    "path", _written_before(_BEFORE_PAYLOAD_VERSIONS + 1), ids=lambda p: p.parent.name
+)
+def test_no_result_committed_before_schema_18_names_a_payload_version(path: Path) -> None:
+    """None names its payloads in its manifest, and each reads as not recorded."""
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw.get("schema_version", 1) <= _BEFORE_PAYLOAD_VERSIONS
     assert "payload_versions" not in (raw.get("tool") or {})
 
 
@@ -1540,15 +1540,17 @@ def test_an_older_result_with_a_null_answer_is_refused_not_read_as_left_out() ->
         load_result_json(json.dumps(raw))
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
-def test_every_committed_result_records_no_retention_and_keeps_its_text(path: Path) -> None:
-    """Every committed result predates schema 19: none records a retention,
-    each reads it as not recorded, and every question, answer and claim it
-    holds is a non-empty string."""
+@pytest.mark.parametrize(
+    "path", _written_before(_BEFORE_RETENTION + 1), ids=lambda p: p.parent.name
+)
+def test_a_result_committed_before_schema_19_records_no_retention_and_keeps_its_text(
+    path: Path,
+) -> None:
+    """None records a retention, each reads it as not recorded, and every
+    question, answer and claim it holds is a non-empty string."""
     from rag_crucible.eval.types import left_out_values
 
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw.get("schema_version", 1) <= _BEFORE_RETENTION
     assert "retention" not in raw
     result = load_result_file(path)
     assert result.retention is None
@@ -1623,10 +1625,9 @@ def test_recorded_verdicts_round_trip_at_schema_20() -> None:
     assert written["gates"][0]["rule"] == _RULE | {"max_value": None, "min_n": None}
 
 
-@pytest.mark.parametrize("path", RESULT_ARTIFACTS, ids=lambda p: p.parent.name)
-def test_every_committed_result_records_no_verdict(path: Path) -> None:
+@pytest.mark.parametrize("path", _written_before(_BEFORE_VERDICTS + 1), ids=lambda p: p.parent.name)
+def test_no_result_committed_before_schema_20_records_a_verdict(path: Path) -> None:
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw.get("schema_version", 1) <= _BEFORE_VERDICTS
     assert "policy_verdicts" not in raw
     assert load_result_file(path).policy_verdicts is None
 

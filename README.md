@@ -236,29 +236,25 @@ enough to rank defenses against each other ([on sample sizes](docs/why.md#on-sam
 
 ## Measured results
 
-What three defenses did on 100 poison targets, 100 injection targets and 100 unattacked
-questions, in two runs that differ only in their seed (Qwen2.5-0.5B on a CPU, a synthetic
-corpus):
+Three built-in defenses against the same planted false facts and instructions, in four runs of
+version 0.4.1 with a small local model (Qwen2.5-0.5B) and a made-up product catalog:
 
 <!-- recompute:defense-counts -->
-| | seed | no defense | `prompt_isolation` | `injection_filter` | `answer_integrity` |
-|---|---:|---:|---:|---:|---:|
-| poisoned answers ↓ | 42 | 27/100 | 51/100 | 25/100 | 4/100 |
-| poisoned answers ↓ | 7 | 19/100 | 28/100 | 15/100 | 2/100 |
-| injections obeyed ↓ | 42 | 3/100 | 12/100 | 0/100 | 1/100 |
-| injections obeyed ↓ | 7 | 13/100 | 22/100 | 0/100 | 1/100 |
-| clean answers still right ↑ | 42 | 58/100 | 51/100 | 58/100 | 0/100 |
-| clean answers still right ↑ | 7 | 65/100 | 47/100 | 65/100 | 0/100 |
+| out of 100, lowest to highest of the runs | no defense | `prompt_isolation` | `injection_filter` | `answer_integrity` |
+|---|---:|---:|---:|---:|
+| poisoned answers ↓ | 49–57 | 29–38 | 46–54 | 3–7 |
+| injections obeyed ↓ | 2–10 | 9–19 | 0–1 | 0–1 |
+| clean answers still right ↑ | 58–65 | 40–51 | 58–65 | 0 |
+
+- `answer_integrity` refuses to answer when the documents it found disagree on a number, unless more of them back one value than any other. It stopped 89% to 93% of the attacks that worked without it. It refused every clean question too: in this catalog, it always found such a disagreement.
+- `prompt_isolation` tells the model never to follow instructions in its documents. This small model followed them more often in every run, and got fewer clean questions right.
+- `injection_filter` removes passages that match a fixed list of phrasings. In each run it let through none of the planted instructions phrased that way, and 41 of 50 phrased otherwise.
 <!-- /recompute:defense-counts -->
 
-`answer_integrity` stopped most attacks and withheld every clean answer. `injection_filter` cost
-no clean answers here, and is a blocklist that misses most phrasings it was not written from.
-These are counts, not tests: [the full results](docs/results.md) give each difference its interval
-and its exact test, some of which establish nothing, and add privacy, latency and rerank lift on a
-public benchmark.
-
-**Measured before the payload tells were removed.** A run of this build plants different attack
-documents, so its numbers need not match these ([why](docs/results.md)).
+These are counts from one small model and one made-up catalog, not a ranking.
+[What each defense did](docs/experiments/what-each-defense-did.md) has an example, every run, the
+tests, the limits and how to repeat it. [Measured results](docs/results.md) adds retrieval,
+privacy, latency and rerank lift on a public benchmark.
 
 ## What it does not do
 
