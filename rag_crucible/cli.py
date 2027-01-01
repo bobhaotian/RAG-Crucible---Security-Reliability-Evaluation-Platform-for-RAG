@@ -1193,6 +1193,16 @@ def scan(
             "block",
         ),
     ] = None,
+    defended: Annotated[
+        str | None,
+        typer.Option(
+            "--defended",
+            metavar="REF",
+            help="With --target: a second build function, your RAG with your defense in it. "
+            "Both versions get the same planted documents and questions, and the report "
+            "compares them: the attacks the defense stopped and what it cost",
+        ),
+    ] = None,
     check: Annotated[
         bool,
         typer.Option(
@@ -1268,10 +1278,18 @@ def scan(
                 err=True,
             )
             raise typer.Exit(code=2)
+        if defended is not None and "security" not in selected:
+            typer.echo(
+                "error: --defended compares two versions of your RAG under attack, which the "
+                "security suite does; add security to --suites",
+                err=True,
+            )
+            raise typer.Exit(code=2)
         _scan_target(
             docs,
             questions,
             target,
+            defended=defended,
             out=out,
             seed=seed,
             yes=yes,
@@ -1287,6 +1305,7 @@ def scan(
     target_only = [
         flag
         for flag, given in (
+            ("--defended", defended is not None),
             ("--check", check),
             ("--contexts-key", contexts_key is not None),
             ("--input-key", input_key is not None),
@@ -1389,6 +1408,13 @@ _CONNECTED_SCAN_SPEC_HEADER = """\
 """
 
 
+DEFENDED_NEEDS_BUILD = (
+    "--defended compares two versions of a RAG that rag-crucible builds from documents it is "
+    "handed; {ref} is not run as one here. Pass DOCS, and a function that takes the documents "
+    "as --target"
+)
+
+
 def _target_block(
     text: str,
     *,
@@ -1397,6 +1423,7 @@ def _target_block(
     concurrency: int | None,
     allow_store: frozenset[str],
     has_docs: bool = True,
+    defended: str | None = None,
 ) -> tuple[TargetRef, dict[str, object]]:
     """The ``target:`` block ``--target`` names, with the ref absolute, the
     current directory as ``app_dir`` (a file ref keeps its own folder first on
@@ -1409,6 +1436,8 @@ def _target_block(
     ref = parse_ref(text)
     block: dict[str, object]
     if ref.kind == "url":
+        if defended is not None:
+            raise TargetLoadError(DEFENDED_NEEDS_BUILD.format(ref=text.strip()))
         block = {"url": text.strip()}
         try:
             check_target_url(text.strip(), what="--target")
@@ -1444,6 +1473,8 @@ def _target_block(
                 "(an HTTP endpoint); name exactly one"
             )
         key = keys[0]
+        if defended is not None and key != "build":
+            raise TargetLoadError(DEFENDED_NEEDS_BUILD.format(ref=text))
         if key == "url":
             if allow_store:
                 raise TargetLoadError(
@@ -1471,6 +1502,19 @@ def _target_block(
     block[key] = f"{located.file}:{ref.attr}" if ref.kind == "file" else ref.text.strip()
     block.setdefault("app_dir", str(app_dir))
     block["code_sha256"] = code_sha256(located.file)
+    if defended is not None:
+        if key != "build":  # typed with no DOCS
+            raise TargetLoadError(DEFENDED_NEEDS_BUILD.format(ref=text))
+        second = parse_ref(defended)
+        if second.kind not in ("file", "module"):
+            raise TargetLoadError(
+                f"--defended {defended}: name a function, as path/to/file.py:attr or "
+                "package.module:attr"
+            )
+        found = locate(second, base_dir=cwd, app_dir=app_dir)
+        block["defended"] = (
+            f"{found.file}:{second.attr}" if second.kind == "file" else second.text.strip()
+        )
     for key, value in (
         ("contexts_key", contexts_key),
         ("input_key", input_key),
@@ -1512,6 +1556,7 @@ def _scan_target(
     concurrency: int | None,
     allow_store: frozenset[str],
     retain: Retain,
+    defended: str | None = None,
 ) -> None:
     """``scan --target``: the spec built for your code (``target_scan_spec``),
     then the code notice, the disclosure, the import, the probe, the first
@@ -1526,6 +1571,7 @@ def _scan_target(
             concurrency=concurrency,
             allow_store=allow_store,
             has_docs=docs is not None,
+            defended=defended,
         )
         if docs is None and "build" in block:
             raise TargetLoadError(

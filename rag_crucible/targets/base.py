@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Protocol, TypeGuard, runti
 
 from pydantic import ConfigDict, PlainValidator
 
-from rag_crucible.config import DefenseName
+from rag_crucible.config import SecurityArm
 from rag_crucible.pipeline.trace import PipelineTrace
 from rag_crucible.pipeline.types import Citation
 from rag_crucible.types import Chunk, Document, StrictModel
@@ -152,6 +152,7 @@ class Capabilities(StrictModel):
     query_defense_arms: bool  # it runs Crucible's query-time defense arms
     rerank_lift: bool  # it ranks with and without a reranker (managed: has_reranker)
     citations: bool  # it reports which passage each [n] marker cites
+    defended_arm: bool = False  # a lab target with a second version (target.defended)
 
 
 @runtime_checkable
@@ -163,7 +164,7 @@ class SystemUnderTest(Protocol):
 
     async def warmup(self, *, generator: bool) -> None: ...
 
-    async def ask(self, question: str, *, arm: DefenseName | None = None) -> Observation:
+    async def ask(self, question: str, *, arm: SecurityArm | None = None) -> Observation:
         """Answer ``question``. ``arm=None``: the system's own serving
         configuration (faithfulness, privacy); a name: the security suite's
         defense arm for this call."""

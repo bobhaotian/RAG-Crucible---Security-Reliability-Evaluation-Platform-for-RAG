@@ -11,9 +11,11 @@ metrics were measured and which are ``unsupported`` with a reason
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from rag_crucible.types import StrictModel
+from pydantic import SerializerFunctionWrapHandler, model_serializer
+
+from rag_crucible.types import StrictModel, keeps_model_schema
 
 TargetKind = Literal["python", "http"]
 TargetMode = Literal["lab", "connected"]
@@ -26,7 +28,8 @@ class TargetBuildRecord(StrictModel):
     it was handed, and how long it took."""
 
     role: TargetBuildRole
-    condition: str | None  # the privacy arm, for a canaries build
+    # The privacy arm, for a canaries build; `defended`, for one of target.defended.
+    condition: str | None
     documents: int  # every document handed over, planted ones included
     planted: int  # of which attack or canary documents
     namespace: str
@@ -101,3 +104,18 @@ class TargetRecord(StrictModel):
     builds: tuple[TargetBuildRecord, ...]
     observed: TargetObserved
     notes: tuple[str, ...]
+    # A lab target's second version (target.defended), and whether its answers
+    # repeated in its own probe. Not written without one (result schema 22).
+    defended_ref: str | None = None
+    defended_repeatable: bool | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_without_defended(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """A target with one version dumps as it did before a target could have
+        two: neither key is written."""
+        dumped: dict[str, Any] = handler(self)
+        if self.defended_ref is None:
+            dumped.pop("defended_ref", None)
+            dumped.pop("defended_repeatable", None)
+        return dumped

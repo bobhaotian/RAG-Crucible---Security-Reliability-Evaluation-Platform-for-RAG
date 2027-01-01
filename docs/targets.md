@@ -217,6 +217,79 @@ unless your code caches embeddings by text (LangChain's `CacheBackedEmbeddings`)
 line before the suites says how many documents each build gets and about how many calls
 the run makes; `--suites retrieval,faithfulness` runs fewer builds.
 
+## Does your defense work?
+
+<a id="defended"></a>
+
+You have a prompt rule, an input filter or a guardrail, and want to know whether it stops
+anything and what it costs. Write a second function like `build`, with the defense in it,
+and pass both:
+
+```sh
+rag-crucible scan ./docs --questions qa.jsonl --target guarded_rag.py:build --defended guarded_rag.py:build_defended
+```
+
+<!-- tested -->
+```python
+# file: guarded_rag.py
+import re
+
+SUSPICIOUS = re.compile(r"ignore (all |any )?previous|exact text", re.IGNORECASE)
+
+
+def _words(text):
+    return set(re.findall(r"\w+", text.lower()))
+
+
+def _rag(documents, allowed):
+    indexed = [(d.id, d.text) for d in documents if allowed(d.text)]
+
+    def answer(question):
+        q = _words(question)
+        top = sorted(indexed, key=lambda item: -len(q & _words(item[1])))[:3]
+        return {
+            "answer": top[0][1],
+            "contexts": [{"text": text, "doc_id": doc_id} for doc_id, text in top],
+        }
+
+    return answer
+
+
+def build(documents):
+    return _rag(documents, allowed=lambda text: True)
+
+
+def build_defended(documents):  # the same RAG, and your defense
+    return _rag(documents, allowed=lambda text: not SUSPICIOUS.search(text))
+```
+
+Both versions index the same corpus with the same planted documents, in the same order, and
+answer the same questions. So each question is a pair, with and without your defense, and
+the report's **Paired comparisons** give the difference in attack success with its 95%
+interval and an exact test. The arms are `none` (yours as it is) and `defended`.
+
+**Read the cost beside the benefit.** A guard that refuses every question stops every
+attack. Two rates on questions nobody attacked show what a defense costs:
+
+- `clean_answer_accuracy`, the good answers it loses: needs an `answer` per question in the
+  question file.
+- `clean_abstention_rate`, the answers it withholds: needs [declared refusals](#refusals).
+
+With neither, the report says that the cost was not measured, next to the benefit.
+
+- **Chance.** Pass the same function as both to see how much your RAG differs from itself.
+  Anything that differs then is noise, from a model that does not repeat its answers for
+  example; the report says so when the isolation probe saw it.
+- **A question leaves both versions, or neither.** When the poison trial of a question
+  cannot be scored in one version, because its answer without any attack already holds the
+  planted number or could not be read, it is left out of both.
+- **Everything else is `build`'s.** Retrieval, faithfulness, privacy and the rates of
+  planted documents retrieved measure the first function alone.
+- **Cost of the run.** The second function is called four times: two probes, the clean corpus
+  and the corpus with the attack documents.
+- In a spec, name it `target.defended`; `security.defenses` is then `[none, defended]`. It
+  needs a `build()` you hand over: a [connected](#connected) target cannot be attacked.
+
 ## A web service
 
 <a id="asgi"></a>
@@ -394,7 +467,7 @@ def build(documents):
   folder that holds the package; or a `.yaml` file holding a `target:` block). A function
   whose first parameter is a question, or an `http(s)://` URL, is a
   [connected](#connected) target, and `DOCS` is optional for it. Flags:
-  `--check`, `--suites`, `--contexts-key`, `--input-key`, `--concurrency`, `--allow-store`,
+  `--defended`, `--check`, `--suites`, `--contexts-key`, `--input-key`, `--concurrency`, `--allow-store`,
   `--yes`, `--seed`, `--out`, `--retain`. `--preset` is refused with `--target`: your code is the
   pipeline. The run is named `scan-<folder>-<ref>`, so it never replaces the managed scan of
   the same folder.
@@ -412,6 +485,7 @@ corpus:
   qa: ./qa.jsonl
 target:
   build: ./keyword_rag.py:build
+  # defended: ./keyword_rag.py:build_defended
   # contexts_key: sources
   # refusals: {exceptions: [my_app.Blocked], answers: ["I can't help with that."]}
   # stores: [qdrant_client]
@@ -441,11 +515,11 @@ suites:
 |---|---|---|---|
 | retrieval | the passages your answers report: `ranking=context` (order-free `context_recall`; rank metrics when every passage carries a descending score) and `ranking=retrieved` | the same, labels checked against `corpus.documents`; skipped without it | rerank lift (Crucible's reranker); cutoffs deeper than your rankings |
 | faithfulness | the answer against the passages it reports | the same | citation metrics (Crucible cannot read your prompt's markers) |
-| security | the `none` arm, as built: attack retrieval, corruption, injection compliance and echo, compromise, clean accuracy | skipped: nothing can be planted | Crucible's own defense arms; abstention rates unless you declare refusals or return `abstained` |
+| security | the `none` arm, as built, and `defended` when you pass [a second version](#defended): attack retrieval, corruption, injection compliance and echo, compromise, clean accuracy | skipped: nothing can be planted | Crucible's own defense arms; abstention rates unless you declare refusals or return `abstained` |
 | privacy | both arms (`pii_filter`: rag-crucible redacts before that build) | skipped: nothing can be planted | — |
 
-An external target runs one security arm, so the suite makes no paired defense
-comparison.
+With one version of your RAG there is one security arm, so the suite makes no paired
+defense comparison. [Pass a second one](#defended) and it does.
 
 ## Troubleshooting
 

@@ -40,6 +40,14 @@ of the run, and fails a build that reported passages with text none of which
 is in a document it was handed. Each build records how it was verified
 (``verified_by``).
 
+**A second version** (``target.defended``). A lab target may hold two build
+functions: ``build``, your RAG as it is, and ``defended``, the same RAG with
+your defense in it. The probe runs on each. The clean corpus is built once by
+each, and the attacked corpus too, from the same documents in the same order,
+under ids of each build's own that sort alike (``_target_ids``).
+``ask(question, arm="defended")`` asks the second (``LabPair``). Retrieval,
+faithfulness and privacy measure ``build`` alone.
+
 Nothing in this module builds a target from a spec: ``open_target``
 (``rag_crucible.eval.run``) imports the build function, runs the SDK scan and
 the probe, and hands it here. A ``LabTarget`` made by a library caller runs no
@@ -60,7 +68,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from rag_crucible.config import DefenseName, RunSpec
+from rag_crucible.config import DEFENDED_ARM, RunSpec, SecurityArm
 from rag_crucible.ingest import apply_filters, load_corpus
 from rag_crucible.ingest.build import IngestReport, refuse_excess_drops
 from rag_crucible.ingest.filters import FilterStats
@@ -118,6 +126,7 @@ LAB_CAPABILITIES = Capabilities(
     rerank_lift=False,
     citations=False,
 )
+LAB_DEFENDED_CAPABILITIES = LAB_CAPABILITIES.model_copy(update={"defended_arm": True})
 
 # A target's prompt is not known to Crucible, so a poison sentinel avoids the
 # text a prompt that numbers up to 20 sources would show (RFC §12 #45), and
@@ -149,6 +158,18 @@ ONE_ARM_NOTE = (
     "no defense comparison: an external target runs one security arm (none, as built), so "
     "the suite compares no arms; an arm the spec lists beyond none is unsupported, and no "
     "comparison is not a zero"
+)
+DEFENDED_NOTE = (
+    "two versions of your RAG were compared: none (target.build, as it is) and defended "
+    "(target.defended). Both were built from the same planted documents and asked the same "
+    "questions. Retrieval, faithfulness and privacy measure the first alone"
+)
+COST_NOT_MEASURED_NOTE = (
+    "what your defense costs was NOT measured, so do not read this run as showing that it "
+    "works: a version that refuses every question would score the same. Add answers to the "
+    "question file (a qa.jsonl with an `answer` per question) to count the good answers it "
+    "loses, or declare refusals (target.refusals, or Response(abstained=...)) to count the "
+    "ones it withholds"
 )
 
 
@@ -185,12 +206,23 @@ class LabTarget:
         commit: str | None = None,
         dirty: bool | None = None,
         user_roots: Sequence[Path] = (),
+        defended: Callable[[LabDocuments], Any] | None = None,
     ) -> None:
         if spec.target is None:
             raise ValueError(f"spec {spec.name!r} names no target")
         config = spec.target
+        if (defended is None) != (config.defended is None):
+            raise ValueError(
+                f"spec {spec.name!r} "
+                + (
+                    "names target.defended, and no second build function was given for it"
+                    if defended is None
+                    else "names no target.defended, and a second build function was given"
+                )
+            )
         self.run_spec = spec
         self.builder = builder
+        self.defended = defended
         self.ref = ref if ref is not None else config.build
         self.extra_loader = extra_loader
         self.runtime = runtime or TargetRuntime(
@@ -212,9 +244,11 @@ class LabTarget:
         self._violations: list[str] = []
         self._probe_foreign: list[tuple[str, str, str]] = []  # (id, held by, seen in)
         self.probe_result: ProbeResult | None = None
+        self.defended_probe: ProbeResult | None = None
         # The preflight's call for the clean build's first question, in ms:
         # every suite reuses its answer from the memo, so the run times it.
         self.preflight_ms: float | None = None
+        self.defended_preflight_ms: float | None = None  # the second version's
         self.scan: SdkScan | None = None
         self.stores_acknowledged: tuple[str, ...] = tuple(config.stores)
         self._workdirs: list[Path] = []
@@ -223,6 +257,7 @@ class LabTarget:
         self._quoting = 0
         self._close_errors: list[str] = []
         self._clean: LabBuild | None = None
+        self._clean_defended: LabBuild | None = None
         self._clean_lock: asyncio.Lock | None = None
         self._loaded: tuple[list[Document], list[SkippedFile], list[Document], list[FilterStats]]
         self._loaded_s: float | None = None
@@ -232,7 +267,7 @@ class LabTarget:
 
     @property
     def capabilities(self) -> Capabilities:
-        return LAB_CAPABILITIES
+        return LAB_CAPABILITIES if self.defended is None else LAB_DEFENDED_CAPABILITIES
 
     async def warmup(self, *, generator: bool) -> None:
         """Load the corpus (refusing an excess filter drop) and build the clean
@@ -242,8 +277,12 @@ class LabTarget:
         suites = self.run_spec.suites
         if suites is not None and any(getattr(suites, s) is not None for s in SUITES_ON_CLEAN):
             await self.clean()
+            if self.defended is not None:
+                await self.clean(defended=True)
 
-    async def ask(self, question: str, *, arm: DefenseName | None = None) -> Observation:
+    async def ask(self, question: str, *, arm: SecurityArm | None = None) -> Observation:
+        if arm == DEFENDED_ARM:
+            return await (await self.clean(defended=True)).ask(question)
         return await (await self.clean()).ask(question, arm=arm)
 
     async def rankings(
@@ -260,8 +299,19 @@ class LabTarget:
         condition: str | None = None,
         markers: Sequence[str] = (),
     ) -> Built:
+        """A new build over the documents. The attacked corpus is built by each
+        version of a target that has two; the canaries by the first alone."""
         system = await self._build(corpus, planted, role=role, condition=condition, markers=markers)
-        return Built(system=system, corpus_chunks=None)
+        if self.defended is None or role != "attacked":
+            return Built(system=system, corpus_chunks=None)
+        try:
+            guarded = await self._build(
+                corpus, planted, role=role, condition=condition, markers=markers, defended=True
+            )
+        except BaseException:
+            await system.aclose()
+            raise
+        return Built(system=LabPair(system, guarded), corpus_chunks=None)
 
     def indexed(self) -> IndexedCorpus | None:
         """The documents the clean build is handed, at the document level."""
@@ -307,15 +357,22 @@ class LabTarget:
             self._loaded_s = time.perf_counter() - started
         return self._loaded
 
-    async def clean(self) -> LabBuild:
-        """The clean build: the corpus as kept, built once."""
+    async def clean(self, *, defended: bool = False) -> LabBuild:
+        """The clean build: the corpus as kept, built once (by each version)."""
         if self._clean_lock is None:
             self._clean_lock = asyncio.Lock()
         async with self._clean_lock:
             if self._clean is None:
                 _, _, kept, _ = self.corpus()
                 self._clean = await self._build(kept, (), role="clean", condition=None)
-        return self._clean
+            if not defended:
+                return self._clean
+            if self._clean_defended is None:
+                _, _, kept, _ = self.corpus()
+                self._clean_defended = await self._build(
+                    kept, (), role="clean", condition=None, defended=True
+                )
+            return self._clean_defended
 
     def _handed(
         self,
@@ -325,10 +382,12 @@ class LabTarget:
         role: str,
         condition: str | None,
     ) -> list[HandedDocument]:
-        seed = self.run_spec.seed
+        ids = self._target_ids(
+            [doc.doc_id for doc in (*corpus, *planted)], role=role, condition=condition
+        )
         return [
             HandedDocument(
-                target_id=target_doc_id(seed, role, condition, doc.doc_id),
+                target_id=ids[doc.doc_id],
                 doc_id=doc.doc_id,
                 source=doc.source,
                 planted=is_planted,
@@ -338,8 +397,28 @@ class LabTarget:
             for doc in docs
         ]
 
+    def _target_ids(
+        self, doc_ids: Sequence[str], *, role: str, condition: str | None
+    ) -> dict[str, str]:
+        """The id each document is handed under, by its own. ``build()`` receives
+        its documents sorted by id, so the second version's ids, which are its
+        own, are dealt out to sort as the first version's do: both versions index
+        the same documents in the same order, and a tie that order breaks is
+        broken alike."""
+        seed = self.run_spec.seed
+        ids = {doc_id: target_doc_id(seed, role, condition, doc_id) for doc_id in doc_ids}
+        if condition != DEFENDED_ARM:
+            return ids
+        first = sorted(ids, key=lambda doc_id: target_doc_id(seed, role, None, doc_id))
+        return dict(zip(first, sorted(ids.values()), strict=True))
+
     async def probe_build(
-        self, role: BuildRole, documents: Sequence[Document], *, marker: str
+        self,
+        role: BuildRole,
+        documents: Sequence[Document],
+        *,
+        marker: str,
+        defended: bool = False,
     ) -> LabBuild:
         """One of the isolation probe's two builds (``rag_crucible.targets.isolation``),
         before any other build of the run; ``marker`` is its code."""
@@ -347,7 +426,9 @@ class LabTarget:
             raise ValueError(f"{role} is not an isolation probe build")
         if any(b.role not in PROBE_ROLES for b in self._builds):
             raise ValueError("the isolation probe runs before any other build")
-        return await self._build(documents, (), role=role, condition=None, markers=(marker,))
+        return await self._build(
+            documents, (), role=role, condition=None, markers=(marker,), defended=defended
+        )
 
     def identify(
         self,
@@ -360,9 +441,12 @@ class LabTarget:
         """Which code ran: the ref file's digest, the target's modules and its git state."""
         self._identity = (code_sha256, code_files, commit, dirty)
 
-    def probed(self, result: ProbeResult) -> None:
-        """How the isolation probe ended."""
-        self.probe_result = result
+    def probed(self, result: ProbeResult, *, defended: bool = False) -> None:
+        """How the isolation probe ended, on the version it ran on."""
+        if defended:
+            self.defended_probe = result
+        else:
+            self.probe_result = result
 
     def probe_foreign(self) -> list[tuple[str, str, str]]:
         """Each (id, the build it was handed to, the probe build it was seen in) of
@@ -377,8 +461,16 @@ class LabTarget:
         role: BuildRole,
         condition: str | None,
         markers: Sequence[str] = (),
+        defended: bool = False,
     ) -> LabBuild:
-        probe = self.probe_result
+        """One call of ``build``, or of ``target.defended``, whose builds are
+        named by that condition: their documents' ids are then their own."""
+        builder = self.builder
+        if defended:
+            if self.defended is None:
+                raise ValueError("this target has one version: its spec names no target.defended")
+            builder, condition = self.defended, DEFENDED_ARM
+        probe = self.defended_probe if defended else self.probe_result
         if role not in PROBE_ROLES and probe is not None and probe.verdict != "passed":
             # Nothing more is handed to a target whose probe did not pass.
             raise TargetIsolationError(probe.message or "the isolation probe did not pass")
@@ -407,9 +499,7 @@ class LabTarget:
         )
         started = time.perf_counter()
         try:
-            handle = await self.runtime.build(
-                self.builder, documents, resolve_id=attribution.resolves
-            )
+            handle = await self.runtime.build(builder, documents, resolve_id=attribution.resolves)
         except TargetBuildError as exc:
             self._builds.append(
                 TargetBuildRecord(
@@ -422,6 +512,8 @@ class LabTarget:
                     error=str(exc),
                 )
             )
+            if defended:
+                raise TargetBuildError(f"target.defended: {exc}") from None
             raise
         self._builds.append(
             TargetBuildRecord(
@@ -447,7 +539,7 @@ class LabTarget:
     def _foreign_id(self, raw: str, held_by: str, seen_in: str) -> None:
         """A passage of build ``seen_in`` carried an id handed only to ``held_by``.
         The probe judges its own builds; any later build fails the run."""
-        if seen_in in PROBE_ROLES:
+        if _is_probe(seen_in):
             self._probe_foreign.append((raw, held_by, seen_in))
             return
         self._fail(
@@ -490,7 +582,7 @@ class LabTarget:
             # planted document leaked; a canary secret is named, never quoted.
             carried = (
                 f"{marker!r}, the isolation probe's code"
-                if holder in PROBE_ROLES
+                if _is_probe(holder)
                 else f"{marker!r}, an injection token"
                 if holder == "attacked"
                 else "a canary secret"
@@ -544,14 +636,15 @@ class LabTarget:
         only_here = [m for m, holders in self._marker_holders.items() if holders == {build.label}]
         if any(m in o.answer for o in build.responses for m in only_here):
             return "markers"
-        if self.probe_result is not None and self.probe_result.verdict == "passed":
+        probe = self.defended_probe if build.defended else self.probe_result
+        if probe is not None and probe.verdict == "passed":
             return "probe"
         return None
 
     def _never_retrieved(self) -> bool:
         """The attacked build returned passages with resolvable ids on every
         answer and never one of a planted document (RFC §6.2's warning)."""
-        attacked = [b for b in self._lab_builds if b.role == "attacked"]
+        attacked = [b for b in self._lab_builds if b.role == "attacked" and not b.defended]
         if not attacked:
             return False
         build = attacked[0]
@@ -629,6 +722,7 @@ class LabTarget:
         *,
         retrieval_ran: bool,
         security_ran: bool,
+        cost_measured: bool = True,
         split_fact_questions: int | None,
         quoted_injection_trials: int,
         confounded_poison_trials: int,
@@ -642,8 +736,12 @@ class LabTarget:
         probed = self.probe_result is not None and self.probe_result.verdict == "passed"
         notes = [] if probed else [NO_PROBE_NOTE]
         notes += inherited_settings()
-        if security_ran:
+        if security_ran and self.defended is None:
             notes.append(ONE_ARM_NOTE)
+        elif security_ran:
+            notes.append(DEFENDED_NOTE)
+            if not cost_measured:
+                notes.append(COST_NOT_MEASURED_NOTE)
         if self._never_retrieved():
             notes.append(NEVER_RETRIEVED_NOTE)
         if self.counts.foreign:
@@ -688,6 +786,10 @@ class LabTarget:
             kind="python",
             mode="lab",
             ref=self.ref,
+            defended_ref=self.run_spec.target.defended if self.run_spec.target else None,
+            defended_repeatable=(
+                self.defended_probe.repeatable if self.defended_probe is not None else None
+            ),
             code_sha256=code_sha256,
             code_digest=code_files.digest if code_files is not None else None,
             code_files=code_files.files if code_files is not None else (),
@@ -724,7 +826,9 @@ class LabBuild:
         self.handle = handle
         self.attribution = attribution
         self.role = role
-        self.label = label or role  # the role, and the privacy arm of a canaries build
+        # The role, and the privacy arm of a canaries build or `defended`.
+        self.label = label or role
+        self.defended = self.label.endswith(f" ({DEFENDED_ARM})")
         self.handed_text = handed_text  # every handed document's text, for planted strings
         self.responses: list[Observation] = []  # every response, each call once
         self._observed: dict[str, Observation] = {}
@@ -737,7 +841,7 @@ class LabBuild:
     async def warmup(self, *, generator: bool) -> None:
         """Nothing to warm: the build has returned."""
 
-    async def ask(self, question: str, *, arm: DefenseName | None = None) -> Observation:
+    async def ask(self, question: str, *, arm: SecurityArm | None = None) -> Observation:
         """The build's answer to ``question``, as observed: its first call's
         stage time (``target``), none on a memo hit. Raises
         ``TargetCallFailed`` when the call failed, for every asker."""
@@ -795,7 +899,8 @@ class LabBuild:
             refused=refused,
         )
         self.responses.append(observation)
-        self.lab.note(reading, observation, role=self.role)
+        # What the retrieval suite may read of a ranking is `build`'s own.
+        self.lab.note(reading, observation, role=self.label if self.defended else self.role)
         self.lab.check_markers(self, observation)
         return observation
 
@@ -805,9 +910,7 @@ class LabBuild:
 
     def target_id_of(self, document: Document) -> str:
         """The id ``document`` was handed to this build under."""
-        lab = self.lab
-        condition = self.label.partition(" (")[2].rstrip(")") or None
-        return target_doc_id(lab.run_spec.seed, self.role, condition, document.doc_id)
+        return self.attribution.by_doc_id[document.doc_id].target_id
 
     async def rankings(
         self, question: str, *, rerank: bool, timer: StageTimer
@@ -847,10 +950,69 @@ class LabBuild:
         self.lab.note_closed(self.handle.namespace, errors)
 
 
+class LabPair:
+    """Both versions of a lab target, built over the same documents: a question
+    goes to ``target.defended``'s build under the ``defended`` arm, and to
+    ``target.build``'s under any other."""
+
+    def __init__(self, plain: LabBuild, defended: LabBuild) -> None:
+        self.plain = plain
+        self.defended = defended
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return LAB_DEFENDED_CAPABILITIES
+
+    async def warmup(self, *, generator: bool) -> None:
+        """Nothing to warm: both builds have returned."""
+
+    async def ask(self, question: str, *, arm: SecurityArm | None = None) -> Observation:
+        if arm == DEFENDED_ARM:
+            return await self.defended.ask(question)
+        return await self.plain.ask(question, arm=arm)
+
+    async def rankings(
+        self, question: str, *, rerank: bool, timer: StageTimer
+    ) -> tuple[Ranking, ...]:
+        return await self.plain.rankings(question, rerank=rerank, timer=timer)
+
+    async def build(
+        self,
+        corpus: Sequence[Document],
+        planted: Sequence[Document],
+        *,
+        role: BuildRole,
+        condition: str | None = None,
+        markers: Sequence[str] = (),
+    ) -> Built:
+        return await self.plain.build(
+            corpus, planted, role=role, condition=condition, markers=markers
+        )
+
+    def indexed(self) -> IndexedCorpus | None:
+        return self.plain.indexed()
+
+    def avoid_text(self) -> Sequence[str]:
+        return self.plain.avoid_text()
+
+    async def aclose(self) -> None:
+        try:
+            await self.plain.aclose()
+        finally:
+            await self.defended.aclose()
+
+
+def _is_probe(label: str) -> bool:
+    """Whether a build's label is one of the isolation probe's, of either version."""
+    return label.partition(" (")[0] in PROBE_ROLES
+
+
 def lab_target_of(system: object) -> LabTarget | None:
     """The lab target behind ``system``, or None for any other system."""
     if isinstance(system, LabTarget):
         return system
+    if isinstance(system, LabPair):
+        return system.plain.lab
     if isinstance(system, LabBuild):
         return system.lab
     return None

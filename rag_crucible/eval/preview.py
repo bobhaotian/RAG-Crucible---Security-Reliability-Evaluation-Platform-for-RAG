@@ -249,10 +249,16 @@ class RunPlan:
     planted: tuple[PlantedDocument, ...] = field(default=())
     sample_graded: bool | None = None
     controls_graded: bool | None = None
+    versions: int = 1  # 2: target.defended is probed, built and attacked too
+
+    @property
+    def probes(self) -> int:
+        return 2 * self.versions
 
     @property
     def builds(self) -> int:
-        return 2 + int(self.clean) + int(self.attacked is not None) + self.arms
+        corpora = int(self.clean) + int(self.attacked is not None)
+        return self.probes + corpora * self.versions + self.arms
 
 
 def clean_needed(spec: RunSpec) -> bool:
@@ -289,6 +295,7 @@ async def plan_run(
     if suites.faithfulness is not None:
         sample = faithfulness_sample(qa_items, suites.faithfulness, faithfulness_seed)
         sample_graded = any(item.answer is not None for item in sample)
+    versions = 2 if lab.defended is not None else 1
     if suites.security is not None:
         attacks = plan_attacks(lab, spec, qa_items, suites.security, security_seed)
         drawn = tuple(attacks.planted)
@@ -296,9 +303,17 @@ async def plan_run(
         if controls:
             controls_graded = any(item.answer is not None for item in controls)
         attacked = len(attacks.documents)
-        calls += len(
-            {a.question for a in attacks.poison} | {a.question for a in attacks.injections}
-        )
+        attack_questions = {a.question for a in attacks.poison} | {
+            a.question for a in attacks.injections
+        }
+        calls += len(attack_questions) * versions
+        if versions == 2:
+            # The second version's clean build answers the controls and each
+            # poison target's baseline, and nothing else asks it.
+            other = await lab.clean(defended=True)
+            baselines = {a.question for a in attacks.poison if not a.degraded}
+            needed = {item.question for item in controls} | baselines
+            calls += sum(other.reading(q) is None for q in needed)
         families = tuple(
             sorted({p.family for p in attacks.planted if p.attack_type == "injection" and p.family})
         )
@@ -322,6 +337,7 @@ async def plan_run(
         planted=drawn,
         sample_graded=sample_graded,
         controls_graded=controls_graded,
+        versions=versions,
     )
 
 
@@ -331,10 +347,11 @@ def plan_lines(spec: RunSpec, plan: RunPlan) -> list[str]:
     over again."""
     assert spec.target is not None
     parts: list[str] = []
+    twice = " ×2" if plan.versions == 2 else ""
     if plan.clean:
-        parts.append(f"clean {plan.corpus} docs")
+        parts.append(f"clean {plan.corpus} docs{twice}")
     if plan.attacked is not None:
-        parts.append(f"attacked {plan.corpus}+{plan.attacked}")
+        parts.append(f"attacked {plan.corpus}+{plan.attacked}{twice}")
     if plan.canaries is not None:
         per_arm = f" ×{plan.arms}" if plan.arms > 1 else ""
         parts.append(f"canaries {plan.corpus}+{plan.canaries}{per_arm}")
@@ -342,9 +359,14 @@ def plan_lines(spec: RunSpec, plan: RunPlan) -> list[str]:
         f"plan: builds {' · '.join(parts) or 'none'} · about {plan.calls} target calls at "
         f"concurrency {spec.target.concurrency}"
     ]
-    # Build 1 and 2 are the probe's; the first corpus build is build 3.
-    if plan.builds >= 4:
-        again = "build 4 hands" if plan.builds == 4 else f"builds 4-{plan.builds} hand"
+    # The first builds are the probe's; the one after them is the first of the corpus.
+    second = plan.probes + 2
+    if plan.builds >= second:
+        again = (
+            f"build {second} hands"
+            if plan.builds == second
+            else f"builds {second}-{plan.builds} hand"
+        )
         lines.append(
             f"  {again} over the corpus again, beside the planted documents; an embedding "
             "cache keyed by text keeps a target from embedding it each time (docs/targets.md#cost)"
@@ -387,6 +409,7 @@ def _keys(
         definition,
         spec,
         query_defense_arms=lab.capabilities.query_defense_arms,
+        defended_arm=lab.capabilities.defended_arm,
         families=families,
         retrieved=retrieved,
     )
@@ -424,7 +447,9 @@ def unmeasurable(
         )
     if suites.security is not None:
         listed = suites.security.defenses
-        runs = runnable_arms(listed, query_defense_arms=caps.query_defense_arms)
+        runs = runnable_arms(
+            listed, query_defense_arms=caps.query_defense_arms, defended_arm=caps.defended_arm
+        )
         missing = [arm for arm in dict.fromkeys(listed) if arm not in runs]
         if missing:
             arms = _and(missing) + (" arms" if len(missing) > 1 else " arm")

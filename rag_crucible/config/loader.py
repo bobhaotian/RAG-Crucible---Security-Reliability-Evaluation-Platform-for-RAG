@@ -48,7 +48,7 @@ def resolve_target_paths(target: dict[str, object], base: Path) -> dict[str, obj
     folder of the YAML file ``scan --target`` names), made absolute as corpus
     paths are. Nothing is read or imported."""
     resolved = dict(target)
-    for key in ("build", "load"):
+    for key in ("build", "defended", "load"):
         if key in resolved:
             resolved[key] = _file_ref_against(resolved[key], base)
     app_dir = resolved.get("app_dir")

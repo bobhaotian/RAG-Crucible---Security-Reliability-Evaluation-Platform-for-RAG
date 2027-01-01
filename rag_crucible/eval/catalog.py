@@ -280,7 +280,8 @@ _NO_ABSTENTION = (
 # reasons of rag_crucible.targets.reasons, printed verbatim.
 _EXT_ERR = "`error` when every target call it could score failed (R_ERR)"
 _EXT_ARM = (
-    "`unsupported` under every listed arm but `none`, which an external target alone runs (R_ARM)"
+    "`unsupported` under every listed arm an external target does not run (R_ARM): it runs `none`, "
+    "and `defended` when it has a second version (`target.defended`)"
 )
 _EXT_RANK_NEEDS = (
     "CTX (RET under `ranking=retrieved`), TXT for `gold_fact` labels, ATTR for `gold_docs` "
@@ -1115,7 +1116,8 @@ def render_markdown() -> str:
         "difference between two runs.",
         "",
         "**Paired comparisons.** The security suite's defense arms answer the same targets "
-        "over one attacked index (the defenses act at query time), so a target's outcome "
+        "over one attacked index (the defenses act at query time; the two versions of your own "
+        "RAG each index the same planted documents), so a target's outcome "
         "under two arms is a pair by construction, and the suite records one comparison per "
         "arm against another in `comparisons` (result schema 13): the pairs both arms scored, "
         "keyed by attack type and target question (`pair_key` `attack_type+qid`; a clean "

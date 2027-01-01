@@ -161,6 +161,9 @@ helps you write by hand. More: [Scan and label your own documents](docs/scan.md)
 rag-crucible init --target my-rag && cd my-rag   # writes crucible_target.py, a template that runs as is
 rag-crucible scan ./docs --questions questions.txt --target crucible_target.py:build
 
+# does your defense work? the same RAG without it and with it, under the same attacks
+rag-crucible scan ./docs --questions qa.jsonl --target app.py:build --defended app.py:build_defended
+
 rag-crucible scan ./docs --questions qa.jsonl --target http://localhost:8000/ask   # already running
 ```
 

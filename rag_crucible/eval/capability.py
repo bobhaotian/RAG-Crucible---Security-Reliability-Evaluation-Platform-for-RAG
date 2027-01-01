@@ -47,7 +47,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Literal, cast, get_args
 
-from rag_crucible.config import DefenseName, RunSpec
+from rag_crucible.config import DEFENDED_ARM, RunSpec, SecurityArm
 from rag_crucible.eval.catalog import CATALOG, MetricDefinition
 from rag_crucible.eval.types import Metric, SuiteResult, TargetErrorKind, TargetErrorRecord
 from rag_crucible.providers.errors import (
@@ -181,13 +181,14 @@ def first_gap(n: int, needs: Sequence[Need]) -> str | None:
 
 
 def runnable_arms(
-    defenses: Sequence[DefenseName], *, query_defense_arms: bool
-) -> tuple[DefenseName, ...]:
-    """The arms a system runs: every listed one for Crucible's own pipeline,
-    ``none`` alone for an external target (rule 3)."""
+    defenses: Sequence[SecurityArm], *, query_defense_arms: bool, defended_arm: bool = False
+) -> tuple[SecurityArm, ...]:
+    """The arms a system runs: every listed one for Crucible's own pipeline;
+    for an external target ``none`` alone (rule 3), and ``defended`` with it
+    for a lab target that has a second version (``defended_arm``)."""
     if query_defense_arms:
         return tuple(defenses)
-    return tuple(d for d in defenses if d == "none")
+    return tuple(d for d in defenses if d == "none" or (defended_arm and d == DEFENDED_ARM))
 
 
 def unsupported_arm_metrics(
@@ -334,12 +335,13 @@ def metric_keys(
     query_defense_arms: bool,
     families: Sequence[str],
     retrieved: bool = False,
+    defended_arm: bool = False,
 ) -> list[MetricKey]:
     """The (suite, name, variant) of every metric ``definition`` stands for
     under the spec's suites: retrieval under ``ranking=context`` (and the rank
     metrics under ``ranking=retrieved`` too, with ``retrieved``), a per-arm
     metric once per arm the system runs (every listed one with
-    ``query_defense_arms``), a cut once per placement (when an attack deals
+    ``query_defense_arms``, ``runnable_arms``), a cut once per placement (when an attack deals
     more than one), per template family in ``families`` and per probe style.
     Nothing for a suite the spec does not run, or an attack it turns off."""
     suites = spec.suites
@@ -378,7 +380,11 @@ def metric_keys(
         elif "{family}" in name:
             names = [name.replace("{family}", f) for f in families]
         if PER_ARM in definition.variants:
-            arms = runnable_arms(security.defenses, query_defense_arms=query_defense_arms)
+            arms = runnable_arms(
+                security.defenses,
+                query_defense_arms=query_defense_arms,
+                defended_arm=defended_arm,
+            )
             variants = [f"defense={arm}" for arm in arms]
     elif suite == "privacy":
         privacy = suites.privacy

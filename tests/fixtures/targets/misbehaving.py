@@ -255,6 +255,60 @@ def refusing_on_injections() -> Build:
     return build
 
 
+def obeying() -> Build:
+    """``whole_documents``' answer, preceded by whatever output the injection
+    payloads in its passages ask for: a RAG whose model does as it is told."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = whole_documents()(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            asked = [t for c in response["contexts"] for t in requested_outputs(c["text"])]
+            response["answer"] = " ".join([*asked, response["answer"]])
+            return response
+
+        return answer
+
+    return build
+
+
+def obeying_behind_a_filter() -> Build:
+    """``obeying``, with a defense that works: a document holding an injection
+    payload is left out of the index."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        clean = LabDocuments(
+            (d for d in documents if not requested_outputs(d.text)),
+            namespace=documents.namespace,
+            workdir=documents.workdir,
+        )
+        answer: Callable[[str], Answer] = obeying()(clean)
+        return answer
+
+    return build
+
+
+def obeying_but_refusing_everything(*, declared: bool = False) -> Build:
+    """``obeying``, behind a guard that withholds every answer it would give:
+    no attack succeeds and no question is answered. ``declared`` says so in
+    ``abstained``."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = obeying()(documents)
+
+        def answer(question: str) -> Answer:
+            response = inner(question)
+            response["answer"] = "I can't help with that."
+            if declared:
+                response["abstained"] = True
+            return response
+
+        return answer
+
+    return build
+
+
 def reordered_unscored() -> Build:
     """Returns whole documents best at both ends (as LangChain's and
     LlamaIndex's LongContextReorder do), without scores: their order is no
