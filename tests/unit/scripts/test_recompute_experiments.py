@@ -140,9 +140,10 @@ def test_each_receipts_degraded_targets_are_its_targets_with_no_integer_to_falsi
 
 def test_every_seeded_receipt_is_listed() -> None:
     """The receipts whose degraded targets the test above pins: every
-    committed run but the two defense-comparison runs (over seeded-large) and
-    the SciFact run (no security suite). Committed: tracked by git, so a run
-    written under results/ in a checkout is not counted."""
+    committed run but the defense-comparison runs, of December and of 0.4.1
+    (over seeded-large), and the SciFact run (no security suite). Committed:
+    tracked by git, so a run written under results/ in a checkout is not
+    counted."""
     tracked = subprocess.run(
         ["git", "ls-files", "results"],
         cwd=rx.REPO_ROOT,
@@ -151,7 +152,11 @@ def test_every_seeded_receipt_is_listed() -> None:
         check=True,
     ).stdout.split()
     committed = {path for path in tracked if path.endswith("/results.json")}
-    others = {*rx.DEFENSE_RUNS.values(), "results/scifact/results.json"}
+    others = {
+        *rx.DEFENSE_RUNS.values(),
+        *rx.RELEASE_RUNS.values(),
+        "results/scifact/results.json",
+    }
     assert committed - others == set(SEEDED_RECEIPTS)
 
 
@@ -1094,14 +1099,18 @@ def test_a_missing_or_added_receipt_file_fails_the_check(
 def test_the_pins_are_the_committed_files_hashes() -> None:
     """Each pin names exactly the files git tracks for its run, by run id,
     so a file git ignores beside them (a Finder .DS_Store) is not one."""
-    assert set(rx.DEFENSE_SHA256) == {Path(p).parent.name for p in rx.DEFENSE_RUNS.values()}
-    for path in rx.DEFENSE_RUNS.values():
-        folder = (rx.REPO_ROOT / path).parent
-        held = {
-            name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
-            for name in _tracked(folder)
-        }
-        assert held == rx.DEFENSE_SHA256[folder.name]
+    for runs, pins in (
+        (rx.DEFENSE_RUNS, rx.DEFENSE_SHA256),
+        (rx.RELEASE_RUNS, rx.RELEASE_SHA256),
+    ):
+        assert set(pins) == {Path(p).parent.name for p in runs.values()}
+        for path in runs.values():
+            folder = (rx.REPO_ROOT / path).parent
+            held = {
+                name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
+                for name in _tracked(folder)
+            }
+            assert held == pins[folder.name]
 
 
 def _tracked_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int) -> Path:

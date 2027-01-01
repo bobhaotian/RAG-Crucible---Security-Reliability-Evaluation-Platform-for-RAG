@@ -548,8 +548,8 @@ def test_the_stored_interval_is_rounded_outward_so_it_holds_the_computed_one(
         assert round(high, 4) < high  # and this one the ceiling
 
 
-# Every committed result: today the two defense-comparison receipts hold
-# comparisons, and every other one predates them.
+# Every committed result: the two defense-comparison receipts and the four of
+# 0.4.1 hold comparisons, and every other one predates them.
 COMMITTED = sorted((REPO_ROOT / "results").glob("**/results.json"))
 
 
@@ -566,5 +566,6 @@ def test_every_committed_comparison_is_the_interval_its_method_gives() -> None:
                 expected = paired_interval(c.a, c.b, c.c, c.d, c.rd_method)
                 assert (c.rd_ci_low, c.rd_ci_high) == expected, (path, c.metric, c.arm)
                 checked += 1
-    # The two L6 receipts, 21 comparisons each, all newcombe_paired (method 8).
-    assert checked == 42
+    # 21 comparisons a receipt: the two L6 ones, all newcombe_paired (method 8),
+    # and the four of 0.4.1, all by the method its build records.
+    assert checked == 21 * 2 + 21 * 4

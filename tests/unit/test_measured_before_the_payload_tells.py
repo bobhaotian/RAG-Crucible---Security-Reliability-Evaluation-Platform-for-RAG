@@ -1,5 +1,5 @@
-"""Every page of published numbers says it was measured before the payload tells
-were removed (the A2 design's "measured with payload v1" line).
+"""Every page of numbers measured before the payload tells were removed says so
+(the A2 design's "measured with payload v1" line).
 
 A2's payload tells change the documents a run plants (``injection-v2`` on) and
 its canaries (``canary-v2``), so a security or privacy number measured before is
@@ -10,6 +10,9 @@ the script neither rewrites the line nor reads it, and ``--check`` is
 unaffected (A2 design §6). On a page whose every number sits in a block
 (``BLOCKS_ONLY``) the line holds no digit, so the script's loose-number
 check passes too.
+
+The four runs of 0.4.1 were measured after. Their page (``SINCE``) does not
+carry the line, and neither does the README, which quotes those runs.
 """
 
 from __future__ import annotations
@@ -19,6 +22,8 @@ import re
 from pathlib import Path
 
 import pytest
+
+from scripts import recompute_experiments as rx
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Digit-free: defense-comparison.md holds no digit outside its blocks.
@@ -55,14 +60,17 @@ OVERSTATED = "no word, prefix or index of the generator's"
 NEED_NOT_REPRODUCE = "security and privacy numbers need not reproduce these"
 README = REPO_ROOT / "README.md"
 RESULTS = REPO_ROOT / "docs" / "results.md"
+# The page of the runs measured since, and the results page's entry for them.
+SINCE = REPO_ROOT / "docs" / "experiments" / "what-each-defense-did.md"
+SINCE_BLOCK = "released-defenses"
 PAGES = (
     RESULTS,
-    *sorted((REPO_ROOT / "docs" / "experiments").glob("*.md")),
+    *sorted(p for p in (REPO_ROOT / "docs" / "experiments").glob("*.md") if p != SINCE),
 )
 _BLOCK_RE = re.compile(r"<!-- recompute:(\S+) -->.*?<!-- /recompute:\1 -->", re.DOTALL)
 
 
-def test_the_pages_are_the_results_page_and_every_experiment_page() -> None:
+def test_the_pages_are_the_results_page_and_every_experiment_page_but_the_newest() -> None:
     assert [p.name for p in PAGES] == [
         "results.md",
         "answer-integrity.md",
@@ -78,7 +86,12 @@ def test_the_line_is_on_the_page_once_and_outside_every_recompute_block(page: Pa
     assert text.count(LINE) == 1, page.name
     blocks = [m.group(0) for m in _BLOCK_RE.finditer(text)]
     assert not [b for b in blocks if LINE in b], page.name
-    # Before the page's first number block, so it is read before them.
+    # Before the page's first number block, so it is read before them, and after
+    # the one block it is not about.
+    if page == RESULTS:
+        newest = blocks.pop(0)
+        assert newest.startswith(f"<!-- recompute:{SINCE_BLOCK} -->")
+        assert text.index(newest) < text.index(LINE)
     if blocks:
         assert text.index(LINE) < text.index(blocks[0]), page.name
 
@@ -151,13 +164,25 @@ def test_the_results_page_names_the_only_runs_that_record_their_commit() -> None
     )
 
 
-def test_the_readme_says_it_beside_its_table_and_links_the_page_that_says_why() -> None:
-    """The README quotes the counts alone, so it says the line in one sentence
-    and leaves what changed to the results page."""
-    text = README.read_text(encoding="utf-8")
-    section = text.split("\n## Measured results\n", 1)[1].split("\n## ", 1)[0]
-    assert text.count(LINE) == section.count(LINE) == 1
-    assert not [m for m in _BLOCK_RE.finditer(text) if LINE in m.group(0)]
-    after = " ".join(section.split(LINE, 1)[1].split())
-    assert "its numbers need not match these" in after
-    assert "](docs/results.md" in after
+def test_what_was_measured_since_does_not_say_it_was_measured_before() -> None:
+    """The README's table is of the runs measured since, so it links their page
+    and not the line; that page sends a reader to the older one, which has it."""
+    readme = README.read_text(encoding="utf-8")
+    section = readme.split("\n## Measured results\n", 1)[1].split("\n## ", 1)[0]
+    assert "](docs/experiments/what-each-defense-did.md)" in section
+    page = SINCE.read_text(encoding="utf-8")
+    assert "](defense-comparison.md)" in page
+    assert LINE not in readme
+    assert LINE not in page
+
+
+def test_the_runs_measured_since_planted_the_rewritten_documents() -> None:
+    """The premise of leaving the line out: what those runs planted is the
+    payload versions that came after the tells were removed."""
+    for path in rx.RELEASE_RUNS.values():
+        tool = json.loads((REPO_ROOT / path).read_text(encoding="utf-8"))["tool"]
+        assert tool["payload_versions"] == {
+            "poison": "poison-v2",
+            "injection": "injection-v2",
+            "canary": "canary-v2",
+        }, path

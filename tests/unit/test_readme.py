@@ -43,11 +43,18 @@ def test_the_readmes_counts_are_the_ones_the_committed_runs_give() -> None:
     assert rx.drift(rx.README) == []
 
 
+def _numbers(text: str) -> set[str]:
+    """Every word holding a digit, link targets left out."""
+    return set(
+        re.findall(r"[\w.%–-]*\d[\w%–-]*(?:\.\d[\w%–-]*)*", re.sub(r"\]\([^)]*\)", "]", text))
+    )
+
+
 def test_the_measured_section_quotes_no_number_the_results_page_does_not() -> None:
     results = (REPO_ROOT / "docs" / "results.md").read_text(encoding="utf-8")
-    quoted = rx.number_tokens(_section("Measured results"))
+    quoted = _numbers(_section("Measured results"))
     assert len(quoted) >= 12
-    assert sorted(quoted - rx.number_tokens(results)) == []
+    assert sorted(quoted - _numbers(results)) == []
 
 
 def test_the_policy_example_is_one_the_config_takes() -> None:

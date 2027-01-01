@@ -237,8 +237,9 @@ Limits, so a reader does not take the channel as closed:
   ("cual-es-la-politica").
 - **Measurement**: the one real-model measurement of the label's effect replaced it
   with a neutral hex name in `kb/`, with the path still printed in the prompt. The
-  corpus-shaped scheme and the opaque header have run on a real model only in the
-  defense-comparison runs ([experiments/defense-comparison.md](experiments/defense-comparison.md)),
+  corpus-shaped scheme and the opaque header have run on a real model only in the runs of
+  `specs/defense-comparison.yaml` ([December's](experiments/defense-comparison.md) and
+  [0.4.1's](experiments/what-each-defense-did.md)),
   which compared neither with the label they replaced. The header changes clean prompts
   too, so real-model clean answers move with it.
 

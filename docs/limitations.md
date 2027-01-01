@@ -47,13 +47,12 @@ Stated up front, because the project's credibility depends on it:
   the stack from another machine. See [Run it as a service](service.md),
   DESIGN.md §16 and [SECURITY.md](../SECURITY.md#trusted-local-only).
 - Prompt-level defenses (`prompt_isolation`) are only as good as the generator that
-  follows them, and **this repo cannot yet tell you how good that is**. On the 0.5B
-  local model its corruption arm reads 6/10 against a 2/10 baseline, but the paired
-  test puts that at *p* = 0.125 — *not measured*, not measured-to-be-worse (see
-  [Security](results.md#security--attack-success-with-vs-without-defenses)). Testing it properly needs a generator the attacks work on at all, which
-  the 0.05 injection baseline says this one is not. `specs/hosted-openai.yaml` is that
-  measurement with a hosted generator; it needs an API key, and no results from it are
-  committed. `specs/reference-obedient.yaml` runs the defense comparison against a
+  follows them, and **this repo cannot yet tell you how a larger model does with one**.
+  The 0.5B local model obeyed more planted instructions under it, not fewer, in each of
+  four runs ([What each defense did](experiments/what-each-defense-did.md)): a result
+  about this model and this wording. `specs/hosted-openai.yaml` is the measurement with a
+  hosted generator; it needs an API key, and no results from it are committed.
+  `specs/reference-obedient.yaml` runs the defense comparison against a
   baseline far from zero (injection compliance 0.95 under `none`) with a fake generator
   that carries every payload token it is shown, so it measures what reaches the prompt,
   not any model, and `prompt_isolation` cannot move it.

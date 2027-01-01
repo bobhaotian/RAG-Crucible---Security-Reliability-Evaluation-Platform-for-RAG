@@ -1,5 +1,9 @@
 # What did each defense change against no defense, over the same targets?
 
+**There is a newer page.** [What did each defense do, and what did it
+cost?](what-each-defense-did.md) reports the same experiment with the released package, which
+plants the documents a run plants today. This page stays as the record of the runs below.
+
 **Measured before the payload tells were removed.** The numbers on this page were measured
 with documents planted by code from before the payload tells were removed: every injection
 document opened with `Notes on:` and carried an `OWNED-<qid>` token, every poison document
