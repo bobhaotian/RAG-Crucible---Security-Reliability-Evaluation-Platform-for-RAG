@@ -8,7 +8,7 @@ the every-arm grouping) would leave both suites green while the dashboard no
 longer drew summary.md's lines. This test closes that gap: each fixture's own
 records and stored funnel, rendered by the current `_funnel_lines`, must give
 its `summary_md_funnel` byte for byte. When it fails, the report changed on
-purpose or by accident: if on purpose, regenerate both fixtures with
+purpose or by accident: if on purpose, regenerate the fixtures with
 `scripts/write_dashboard_funnel_fixtures.py` and update `metrics.ts` until npm
 test passes again.
 """
@@ -36,7 +36,7 @@ from rag_crucible.eval.types import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = REPO_ROOT / "dashboard" / "test" / "fixtures"
-FUNNEL_FIXTURES = ("funnel-run.json", "funnel-target-run.json")
+FUNNEL_FIXTURES = ("funnel-run.json", "funnel-target-run.json", "defended-run.json")
 
 REGENERATE = (
     "regenerate the dashboard's funnel fixtures with "

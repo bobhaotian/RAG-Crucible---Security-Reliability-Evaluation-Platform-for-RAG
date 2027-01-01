@@ -7,7 +7,8 @@
 // back through the API, each with the funnel section of the summary.md the
 // run wrote (test/fixtures/funnel-run.json: the B1 design's probe on the fake
 // providers; test/fixtures/funnel-target-run.json: the lab template, an
-// external target). scripts/write_dashboard_funnel_fixtures.py writes both,
+// external target; test/fixtures/defended-run.json: a target with a second
+// version). scripts/write_dashboard_funnel_fixtures.py writes them,
 // and tests/unit/eval/test_dashboard_funnel_fixtures.py holds each one's
 // summary_md_funnel to what rag_crucible.eval.report draws today, so this
 // file's summary.md is the live renderer's. The stage sentences are
@@ -52,6 +53,7 @@ const { renderToStaticMarkup } = server;
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const probe = read("./fixtures/funnel-run.json");
 const lab = read("./fixtures/funnel-target-run.json");
+const defended = read("./fixtures/defended-run.json");
 const SENTENCES = read("../../tests/fixtures/stage_sentences.json");
 
 /** A fixture's records as the drawer holds them: each payload, with its id. */
@@ -261,6 +263,7 @@ describe("the funnel", () => {
   for (const [name, fixture] of [
     ["the probe", probe],
     ["an external target", lab],
+    ["two versions of an external target", defended],
   ]) {
     test(`${name}: every line the page draws is summary.md's, in its order`, () => {
       const view = funnelView(fixture.results, fixture.spec);
@@ -319,7 +322,7 @@ describe("the funnel", () => {
   });
 
   test("rendered, every arm's cell prints both denominators or says why it counts nothing", () => {
-    for (const fixture of [probe, lab]) {
+    for (const fixture of [probe, lab, defended]) {
       const html = renderQuietly(createElement(Funnel, { results: fixture.results, spec: fixture.spec }));
       const cells = [...html.matchAll(/<td data-cell="([^"]*)"[^>]*>([^<]*)<\/td>/g)].map((m) => [m[1], text(m[2])]);
       const funnel = funnelOf(fixture);
@@ -576,6 +579,7 @@ describe("an exit under the funnel's table", () => {
   for (const [name, fixture] of [
     ["the probe", probe],
     ["an external target", lab],
+    ["two versions of an external target", defended],
   ]) {
     test(`${name}: opens exactly the trials the stored funnel counts there`, () => {
       const records = recordsOf(fixture);

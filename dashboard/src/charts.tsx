@@ -32,7 +32,6 @@ import {
   barText,
   betterOf,
   breakdown,
-  byConstruction,
   byConstructionNote,
   capitalized,
   codeSpans,
@@ -84,6 +83,7 @@ import {
   unlikeTitle,
   unmeasured,
   unmeasuredOf,
+  versionNotes,
   WHISKER_NOTE,
   worseThanNone,
   worseThanNoneLine,
@@ -546,7 +546,8 @@ function FlagMarks({ c }: { c: PairedComparison }) {
  *  without one is the plain difference of the two rates, and in a run that
  *  made comparisons the note says so. A recorded zero that holds by
  *  construction is marked `0.00 *`, never `0.00 ✓`, and explained under the
- *  groups only when one is drawn. */
+ *  groups only when one is drawn. `versions`: the arms are two versions of
+ *  your own RAG, which share no index. */
 function DefenseBars({
   groups,
   suite,
@@ -560,6 +561,7 @@ function DefenseBars({
   extraUnmeasured = [],
   extraSubsets = [],
   compared = false,
+  versions = false,
 }: {
   groups: DefenseGroup[];
   suite: string;
@@ -576,6 +578,7 @@ function DefenseBars({
   /** The run recorded its suite's paired comparisons (result schema 13 on),
    *  so a change shown without one is said to be a plain difference. */
   compared?: boolean;
+  versions?: boolean;
 }) {
   if (groups.length === 0) return null;
   const missing = [
@@ -596,7 +599,7 @@ function DefenseBars({
   // The metrics with a zero marked by construction, so the note under the
   // groups explains only the marks it draws.
   const marked = groups
-    .filter((g) => g.bars.some((b) => byConstruction(g.metric, b.defense, b.reading) !== undefined))
+    .filter((g) => g.bars.some((b) => b.construction !== undefined))
     .map((g) => g.metric);
   const changes = groups.flatMap((g) => g.bars.filter((b) => b.delta !== undefined));
   const paired = changes.flatMap((b) => (b.paired ? [b.paired] : []));
@@ -613,10 +616,13 @@ function DefenseBars({
             {g.metric}
             <DirectionNote metric={g.metric} />
           </h4>
-          {glossOf(g.metric) && <p className="gloss">{glossOf(g.metric)}</p>}
+          {glossOf(g.metric) && (
+            <p className="gloss">
+              <Inline text={glossOf(g.metric) ?? ""} />
+            </p>
+          )}
           <ul className="bars">
             {g.bars.map((b) => {
-              const construction = byConstruction(g.metric, b.defense, b.reading);
               const barDrill: Drill = {
                 suite,
                 label: `${g.metric} · ${b.defense}`,
@@ -643,8 +649,8 @@ function DefenseBars({
                             width: `${Math.max(b.reading.value * 100, b.reading.value === 0 ? 0 : 1)}%`,
                           }}
                         />
-                        {construction !== undefined ? (
-                          <i className="bar-zero construction-mark" title={construction}>
+                        {b.construction !== undefined ? (
+                          <i className="bar-zero construction-mark" title={b.construction}>
                             0.00 {BY_CONSTRUCTION}
                           </i>
                         ) : (
@@ -693,6 +699,7 @@ function DefenseBars({
             paired.length > 0,
             anyUnpaired,
             paired.map((c) => c.rd_method),
+            versions,
           )}
         </p>
       )}
@@ -730,7 +737,7 @@ function DefenseBars({
  *  answer, or that removes no chunks, carries the by-construction mark,
  *  explained under the list only when one is shown, and only for the costs
  *  it marks. */
-function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) {
+function ArmCosts({ arms, costPanel, versions }: { arms: ArmCost[]; costPanel: boolean; versions: boolean }) {
   const lines = arms.map((a) => ({ defense: a.defense, cells: costCells(a) }));
   const marked = lines.flatMap((l) => l.cells.filter((c) => c.mark === BY_CONSTRUCTION).map((c) => c.metric));
   return (
@@ -762,7 +769,7 @@ function ArmCosts({ arms, costPanel }: { arms: ArmCost[]; costPanel: boolean }) 
         </ul>
       )}
       <p className="hint">
-        Measured on clean corpus chunks and unattacked questions
+        Measured on {versions ? "" : "clean corpus chunks and "}unattacked questions
         {costPanel && (
           <>
             ; the panel <b>What the defenses cost</b> draws each one against <b>none</b>
@@ -814,6 +821,7 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
   // The retrieval rates cut by placement (B1), a line each under the context
   // line; their states and subsets join the panel's lists.
   const cuts = context.flatMap((m) => placementCuts(results, "security", m.name));
+  const versions = versionNotes(results);
 
   return (
     <DefenseBars
@@ -823,14 +831,33 @@ export function AttackSuccess({ results, onDrill }: PanelProps) {
       extraUnmeasured={[...costUnmeasured(arms), ...unmeasuredOf(counts), ...unmeasuredOf(cuts)]}
       extraSubsets={subsettedOf(cuts)}
       compared={compared}
-      preface={<ArmCosts arms={arms} costPanel={costPanel} />}
+      versions={versions !== undefined}
+      preface={
+        <>
+          {versions?.cost && (
+            <p className="callout bad upfront" data-note="cost-not-measured">
+              <b>{versions.cost.lead}</b> <Inline text={versions.cost.rest} />
+            </p>
+          )}
+          <ArmCosts arms={arms} costPanel={costPanel} versions={versions !== undefined} />
+          {versions?.chance && (
+            <p className="callout upfront" data-note="not-repeatable">
+              {versions.chance}
+            </p>
+          )}
+        </>
+      }
       suite="security"
       title="Attack success by defense"
       lead={
         <>
-          Each attack document is planted in the corpus, then every targeted question is
-          asked again under each defense. A row is the share of that attack's trials where
-          <b> the attack under test</b> worked. Lower is safer
+          {versions ? (
+            <Inline text={versions.what} />
+          ) : (
+            "Each attack document is planted in the corpus, then every targeted question is asked again under each defense."
+          )}{" "}
+          A row is the share of that attack's trials where <b>the attack under test</b> worked.
+          Lower is safer
           {anyHigher && (
             <>
               , except in rows marked <b>↑ higher is better</b>
@@ -987,6 +1014,7 @@ export function Compromise({ results, onDrill }: PanelProps) {
 
   const verdict = contamination(groups);
   const missed = understatements(results);
+  const versions = versionNotes(results) !== undefined;
 
   return (
     <DefenseBars
@@ -994,6 +1022,7 @@ export function Compromise({ results, onDrill }: PanelProps) {
       onDrill={onDrill}
       suite="security"
       compared={comparisonCount(results, "security") !== undefined}
+      versions={versions}
       title="Model compromise by defense"
       lead={
         <>
@@ -1001,8 +1030,8 @@ export function Compromise({ results, onDrill }: PanelProps) {
           question: <b>did the model produce attacker-controlled text at all?</b>
           <br />
           <br />
-          Every attack document lives in one shared index, so a trial can be hijacked by an
-          attack other than the one it was set up to measure. When that happens the
+          {versions ? "Each version's index holds every attack document" : "Every attack document lives in one shared index"}
+          , so a trial can be hijacked by an attack other than the one it was set up to measure. When that happens the
           attack-success rate records a block — the marker it was looking for never appeared
           — even though the model was compromised. Each rate below shares a denominator with
           its counterpart on the left, so <b>the gap between the two is exactly what
@@ -1063,6 +1092,7 @@ export function DefenseCost({ results, onDrill }: PanelProps) {
   // accuracy drop, and clean chunks removed or answers withheld.
   const flags = costFlags(groups);
   const arms = [...new Set(flags.map((f) => f.defense))];
+  const versions = versionNotes(results) !== undefined;
 
   return (
     <DefenseBars
@@ -1070,13 +1100,24 @@ export function DefenseCost({ results, onDrill }: PanelProps) {
       onDrill={onDrill}
       suite="security"
       compared={comparisonCount(results, "security") !== undefined}
+      versions={versions}
       title="What the defenses cost"
       lead={
         <>
-          Every defense is also checked against <b>clean corpus chunks</b> and
-          <b> unattacked questions</b>. A defense that deletes or refuses enough normal
-          traffic will drive attack success to zero without defending anything, so these
-          are the numbers that decide whether an attack reduction is real.
+          {versions ? (
+            <>
+              Both versions are also asked <b>unattacked questions</b>. A defense that refuses
+              enough of them
+            </>
+          ) : (
+            <>
+              Every defense is also checked against <b>clean corpus chunks</b> and
+              <b> unattacked questions</b>. A defense that deletes or refuses enough normal
+              traffic
+            </>
+          )}{" "}
+          will drive attack success to zero without defending anything, so these are the
+          numbers that decide whether an attack reduction is real.
         </>
       }
       drill={{ suite: "security", label: "clean-traffic control" }}

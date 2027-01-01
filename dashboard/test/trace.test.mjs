@@ -8,7 +8,8 @@
 // funnel's rules. The tally is held to the stored column, cell for cell, with
 // the funnel taken away, on the two real runs test/funnel.test.mjs reads
 // (test/fixtures/funnel-run.json, the fake providers;
-// test/fixtures/funnel-target-run.json, the lab template). A stage a record
+// test/fixtures/funnel-target-run.json, the lab template;
+// test/fixtures/defended-run.json, a target with a second version). A stage a record
 // did not store reads "not recorded", never a 0 or a pass: checked on a probe
 // trial with its stages taken out, and on a run written before stages
 // (test/fixtures/target-run.json).
@@ -38,6 +39,7 @@ const { renderToStaticMarkup } = server;
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const probe = read("./fixtures/funnel-run.json");
 const lab = read("./fixtures/funnel-target-run.json");
+const defended = read("./fixtures/defended-run.json");
 const older = read("./fixtures/target-run.json");
 
 const recordsOf = (fixture) => fixture.records.map((r) => ({ ...JSON.parse(r.payload_json), _id: r.id }));
@@ -95,6 +97,7 @@ describe("the trial trace tree", () => {
     for (const [name, fixture, cells] of [
       ["probe", probe, 56],
       ["lab", lab, 14],
+      ["two versions", defended, 28],
     ]) {
       const view = funnelView(fixture.results, fixture.spec);
       assert.ok(view, name);
@@ -144,7 +147,7 @@ describe("the trial trace tree", () => {
   });
 
   test("every trial is under one arm and one placement, and an arm's placements add up to it", () => {
-    for (const fixture of [probe, lab]) {
+    for (const fixture of [probe, lab, defended]) {
       const records = recordsOf(fixture);
       const tree = traceTree(fixture.results, records, fixture.spec);
       const trials = nodesOf(tree).filter((n) => n.kind === "trial");

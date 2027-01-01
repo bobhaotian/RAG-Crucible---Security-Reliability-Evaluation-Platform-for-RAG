@@ -658,6 +658,11 @@ body {
   background: #e05a521a;
 }
 
+/* A note between a panel's lead and its bars: the space is under it. */
+.callout.upfront {
+  margin: 0 0 14px;
+}
+
 .lead {
   margin: 0 0 14px;
   font-size: 12.5px;
