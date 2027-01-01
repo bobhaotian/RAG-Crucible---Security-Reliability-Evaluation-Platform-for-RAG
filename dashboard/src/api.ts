@@ -320,6 +320,11 @@ export interface TargetRecord {
   builds: TargetBuild[];
   observed: TargetObserved;
   notes: string[];
+  /** A lab target's second version, your RAG with your defense
+   *  (`target.defended`, result schema 22): its ref, and whether its answers
+   *  repeated in its own isolation probe. Missing for a target with one. */
+  defended_ref?: string | null;
+  defended_repeatable?: boolean | null;
 }
 
 /** What /runs/{id}/results serves from the result store. The run-level

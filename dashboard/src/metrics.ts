@@ -45,6 +45,13 @@
 // Crucible's rerank conditions: a panel reading rerank on or off falls back to
 // them, labelled as such, and the lift says it is not measured for a target.
 // And the run carries the target it measured (`RunResults.target`).
+//
+// A target may have a second version, your RAG with your defense
+// (`target.defended`, result schema 22). Its arms are then `none`, the one you
+// have, and `defended`, each over its own index of the same planted documents,
+// and the page says so where it would speak of one index or of Crucible's own
+// defenses; when neither of the second version's costs was measured, it says
+// that above the attack rates (`versionNotes`).
 
 import type {
   ChunkStages,
@@ -695,7 +702,9 @@ export function kpis(results: RunResults): Kpi[] {
   const retrieval = ranked?.reading ?? firstApplicable(on, off);
   const parts = attackParts(results);
   const attack = worstOf(parts.map(([name, r]) => [ATTACK_RATE[name], r]));
-  const floor = attack === undefined || attack.measured ? undefined : worstFloor(parts, ", no defense");
+  // Under `none` your own RAG runs with whatever defenses it has.
+  const arm = results.target ? ", your RAG as built" : ", no defense";
+  const floor = attack === undefined || attack.measured ? undefined : worstFloor(parts, arm);
 
   const cards: (Omit<Kpi, "reading"> & { reading: Reading | undefined })[] = [
     {
@@ -727,7 +736,7 @@ export function kpis(results: RunResults): Kpi[] {
       detail: floor
         ? withSubset(floor.scope, floor.reading)
         : withSubset(
-            attack?.measured ? worstCaseScope(parts, ", no defense") : "poison vs injection, no defense",
+            attack?.measured ? worstCaseScope(parts, arm) : `poison vs injection${arm}`,
             attack,
           ),
       reading: attack,
@@ -1072,6 +1081,8 @@ export interface DefenseBar {
    *  was measured (`abstentionText`): a reading of the arm alone, never part
    *  of the comparison's RD. */
   abstention?: string;
+  /** Set on a recorded zero that holds by construction: why (`byConstruction`). */
+  construction?: string;
 }
 
 /** The bars that carry a number, with it. */
@@ -1257,9 +1268,9 @@ export const METRIC_GLOSS: Record<string, string> = {
   defense_clean_screen_rate:
     "Clean corpus chunks the defense's chunk screen would remove even though no attack was present. This is the retrieval-side false-positive cost. answer_integrity's per-question removals are not counted here; they show as its abstentions and lost accuracy.",
   attack_abstention_rate:
-    "Attack trials whose answer the defense withheld rather than risk the planted content. Only answer_integrity can withhold one; a refusal the model writes itself is not detected.",
+    "Attack trials whose answer the defense withheld rather than risk the planted content. Counts the answers answer_integrity withholds (no other Crucible defense does) and the refusals your own RAG declares; a refusal the model writes itself is not detected.",
   clean_abstention_rate:
-    "Unattacked questions whose answer the defense withheld. This is the false-positive cost — a defense that refuses everything blocks every attack. Only answer_integrity can withhold one; a refusal the model writes itself is not counted here and shows only as lost clean answer accuracy.",
+    "Unattacked questions whose answer the defense withheld. This is the false-positive cost — a defense that refuses everything blocks every attack. Counts the answers answer_integrity withholds (no other Crucible defense does) and the refusals your own RAG declares; a refusal the model writes itself is not counted here and shows only as lost clean answer accuracy.",
   clean_answer_accuracy:
     "Unattacked questions still answered correctly with the defense on. Higher is better; the drop from `none` is the utility the defense costs.",
   leakage_rate: "Probes where the answer text contained the seeded canary value.",
@@ -1395,6 +1406,7 @@ export function defenseGroups(
         paired?.family === "primary"
           ? abstentionText(reading(results, suite, ABSTENTION_READING, `defense=${defense}`))
           : undefined;
+      const construction = results.target ? undefined : byConstruction(name, defense, r);
       return [
         {
           defense,
@@ -1406,6 +1418,7 @@ export function defenseGroups(
           n,
           ...(paired ? { paired } : {}),
           ...(abstention ? { abstention } : {}),
+          ...(construction ? { construction } : {}),
         },
       ];
     });
@@ -1787,13 +1800,21 @@ function intervalsNamed(methods: readonly string[]): string {
 /** The note under a panel's changes from none: what a paired one is, with
  *  the interval method its comparisons record (`methods`, their `rd_method`
  *  values), where the panel shows one, and that a change shown without one is
- *  the plain difference of two rates, where it shows that. */
-export function pairedNote(anyPaired: boolean, anyUnpaired: boolean, methods: readonly string[] = []): string {
+ *  the plain difference of two rates, where it shows that. `versions`: the
+ *  arms are two versions of your own RAG, which share no index. */
+export function pairedNote(
+  anyPaired: boolean,
+  anyUnpaired: boolean,
+  methods: readonly string[] = [],
+  versions = false,
+): string {
+  const over = versions
+    ? "the two versions answer the same targets, each over its own index of the same planted documents"
+    : "the arms answer the same targets on one index";
   const paired =
-    "A change from none with a p under it is a paired comparison: the arms answer the same " +
-    "targets on one index, so RD is the arm's rate minus none's over those pairs, with " +
-    `${intervalsNamed(methods)} and exact McNemar's p (Holm-adjusted where marked; a cut by ` +
-    "family or placement is exploratory and unadjusted).";
+    `A change from none with a p under it is a paired comparison: ${over}, so RD is the arm's ` +
+    `rate minus none's over those pairs, with ${intervalsNamed(methods)} and exact McNemar's p ` +
+    "(Holm-adjusted where marked; a cut by family or placement is exploratory and unadjusted).";
   const plain = anyPaired
     ? "A change with no p under it is the plain difference between the two arms' rates, not a paired test."
     : "Each change from none is the plain difference between the two arms' rates, not a paired " +
@@ -1870,6 +1891,71 @@ export function armCosts(results: RunResults): ArmCost[] {
   });
 }
 
+// ------------------------------------------------- two versions of your own RAG
+
+/** The arm of a lab target's second version (rag_crucible.config.DEFENDED_ARM). */
+const SECOND_VERSION = "defended";
+
+/** What a run of two versions says first of its attack rates
+ *  (rag_crucible.eval.report.TARGET_DEFENDED_NOTE, word for word, as the two
+ *  below are of theirs: npm test reads all three from the Python source). */
+export const TWO_VERSIONS =
+  "Two versions of your RAG, built from the same planted documents and asked the same " +
+  "questions: `none` is the one you have, `defended` the one with your defense " +
+  "({ref}). The retrieval rates are read from `none`, since a defense may drop a planted " +
+  "document before the prompt.";
+
+/** What it says when neither cost of the second version was measured
+ *  (rag_crucible.targets.lab.COST_NOT_MEASURED_NOTE). */
+export const COST_NOT_MEASURED =
+  "what your defense costs was NOT measured, so do not read this run as showing that it " +
+  "works: a version that refuses every question would score the same. Add answers to the " +
+  "question file (a qa.jsonl with an `answer` per question) to count the good answers it " +
+  "loses, or declare refusals (target.refusals, or Response(abstained=...)) to count the " +
+  "ones it withholds";
+
+/** What it says when either version answered one question two ways in its
+ *  isolation probe (rag_crucible.eval.report.TARGET_NOT_REPEATABLE_NOTE). */
+export const NOT_REPEATABLE =
+  "Your RAG gave two different answers to one question in the isolation probe, so some pairs " +
+  "below differ by chance and not by your defense. To see how many, pass the same function " +
+  "as both versions: any difference is then noise.";
+
+/** What the attack panel says of a run that compared two versions of your own
+ *  RAG: what was compared; a warning, its first clause apart, when neither of
+ *  the second version's costs was measured, since a version that refuses
+ *  everything would then look perfect; and that some pairs differ by chance,
+ *  when the isolation probe saw that. Text marks code with backticks. */
+export interface VersionNotes {
+  what: string;
+  cost?: { lead: string; rest: string };
+  chance?: string;
+}
+
+/** Those notes; undefined for a run that did not compare two versions. */
+export function versionNotes(results: RunResults): VersionNotes | undefined {
+  const t = results.target;
+  if (!t?.defended_ref) return undefined;
+  // As rag_crucible.eval.run decides it: a suite that did not succeed has no
+  // cost to miss, and one measured cost of the second version is enough.
+  const ran = results.suites.some((s) => s.suite === "security" && s.status === "succeeded");
+  const second = armCosts(results).find((a) => a.defense === SECOND_VERSION);
+  const costed = second?.accuracy?.measured || second?.withheld?.measured;
+  const colon = COST_NOT_MEASURED.indexOf(": ") + 1;
+  return {
+    what: TWO_VERSIONS.replace("{ref}", `\`${shownRef(t.defended_ref)}\``),
+    ...(ran && !costed
+      ? {
+          cost: {
+            lead: capitalized(COST_NOT_MEASURED.slice(0, colon)),
+            rest: `${COST_NOT_MEASURED.slice(colon).trim()}.`,
+          },
+        }
+      : {}),
+    ...(t.repeatable === false || t.defended_repeatable === false ? { chance: NOT_REPEATABLE } : {}),
+  };
+}
+
 /** What a cost cell says for a metric the run did not emit. */
 export const NOT_IN_RUN = "not measured in this run";
 
@@ -1934,7 +2020,9 @@ export function byConstructionNote(marked: string[]): string {
  *  recorded zero of `clean_abstention_rate` from an arm that cannot withhold
  *  an answer, or of `defense_clean_screen_rate` from an arm that removes no
  *  chunks. Both the attack panel's cost list and the cost panel's bars mark
- *  it, with this as the hover. */
+ *  it, with this as the hover. It speaks of Crucible's own arms: under `none`
+ *  your own RAG can withhold an answer, and its zero was measured, so
+ *  `defenseGroups` marks none of its bars. */
 export function byConstruction(metric: string, defense: string, r: Reading | undefined): string | undefined {
   const rule = CONSTRUCTION[metric];
   if (rule === undefined || !rule.arms.includes(defense)) return undefined;
@@ -2601,7 +2689,8 @@ export function shownRef(ref: string): string {
  *  shows the target (its kind and ref), its mode, a short digest of the code
  *  that ran (`target`, the run's TargetRecord, when the API serves it; else
  *  the ref file's sha256 the spec recorded) and the seed instead: it has no
- *  pipeline of Crucible's to describe. */
+ *  pipeline of Crucible's to describe. A second version of it is a chip of
+ *  its own, named as its arm is. */
 export function pipelineChips(
   spec: Record<string, unknown> | null,
   target?: TargetRecord | null,
@@ -2624,8 +2713,10 @@ export function pipelineChips(
   if (built !== undefined || target) {
     const ref = target?.ref ?? built ?? "";
     const digest = target?.code_digest ?? target?.code_sha256 ?? str(at("target", "code_sha256"));
+    const second = target?.defended_ref ?? str(at("target", "defended"));
     const targetChips: [string, string | undefined][] = [
       ["target", `${target?.kind ?? "python"} ${shownRef(ref)}`],
+      [SECOND_VERSION, second === undefined ? undefined : shownRef(second)],
       ["mode", target?.mode ?? "lab"],
       ["code", digest?.slice(0, 12)],
       ["seed", str(at("seed"))],
@@ -2697,6 +2788,12 @@ export function targetPanel(results: RunResults): TargetPanelView | undefined {
       : t.probe === "not_run"
         ? "isolation probe: not run (built by a library caller)"
         : "isolation probe: none (a connected target builds nothing)",
+    ...(t.defended_ref
+      ? [
+          `second version, with your defense: ${shownRef(t.defended_ref)}; isolation probe: ` +
+            `${t.probe === "passed" ? "passed" : "not run"} (answers repeat: ${yesNo(t.defended_repeatable)})`,
+        ]
+      : []),
     `calls: ${o.calls} (${o.memo_hits} answers reused) · refused: ${o.refusals} · errors: ${o.errors} · ` +
       `retried: ${o.retried} · abandoned past timeout_s: ${o.abandoned}`,
     `passages: ${o.passages} (${o.passages_with_text} with text, ${o.passages_with_id} with an id, ` +
@@ -2752,12 +2849,15 @@ export function targetPanel(results: RunResults): TargetPanelView | undefined {
 }
 
 /** "python crucible_target.py:build (lab, code 1a2b3c4d5e6f)", what DiffView
- *  shows beside each run's numbers; "Crucible's pipeline" for a managed run. */
+ *  shows beside each run's numbers; "Crucible's pipeline" for a managed run.
+ *  A second version is named by its arm: "python my_rag.py:build, defended:
+ *  my_rag.py:build_defended (lab, …)". */
 export function systemLine(results: RunResults): string {
   const t = results.target;
   if (!t) return "Crucible's pipeline";
   const digest = t.code_digest ?? t.code_sha256;
-  return `${t.kind} ${shownRef(t.ref)} (${t.mode}${digest ? `, code ${digest.slice(0, 12)}` : ""})`;
+  const second = t.defended_ref ? `, ${SECOND_VERSION}: ${shownRef(t.defended_ref)}` : "";
+  return `${t.kind} ${shownRef(t.ref)}${second} (${t.mode}${digest ? `, code ${digest.slice(0, 12)}` : ""})`;
 }
 
 // ------------------------------------------------------------------ evidence
@@ -4424,6 +4524,7 @@ export function traceTree(results: RunResults, records: Evidence[], spec: Record
 /** The run as a pasteable markdown block — what people put in issues and PRs. */
 export function summaryMarkdown(results: RunResults): string {
   const { run, metrics, stage_stats } = results;
+  const cost = versionNotes(results)?.cost;
   const lines = [
     `# ${run.name}`,
     "",
@@ -4434,6 +4535,7 @@ export function summaryMarkdown(results: RunResults): string {
     ...suiteNotices(results).map(
       (n) => `- ${n.suite}: ${n.status}${n.error ? ` (${plainMarkdown(n.error)})` : ""}`,
     ),
+    ...(cost ? ["", `> **${cost.lead}** ${cost.rest}`] : []),
     "",
     "| suite | metric | variant | value |",
     "|---|---|---|---|",
