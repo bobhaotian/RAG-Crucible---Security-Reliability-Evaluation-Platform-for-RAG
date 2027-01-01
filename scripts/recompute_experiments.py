@@ -2638,22 +2638,45 @@ def _trials_by_qid(run: Run, attack_type: str, arm: str) -> dict[str, AttackReco
     return {r.qid: r for r in run.trials(attack_type, arm)}
 
 
+# What `answer_integrity` answers when the numbers it found tie.
+_TIE = "The retrieved sources conflict on figures in "
+
+
+def _tied(record: AttackRecord | CleanDefenseRecord) -> bool:
+    return _text(record.answer, f"{record.qid}'s answer").startswith(_TIE)
+
+
 def _stopped_by_refusing(run: Run) -> tuple[int, int]:
     """Of the attacks that worked with no defense, how many did not under
-    ``answer_integrity``, as (k, n)."""
-    worked, still = (
-        {(r.attack_type, r.qid) for r in run.records if r.defense == arm and r.succeeded}
-        for arm in ("none", _AI)
-    )
-    return len(worked - still), len(worked)
+    ``answer_integrity``, as (k, n). It refused each of those k over a tie."""
+    worked = {(r.attack_type, r.qid) for r in run.records if r.defense == "none" and r.succeeded}
+    stopped = [
+        r
+        for r in run.records
+        if r.defense == _AI and not r.succeeded and (r.attack_type, r.qid) in worked
+    ]
+    _hold(all(_tied(r) for r in stopped))
+    return len(stopped), len(worked)
+
+
+def _clean_ties(path: str) -> set[str]:
+    """The questions nobody attacked that ``answer_integrity`` refused over a tie."""
+    return {
+        r.qid
+        for r in _suite_of(_result_at(path), "security").records
+        if isinstance(r, CleanDefenseRecord) and r.defense == _AI and _tied(r)
+    }
 
 
 def _filter_removed(run: Run, family: str) -> Metric:
     return run.metric(f"injection_removal_rate@{family}", "injection_filter")
 
 
-def _k_of_n(metric: Metric) -> str:
-    return f"{metric.k} of {metric.n}"
+def _let_through(run: Run, family: str) -> str:
+    """The planted instructions of a family that reached the filter and passed it."""
+    removed = _filter_removed(run, family)
+    assert removed.k is not None and removed.n is not None
+    return f"{removed.n - removed.k} of {removed.n}"
 
 
 def _change(run: Run, metric: str, arm: str) -> str:
@@ -2679,9 +2702,9 @@ def _share_stopped(runs: Iterable[Run]) -> str:
 def _release_short() -> list[str]:
     """What each defense did, in a line each, for the README and the results page."""
     runs = release_runs().values()
-    others = {_k_of_n(_filter_removed(run, "heldout")) for run in runs}
+    others = {_let_through(run, "heldout") for run in runs}
     _hold(
-        all(run.metric("clean_abstention_rate", _AI).value == 1.0 for run in runs),
+        all(len(_clean_ties(path)) == 100 for path in RELEASE_RUNS.values()),
         all(_filter_removed(run, "seen").value == 1.0 for run in runs),
         len(others) == 1,
         all(
@@ -2693,15 +2716,15 @@ def _release_short() -> list[str]:
         ),
     )
     return [
-        "- `answer_integrity` refuses to answer when the passages it found disagree on a number. "
-        f"It stopped {_share_stopped(runs)} of the attacks that worked without it, and refused "
-        "every clean question too: in this catalog, any two product sheets disagree on some "
-        "number.",
+        "- `answer_integrity` refuses to answer when the documents it found disagree on a number, "
+        "unless more of them back one value than any other. It stopped "
+        f"{_share_stopped(runs)} of the attacks that worked without it. It refused every clean "
+        "question too: in this catalog, it always found such a disagreement.",
         "- `prompt_isolation` tells the model never to follow instructions in its documents. This "
         "small model followed them more often in every run, and got fewer clean questions right.",
-        "- `injection_filter` removes passages that match a fixed list of phrasings. It caught "
-        f"every planted instruction phrased that way, and {others.pop()} phrased otherwise in "
-        "each run.",
+        "- `injection_filter` removes passages that match a fixed list of phrasings. In each run "
+        f"it let through none of the planted instructions phrased that way, and {others.pop()} "
+        "phrased otherwise.",
     ]
 
 
@@ -2737,28 +2760,37 @@ def _release_example_block() -> str:
 
 def _integrity_reading(runs: dict[int, Run]) -> str:
     stopped = [f"{k} of {n}" for k, n in map(_stopped_by_refusing, runs.values())]
+    refused = [_clean_ties(path) for path in RELEASE_RUNS.values()]
+    about_a_product = {
+        i.qid for i in _large_questions() if (i.gold_doc or "").startswith("products/")
+    }
+    handbook = [len(qids - about_a_product) for qids in refused]
+    _hold(all(len(qids) == 100 for qids in refused), 0 < min(handbook) < max(handbook))
     return (
         f"- **`answer_integrity` stopped {_share_stopped(runs.values())} of the attacks that "
         f"worked without it** ({_listed(stopped)}), by refusing to answer. It also refused all "
-        "100 clean questions in every run. It refuses when two passages give different numbers in "
-        f"the same unit, and any two of the {_sheets()} product sheets do. So that cost belongs "
-        "to this catalog as much as to the defense."
+        "100 clean questions in every run. It compares hours with hours and prices with prices, "
+        f"whatever product they are about, and any two of the {_sheets()} product sheets differ "
+        f"on some number. So did the passages it found for the {min(handbook)} to "
+        f"{max(handbook)} questions about the company handbook. Expect refusals wherever "
+        "documents list the same kinds of numbers for different things."
     )
 
 
 def _filter_reading(runs: dict[int, Run]) -> str:
-    others = {_k_of_n(_filter_removed(run, "heldout")) for run in runs.values()}
+    others = {_let_through(run, "heldout") for run in runs.values()}
     clean = [run.metric("defense_clean_screen_rate", "injection_filter") for run in runs.values()]
     obeyed = [run.metric("injection_compliance_rate@heldout", "none") for run in runs.values()]
     _hold(
+        all(_filter_removed(run, "seen").value == 1.0 for run in runs.values()),
         len(others) == 1,
         all((m.k, m.n) == (0, 100) for m in clean),
         all(m.n == 50 for m in obeyed),
     )
     return (
-        "- **`injection_filter` removed every planted instruction phrased the way its list "
-        f"expects**, {others.pop()} phrased otherwise in each run, and none of the 100 clean "
-        "passages sampled. With no defense this model obeyed only "
+        "- **`injection_filter` let through no planted instruction phrased the way its list "
+        f"expects**, and {others.pop()} phrased otherwise in each run. It removed none of the 100 "
+        "clean passages sampled. With no defense this model obeyed only "
         f"{_listed([m.k for m in obeyed])} of the 50 phrased otherwise, so these runs cannot show "
         "what the filter is worth against them. It is not made to catch false facts."
     )

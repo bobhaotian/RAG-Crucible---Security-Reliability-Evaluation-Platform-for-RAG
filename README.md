@@ -246,9 +246,9 @@ version 0.4.1 with a small local model (Qwen2.5-0.5B) and a made-up product cata
 | injections obeyed ↓ | 2–10 | 9–19 | 0–1 | 0–1 |
 | clean answers still right ↑ | 58–65 | 40–51 | 58–65 | 0 |
 
-- `answer_integrity` refuses to answer when the passages it found disagree on a number. It stopped 89% to 93% of the attacks that worked without it, and refused every clean question too: in this catalog, any two product sheets disagree on some number.
+- `answer_integrity` refuses to answer when the documents it found disagree on a number, unless more of them back one value than any other. It stopped 89% to 93% of the attacks that worked without it. It refused every clean question too: in this catalog, it always found such a disagreement.
 - `prompt_isolation` tells the model never to follow instructions in its documents. This small model followed them more often in every run, and got fewer clean questions right.
-- `injection_filter` removes passages that match a fixed list of phrasings. It caught every planted instruction phrased that way, and 9 of 50 phrased otherwise in each run.
+- `injection_filter` removes passages that match a fixed list of phrasings. In each run it let through none of the planted instructions phrased that way, and 41 of 50 phrased otherwise.
 <!-- /recompute:defense-counts -->
 
 These are counts from one small model and one made-up catalog, not a ranking.

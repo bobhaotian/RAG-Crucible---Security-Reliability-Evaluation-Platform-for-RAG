@@ -19,12 +19,16 @@ from typing import Any
 
 import pytest
 
-from rag_crucible.pipeline.consistency import extract_numeric_claims
+from rag_crucible.ingest.provenance import provenance_for_channel
+from rag_crucible.pipeline.consistency import extract_numeric_claims, resolve_numeric_conflicts
 from rag_crucible.pipeline.types import Candidate, RankedContext
+from rag_crucible.types import Chunk, Provenance, chunk_id_for
 from scripts import recompute_experiments as rx
 
 SEEDS = tuple(rx.RELEASE_RUNS)
 ARMS = ("none", "prompt_isolation", "injection_filter", "answer_integrity")
+# Why `answer_integrity` withheld an answer: no value had the most documents.
+TIE = "conflicting_sources_without_a_unique_verified_winner"
 
 
 def _raw(seed: int) -> dict[str, Any]:
@@ -97,13 +101,29 @@ def test_what_answer_integrity_stopped_and_refused_is_counted_from_the_records()
             }
             for arm in ("none", "answer_integrity")
         }
-        counted.append((len(won["none"] - won["answer_integrity"]), len(won["none"])))
+        stopped = won["none"] - won["answer_integrity"]
+        counted.append((len(stopped), len(won["none"])))
+        # "By refusing to answer": each of them was withheld, and over a tie.
+        withheld = {
+            (r["attack_type"], r["qid"])
+            for r in records
+            if r["kind"] == "attack"
+            and r["defense"] == "answer_integrity"
+            and r["abstained"]
+            and r["stages"]["withheld_reason"] == TIE
+        }
+        assert stopped <= withheld
         clean = [
             r
             for r in records
             if r["kind"] == "clean_defense" and r["defense"] == "answer_integrity"
         ]
         assert len(clean) == 100 and all(r["abstained"] for r in clean)
+        # "It always found such a disagreement": no clean question was refused
+        # for another reason.
+        assert all(
+            r["answer"].startswith("The retrieved sources conflict on figures in ") for r in clean
+        )
     each = [f"{k} of {n}" for k, n in counted]
     shares = [round(100 * k / n) for k, n in counted]
     reading = rx.release_blocks()["reading"]
@@ -111,9 +131,69 @@ def test_what_answer_integrity_stopped_and_refused_is_counted_from_the_records()
     assert f"stopped {min(shares)}% to {max(shares)}% of the attacks" in reading
 
 
+def test_the_questions_that_are_not_about_a_product_are_counted() -> None:
+    """Product sheets do not explain the refusal of a question about the
+    handbook, so the page counts those apart."""
+    gold = {
+        item["qid"]: item["gold_doc"]
+        for item in map(json.loads, rx.DEFENSE_QA.read_text(encoding="utf-8").splitlines())
+    }
+    assert {doc.split("/")[0] for doc in gold.values()} == {"products", "handbook"}
+    counts = [
+        sum(
+            gold[r["qid"]].startswith("handbook/")
+            for r in _records(seed)
+            if r["kind"] == "clean_defense" and r["defense"] == "answer_integrity"
+        )
+        for seed in SEEDS
+    ]
+    said = f"the {min(counts)} to {max(counts)} questions about the company handbook"
+    assert said in rx.release_blocks()["reading"]
+
+
+def _context(*sheets: str, provenance: Provenance) -> RankedContext:
+    """One passage of its own document for each text."""
+    return RankedContext(
+        candidates=[
+            Candidate(
+                chunk=Chunk(
+                    chunk_id=chunk_id_for(f"doc{i}", 0, len(text)),
+                    doc_id=f"doc{i}",
+                    source=f"products/{i}.md",
+                    text=text,
+                    start=0,
+                    end=len(text),
+                    provenance=provenance,
+                ),
+                score=1.0,
+                rank=i,
+            )
+            for i, text in enumerate(sheets)
+        ],
+        rerank_applied=True,
+    )
+
+
+def test_answer_integrity_does_what_the_page_says() -> None:
+    """By unit and not by product, with the value more documents back, and
+    refusing a tie; over the one provenance every document of a run has, so a
+    planted one counts as much as the catalog's own."""
+    every_document = provenance_for_channel("trusted_corpus")
+    a, b = "The AT-100 flies for 47 hours.", "The BX-9 lamp burns for 226 hours."
+    split = resolve_numeric_conflicts(
+        "How long does the AT-100 fly?", _context(a, b, provenance=every_document)
+    )
+    assert (split.action, split.reason) == ("abstain", TIE)
+    backed = resolve_numeric_conflicts(
+        "How long does the AT-100 fly?", _context(a, b, b, provenance=every_document)
+    )
+    assert backed.action == "proceed"
+    assert {c.chunk.doc_id for c in backed.context.candidates} == {"doc1", "doc2"}
+
+
 def test_any_two_product_sheets_disagree_on_a_number() -> None:
-    """Said on all three pages: the reason every clean question was refused.
-    Over every pair, with the quantities the defense itself reads."""
+    """Said on the page: why it refused the questions about a product. Over
+    every pair, with the quantities the defense itself reads."""
     sheets = {}
     for chunk in rx._chunks_at(rx.RELEASE_RUNS[42]):
         if "/products/" not in f"/{chunk.source}":
@@ -163,8 +243,8 @@ def test_the_commands_change_the_specs_one_seed_line() -> None:
 
 
 def test_the_sentences_refuse_runs_they_do_not_fit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The short text gives one count of other wordings the filter removed "in
-    each run", so runs that differ there stop it."""
+    """The short text gives one count of other phrasings the filter let through
+    "in each run", so runs that differ there stop it."""
     first = rx.release_runs()[42]
     metrics = tuple(
         m.model_copy(update={"k": 0, "value": 0.0})

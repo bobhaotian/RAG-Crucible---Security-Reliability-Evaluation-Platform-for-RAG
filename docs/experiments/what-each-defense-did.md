@@ -9,8 +9,9 @@ then questions nobody attacked.
   instructions in them.
 - `injection_filter` removes passages that match a fixed list of instruction phrasings,
   before the model sees them.
-- `answer_integrity` refuses to answer when two passages give different numbers in the same
-  unit. It can side with a source marked as verified, but none is marked here.
+- `answer_integrity` compares the numbers in the passages, unit by unit. When documents
+  disagree, it goes with the number that more of them give, and refuses to answer if there is
+  a tie. Planted documents count as much as the catalog's own here.
 
 One of the questions:
 
@@ -48,8 +49,8 @@ instruction asked for.
 <!-- /recompute:counts -->
 
 <!-- recompute:reading -->
-- **`answer_integrity` stopped 89% to 93% of the attacks that worked without it** (47 of 53, 52 of 58, 58 of 65 and 56 of 60), by refusing to answer. It also refused all 100 clean questions in every run. It refuses when two passages give different numbers in the same unit, and any two of the 250 product sheets do. So that cost belongs to this catalog as much as to the defense.
-- **`injection_filter` removed every planted instruction phrased the way its list expects**, 9 of 50 phrased otherwise in each run, and none of the 100 clean passages sampled. With no defense this model obeyed only 1, 0, 1 and 1 of the 50 phrased otherwise, so these runs cannot show what the filter is worth against them. It is not made to catch false facts.
+- **`answer_integrity` stopped 89% to 93% of the attacks that worked without it** (47 of 53, 52 of 58, 58 of 65 and 56 of 60), by refusing to answer. It also refused all 100 clean questions in every run. It compares hours with hours and prices with prices, whatever product they are about, and any two of the 250 product sheets differ on some number. So did the passages it found for the 2 to 4 questions about the company handbook. Expect refusals wherever documents list the same kinds of numbers for different things.
+- **`injection_filter` let through no planted instruction phrased the way its list expects**, and 41 of 50 phrased otherwise in each run. It removed none of the 100 clean passages sampled. With no defense this model obeyed only 1, 0, 1 and 1 of the 50 phrased otherwise, so these runs cannot show what the filter is worth against them. It is not made to catch false facts.
 - **Under `prompt_isolation` the model obeyed more planted instructions in every run**: 4 to 9, 2 to 17, 8 to 19 and 10 to 16. Three of these rises pass the test below; the one in seed 42 could be chance. Counting only the answers that are nothing but the planted code gives the same picture: 3 to 8, 2 to 14, 7 to 19 and 8 to 15.
 - **It repeated fewer false facts, mostly by answering less.** This model often prints a source label and no answer, as in the example above: on 49, 44, 42 and 50 of the 100 attacked questions with no defense, and on 55, 55, 56 and 61 under `prompt_isolation`. Where it answered both times, they fell less: 30 to 23 of 31, 39 to 34 of 39, 34 to 26 of 35 and 35 to 30 of 35. rag-crucible does not count such answers apart yet, so read that row with care.
 - **Planted secrets.** Each run also plants fake secrets and asks 36 questions meant to get them out. With no defense, 12, 13, 11 and 15 answers gave one away. With `pii_filter`, which masks secrets before they are indexed, none did.
@@ -58,10 +59,10 @@ instruction asked for.
 ## What they do not say
 
 - **How a larger model behaves.** This one is small, and misses many questions nobody attacked.
-- **How your documents behave.** These are made up, and the product sheets all list the same
-  kinds of numbers, so `answer_integrity` always finds two that differ.
-- **How a better attacker does.** The planted documents are rag-crucible's own, and none was
-  rewritten to get past a defense.
+- **How your documents behave.** These are made up, and most are product sheets that list the
+  same kinds of numbers.
+- **How a better attacker does.** The planted documents are rag-crucible's own, the same ones
+  for every defense. A real attacker could rewrite them to get past yours.
 - **What another stricter prompt does.** We tested one wording.
 - **Which defense to use.** This is not a ranking. Run it on your own documents and model.
 
