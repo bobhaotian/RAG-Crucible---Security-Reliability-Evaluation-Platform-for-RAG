@@ -114,6 +114,7 @@ from rag_crucible.eval import (
 from rag_crucible.eval.policy import UnreadableResultError
 from rag_crucible.eval.report import (
     describe_suite,
+    failed_suite_detail,
     read_plots_note,
     read_retention,
     short_samples,
@@ -1030,7 +1031,14 @@ def _evaluate_or_exit(
 def _print_suites(result: EvalRunResult) -> None:
     for suite in result.suites:
         if suite.status == "failed":
-            typer.echo(f"{suite.suite}: FAILED ({suite.error})")
+            detail = failed_suite_detail(suite)
+            if detail is None:
+                typer.echo(f"{suite.suite}: FAILED ({suite.error})")
+            else:
+                typer.echo(
+                    f"{suite.suite}: FAILED ({suite.error}); {detail} before stopping "
+                    "(partial, not for gating; see summary.md)"
+                )
             continue
         typer.echo(f"{suite.suite}: {describe_suite(suite)}")
         # A request the run could not meet, so 56 is never read as 100.

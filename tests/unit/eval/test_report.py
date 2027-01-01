@@ -33,6 +33,7 @@ from rag_crucible.eval.report import (
     _bars,
     _security_plot_groups,
     describe_suite,
+    failed_suite_detail,
     format_value,
     read_plots_note,
     read_retention,
@@ -1061,7 +1062,105 @@ def test_a_failed_suite_shows_its_error_in_place_of_empty_tables(tmp_path: Path)
 
     assert "## Faithfulness" in summary
     assert r"**Failed:** JudgeCacheMissError: no cached verdict for \*claim\* 3" in summary
+    assert "Measured before it stopped" not in summary
     assert "answers judged" not in summary and "| metric | value |" not in summary
+    assert failed_suite_detail(failed) is None
+
+
+def test_a_failed_suite_with_all_errored_metrics_reads_as_failed_only(tmp_path: Path) -> None:
+    failed = SuiteResult(
+        suite="retrieval",
+        status="failed",
+        error="provider circuit breaker tripped after 10 consecutive retryable failures",
+        metrics=(
+            Metric(
+                suite="retrieval",
+                name="recall@1",
+                variant="rerank=off",
+                value=None,
+                state="error",
+                reason="provider unavailable",
+                n=0,
+                n_errors=10,
+            ),
+        ),
+        records=(),
+    )
+    summary = render_summary(_result(tmp_path, failed))
+
+    assert (
+        "**Failed:** provider circuit breaker tripped after 10 consecutive retryable failures"
+        in summary
+    )
+    assert "Measured before it stopped" not in summary
+    assert "| metric |" not in summary
+    assert failed_suite_detail(failed) is None
+
+
+def test_a_failed_suite_with_partial_metrics_shows_its_table_and_blocks_gates(
+    tmp_path: Path,
+) -> None:
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    from rag_crucible.cli import _print_suites
+    from rag_crucible.config import MetricPolicy, PolicyConfig
+
+    error = "provider circuit breaker tripped after 10 consecutive retryable failures"
+    failed = SuiteResult(
+        suite="faithfulness",
+        status="failed",
+        error=error,
+        metrics=(
+            Metric(
+                suite="faithfulness",
+                name="answer_accuracy",
+                value=0.75,
+                k=3,
+                n=4,
+                n_errors=10,
+                n_excluded=0,
+            ),
+        ),
+        records=(),
+    )
+    policy = PolicyConfig(
+        metrics=(MetricPolicy(suite="faithfulness", metric="answer_accuracy", min_value=0.5),)
+    )
+    result = with_verdicts(_with_policy(_result(tmp_path, failed), policy))
+    assert result.policy_verdicts is None
+
+    summary = render_summary(result)
+    assert summary.count("## Faithfulness") == 1
+    assert "No verdict recorded: a suite failed (faithfulness)" in summary
+    assert f"**Failed:** {error}" in summary
+    warning = (
+        "Measured before it stopped, over part of the questions. "
+        "Not a result to compare or gate on:"
+    )
+    assert warning in summary
+    assert (
+        summary.index(f"**Failed:** {error}")
+        < summary.index(warning)
+        < summary.index("| metric | value |")
+    )
+    assert "| answer_accuracy | 0.7500 (3/4, 10 errored:" in summary
+    assert "scored over 4 of 14" in summary
+    assert failed_suite_detail(failed) == "scored over 4 of 14"
+
+    buf = StringIO()
+    with redirect_stdout(buf):
+        _print_suites(result)
+    assert buf.getvalue().strip() == (
+        f"faithfulness: FAILED ({error}); scored over 4 of 14 before stopping "
+        "(partial, not for gating; see summary.md)"
+    )
+
+    no_metrics = failed.model_copy(update={"metrics": ()})
+    buf_empty = StringIO()
+    with redirect_stdout(buf_empty):
+        _print_suites(_result(tmp_path, no_metrics))
+    assert buf_empty.getvalue().strip() == f"faithfulness: FAILED ({error})"
 
 
 def test_a_skipped_suite_says_so_and_lists_its_reasons_once(tmp_path: Path) -> None:
