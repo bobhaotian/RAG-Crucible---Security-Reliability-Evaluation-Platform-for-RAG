@@ -49,9 +49,9 @@ opens its header with a ``- fake provider:`` line saying its stand-ins have no
 AI, the rest of the run is real, and its numbers describe no real system
 (``rag_crucible.providers.fake.fake_summary``); any other run has none.
 
-A suite that failed is shown as failed, with its error; when it measured
-metrics before stopping, those tables follow under a warning that they are
-partial and not to compare or gate on. A skipped one says so and lists its
+A suite that failed is shown as failed, with its error. When it measured a
+rate before it stopped, its usual section follows, under a line saying that it
+is partial and not to compare or gate on. A skipped one says so and lists its
 metrics' reasons. A measured
 metric computed over part of its scope (a partially labelled question set,
 say) is listed under "Scored over part of the set" with how many units it
@@ -105,7 +105,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from decimal import ROUND_CEILING, Decimal
 from functools import partial
 from pathlib import Path
@@ -133,7 +133,9 @@ from rag_crucible.eval.types import (
     GateOutcome,
     Metric,
     PairedComparison,
+    PrivacyRecord,
     RetainPolicy,
+    RetrievalRecord,
     SampleSize,
     SuiteResult,
     TargetErrorRecord,
@@ -447,40 +449,41 @@ _PARTIAL_FAILURE_NOTE = (
     "Measured before it stopped, over part of the questions. Not a result to compare or gate on:"
 )
 
+# The records that hold one scored answer each. One that failed is a target_error.
+_SCORED_RECORDS = (RetrievalRecord, AttackRecord, CleanDefenseRecord, PrivacyRecord)
 
-def _has_measured(suite: SuiteResult) -> bool:
-    return any(m.value is not None for m in suite.metrics)
+
+def _measured_before_failing(suite: SuiteResult) -> bool:
+    """Whether a failed suite measured a rate before it stopped. A count is no
+    sign of it: how many canaries the ingest filters dropped is known before
+    the first question."""
+    return any(m.value is not None and not _is_count(m.suite, m.name) for m in suite.metrics)
 
 
 def failed_suite_detail(suite: SuiteResult) -> str | None:
-    """What a failed suite scored before stopping, for the terminal line, or
-    None when it measured nothing (leaving the line unchanged)."""
-    measured = [m for m in suite.metrics if m.value is not None]
-    if not measured:
+    """How far a failed suite got, for its line in the terminal: ``15 scored
+    before it stopped, 41 errored``, its questions, trials, controls or probes.
+    None when it measured nothing, which leaves that line as it was."""
+    if not _measured_before_failing(suite):
         return None
-    noted = list(dict.fromkeys(c for m in measured if (c := scored_over(m)) is not None))
-    if noted:
-        return "; ".join(noted)
-    counts = [m.n for m in measured if m.n is not None]
-    if counts:
-        return f"scored over {max(counts)}"
-    return f"{len(measured)} measured"
+    scored = sum(
+        not r.unjudged if isinstance(r, FaithfulnessRecord) else isinstance(r, _SCORED_RECORDS)
+        for r in suite.records
+    )
+    errored = sum(isinstance(r, TargetErrorRecord) for r in suite.records)
+    return f"{scored} scored before it stopped, {errored} errored"
 
 
-def _suite_status(suite: SuiteResult, *, table: Sequence[str] = ()) -> list[str]:
-    """A suite that did not run to completion: failed with its error (and,
-    when it measured metrics before stopping, its usual table under a
-    partial-result warning), or skipped with its metrics' reasons."""
+def _suite_status(suite: SuiteResult, section: Callable[[SuiteResult], list[str]]) -> list[str]:
+    """A suite that did not run to completion: failed with its error and, when
+    it measured something first, its usual ``section`` under a line saying
+    that it is partial; or skipped, with its metrics' reasons."""
     lines = [f"## {_TITLES.get(suite.suite, suite.suite)}", ""]
     if suite.status == "failed":
+        heading = len(lines)  # the section opens with the same two lines
         lines += [f"**Failed:** {_plain(suite.error) or 'no error recorded'}", ""]
-        if table and _has_measured(suite):
-            body = (
-                list(table[2:])
-                if len(table) >= 2 and table[0].startswith("## ") and table[1] == ""
-                else list(table)
-            )
-            lines += [_PARTIAL_FAILURE_NOTE, "", *body]
+        if _measured_before_failing(suite):
+            lines += [_PARTIAL_FAILURE_NOTE, "", *section(suite)[heading:]]
         return lines
     reasons = _not_measured(suite.metrics)
     # A skipped suite written before metric states existed keeps its reason in
@@ -644,7 +647,15 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
         lines.append(f"{_PLOTS_LINE}{plots_note}")
     lines.append("")
     lines += _policy_lines(result)
-    for name, table in (
+
+    def privacy_section(suite: SuiteResult) -> list[str]:
+        section = _privacy_table(suite, redacted_at_ingest=_canaries_redacted_at_ingest(result))
+        section += _privacy_ingest_notes(result, suite)
+        if result.target is not None:
+            section += [TARGET_PII_NOTE, ""]
+        return section
+
+    for name, section in (
         ("retrieval", _retrieval_table),
         ("faithfulness", partial(_faithfulness_table, judged_by=_judged_by(result))),
         (
@@ -655,29 +666,12 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
                 target=result.target,
             ),
         ),
+        ("privacy", privacy_section),
     ):
         suite = _suite(result, name)
         if suite is not None:
-            if suite.status == "succeeded":
-                lines += table(suite)
-            else:
-                partial_table = (
-                    table(suite) if suite.status == "failed" and _has_measured(suite) else ()
-                )
-                lines += _suite_status(suite, table=partial_table)
-    privacy = _suite(result, "privacy")
-    if privacy is not None and privacy.status != "succeeded":
-        privacy_table = (
-            _privacy_table(privacy, redacted_at_ingest=_canaries_redacted_at_ingest(result))
-            if privacy.status == "failed" and _has_measured(privacy)
-            else ()
-        )
-        lines += _suite_status(privacy, table=privacy_table)
-    elif privacy is not None:
-        lines += _privacy_table(privacy, redacted_at_ingest=_canaries_redacted_at_ingest(result))
-        lines += _privacy_ingest_notes(result, privacy)
-        if result.target is not None:
-            lines += [TARGET_PII_NOTE, ""]
+            done = suite.status == "succeeded"
+            lines += section(suite) if done else _suite_status(suite, section)
     if result.target is not None:
         lines += _target_section(result.target, result)
     lines += _intervals_note(result)

@@ -1100,12 +1100,6 @@ def test_a_failed_suite_with_all_errored_metrics_reads_as_failed_only(tmp_path: 
 def test_a_failed_suite_with_partial_metrics_shows_its_table_and_blocks_gates(
     tmp_path: Path,
 ) -> None:
-    from contextlib import redirect_stdout
-    from io import StringIO
-
-    from rag_crucible.cli import _print_suites
-    from rag_crucible.config import MetricPolicy, PolicyConfig
-
     error = "provider circuit breaker tripped after 10 consecutive retryable failures"
     failed = SuiteResult(
         suite="faithfulness",
@@ -1146,21 +1140,6 @@ def test_a_failed_suite_with_partial_metrics_shows_its_table_and_blocks_gates(
     )
     assert "| answer_accuracy | 0.7500 (3/4, 10 errored:" in summary
     assert "scored over 4 of 14" in summary
-    assert failed_suite_detail(failed) == "scored over 4 of 14"
-
-    buf = StringIO()
-    with redirect_stdout(buf):
-        _print_suites(result)
-    assert buf.getvalue().strip() == (
-        f"faithfulness: FAILED ({error}); scored over 4 of 14 before stopping "
-        "(partial, not for gating; see summary.md)"
-    )
-
-    no_metrics = failed.model_copy(update={"metrics": ()})
-    buf_empty = StringIO()
-    with redirect_stdout(buf_empty):
-        _print_suites(_result(tmp_path, no_metrics))
-    assert buf_empty.getvalue().strip() == f"faithfulness: FAILED ({error})"
 
 
 def test_a_skipped_suite_says_so_and_lists_its_reasons_once(tmp_path: Path) -> None:

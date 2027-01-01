@@ -1031,14 +1031,11 @@ def _evaluate_or_exit(
 def _print_suites(result: EvalRunResult) -> None:
     for suite in result.suites:
         if suite.status == "failed":
+            line = f"{suite.suite}: FAILED ({suite.error})"
             detail = failed_suite_detail(suite)
-            if detail is None:
-                typer.echo(f"{suite.suite}: FAILED ({suite.error})")
-            else:
-                typer.echo(
-                    f"{suite.suite}: FAILED ({suite.error}); {detail} before stopping "
-                    "(partial, not for gating; see summary.md)"
-                )
+            if detail is not None:
+                line += f"; {detail} (partial, not for gating; see summary.md)"
+            typer.echo(line)
             continue
         typer.echo(f"{suite.suite}: {describe_suite(suite)}")
         # A request the run could not meet, so 56 is never read as 100.
