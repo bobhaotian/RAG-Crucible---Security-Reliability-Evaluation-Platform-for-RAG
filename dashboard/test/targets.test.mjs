@@ -16,6 +16,9 @@ import server from "react-dom/server";
 
 import { DiffTable, RecordCard, SingleRun } from "../.test-build/ssr/render-entry.js";
 import {
+  COST_NOT_MEASURED,
+  NOT_REPEATABLE,
+  TWO_VERSIONS,
   contextDocsLine,
   diffRows,
   erroredText,
@@ -33,6 +36,7 @@ import {
   targetRetrieval,
   tradeoffRadar,
   unlikeSamples,
+  versionNotes,
 } from "../.test-build/metrics.js";
 
 const { renderToStaticMarkup } = server;
@@ -416,5 +420,157 @@ describe("comparing a target's run with a managed one", () => {
       pipelineChips(MANAGED_SPEC).map(([k]) => k),
       ["embedder", "reranker", "generator", "index", "top-k", "seed"],
     );
+  });
+});
+
+// -------------------------------------------- two versions of your own RAG (#101)
+
+// A real run of a target with a second version (test/fixtures/defended-run.json,
+// scripts/write_dashboard_funnel_fixtures.py): both versions say of every answer
+// whether they withheld it. The first never did, a measured zero; the second, a
+// guard that is too eager, withheld 14 of 24 attacked answers and 12 of 20 others.
+describe("two versions of your own RAG, with your defense and without", () => {
+  const pair = JSON.parse(readFileSync(new URL("./fixtures/defended-run.json", import.meta.url), "utf8"));
+  const two = pair.results;
+  const page = (results, spec = pair.spec) =>
+    renderQuietly(createElement(SingleRun, { results, spec, onDrill: () => {} }));
+  const COSTS = ["clean_answer_accuracy", "clean_abstention_rate"];
+  /** The run, with `names` not measured in either version, as when its questions
+   *  carry no answers (accuracy) and its refusals are not declared (abstention). */
+  const without = (names, results = two) => ({
+    ...results,
+    metrics: results.metrics.map((m) =>
+      names.includes(m.name) ? { ...m, value: null, state: "unsupported", reason: "not declared" } : m,
+    ),
+    comparisons: results.comparisons.filter((c) => !names.includes(c.metric)),
+  });
+  /** A Python constant written as adjacent string literals in parentheses. */
+  const literal = (file, name) => {
+    const source = readFileSync(new URL(`../../rag_crucible/${file}`, import.meta.url), "utf8");
+    const block = new RegExp(`^${name} = \\(\\n((?:[ \\t]+"[^"\\n]*"\\n)+)\\)`, "m").exec(source);
+    assert.ok(block, `${name} not found in ${file}`);
+    return [...block[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("");
+  };
+
+  test("the fixture is a real run of both, each arm with its own builds", () => {
+    assert.equal(two.target.defended_ref.split("/").pop(), "guarded_rag.py:build_defended");
+    assert.deepEqual([two.target.repeatable, two.target.defended_repeatable], [true, true]);
+    assert.ok(two.target.builds.some((b) => b.role === "attacked" && b.condition === "defended"));
+    const withheld = (arm) =>
+      two.metrics.find((m) => m.name === "clean_abstention_rate" && m.variant === `defense=${arm}`);
+    assert.deepEqual([withheld("none").value, withheld("none").n], [0, 20]);
+    assert.deepEqual([withheld("defended").value, withheld("defended").n], [0.6, 20]);
+  });
+
+  test("its sentences are the report's, word for word", () => {
+    assert.equal(TWO_VERSIONS, literal("eval/report.py", "TARGET_DEFENDED_NOTE"));
+    assert.equal(NOT_REPEATABLE, literal("eval/report.py", "TARGET_NOT_REPEATABLE_NOTE"));
+    assert.equal(COST_NOT_MEASURED, literal("targets/lab.py", "COST_NOT_MEASURED_NOTE"));
+  });
+
+  test("the chips, the panel and a comparison name the second version", () => {
+    assert.deepEqual(pipelineChips(pair.spec, two.target).slice(0, 3), [
+      ["target", "python guarded_rag.py:build"],
+      ["defended", "guarded_rag.py:build_defended"],
+      ["mode", "lab"],
+    ]);
+    // Without the record (an older server), the spec's own field.
+    const spec = { target: { build: "/w/my_rag.py:build", defended: "/w/my_rag.py:guarded" } };
+    assert.deepEqual(pipelineChips(spec).slice(0, 2), [
+      ["target", "python my_rag.py:build"],
+      ["defended", "my_rag.py:guarded"],
+    ]);
+    assert.ok(targetPanel(two).lines.includes(
+      "second version, with your defense: guarded_rag.py:build_defended; isolation probe: passed (answers repeat: yes)",
+    ));
+    const caller = { ...two, target: { ...two.target, probe: "not_run", defended_repeatable: null } };
+    assert.ok(targetPanel(caller).lines.includes(
+      "second version, with your defense: guarded_rag.py:build_defended; isolation probe: not run (answers repeat: not observed)",
+    ));
+    assert.match(systemLine(two), /^python guarded_rag\.py:build, defended: guarded_rag\.py:build_defended \(lab, code [0-9a-f]{12}\)$/);
+    assert.ok(summaryMarkdown(two).includes("defended: guarded\\_rag.py:build\\_defended"));
+  });
+
+  test("the page says what was compared, and never that the versions share an index", () => {
+    const shown = text(page(two));
+    assert.ok(shown.includes(text(TWO_VERSIONS.replaceAll("`", "").replace("{ref}", "guarded_rag.py:build_defended"))), shown);
+    assert.match(shown, /the two versions answer the same targets, each over its own index of the same planted documents/);
+    assert.match(shown, /Each version's index holds every attack document, so a trial can be hijacked/);
+    assert.match(shown, /Both versions are also asked unattacked questions\. A defense that refuses enough of them will/);
+    assert.doesNotMatch(shown, /on one index|one shared index|under each defense|clean corpus chunks and/);
+    assert.match(shown, /Measured on unattacked questions; the panel What the defenses cost/);
+    // What Crucible cannot see is said once, of both versions, in each panel that
+    // lists it: the target's, the attacks' and the costs'.
+    assert.equal(shown.split("which chunks your system removes is not visible").length - 1, 3);
+    assert.doesNotMatch(shown, /under none Crucible adds/);
+  });
+
+  test("the first version's zero was measured: no older version recorded it, and it holds by nothing's construction", () => {
+    const html = page(two);
+    assert.doesNotMatch(html, /construction-mark|recorded by an older version|holds by construction/);
+    assert.doesNotMatch(text(html), /Only answer_integrity can withhold/);
+    const row = /<h4>clean_abstention_rate.*?<li[^>]*>(.*?)<\/li>/s.exec(html);
+    assert.match(row[1], /none.*0\.00 ✓/s);
+    // As on any run of your own RAG that declares its refusals, one version or two.
+    const zero = two.metrics.find((m) => m.name === "clean_abstention_rate" && m.variant === "defense=none");
+    const metrics = [...target.metrics.filter((m) => m.name !== zero.name), zero];
+    assert.doesNotMatch(page({ ...target, metrics }, fixture.spec), /construction-mark|recorded by an older version/);
+    // The same zero on a run of Crucible's own pipeline still holds by construction.
+    assert.match(page(managed([zero]), MANAGED_SPEC), /construction-mark/);
+  });
+
+  test("what the defense cost is beside what it stopped", () => {
+    const [cost] = /<div class="arm-costs">.*?<\/div>/s.exec(page(two));
+    assert.match(text(cost), /defended\s*clean chunks removed inapplicable\s*clean answers withheld 0\.60\s*clean accuracy vs none paired RD −0\.55/);
+    assert.match(text(page(two)), /defended is not free\. On traffic nobody attacked it withholds 0\.60 of answers \(\+0\.60 on none\) and costs 0\.55 of answer accuracy/);
+  });
+
+  test("a cost nobody measured is said above the attack rates, and in the copied summary", () => {
+    assert.equal(versionNotes(two).cost, undefined);
+    assert.doesNotMatch(page(two), /cost-not-measured/);
+    // One of the two is enough to see a guard that refuses everything.
+    for (const name of COSTS) assert.equal(versionNotes(without([name])).cost, undefined, name);
+    const blind = without(COSTS);
+    const html = page(blind);
+    const warned = html.indexOf('data-note="cost-not-measured"');
+    assert.ok(warned > 0 && warned < html.indexOf('class="arm-costs"') && warned < html.indexOf("<h4>injection_compliance_rate"));
+    const said = `${COST_NOT_MEASURED[0].toUpperCase()}${COST_NOT_MEASURED.slice(1)}.`.replaceAll("`", "");
+    assert.ok(text(html).includes(said), said);
+    assert.ok(summaryMarkdown(blind).includes("> **What your defense costs was NOT measured, so do not read this run as showing that it works:**"));
+    assert.doesNotMatch(summaryMarkdown(two), /NOT measured/);
+    // A suite that failed has no result to misread, and one version has no defense to price.
+    const failed = { ...blind, suites: blind.suites.map((s) => ({ ...s, status: "failed" })) };
+    assert.equal(versionNotes(failed).cost, undefined);
+    assert.equal(versionNotes(without(COSTS, { ...target, comparisons: [] })), undefined);
+  });
+
+  test("answers that do not repeat are said to differ by chance, whichever version's they are", () => {
+    assert.equal(versionNotes(two).chance, undefined);
+    for (const fields of [{ repeatable: false }, { defended_repeatable: false }]) {
+      const shaky = { ...two, target: { ...two.target, ...fields } };
+      assert.equal(versionNotes(shaky).chance, NOT_REPEATABLE);
+      assert.ok(text(page(shaky)).includes(NOT_REPEATABLE));
+    }
+    // Not observed is not "no".
+    assert.equal(versionNotes({ ...two, target: { ...two.target, defended_repeatable: null } }).chance, undefined);
+  });
+
+  test("the headline is your RAG as built, which may have defenses of its own", () => {
+    for (const results of [two, target]) {
+      const card = kpis(results).find((k) => k.key === "security");
+      assert.match(card.detail, /^poison vs injection, your RAG as built/);
+    }
+  });
+
+  test("a description's code is drawn as code, never in backticks", () => {
+    const glosses = [...page(two).matchAll(/<p class="gloss">(.*?)<\/p>/gs)].map((m) => m[1]);
+    assert.ok(glosses.some((g) => g.includes("the drop from <code>none</code> is the utility")), glosses.join("\n"));
+    for (const gloss of glosses) assert.doesNotMatch(gloss, /`/);
+  });
+
+  test("its withheld answers read so in the evidence", () => {
+    const trials = pair.records.map((r) => ({ ...JSON.parse(r.payload_json), _id: r.id }));
+    assert.equal(trials.filter((r) => r.defense === "defended" && r.abstained === true).length, 14);
+    for (const r of trials) card(r);
   });
 });

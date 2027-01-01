@@ -80,6 +80,15 @@ target did not report reads "not observed"; a record kind this build does not kn
 as its JSON. `test/targets.test.mjs` checks this against a real run: the template submitted
 with `rag-crucible submit` and read back through the API (`test/fixtures/target-run.json`).
 
+With a second version (`target.defended`) the page names both functions and says what was
+compared in `summary.md`'s words (`versionNotes` in `src/metrics.ts`): each version has its
+own index of the same planted documents, so nothing says that the arms share one. When
+neither clean accuracy nor the clean abstention rate was measured, it says above the attack
+rates, and in the copied summary, that the cost was not. A zero your RAG measured is never
+marked as holding by construction, with one version or two. `test/targets.test.mjs` checks
+this against a real run of both versions (`test/fixtures/defended-run.json`) and reads the
+three sentences from the Python source.
+
 A security run from result schema 17 on also shows where its planted documents went
 (`SuiteSummary.funnel`, which the store keeps in the suite's summary): `summary.md`'s
 "Where the planted documents went", per attack type a line of its documents and a table
@@ -95,11 +104,12 @@ rate's bar opens the trials it counted, those whose planted document reached the
 The evidence drawer shows each attack trial's attack and trial ids and where its planted
 document went, in the sentence `rag_crucible.eval.stages.describe_trial` writes and a row
 per chunk; a trial recorded before stages reads "not recorded". `test/funnel.test.mjs`
-checks this against two real runs read back through the API, the B1 design's probe on
-the fake providers (`test/fixtures/funnel-run.json`) and the lab template
-(`test/fixtures/funnel-target-run.json`), each beside the funnel section of the
+checks this against three real runs read back through the API, the B1 design's probe on
+the fake providers (`test/fixtures/funnel-run.json`), the lab template
+(`test/fixtures/funnel-target-run.json`) and a target with a second version
+(`test/fixtures/defended-run.json`), each beside the funnel section of the
 `summary.md` it wrote, which every line the page draws must match;
-`scripts/write_dashboard_funnel_fixtures.py` writes both, and
+`scripts/write_dashboard_funnel_fixtures.py` writes them, and
 `tests/unit/eval/test_dashboard_funnel_fixtures.py` holds each one's section to what
 `rag_crucible.eval.report` draws today. The stage sentences are
 `tests/fixtures/stage_sentences.json`, the file pytest holds `describe_trial` to. A run
@@ -112,7 +122,7 @@ its record card. An arm opens to its per-stage counts, its column of the funnel 
 stored, read from the rows the funnel panel prints, so the two cannot disagree; a
 placement opens to its own, tallied from its trials' records by a port of the funnel's
 rules (`tallyTrials`), as is an arm on a run whose results carry no funnel.
-`test/trace.test.mjs` holds that tally to every stored arm column on both fixture runs,
+`test/trace.test.mjs` holds that tally to every stored arm column on those three runs,
 cell for cell, and a trial whose record stored no stages to a line that reads "not
 recorded", with no check mark and no number. The limit: the port is held to
 `rag_crucible.eval.funnel` through the fixtures' stored rows only, so a change to how

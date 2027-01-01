@@ -275,7 +275,8 @@ attack. Two rates on questions nobody attacked show what a defense costs:
   question file.
 - `clean_abstention_rate`, the answers it withholds: needs [declared refusals](#refusals).
 
-With neither, the report says that the cost was not measured, next to the benefit.
+With neither, the report and the dashboard say that the cost was not measured, next to the
+benefit.
 
 - **Chance.** Pass the same function as both to see how much your RAG differs from itself.
   Anything that differs then is noise, from a model that does not repeat its answers for

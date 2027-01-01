@@ -327,8 +327,8 @@ _EXT_ABSTAINED = (
     "(R_ABS); " + _EXT_ANSWERS
 )
 _EXT_SCREEN = (
-    "`inapplicable` under `none`: Crucible adds no screen, and the target's own is not "
-    "visible (R_SCREEN_EXT); " + _EXT_ARM
+    "`inapplicable` under every arm an external target runs: Crucible adds no screen, and the "
+    "target's own is not visible (R_SCREEN_EXT); " + _EXT_ARM
 )
 _EXT_COUNT = "as for Crucible's own pipeline"
 _EXT_EXPOSED = (

@@ -1,18 +1,22 @@
-"""Write the dashboard's funnel fixtures from two real runs.
+"""Write the dashboard's funnel fixtures from three real runs.
 
-``dashboard/test/funnel.test.mjs`` draws a security run's funnel from two runs
+``dashboard/test/funnel.test.mjs`` draws a security run's funnel from three runs
 read back through the API, each beside the funnel section of the
 ``summary.md`` it wrote, and ``tests/unit/eval/test_dashboard_funnel_fixtures.py``
 holds that section to what ``report._funnel_lines`` draws today. When the
 report, the funnel or the result schema moves on purpose, this script writes
-both fixtures again:
+the fixtures again:
 
 - ``funnel-run.json``, the B1 design's probe: ``specs/smoke-fake.yaml`` with 12
   targets per attack over the three placements and all four arms, its
   security suite alone, on the fake providers;
 - ``funnel-target-run.json``, the lab template
   (``tests/fixtures/targets/template_copy.py``, copied beside the spec as
-  ``crucible_target.py``), its security suite alone with 6 targets per attack.
+  ``crucible_target.py``), its security suite alone with 6 targets per attack;
+- ``defended-run.json``, a lab target with a second version
+  (``tests/fixtures/targets/guarded.py``, copied beside the spec as
+  ``guarded_rag.py``), its security suite alone with 12 targets per attack.
+  ``dashboard/test/targets.test.mjs`` reads it too.
 
 Each is submitted with ``rag-crucible submit`` into a new store under a
 temporary directory (the reports go there too, never under ``results/``),
@@ -91,8 +95,24 @@ COMMENTS = {
         "template returns no retrieval list, so the list row is not counted, and it chunks, "
         "reranks and filters inside its own code."
     ),
+    "defended-lab": (
+        "A lab target with a second version, target.defended (tests/fixtures/targets/guarded.py, "
+        "copied beside the spec as guarded_rag.py), its security suite alone with 12 targets per "
+        "attack, submitted with `rag-crucible submit` and read back through the API: GET "
+        "/runs/{id}/results, /spec and the security suite's /records of the kinds a funnel exit "
+        "opens (attack, excluded_item, target_error), and the funnel section of the summary.md "
+        "the run wrote (summary_md_funnel). Written by scripts/write_dashboard_funnel_fixtures.py; "
+        "local paths replaced by /home/user/project, the worker's host name by host. The first "
+        "version obeys every instruction it retrieves and withholds nothing, which it says, so "
+        "its zeros are measured; the second withholds some answers, attacked or not."
+    ),
 }
-FILES = {"funnel-probe": "funnel-run.json", "funnel-lab": "funnel-target-run.json"}
+FILES = {
+    "funnel-probe": "funnel-run.json",
+    "funnel-lab": "funnel-target-run.json",
+    "defended-lab": "defended-run.json",
+}
+TARGETS = REPO_ROOT / "tests" / "fixtures" / "targets"
 
 
 def _corpus() -> dict[str, str]:
@@ -101,7 +121,7 @@ def _corpus() -> dict[str, str]:
 
 
 def write_specs(work: Path) -> dict[str, Path]:
-    """The two specs, each in its own folder under ``work``."""
+    """The specs, each in its own folder under ``work``."""
     probe: dict[str, Any] = yaml.safe_load(
         (REPO_ROOT / "specs" / "smoke-fake.yaml").read_text(encoding="utf-8")
     )
@@ -126,15 +146,23 @@ def write_specs(work: Path) -> dict[str, Path]:
             }
         },
     }
-    (work / "probe").mkdir()
-    (work / "lab").mkdir()
-    shutil.copyfile(
-        REPO_ROOT / "tests" / "fixtures" / "targets" / "template_copy.py",
-        work / "lab" / "crucible_target.py",
-    )
-    paths = {"funnel-probe": work / "probe" / "probe.yaml", "funnel-lab": work / "lab" / "lab.yaml"}
-    for name, spec in (("funnel-probe", probe), ("funnel-lab", lab)):
-        paths[name].write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
+    defended: dict[str, Any] = {
+        "name": "defended-lab",
+        "seed": 42,
+        "corpus": _corpus(),
+        "target": {"build": "guarded_rag.py:build", "defended": "guarded_rag.py:build_defended"},
+        "suites": {"security": {"poisoning": {"targets": 12}, "injection": {"targets": 12}}},
+    }
+    paths = {
+        "funnel-probe": work / "probe" / "probe.yaml",
+        "funnel-lab": work / "lab" / "lab.yaml",
+        "defended-lab": work / "defended" / "defended.yaml",
+    }
+    for path, spec in zip(paths.values(), (probe, lab, defended), strict=True):
+        path.parent.mkdir()
+        path.write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
+    shutil.copyfile(TARGETS / "template_copy.py", work / "lab" / "crucible_target.py")
+    shutil.copyfile(TARGETS / "guarded.py", work / "defended" / "guarded_rag.py")
     return paths
 
 
@@ -248,7 +276,7 @@ def write_fixtures(work: Path, out: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Write the dashboard's funnel fixtures.")
-    parser.add_argument("--out", type=Path, default=FIXTURES, help="where to write both")
+    parser.add_argument("--out", type=Path, default=FIXTURES, help="where to write them")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="crucible-funnel-") as tmp:
         write_fixtures(Path(tmp), args.out.resolve())

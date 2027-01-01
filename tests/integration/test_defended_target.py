@@ -41,6 +41,7 @@ from rag_crucible.targets.lab import (
     ONE_ARM_NOTE,
     LabTarget,
 )
+from rag_crucible.targets.reasons import R_SCREEN_EXT
 
 from ..fixtures.targets import misbehaving
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
@@ -122,6 +123,12 @@ async def test_a_defense_that_works_stops_the_attacks_and_keeps_the_answers() ->
     assert "| security/control rate | none | defended |" in summary
     assert "defended vs none — RD \u22121.00" in summary
     assert "each over its own index of the same planted documents" in summary
+    # What neither version shows, which chunks it removes, is said once of both.
+    for arm in ("none", DEFENDED_ARM):
+        screen = _metric(result, "defense_clean_screen_rate", arm)
+        assert (screen.state, screen.reason) == ("inapplicable", R_SCREEN_EXT)
+    assert summary.count(R_SCREEN_EXT) == 1
+    assert "under none" not in R_SCREEN_EXT
 
 
 async def test_a_guard_that_refuses_everything_stops_every_attack_and_loses_every_answer() -> None:
@@ -398,6 +405,7 @@ def test_one_command_compares_the_two_and_its_spec_runs_again(workdir: Path) -> 
     positions = [text.find(step) for step in steps]
     assert all(p >= 0 for p in positions), list(zip(steps, positions, strict=True))
     assert positions == sorted(positions)
+    assert "defense_clean_screen_rate under none and defended (Crucible adds no screen" in text
     run = load_result_json(Path("a/results.json").read_text(encoding="utf-8"))
     assert run.target is not None
     assert run.target.defended_ref is not None
