@@ -4,7 +4,7 @@
   "name": "smoke-fake",
   "seed": 42,
   "tool": {
-    "version": "0.3.0",
+    "version": "0.4.0",
     "commit": "<commit>",
     "dirty": "<dirty>",
     "python": "<python>",
@@ -589,7 +589,7 @@
     {"stage": "rerank", "count": 262},
     {"stage": "retrieve", "count": 262}
   ],
-  "results_sha256": "462c66735340a57c64e2859eae8ca0bd3c757210fc2bd4ae0b45e5a287224a32",
+  "results_sha256": "61c3c884b89a4aecfd179f8dd10ce54fe4ca71e057dfb8874218436d886f8572",
   "summary_md": [
     "# Evaluation summary — `smoke-fake`",
     "",

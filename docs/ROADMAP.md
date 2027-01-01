@@ -7,7 +7,7 @@
 > **Implementation queue statuses updated:** 2026-12-10, against `main`
 > ([First implementation queue](#first-implementation-queue))
 >
-> **Applies to:** the current `0.3.x` codebase
+> **Applies to:** the current `0.4.x` codebase
 
 This document records what RAG-Crucible should improve next, why the order matters,
 and what evidence is required before an item is called complete. Completed work belongs
