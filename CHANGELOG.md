@@ -1,5 +1,8 @@
 # Changelog
 
+- **The version is 0.4.2, for the next release.** This entry and the two below it go out in 0.4.2 when the tag `v0.4.2` is pushed and its publish approved. This change publishes nothing; it sets the number.
+  - **What 0.4.2 adds to 0.4.1.** When an outage stops a suite, `summary.md` and the terminal show what it had measured (#106, #113, by @simran611). The README on the package's PyPI page quotes the four runs of 0.4.1 and no longer December's (#115).
+  - **Why a patch version.** No command, option, spec key, metric, result schema (22) or store schema (6) changes, and no number moves.
 - **What each built-in defense does and costs, measured with the released 0.4.1.** The counts on the README and on top of the results page were from December, before the planted documents were rewritten to look like the rest of the catalog. Four runs of `specs/defense-comparison.yaml` with the package from PyPI replace them there, over the same small model and made-up catalog, one per seed.
   - **Where.** `docs/experiments/what-each-defense-did.md` is new: one question with every defense's answer, the counts of each run, what they say and do not say, the tests, and the commands that repeat them. The README's table gives the lowest and the highest run of each count. The December runs and their page stay as they are.
   - **What they show.** `answer_integrity` stopped about 9 in 10 of the attacks that worked without it, and refused every question nobody attacked. Under `prompt_isolation` this model obeyed more planted instructions in every run, not fewer, and much of its lower count of false facts is answers that hold a source label and nothing else. `injection_filter` let through none of the phrasings its list expects, and 41 of 50 others in each run.
