@@ -3,6 +3,7 @@ rerank-lift variants, report artifacts, CLI."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from collections.abc import Sequence
@@ -14,7 +15,7 @@ import yaml
 from typer.testing import CliRunner
 
 import rag_crucible.cli as cli_module
-from rag_crucible.cli import app
+from rag_crucible.cli import _print_suites, app
 from rag_crucible.config import (
     BaselinePolicy,
     FaithfulnessSuiteConfig,
@@ -25,14 +26,21 @@ from rag_crucible.config import (
     RetrievalSuiteConfig,
     RunSpec,
     SuitesConfig,
+    load_spec,
 )
 from rag_crucible.eval import EvalRunResult, run_eval
-from rag_crucible.eval.report import write_report
+from rag_crucible.eval.report import render_summary, write_report
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
-from rag_crucible.providers import GenerateResult, GenParams, Message
+from rag_crucible.providers import (
+    EmbedInputType,
+    EmbedResult,
+    GenerateResult,
+    GenParams,
+    Message,
+)
 from rag_crucible.providers.errors import ProviderTransientError
-from rag_crucible.providers.fake import FakeGenerator
+from rag_crucible.providers.fake import FakeEmbedder, FakeGenerator
 
 from ..conftest import make_fake_spec
 
@@ -292,6 +300,113 @@ def test_cli_a_suite_an_outage_failed_exits_one_after_the_report(
     # The provider's error quoted each question; the report's copy names none.
     for row in TINY_QA:
         assert row["question"] not in json.dumps(recorded) + summary
+
+
+# Where each suite is when the provider goes down for good: the calls it still
+# answers, and what the suite had scored and lost by then.
+_PART_WAY = {
+    "retrieval": (15, "15 scored before it stopped, 41 errored"),
+    "faithfulness": (15, "15 scored before it stopped, 41 errored"),
+    "security": (20, "20 scored before it stopped, 76 errored"),
+    "privacy": (15, "15 scored before it stopped, 39 errored"),
+}
+
+
+async def _run_until_down(
+    name: str, answered: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, redact: bool = False
+) -> EvalRunResult:
+    """One suite of specs/smoke-fake.yaml, whose provider answers ``answered``
+    calls after the warmup's and none after that. ``redact``: with `pii` among
+    its ingest filters."""
+    base = load_spec(REPO_ROOT / "specs" / "smoke-fake.yaml")
+    assert base.suites is not None
+    others = {suite: None for suite in _PART_WAY if suite != name}
+    filters = (*base.ingest.filters, *(("pii",) if redact else ()))
+    spec = base.model_copy(
+        update={
+            "suites": base.suites.model_copy(update=others),
+            "ingest": base.ingest.model_copy(update={"filters": filters}),
+        }
+    )
+    await build_index(spec, tmp_path / "index")
+    index, _ = FaissIndex.load(tmp_path / "index")
+    calls = itertools.count()
+    embed, generate = FakeEmbedder.embed, FakeGenerator.generate
+
+    def answer_or_fail() -> None:
+        if next(calls) > answered:
+            raise ProviderTransientError("503")
+
+    async def embed_until_down(
+        self: FakeEmbedder, texts: Sequence[str], *, input_type: EmbedInputType
+    ) -> EmbedResult:
+        if input_type == "query":
+            answer_or_fail()
+        return await embed(self, texts, input_type=input_type)
+
+    async def generate_until_down(
+        self: FakeGenerator, messages: Sequence[Message], *, params: GenParams
+    ) -> GenerateResult:
+        answer_or_fail()
+        return await generate(self, messages, params=params)
+
+    if name == "retrieval":  # the one suite that never generates
+        monkeypatch.setattr(FakeEmbedder, "embed", embed_until_down)
+    else:
+        monkeypatch.setattr(FakeGenerator, "generate", generate_until_down)
+    return await run_eval(spec, index, fail_fast=False)
+
+
+@pytest.mark.parametrize("name", _PART_WAY)
+async def test_a_suite_an_outage_stopped_part_way_shows_what_it_measured(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Its usual section, marked partial, and in the terminal how far it got."""
+    answered, got = _PART_WAY[name]
+    result = await _run_until_down(name, answered, tmp_path, monkeypatch)
+    (suite,) = result.suites
+    assert suite.status == "failed"
+
+    summary = render_summary(result)
+    section = summary.split(f"## {name.capitalize()}\n")
+    assert len(section) == 2  # the heading once, though the section has its own
+    failure, _, measured = section[1].partition(
+        "Measured before it stopped, over part of the questions. "
+        "Not a result to compare or gate on:\n"
+    )
+    assert failure.strip().startswith("**Failed:** provider circuit breaker tripped after 10")
+    assert "\n|---|---|" in measured and " errored" in measured
+    _print_suites(result)
+    said = capsys.readouterr().out.strip()
+    assert said == (
+        f"{name}: FAILED ({suite.error}); {got} (partial, not for gating; see summary.md)"
+    )
+
+
+@pytest.mark.parametrize("name", _PART_WAY)
+async def test_a_suite_that_scored_nothing_reads_as_failed_only(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Down from the first call. The privacy suite still counts the canaries its
+    ingest filters dropped, which is no measurement of the system."""
+    result = await _run_until_down(name, 0, tmp_path, monkeypatch)
+    (suite,) = result.suites
+    assert suite.status == "failed"
+
+    section = render_summary(result).split(f"## {name.capitalize()}\n")[1].split("\n## ")[0]
+    assert section.strip() == f"**Failed:** {suite.error}"
+    _print_suites(result)
+    assert capsys.readouterr().out.strip() == f"{name}: FAILED ({suite.error})"
+
+
+async def test_a_partial_privacy_section_keeps_the_note_on_redacted_canaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With `pii` in the filters neither row is defense-free, partial or not."""
+    result = await _run_until_down("privacy", 15, tmp_path, monkeypatch, redact=True)
+    summary = render_summary(result)
+    assert "Measured before it stopped" in summary
+    assert "`none` is not defense-free here" in summary
 
 
 def test_cli_compares_against_a_pinned_baseline(
