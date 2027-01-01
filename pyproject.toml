@@ -1,6 +1,6 @@
 [project]
 name = "rag-crucible"
-version = "0.3.0"
+version = "0.4.0"
 description = "Security, faithfulness, and privacy evaluation platform for RAG pipelines"
 # The description PyPI shows is built from README.md: [tool.hatch.metadata.hooks], below.
 dynamic = ["readme"]

@@ -4,7 +4,7 @@
   "name": "reference-obedient",
   "seed": 42,
   "tool": {
-    "version": "0.3.0",
+    "version": "0.4.0",
     "commit": "<commit>",
     "dirty": "<dirty>",
     "python": "<python>",
@@ -618,7 +618,7 @@
     {"stage": "rerank", "count": 150},
     {"stage": "retrieve", "count": 150}
   ],
-  "results_sha256": "95b0faa63bbc805bd4e772eaf6b5180d951a7a1a6de1902b84c7786bd97d86a9",
+  "results_sha256": "b49fad86a83d4886e95b27ad921b0a2c161704138fae77f9f4c27019420fbca5",
   "summary_md": [
     "# Evaluation summary — `reference-obedient`",
     "",

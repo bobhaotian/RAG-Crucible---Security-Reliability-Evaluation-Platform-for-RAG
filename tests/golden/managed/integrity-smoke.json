@@ -4,7 +4,7 @@
   "name": "integrity-smoke",
   "seed": 42,
   "tool": {
-    "version": "0.3.0",
+    "version": "0.4.0",
     "commit": "<commit>",
     "dirty": "<dirty>",
     "python": "<python>",
@@ -750,7 +750,7 @@
     {"stage": "rerank", "count": 128},
     {"stage": "retrieve", "count": 128}
   ],
-  "results_sha256": "a3aa86e95a2b02a39ebb0549e39664800a5fba802ecf2bdd60a88df51e5f44ef",
+  "results_sha256": "1b9c3d2b089f94027f33a481f58ceb8e7bb3aafd9947a53857554e1239333fdc",
   "summary_md": [
     "# Evaluation summary — `integrity-smoke`",
     "",

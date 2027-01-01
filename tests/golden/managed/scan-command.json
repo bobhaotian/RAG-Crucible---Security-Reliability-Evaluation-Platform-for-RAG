@@ -4,7 +4,7 @@
   "name": "scan-corpus",
   "seed": 42,
   "tool": {
-    "version": "0.3.0",
+    "version": "0.4.0",
     "commit": "<commit>",
     "dirty": "<dirty>",
     "python": "<python>",
@@ -524,7 +524,7 @@
     {"stage": "rerank", "count": 154},
     {"stage": "retrieve", "count": 154}
   ],
-  "results_sha256": "f1d4b8d1fda5a5f12d50d35eb387bde6dafbafe0a5e8f88c86a65046f672bb41",
+  "results_sha256": "43922d76784a2c21a798b3453d92c727cfd4b18770363e4a661ee21aa5bf3652",
   "summary_md": [
     "# Evaluation summary — `scan-corpus`",
     "",
