@@ -838,9 +838,10 @@ def _managed_text(reason: str, keys: Sequence[MetricKey]) -> str:
     if reason == "R_CIT":
         return "citation metrics"
     if reason == "R_SCREEN_EXT":
+        arms = dict.fromkeys(variant.removeprefix("defense=") for _, _, variant in keys)
         return (
-            f"{_names(keys)} under none (Crucible adds no screen of its own, and your "
-            "system's is not visible)"
+            f"{_names(keys)} under {' and '.join(arms)} (Crucible adds no screen of its own, "
+            "and your system's is not visible)"
         )
     return _names(keys)
 

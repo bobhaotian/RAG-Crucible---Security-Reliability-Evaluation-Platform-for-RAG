@@ -10,7 +10,9 @@ Each text is §4.3's, but for R_ORDER under ``ranking=retrieved``
 (``r_order_retrieved``): there it fires only where every passage is scored and
 a score rises (§4.2 rule 3), so §4.3's text, which names a missing score and
 asks for scores or ``Response.retrieved``, would name a cause that cannot
-apply and a remedy already followed.
+apply and a remedy already followed; and for R_SCREEN_EXT, which there says
+"under none", the one arm a target had before ``target.defended``: it is as
+true of the second version, so it names no arm.
 """
 
 from __future__ import annotations
@@ -175,8 +177,8 @@ def r_err(e: int, first: str, excluded: int = 0) -> str:
 
 
 R_SCREEN_EXT = (
-    "under none Crucible adds no screen of its own, and which chunks your system removes is not "
-    "visible to Crucible"
+    "Crucible adds no screen of its own to your system, and which chunks your system removes is "
+    "not visible to Crucible"
 )
 
 
