@@ -2897,7 +2897,8 @@ def _release_setup_block() -> str:
             *lines,
             "",
             f"- **The package:** rag-crucible {tool.version} from PyPI on Python {tool.python}, "
-            f"with {RELEASE_PACKAGES}, the versions `uv.lock` pins. All four ran at once.",
+            f"with {RELEASE_PACKAGES}, the versions `uv.lock` pins at `v{RELEASE_VERSION}`. "
+            "All four ran at once.",
             f"- **The model:** `{pipe.generator.model}`, on a CPU, temperature "
             f"{pipe.generator.temperature:g}.",
             f"- **The search:** `{pipe.embedder.model}`, then `{pipe.reranker.model}`, which hands "

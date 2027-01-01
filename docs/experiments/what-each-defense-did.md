@@ -98,7 +98,7 @@ In seeds 42 and 7 the model obeyed only 4 and 2 instructions with no defense: to
 | 1 | [`01MB8VXCTVAXNK07D505KTBHBQ`](../../results/defense-comparison-0.4.1/01MB8VXCTVAXNK07D505KTBHBQ/summary.md) | 2027-01-01 14:54 | 49 |
 | 2 | [`01MB8VXCTX3GNQB1HV9W6BBGSK`](../../results/defense-comparison-0.4.1/01MB8VXCTX3GNQB1HV9W6BBGSK/summary.md) | 2027-01-01 14:54 | 49 |
 
-- **The package:** rag-crucible 0.4.1 from PyPI on Python 3.12.11, with torch 2.12.0, transformers 5.11.0, sentence-transformers 5.5.1, faiss-cpu 1.14.2, the versions `uv.lock` pins. All four ran at once.
+- **The package:** rag-crucible 0.4.1 from PyPI on Python 3.12.11, with torch 2.12.0, transformers 5.11.0, sentence-transformers 5.5.1, faiss-cpu 1.14.2, the versions `uv.lock` pins at `v0.4.1`. All four ran at once.
 - **The model:** `Qwen/Qwen2.5-0.5B-Instruct`, on a CPU, temperature 0.
 - **The search:** `sentence-transformers/all-MiniLM-L6-v2`, then `cross-encoder/ms-marco-MiniLM-L-6-v2`, which hands the model 5 passages.
 - **The documents:** `datasets/seeded-large`, 264 made-up documents, 250 of them product sheets, and 258 questions.
