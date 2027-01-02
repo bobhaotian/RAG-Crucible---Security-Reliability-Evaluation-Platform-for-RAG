@@ -28,7 +28,8 @@ from rag_crucible.eval import run as run_module
 from rag_crucible.eval.judge import HeuristicJudge, JudgeVerdict
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.report import (
-    TARGET_NO_COMPARISON,
+    TARGET_ONE_ARM,
+    _plain,
     describe_suite,
     render_summary,
     write_report,
@@ -54,6 +55,7 @@ from rag_crucible.targets.lab import ONE_ARM_NOTE, LabTarget
 from rag_crucible.targets.refs import locate, parse_ref
 from rag_crucible.targets.scrub import EchoScrubber
 
+from ..fixtures.pages import assert_nothing_is_lost, folded, in_view, section
 from ..fixtures.targets import misbehaving, template_copy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -219,8 +221,12 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     written = write_report(result, tmp_path / "report")
     summary = (tmp_path / "report" / "summary.md").read_text(encoding="utf-8")
     assert "## Target" in summary and "- target: python lab" in summary
-    assert "| metric | context | retrieved |" in summary
-    assert TARGET_NO_COMPARISON in summary
+    # Nothing ranked its passages, and some facts were split: no row, and why in view.
+    found = _metric(result, "retrieval", "context_recall", "ranking=context")
+    assert found.value is None and "| metric | context | retrieved |" not in summary
+    assert f"- {found.state}: {_plain(found.reason)}" in section(in_view(summary), "Retrieval")
+    assert TARGET_ONE_ARM in folded(summary, "Paired comparisons: none could be made")
+    assert_nothing_is_lost(result)
     # Its paragraphs never split a fact: a question whose fact's document
     # reached the prompt without the fact's own paragraph is undecided, a
     # split or a miss, and the report says no more than that.

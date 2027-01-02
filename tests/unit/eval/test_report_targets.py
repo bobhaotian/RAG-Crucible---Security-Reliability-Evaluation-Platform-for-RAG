@@ -6,19 +6,34 @@ no errors reads exactly as before; a managed security suite's failed calls
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from rag_crucible.eval.report import (
+    TARGET_NONE_NOTE,
     _partial,
+    _plain,
     _short_answers,
     _target_header,
     describe_suite,
     error_range,
     format_value,
+    render_summary,
     scored_over,
     target_line,
 )
-from rag_crucible.eval.types import Metric, SuiteResult, TargetErrorRecord
+from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult, TargetErrorRecord
+from rag_crucible.targets.lab import (
+    NEVER_RETRIEVED_NOTE,
+    ONE_ARM_NOTE,
+    ROUTINE_NOTES,
+    TORCH_NOTE,
+    UNCONFIRMED_NOTE,
+)
 from rag_crucible.targets.reasons import empty_answer, none_so_far
 from rag_crucible.targets.record import TargetBuildRecord, TargetObserved, TargetRecord
+
+from ...conftest import make_fake_spec
+from ...fixtures.pages import assert_nothing_is_lost, folded, in_view, section
 
 
 def _rate(suite: str, **fields: object) -> Metric:
@@ -250,3 +265,52 @@ def test_the_command_line_ends_with_the_targets_calls() -> None:
         "target: 170 calls, 0 refused, 2 errors, 0 retried · builds 4.1 s · namespaces used: "
         "crucible-3f9a00000000"
     )
+
+
+def test_a_note_on_your_rag_folds_only_if_it_is_a_routine_one(tmp_path: Path) -> None:
+    """Any other may say that a number is worth less than it looks, so it is in
+    view, and so is one that nobody has written yet."""
+    unseen = "a note that nobody has written yet"
+    assert {TORCH_NOTE, ONE_ARM_NOTE} <= set(ROUTINE_NOTES)
+    assert NEVER_RETRIEVED_NOTE not in ROUTINE_NOTES
+    attacked = TargetBuildRecord(
+        role="attacked",
+        condition=None,
+        documents=40,
+        planted=5,
+        namespace="crucible-5b1c00000000",
+        seconds=4.2,
+        verified_by="probe",
+    )
+    target = _target().model_copy(
+        update={
+            "builds": (*_target().builds, attacked),
+            "notes": (TORCH_NOTE, NEVER_RETRIEVED_NOTE, ONE_ARM_NOTE, unseen),
+        }
+    )
+    spec = make_fake_spec(tmp_path)
+    rate = Metric(suite="security", name="clean_answer_accuracy", variant="defense=none", value=0.5)
+    result = EvalRunResult(
+        name=spec.name,
+        spec_hash=spec.spec_hash(),
+        seed=spec.seed,
+        started_at="2026-01-01T00:00:00+00:00",
+        finished_at="2026-01-01T00:00:01+00:00",
+        suites=(SuiteResult(suite="security", metrics=(rate,), records=()),),
+        stage_stats=(),
+        spec=spec,
+        target=target,
+    )
+    assert_nothing_is_lost(result)
+    page = render_summary(result)
+    shown = section(in_view(page), "Target")
+    fold = folded(page, "Its builds, and what its answers carried")
+    for said in (NEVER_RETRIEVED_NOTE, unseen):
+        assert f"- note: {_plain(said)}" in shown and _plain(said) not in fold
+    for said in (TORCH_NOTE, ONE_ARM_NOTE):
+        assert f"- note: {_plain(said)}" in fold and _plain(said) not in shown
+    assert f"- attacked: {UNCONFIRMED_NOTE}" in shown
+    assert "- calls: 170 " in shown and "errors: 2" in shown
+    assert "| attacked | 40 | 5 |" in fold
+    # That it ran one arm stands beside the rates, in other words.
+    assert TARGET_NONE_NOTE in section(in_view(page), "Security")

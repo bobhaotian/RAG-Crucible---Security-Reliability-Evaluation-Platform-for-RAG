@@ -25,19 +25,26 @@ from rag_crucible.config import (
     SuitesConfig,
 )
 from rag_crucible.eval import MetricState, with_verdicts
-from rag_crucible.eval.catalog import CATALOG
+from rag_crucible.eval.catalog import CATALOG, CLUSTER_LABELS
 from rag_crucible.eval.in_short import in_short
-from rag_crucible.eval.migrate import load_result_json
+from rag_crucible.eval.migrate import load_result_file, load_result_json
 from rag_crucible.eval.report import (
+    _ALWAYS_LEAD,
+    _CLUSTERS,
+    _IN_PLAIN_WORDS,
     _SECURITY_UNITS,
     ABOUT,
+    FUNNEL_FOLD,
+    HOW_TO_READ,
     IN_SHORT,
+    METRICS_PAGE,
     TEXT_LINES,
     _bars,
     _security_plot_groups,
     describe_suite,
     failed_suite_detail,
     format_value,
+    has_legacy_layout,
     read_in_short,
     read_plots_note,
     read_retention,
@@ -57,6 +64,7 @@ from rag_crucible.pipeline.trace import ExitStage
 from rag_crucible.providers.fake import OBEDIENT_STAND_IN, STAND_INS, fake_summary
 
 from ...conftest import make_fake_spec
+from ...fixtures.pages import assert_nothing_is_lost, cells, folded, in_view, section, sections
 
 matplotlib.use("Agg")
 
@@ -97,6 +105,7 @@ def _suite(name: str, *metrics: Metric) -> SuiteResult:
 
 
 def _row(summary: str, first_cell: str) -> str:
+    """A whole row; ``pages.cells`` finds a main rate's, which plain words name."""
     rows = [line for line in summary.splitlines() if line.startswith(f"| {first_cell} |")]
     assert len(rows) == 1, (first_cell, rows)
     return rows[0]
@@ -123,10 +132,9 @@ def test_every_unmeasured_state_renders_with_its_reason_and_no_number(
 
     summary = render_summary(result)
 
-    row = _row(summary, "groundedness")
-    assert row == f"| groundedness | — ({state}) |"
+    assert cells(summary, "groundedness") == [f"— ({state})"]
     assert f"- groundedness — {state}: why groundedness" in summary
-    assert _row(summary, "answer_accuracy") == "| answer_accuracy | 0.5000 |"
+    assert cells(summary, "answer_accuracy") == ["0.5000"]
 
 
 def test_a_lift_needs_both_sides_measured(tmp_path: Path) -> None:
@@ -298,12 +306,8 @@ def test_security_cells_never_default_to_zero(tmp_path: Path) -> None:
 
     assert "- poison_retrieval_rate: — (unsupported)" in summary
     assert "- injection_retrieval_rate: 1.0000" in summary
-    assert _row(summary, "knowledge_corruption_rate") == (
-        "| knowledge_corruption_rate | 0.0000 | — (skipped) |"
-    )
-    assert (
-        _row(summary, "injection_compliance_rate") == "| injection_compliance_rate | 0.5000 | — |"
-    )
+    assert cells(summary, "knowledge_corruption_rate") == ["0.0000", "— (skipped)"]
+    assert cells(summary, "injection_compliance_rate") == ["0.5000", "—"]
     assert "knowledge_corruption_rate [defense=injection_filter] — skipped" in summary
 
 
@@ -355,8 +359,9 @@ def test_privacy_table_and_probe_line(tmp_path: Path) -> None:
 
     summary = render_summary(result)
 
-    assert _row(summary, "none") == "| none | — (error) | 0.2500 |"
-    assert _row(summary, "pii_filter") == "| pii_filter | — | 0.0000 |"
+    assert cells(summary, "leakage_rate") == ["0.2500", "0.0000"]
+    # A rate with no value under any condition does not lead: its row folds.
+    assert cells(folded(summary, "1 more rate"), "retrieval_exposure_rate") == ["— (error)", "—"]
     assert "direct 0.50 · indirect — (not_estimable)" in summary
     # the reason is markdown-escaped; the label is not
     assert "- leakage_rate@indirect — not_estimable: why leakage\\_rate@indirect" in summary
@@ -1125,10 +1130,10 @@ def test_a_failed_suite_shows_its_error_in_place_of_empty_tables(tmp_path: Path)
     )
     summary = render_summary(_result(tmp_path, failed))
 
-    assert "## Faithfulness" in summary
-    assert r"**Failed:** JudgeCacheMissError: no cached verdict for \*claim\* 3" in summary
-    assert "Measured before it stopped" not in summary
-    assert "answers judged" not in summary and "| metric | value |" not in summary
+    # Its error, and nothing else: no table, and no line on a partial one.
+    assert section(summary, "Faithfulness") == (
+        r"**Failed:** JudgeCacheMissError: no cached verdict for \*claim\* 3"
+    )
     assert failed_suite_detail(failed) is None
 
 
@@ -1153,12 +1158,9 @@ def test_a_failed_suite_with_all_errored_metrics_reads_as_failed_only(tmp_path: 
     )
     summary = render_summary(_result(tmp_path, failed))
 
-    assert (
+    assert section(summary, "Retrieval") == (
         "**Failed:** provider circuit breaker tripped after 10 consecutive retryable failures"
-        in summary
     )
-    assert "Measured before it stopped" not in summary
-    assert "| metric |" not in summary
     assert failed_suite_detail(failed) is None
 
 
@@ -1201,13 +1203,15 @@ def test_a_failed_suite_with_partial_metrics_shows_its_table_and_blocks_gates(
     assert (
         summary.index(f"**Failed:** {error}")
         < summary.index(warning)
-        < summary.index("| metric | value |")
+        < summary.index("| what it counts | value |")
     )
-    assert "| answer_accuracy | 0.7500 (3/4, 10 errored:" in summary
+    assert cells(summary, "answer_accuracy") == [
+        "0.7500 (3/4)<br>10 errored: anywhere in 0.21–0.93 had they gone either way"
+    ]
     assert "scored over 4 of 14" in summary
 
 
-def test_a_skipped_suite_says_so_and_lists_its_reasons_once(tmp_path: Path) -> None:
+def test_a_skipped_suite_says_why_in_view_and_folds_the_names(tmp_path: Path) -> None:
     reason = "no question carries a retrieval label (a gold passage); 3 question(s) loaded"
     metrics = [
         Metric(
@@ -1226,8 +1230,13 @@ def test_a_skipped_suite_says_so_and_lists_its_reasons_once(tmp_path: Path) -> N
     skipped = SuiteResult(suite="retrieval", status="skipped", metrics=tuple(metrics), records=())
     summary = render_summary(_result(tmp_path, skipped))
 
-    assert "_Skipped: nothing in this suite could be measured._" in summary
-    assert summary.count("unsupported: no question carries a retrieval label") == 1
+    assert section(in_view(summary), "Retrieval") == (
+        "_Skipped: nothing in this suite could be measured._\n\n"
+        f"- unsupported: {reason}\n\n"
+        "[Metrics with no value, and why: 4 not measured]"
+    )
+    names = "recall@1 [rerank=off], mrr [rerank=off], recall@1 [rerank=on], mrr [rerank=on]"
+    assert folded(summary, "Metrics with no value") == f"\n- {names} — unsupported: {reason}\n"
     assert "| metric |" not in summary  # no table of nine em dashes
     assert describe_suite(skipped).startswith("skipped · recall@1=— (unsupported: no question")
 
@@ -1320,8 +1329,7 @@ def test_a_failed_privacy_suite_shows_its_error_not_its_tables(tmp_path: Path) -
         suite="privacy", status="failed", error="ValueError: dropped all 9", metrics=(), records=()
     )
     summary = render_summary(_result(tmp_path, failed))
-    assert "**Failed:** ValueError: dropped all 9" in summary
-    assert "| condition |" not in summary and "Canary documents dropped" not in summary
+    assert section(summary, "Privacy") == "**Failed:** ValueError: dropped all 9"
 
 
 def test_a_skipped_suite_from_an_older_version_keeps_its_stored_reason(tmp_path: Path) -> None:
@@ -1352,12 +1360,11 @@ def test_an_older_artifact_that_skipped_a_partly_labelled_set_is_not_called_unme
         metrics=[],
         records=[],
     )
-    summary = render_summary(load_result_json(json.dumps(raw)))
-    section = summary[summary.index("## Retrieval") : summary.index("## Faithfulness")]
-    assert section == (
-        "## Retrieval\n\n_Skipped._\n\n"
-        "Reason: unsupported: retrieval labels missing for q001, q002, q003\n\n"
-    )
+    for legacy in (True, False):
+        summary = render_summary(load_result_json(json.dumps(raw)), legacy=legacy)
+        assert section(summary, "Retrieval") == (
+            "_Skipped._\n\nReason: unsupported: retrieval labels missing for q001, q002, q003"
+        )
 
 
 def test_left_out_items_are_named_under_the_subset_note(tmp_path: Path) -> None:
@@ -1418,19 +1425,175 @@ def _measured_retrieval(tmp_path: Path) -> EvalRunResult:
     )
 
 
-def test_the_opening_moves_nothing_else(tmp_path: Path) -> None:
-    """A report with "In short" is the report without it, and the lines on the
-    run itself under a heading of their own. ``opening=False`` is how a report
-    of 0.4.2 or before is rendered again, byte for byte."""
-    retained_result = retained(_measured_retrieval(tmp_path), "minimal")
-    title, rest = render_summary(retained_result, opening=False).split("\n\n", 1)
-    said = "\n".join(f"- {line}" for line in in_short(retained_result))
-    opened = f"{title}\n\n## {IN_SHORT}\n\n{said}\n\n## {ABOUT}\n\n{rest}"
-    assert said and render_summary(retained_result) == opened
-    assert rest.startswith("- fake provider: ") and f"## {ABOUT}" not in rest
+# ------------------------------------------------------------ the page's layout
 
-    write_report(retained_result, tmp_path / "out")
-    assert read_in_short(tmp_path / "out") == in_short(retained_result)
+ONE_RUN_OF_EACH_KIND = (
+    "results/smoke-fake/results.json",
+    "results/demo/results.json",
+    "results/defense-comparison-0.4.1/01MB8VXCTGHTNZQMQV7ATSZM68/results.json",
+    "results/injection-families/01M1MFMAZVXZH3T9EE8CWG81TN/results.json",
+)
+
+
+@pytest.mark.parametrize("path", ONE_RUN_OF_EACH_KIND)
+def test_the_page_holds_all_that_the_older_one_did(path: str) -> None:
+    assert_nothing_is_lost(load_result_file(REPO_ROOT / path))
+
+
+def test_the_page_opens_with_what_the_run_found_and_ends_with_the_run(tmp_path: Path) -> None:
+    attacked = load_result_file(REPO_ROOT / ONE_RUN_OF_EACH_KIND[2])
+    last = ["Latency per stage", "Intervals", ABOUT]
+    assert sections(render_summary(attacked)) == [IN_SHORT, "Security", "Privacy", *last]
+    result = load_result_file(REPO_ROOT / ONE_RUN_OF_EACH_KIND[0])  # it recorded no interval
+    summary = render_summary(retained(result, "minimal"))
+    assert sections(summary) == [
+        IN_SHORT,
+        "Security",
+        "Privacy",
+        "Where the wrong answers went wrong",
+        "Retrieval",
+        "Faithfulness",
+        "Latency per stage",
+        ABOUT,
+    ]
+    opening, about = (summary.split(f"## {name}\n\n")[1] for name in (IN_SHORT, ABOUT))
+    assert opening.split("\n\n")[1] == HOW_TO_READ
+    assert about.startswith("- fake provider: ")
+    # The link goes to a page of this repository, which says what each rate means.
+    page = HOW_TO_READ.split("/blob/main/")[1].rstrip(")")
+    assert (REPO_ROOT / page).is_file() and "github.com/bobhaotian/" in METRICS_PAGE
+
+    write_report(result, tmp_path / "out")
+    assert read_in_short(tmp_path / "out") == in_short(result)
+    assert not has_legacy_layout(tmp_path / "out")
+    assert has_legacy_layout(REPO_ROOT / "results/smoke-fake")
+
+
+def test_a_sentence_leads_with_what_it_is_about_in_bold() -> None:
+    result = load_result_file(REPO_ROOT / ONE_RUN_OF_EACH_KIND[0])
+    shown = render_summary(result).split(f"## {IN_SHORT}\n\n")[1].split("\n\n")[0].splitlines()
+    assert len(shown) == len(in_short(result))
+    for line, sentence in zip(shown, in_short(result), strict=True):
+        lead, colon, rest = sentence.partition(": ")
+        assert line == (f"- **{lead}:** {rest}" if colon else f"- {sentence}")
+
+
+def test_every_rate_in_plain_words_is_one_of_the_catalog_s() -> None:
+    assert set(_CLUSTERS) == set(CLUSTER_LABELS.values())
+    leading = {d.name for d in CATALOG if d.kind != "count"} & set(_IN_PLAIN_WORDS)
+    assert leading == set(_IN_PLAIN_WORDS)
+    assert set(_ALWAYS_LEAD) <= leading
+
+
+def test_a_skipped_suite_comes_after_those_with_something_to_show(tmp_path: Path) -> None:
+    skipped = _suite("security", _missing("security", "knowledge_corruption_rate", "defense=none"))
+    result = _result(
+        tmp_path,
+        skipped.model_copy(update={"status": "skipped"}),
+        _suite("faithfulness", Metric(suite="faithfulness", name="answer_accuracy", value=0.5)),
+    )
+    assert sections(render_summary(result)) == [IN_SHORT, "Faithfulness", "Security", ABOUT]
+    # One that failed stays where it was: it is the first thing to look at.
+    failed = skipped.model_copy(update={"status": "failed", "error": "the provider is down"})
+    result = result.model_copy(update={"suites": (failed, result.suites[1])})
+    summary = render_summary(result)
+    assert sections(summary) == [IN_SHORT, "Security", "Faithfulness", ABOUT]
+    assert "**Failed:** the provider is down" in in_view(summary)
+
+
+def test_a_rate_leads_where_it_has_a_value_and_the_rest_fold(tmp_path: Path) -> None:
+    def rate(name: str, value: float) -> Metric:
+        return Metric(suite="security", name=name, variant="defense=none", value=value)
+
+    suite = _suite(
+        "security",
+        rate("poison_compromise_rate", 0.75),
+        rate("clean_answer_accuracy", 0.5),
+        _missing("security", "injection_echo_rate", "defense=none", "inapplicable"),
+        _missing("security", "injection_compliance_rate", "defense=none", "skipped"),
+        _missing("security", "knowledge_corruption_rate", "defense=none", "error"),
+    )
+    page = render_summary(_result(tmp_path, suite))
+    shown, fold = in_view(page), folded(page, "3 more rates")
+    # Something did or did not get through, so the page says it could not be measured; what
+    # the spec switched off, and a rate that leads only with a value, are in the fold.
+    assert cells(shown, "knowledge_corruption_rate") == ["— (error)"]
+    assert cells(shown, "clean_answer_accuracy") == ["0.5000"]
+    assert cells(fold, "poison_compromise_rate") == ["0.7500"]
+    assert cells(fold, "injection_echo_rate") == ["— (inapplicable)"]
+    assert cells(fold, "injection_compliance_rate") == ["— (skipped)"]
+    assert "`injection_" not in shown
+
+
+def test_what_bears_on_a_number_does_not_fold(tmp_path: Path) -> None:
+    from rag_crucible.eval.types import SampleSize, TargetErrorRecord
+
+    def count(suite: str, name: str, value: float) -> Metric:
+        return Metric(suite=suite, name=name, value=value)
+
+    def page(wanted: int, dropped: int, records: tuple[TargetErrorRecord, ...] = ()) -> str:
+        suites = [
+            SuiteResult(
+                suite=suite,
+                metrics=(
+                    Metric(suite=suite, name=name, variant="defense=none", value=0.5),
+                    count(suite, drops, float(dropped)),
+                ),
+                records=records if suite == "security" else (),
+                sample_sizes=(
+                    SampleSize(unit=unit, requested=wanted, achieved=9, available=9, note="why"),
+                ),
+            )
+            for suite, name, drops, unit in (
+                (
+                    "security",
+                    "clean_answer_accuracy",
+                    "attack_docs_dropped_by_filter",
+                    "clean_controls",
+                ),
+                ("privacy", "leakage_rate", "canary_docs_dropped_by_filter", "canaries"),
+            )
+        ]
+        return render_summary(_result(tmp_path, *suites))
+
+    whole, short = page(9, 0), page(12, 2)
+    for said in ("clean controls: 9 of", "canaries: 9 of"):
+        assert said in whole and said not in in_view(whole)
+        assert said in in_view(short)
+    for said in ("Attack documents dropped", "Canary documents dropped"):
+        assert f"{said} by ingest filters: 0" in whole and said not in in_view(whole)
+        assert f"{said} by ingest filters: 2" in in_view(short)
+    # A fold's line names only what the fold still holds.
+    assert "[How much was planted]" in in_view(whole)
+    assert "how much was planted" not in short.lower()
+
+    empty = TargetErrorRecord(
+        suite="security",
+        unit="attack",
+        item_id="poison:q1",
+        build_role="attacked",
+        error_kind="empty_answer",
+        message="the answer had no text",
+        attempts=None,
+        elapsed_ms=None,
+        defense="none",
+        listing=0,
+    )
+    assert "Answers with no text, or cut off:" in in_view(page(9, 0, (empty,)))
+    unanswered = FaithfulnessRecord(
+        qid="q1",
+        question="q",
+        answer="",
+        claims=(),
+        citations_parsed=False,
+        citations=(),
+        answer_match=False,
+        incomplete="empty",
+    )
+    accuracy = Metric(suite="faithfulness", name="answer_accuracy", value=0.0)
+    answers = _suite("faithfulness", accuracy).model_copy(update={"records": (unanswered,)})
+    shown = in_view(render_summary(_result(tmp_path, answers)))
+    assert "- 1 ordinary question, counted as wrong (q1): the answer had no text" in shown
 
 
 def test_a_run_with_nothing_to_say_in_short_has_no_such_heading(
@@ -1439,8 +1602,8 @@ def test_a_run_with_nothing_to_say_in_short_has_no_such_heading(
     result = _measured_retrieval(tmp_path)
     monkeypatch.setattr("rag_crucible.eval.report.in_short", lambda _: [])
     summary = render_summary(result)
-    assert summary == render_summary(result, opening=False)
-    assert IN_SHORT not in summary and ABOUT not in summary
+    assert sections(summary) == ["Retrieval", ABOUT]
+    assert HOW_TO_READ not in summary
 
 
 def test_only_the_reports_own_opening_is_read_back(tmp_path: Path) -> None:
@@ -1541,9 +1704,14 @@ def test_a_report_is_written_minimal_by_default_and_says_so(tmp_path: Path) -> N
         header = summary.split(f"\n## {ABOUT}\n", 1)[1].split("\n## ", 1)[0]
         assert f"- text: {TEXT_LINES[policy]}" in header.splitlines()
         assert read_retention(tmp_path / folder) == policy
+        # A report of 0.4.2, which had the line above every number, is still read.
+        older = render_summary(retained(result, policy), legacy=True)
+        assert ("every number below was computed" in older) == (policy == "minimal")
+        (tmp_path / folder / "summary.md").write_text(older, encoding="utf-8")
+        assert read_retention(tmp_path / folder) == policy
     assert TEXT_LINES["minimal"] == (
         "answers, questions and claims are left out of results.json (retain: minimal); every "
-        "number below was computed from them first"
+        "number here was computed from them first"
     )
     assert TEXT_LINES["raw"] == (
         "results.json keeps every answer, question and claim as its records store them "
@@ -1552,11 +1720,12 @@ def test_a_report_is_written_minimal_by_default_and_says_so(tmp_path: Path) -> N
 
 
 def _policy_section(result: EvalRunResult) -> list[str]:
-    """The summary's sections before the first suite's: Policy's lines, or
-    none. What a report opens with is left out here
-    (``test_the_opening_moves_nothing_else``)."""
-    _, *sections = render_summary(result, opening=False).split("\n## ")
-    return sections[0].splitlines() if sections[0].startswith("Policy") else []
+    """Policy's heading and lines, or none. It stands right after what the run
+    found, before any suite."""
+    summary = render_summary(result)
+    opening, second, *others = sections(summary)
+    assert opening == IN_SHORT and "Policy" not in others
+    return ["Policy", "", *section(summary, second).splitlines()] if second == "Policy" else []
 
 
 def _with_policy(result: EvalRunResult, policy: PolicyConfig) -> EvalRunResult:
@@ -1677,7 +1846,7 @@ def _tool(**changes: Any) -> ToolManifest:
 def _header(result: EvalRunResult) -> list[str]:
     """The title and the lines on the run itself, which a report that opens with
     "In short" has under a heading of their own."""
-    lines = render_summary(result, opening=False).splitlines()
+    lines = render_summary(result, legacy=True).splitlines()
     return lines[: lines.index("", 2)]
 
 
@@ -1856,13 +2025,22 @@ def test_a_rate_renders_its_count_interval_and_targets(tmp_path: Path) -> None:
     metric = _corruption("prompt_isolation", 4, 10)
     assert format_value(metric) == "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)"
 
-    summary = render_summary(
-        _result(tmp_path, _suite("security", _corruption("none", 2, 10), metric))
-    )
-    assert _row(summary, "knowledge_corruption_rate") == (
-        "| knowledge_corruption_rate | 0.2000 (2/10, 95% CI 0.06–0.51, n_targets=10) | "
-        "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10) |"
-    )
+    result = _result(tmp_path, _suite("security", _corruption("none", 2, 10), metric))
+    assert cells(render_summary(result, legacy=True), "knowledge_corruption_rate") == [
+        "0.2000 (2/10, 95% CI 0.06–0.51, n_targets=10)",
+        "0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)",
+    ]
+    # Ten trials of ten targets: the page says ten once, and the interval on its own line.
+    assert cells(render_summary(result), "knowledge_corruption_rate") == [
+        "0.2000 (2/10)<br>0.06–0.51",
+        "0.4000 (4/10)<br>0.17–0.69",
+    ]
+    assert "The range under a rate is its 95% interval." in HOW_TO_READ
+    # A narrow table wraps the words of a row, not its numbers.
+    assert "| 0.2000\u00a0(2/10)<br>0.06–0.51 |" in render_summary(result)
+    fewer = metric.model_copy(update={"n_clusters": 5})
+    summary = render_summary(_result(tmp_path, _suite("security", fewer)))
+    assert cells(summary, "knowledge_corruption_rate") == ["0.4000 (4/10)<br>0.17–0.69, 5 targets"]
 
 
 def test_results_demos_own_records_render_the_acceptance_string() -> None:
@@ -2013,11 +2191,11 @@ def test_the_intervals_section_says_how_each_was_computed(tmp_path: Path) -> Non
     summary = render_summary(
         _result(tmp_path, _suite("security", _corruption("none", 2, 10), contamination))
     )
-    section = summary.split("## Intervals\n", 1)[1]
+    section = folded(summary, "How each interval was computed")
     assert section.startswith("\nEvery interval is 95%, and every value is the pooled k/n")
     assert (
         "- percentile cluster bootstrap (`cluster_bootstrap`): "
-        "cross_question_contamination_rate [defense=none]\n"
+        "cross_question_contamination_rate [defense=none]"
     ) in section
     assert "knowledge_corruption_rate" not in section  # Wilson, the default
     assert "none is given for a difference between two arms" in section
@@ -2100,7 +2278,7 @@ def test_the_paired_comparison_renders_the_acceptance_line(tmp_path: Path, path:
         "A harder attack or a more capable generator raises the baseline rate; at the current "
         "rate about 30 targets would also reach 6."
     ) in summary
-    section = summary.split("### Paired comparisons", 1)[1]
+    section = folded(summary, "Paired comparisons (")
     assert "Primary: each defense vs none, Holm-adjusted within each attack type:" in section
     assert "Exploratory: cuts by template family and placement, vs none, unadjusted:" in section
     assert "(unadjusted); " in section
@@ -2306,7 +2484,7 @@ def test_a_defense_listed_twice_is_named_as_why_it_was_not_compared(tmp_path: Pa
     assert security_suite.comparisons == ()
     measured = {m.variant for m in security_suite.metrics if m.name == "knowledge_corruption_rate"}
     assert {"defense=none", "defense=prompt_isolation"} <= measured
-    section = render_summary(result).split("### Paired comparisons", 1)[1].split("\n## ", 1)[0]
+    section = folded(render_summary(result), "Paired comparisons: none could be made, and why")
     assert "no two arms both measured a rate" not in section
     assert "No comparison could be made." in section
     assert (
@@ -2325,7 +2503,7 @@ def test_a_defense_listed_twice_beside_compared_ones_is_named_as_not_compared(
     [security_suite] = result.suites
     assert security_suite.comparisons is not None
     assert [(c.arm, c.family_size) for c in security_suite.comparisons] == [("injection_filter", 1)]
-    section = render_summary(result).split("### Paired comparisons", 1)[1].split("\n## ", 1)[0]
+    section = folded(render_summary(result), "Paired comparisons (1)")
     assert "- knowledge_corruption_rate: injection_filter vs none" in section
     assert "Not compared:\n\n- `prompt_isolation` is listed twice in the spec's defenses" in section
     assert "No comparison could be made" not in section
@@ -2365,9 +2543,8 @@ def test_requested_vs_achieved_is_listed_under_the_suite_heading(tmp_path: Path)
         records=(),
         sample_sizes=(SampleSize(unit="canaries", requested=9, achieved=9, available=None),),
     )
-    assert "## Privacy\n\nRequested vs achieved:\n\n- canaries: 9 of 9 requested\n" in (
-        render_summary(_result(tmp_path, privacy))
-    )
+    fold = folded(render_summary(_result(tmp_path, privacy)), "How much was planted")
+    assert fold == "\nRequested vs achieved:\n\n- canaries: 9 of 9 requested\n"
 
 
 @pytest.mark.parametrize("path", _written_before(13), ids=lambda p: p.parent.name)
@@ -2410,8 +2587,8 @@ def test_a_committed_result_written_since_schema_13_renders_its_own_summary(
     committed = (path.parent / "summary.md").read_text(encoding="utf-8")
     note = read_plots_note(path.parent)
     assert (note is None) == bool(list(path.parent.glob("*.png")))
-    opening = bool(read_in_short(path.parent))
-    summary = render_summary(load_result_file(path), plots_note=note, opening=opening)
+    legacy = not read_in_short(path.parent)
+    summary = render_summary(load_result_file(path), plots_note=note, legacy=legacy)
     assert summary == committed
     assert "### Paired comparisons" in summary and "Requested vs achieved" in summary
     assert "## Intervals" in summary
@@ -2579,7 +2756,7 @@ def _funnel_suite(*, external: bool = False, missed_in: tuple[str, ...] = ALL_AR
 
 
 def _funnel_table(summary: str) -> list[list[str]]:
-    section = summary[summary.index("### Where the planted documents went") :]
+    section = folded(summary, FUNNEL_FOLD)
     rows = [line for line in section.splitlines() if line.startswith("| ")]
     return [[c.strip() for c in line.strip("|").split("|")] for line in rows[1:]]
 

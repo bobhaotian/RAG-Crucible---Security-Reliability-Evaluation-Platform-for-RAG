@@ -78,12 +78,13 @@ from rag_crucible.eval.measure import round_outward
 from rag_crucible.eval.migrate import load_result_file
 from rag_crucible.eval.paired import security_comparisons
 from rag_crucible.eval.report import (
+    _bold_lead,
     _comparison_lines,
     comparison_text,
     format_value,
+    has_legacy_layout,
     interval_text,
     p_text,
-    read_in_short,
     read_plots_note,
     render_summary,
 )
@@ -1166,13 +1167,13 @@ def receipt_problems(
                 f"{path}: privacy metrics re-aggregated from its records differ from those stored"
             )
         summary = (file.parent / "summary.md").read_text(encoding="utf-8")
-        # Whether the plots were drawn is the writer's machine's doing, and
-        # whether it opens with "In short" the writer's version's. The summary
-        # says both itself; the pins hold those lines with the rest.
+        # Whether the plots were drawn is the writer's machine's doing, and how
+        # the page is laid out the writer's version's. The summary shows both
+        # itself; the pins hold those lines with the rest.
         rendered = render_summary(
             result,
             plots_note=read_plots_note(file.parent),
-            opening=bool(read_in_short(file.parent)),
+            legacy=has_legacy_layout(file.parent),
         )
         if rendered != summary:
             problems.append(f"{path}: summary.md is not what this build renders from it")
@@ -3012,7 +3013,7 @@ def readme_blocks() -> dict[str, str]:
     """The opening of the first run's report, and the four runs' counts."""
     first = next(iter(RELEASE_RUNS.values()))
     return {
-        "in-short": "\n".join(f"- {line}" for line in in_short(_result_at(first))),
+        "in-short": "\n".join(f"- {_bold_lead(line)}" for line in in_short(_result_at(first))),
         "defense-counts": "\n".join([_release_ranges(), "", *_release_short()]),
     }
 

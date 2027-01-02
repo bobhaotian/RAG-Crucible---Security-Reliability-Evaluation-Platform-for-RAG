@@ -125,7 +125,8 @@ def build(documents):
   ([contexts](#contexts)), each with its `Document.id` ([ids](#ids)). The answer is the
   model's text only.
 - **`retrieved`** may carry a deeper ranking, best first, for cutoffs deeper than the
-  prompt.
+  prompt. With it, the report also tells a passage your search never found from one that was
+  cut before the prompt ([where the wrong answers went wrong](metrics.md#wrong-answers)).
 - **Concurrency**: one call at a time by default; `--concurrency N` (or
   `target.concurrency`) asserts your code is thread-safe.
 

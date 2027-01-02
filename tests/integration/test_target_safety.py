@@ -28,6 +28,7 @@ from rag_crucible.targets.isolation import ProbeInconclusive, run_probe
 from rag_crucible.targets.lab import NEVER_RETRIEVED_NOTE, UNCONFIRMED_NOTE, LabTarget
 from rag_crucible.types import DocMeta, Document
 
+from ..fixtures.pages import assert_nothing_is_lost, in_view
 from ..fixtures.targets import isolation_cases as cases
 from ..fixtures.targets import template_copy
 
@@ -467,8 +468,9 @@ async def test_an_answer_only_target_rests_on_markers_or_the_probe() -> None:
         "canaries (none)": "markers",
         "canaries (pii_filter)": "probe",
     }
+    assert_nothing_is_lost(result)
     summary = render_summary(result)
-    assert f"- canaries (pii_filter): {UNCONFIRMED_NOTE}" in summary
+    assert f"- canaries (pii_filter): {UNCONFIRMED_NOTE}" in in_view(summary)
     assert "probe (nothing in its responses; the isolation probe passed)" in summary
 
 

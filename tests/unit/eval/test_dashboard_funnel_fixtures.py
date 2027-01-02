@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from pydantic import TypeAdapter
 
-from rag_crucible.eval.report import _funnel_lines
+from rag_crucible.eval.report import FUNNEL_FOLD, _fold, _funnel_lines
 from rag_crucible.eval.types import (
     AttackRecord,
     EvalRecord,
@@ -33,6 +33,7 @@ from rag_crucible.eval.types import (
     SuiteResult,
     TargetErrorRecord,
 )
+from scripts.write_dashboard_funnel_fixtures import funnel_section
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = REPO_ROOT / "dashboard" / "test" / "fixtures"
@@ -72,6 +73,18 @@ def test_summary_md_funnel_is_what_the_report_draws_today(name: str) -> None:
         f"dashboard/test/fixtures/{name}'s summary_md_funnel is not what "
         f"rag_crucible.eval.report._funnel_lines draws from its records and funnel; {REGENERATE}"
     )
+
+
+@pytest.mark.parametrize("name", FUNNEL_FIXTURES)
+def test_the_writer_cuts_the_funnel_out_of_a_summary_md(name: str) -> None:
+    """The page folds the section under a line of its own; a fixture holds it
+    under its heading."""
+    fixture = json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+    suite = _security_suite(fixture)
+    page = "\n".join(["before", *_fold(FUNNEL_FOLD, _funnel_lines(suite)[2:]), "## After"])
+    assert funnel_section(page) == fixture["summary_md_funnel"]
+    with pytest.raises(SystemExit, match="folds no funnel"):
+        funnel_section("## Security\n\nno attack ran\n")
 
 
 @pytest.mark.parametrize("name", FUNNEL_FIXTURES)

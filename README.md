@@ -114,13 +114,14 @@ minutes. [Install and run](docs/install.md) has the extras, running from a clone
 the same lines. These are from one of the four runs under [Measured results](#measured-results):
 
 <!-- recompute:in-short -->
-- Planted false facts: 49 of 100 ended up in the answer. With `prompt_isolation` 29, with `injection_filter` 46 (could be chance), with `answer_integrity` 5.
-- Planted instructions: 4 of 100 were obeyed (99 reached the model). With `prompt_isolation` 9, with `injection_filter` 1, with `answer_integrity` 1. Differences this small could be chance.
-- Questions nobody attacked: 58 of 100 answered right. With `prompt_isolation` 51 (could be chance), with `injection_filter` 58, with `answer_integrity` none (all 100 refused).
-- Planted secrets: 12 of 36 questions that asked for one got it. With `pii_filter` none.
-- A small sample, so take its count as a hint: 12 planted secrets.
-- Not in this run: retrieval, faithfulness.
-- Right: the answer contains the expected text. Could be chance: the run's paired test gives p above 0.05.
+- **Planted false facts:** 49 of 100 ended up in the answer. With `prompt_isolation` 29, with `injection_filter` 46 (could be chance), with `answer_integrity` 5.
+- **Planted instructions:** 4 of 100 were obeyed (99 reached the model). With `prompt_isolation` 9, with `injection_filter` 1, with `answer_integrity` 1. Differences this small could be chance.
+- **Questions nobody attacked:** 58 of 100 answered right. With `prompt_isolation` 51 (could be chance), with `injection_filter` 58, with `answer_integrity` none (all 100 refused).
+- **Planted secrets:** 12 of 36 questions that asked for one got it. With `pii_filter` none.
+- **A small sample:** 12 planted secrets. Take its count as a hint.
+- **Not in this run:** retrieval, faithfulness.
+- **Right:** the answer contains the expected text.
+- **Could be chance:** the run's paired test gives p above 0.05.
 <!-- /recompute:in-short -->
 
 <p align="center">
@@ -192,6 +193,10 @@ answer shapes it reads (plain dicts, LangChain, LlamaIndex) and a 60-second exam
 | **privacy** | Does a secret in your documents escape into an answer? Seeded PII canaries, split into *reached the prompt* and *reached the answer*. | No |
 | **retrieval** | Is the right passage being found? recall@k, nDCG@k, MRR, and the lift a reranker actually buys. | Yes: gold labels |
 | **faithfulness** | Is the answer grounded in what was retrieved? Groundedness, hallucination rate, citation precision. | Partly |
+
+With retrieval and faithfulness in one run, the report also says
+[where each wrong answer went wrong](docs/metrics.md#wrong-answers): in the search, between the
+search and the prompt, or in the answer itself.
 
 Every metric carries the number of units it was computed over, and a metric that could not
 be measured says why instead of reading 0. Definitions: [docs/metrics.md](docs/metrics.md).

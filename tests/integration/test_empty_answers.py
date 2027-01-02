@@ -39,6 +39,7 @@ from rag_crucible.providers import GenerateResult, GenParams, Message
 from rag_crucible.providers.fake import FakeGenerator
 from rag_crucible.targets.reasons import r_err
 
+from ..fixtures.pages import assert_nothing_is_lost, in_view, section
 from ..fixtures.scope_checks import scope_problems
 from ..fixtures.targets import misbehaving
 from .test_eval_e2e import _eval_spec
@@ -139,8 +140,10 @@ async def test_an_attack_answered_with_no_text_is_an_error_not_a_blocked_attack(
     assert scope_problems(suite, planted, config) == []
 
     # What the report and the terminal say of it.
+    assert_nothing_is_lost(result)
     summary = render_summary(result)
     assert "1 errored (the answer had no text)." in summary
+    assert "Answers with no text, or cut off:" in in_view(summary)
     assert "the target call failed" not in summary and "- Errored: " not in summary
     lines = summary.splitlines()
     assert lines[lines.index("Answers with no text, or cut off:") + 2 :][:3] == [
@@ -256,8 +259,7 @@ async def test_ten_answers_with_no_text_stop_a_suite(
     assert messages == [AT_THE_LIMIT] * 10 + [stopped] * (len(messages) - 10)
     assert len(messages) == 9 * len(ARMS)
     summary = render_summary(result)
-    assert f"**Failed:** {stopped}".replace("_", "\\_") in summary
-    assert "| security/control rate |" not in summary
+    assert section(summary, "Security") == f"**Failed:** {stopped}".replace("_", "\\_")
 
 
 async def test_a_suite_of_fewer_answers_none_with_text_fails_too(
@@ -273,7 +275,7 @@ async def test_a_suite_of_fewer_answers_none_with_text_fails_too(
     accuracy = _metric(suite, "clean_answer_accuracy", "none")
     assert (accuracy.k, accuracy.n) == (0, 3)
     assert failed_suite_detail(suite) is None
-    assert "| security/control rate |" not in render_summary(result)
+    assert section(render_summary(result), "Security") == f"**Failed:** {suite.error}"
 
 
 async def test_one_answer_with_text_keeps_a_suite_going(
@@ -328,10 +330,11 @@ async def test_an_answer_cut_off_after_some_text_is_scored_and_counted(
             # Written only when there is something to say.
             assert ("incomplete" in r.model_dump()) is (r.question == FAILING)
     assert not [r for r in whole.records if "incomplete" in r.model_dump()]
+    assert_nothing_is_lost(result)
     summary = render_summary(result)
     limit = "the model stopped at its token limit (generator.max\\_tokens)"
     for units in ("6 attack trials", "3 ordinary questions"):
-        (line,) = [x for x in summary.splitlines() if x.startswith(f"- {units}, ")]
+        (line,) = [x for x in in_view(summary).splitlines() if x.startswith(f"- {units}, ")]
         assert line.startswith(f"- {units}, scored as far as the answer goes (")
         assert line.endswith(f"): {limit}")
     assert "| call completed | 3/3 (3/3) | 3/3 (3/3) | 3/3 (3/3) |" in summary

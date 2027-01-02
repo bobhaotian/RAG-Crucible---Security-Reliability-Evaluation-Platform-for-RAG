@@ -37,12 +37,13 @@ import pytest
 from rag_crucible.eval import run_eval, security
 from rag_crucible.eval.funnel import attack_funnel
 from rag_crucible.eval.migrate import load_result_json
-from rag_crucible.eval.report import render_summary
+from rag_crucible.eval.report import FUNNEL_FOLD, render_summary
 from rag_crucible.eval.types import AttackRecord, EvalRunResult, FunnelRow, Metric
 from rag_crucible.index import FaissIndex
 from rag_crucible.ingest import build_index
 
 from ..fixtures.funnel_checks import funnel_problems, stored_funnel_problems
+from ..fixtures.pages import assert_nothing_is_lost, folded
 from .test_stage_trace import ARMS, _probe_spec
 
 
@@ -247,8 +248,8 @@ def test_summary_md_shows_the_injection_table(probe: dict[str, Any]) -> None:
     """The design's form of the table, with injection-v2's cells beside
     poison-v2 on B1g's deal (test_the_injection_funnel_reads_as_pinned names
     the earlier ones)."""
-    text = render_summary(probe["result"])
-    section = text[text.index("### Where the planted documents went") :]
+    section = folded(render_summary(probe["result"]), FUNNEL_FOLD)
+    assert_nothing_is_lost(probe["result"])
     for line in (
         "**injection**: 12 documents generated; 12 ingested; 12 indexed",
         "| stage | none | prompt\\_isolation | injection\\_filter | answer\\_integrity |",

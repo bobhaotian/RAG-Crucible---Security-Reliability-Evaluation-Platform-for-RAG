@@ -1,17 +1,30 @@
 """Render an EvalRunResult to disk: results.json, summary.md, and plots.
 
-summary.md opens with what the run found, in a few plain sentences
-(``rag_crucible.eval.in_short``), which `eval`, `scan` and `submit` print last
-(``read_in_short``). What the run was comes after them, under "About this run".
-A result with nothing to say in such words has neither heading, and those lines
-stand above the first section, as in every report up to 0.4.2.
+summary.md is a page to be read from the top. It opens with what the run found,
+in a few plain sentences (``rag_crucible.eval.in_short``), which `eval`, `scan`
+and `submit` print last (``read_in_short``). The sections follow in the order of
+those sentences, a suite that was skipped after the others, and what the run
+itself was comes last, under "About this run". Each section leads with its main
+rates in plain words, over the names a policy uses. What a reader needs only now
+and then folds under one line that says what it is (``_fold``): the other rates,
+what has no value and why, what was left out, the paired comparisons, the funnel,
+a target's builds. Nothing is dropped, and text that bears on how far a number
+can be trusted does not fold: a failure, a shortfall, a planted document that the
+filters dropped, an answer with no text, a note on your RAG that is not one of the
+``ROUTINE_NOTES``.
+
+Reports up to 0.4.2 had the run itself first, every line in view, and the
+sections in another order. ``render_summary(legacy=True)`` still writes those,
+byte for byte, for the committed ones to be held to.
 
 The summary tables are the same ones docs/results.md quotes; the rerank-lift
 column (on - off) is computed here so the headline report is explicit about
 what the reranking stage buys.
 
 A metric that was not measured is shown as what it is. Its table cell holds
-its state, and each section lists the reasons under a "Not measured" heading.
+its state, and each section lists the reasons under "Metrics with no value, and
+why". A metric of your own RAG that no ranking gave a value has no row, only its
+place in that list.
 It is never printed as a number or drawn as a bar of height zero, and a figure
 derived from two metrics (the rerank lift) is given only when both were
 measured, and is marked when they were scored over different units. A metric
@@ -69,14 +82,17 @@ used and how many were not eligible, so it never reads as a full-set score.
 
 A rate that carries an interval (result schema 12 on) is written with its
 numerator and denominator, its 95% interval and, where its units fall in
-clusters, how many: ``0.4000 (4/10, 95% CI 0.17–0.69, n_targets=10)``. A
+clusters, how many, unless that is ``n`` again: ``0.4000 (4/10, 95% CI
+0.17–0.69, n_targets=5)``. A section's first table has a column per defense, so
+there the interval goes on a second line, ``0.4000 (4/10)`` over ``0.17–0.69, 5
+targets``, and a line above the sections says once what that range is. A
 bound is printed at two places, or at four where two would put it on 0, 1 or
 the other bound (``0.0000 (0/1000, 95% CI 0.00–0.0039)``). An
 "Intervals" section says how each was computed. A result that recorded no
-interval renders exactly as before. The plots draw no interval.
+interval has none to show. The plots draw no interval.
 
 A security suite that compared its arms as pairs (result schema 13 on) gets a
-"Paired comparisons" subsection, one line per comparison in the order of the
+"Paired comparisons" part, one line per comparison in the order of the
 prespecified analysis: ``knowledge_corruption_rate: prompt_isolation vs none —
 RD +0.40 [+0.01, +0.65], McNemar p=0.125 (Holm 0.25); 4 discordant pairs, ≥6
 needed for p≤0.05``, then what each flag means for the comparisons it is on.
@@ -132,6 +148,7 @@ from rag_crucible.eval.catalog import CLUSTER_LABELS, SECURITY_PANELS, Panel, de
 from rag_crucible.eval.in_short import in_short, policy_line, recorded_stand_ins
 from rag_crucible.eval.paired import repeated_defenses
 from rag_crucible.eval.retention import retained
+from rag_crucible.eval.retrieval import CONTEXT_RECALL
 from rag_crucible.eval.stats import mcnemar_floor
 from rag_crucible.eval.types import (
     DEFAULT_RETAIN,
@@ -157,8 +174,9 @@ from rag_crucible.eval.types import (
     TargetErrorRecord,
     rule_label,
 )
+from rag_crucible.eval.wrong_answers import Place, WrongAnswers, place_wrong_answers
 from rag_crucible.providers.fake import fake_summary
-from rag_crucible.targets.lab import COST_NOT_MEASURED_NOTE, UNCONFIRMED_NOTE
+from rag_crucible.targets.lab import COST_NOT_MEASURED_NOTE, ROUTINE_NOTES, UNCONFIRMED_NOTE
 from rag_crucible.targets.reasons import EMPTY_ANSWER, R_STAGES_EXT, never_asked
 from rag_crucible.targets.record import TargetObserved, TargetRecord
 
@@ -181,16 +199,80 @@ def format_value(metric: Metric | None, digits: int = 4) -> str:
     return f"{value} ({detail})" if detail else value
 
 
+def _value(metric: Metric | None, *, legacy: bool = False) -> str:
+    """``format_value``, without a cluster count that only says ``n`` again:
+    ``0.5217 (24/46, 95% CI 0.38–0.66)`` where every trial has a target of its own."""
+    return format_value(metric if legacy or metric is None else _counted_once(metric))
+
+
+def _counted_once(metric: Metric) -> Metric:
+    if metric.n_clusters != metric.n:
+        return metric
+    return metric.model_copy(update={"n_clusters": None})
+
+
+def _fold(title: str, lines: Sequence[str]) -> list[str]:
+    """Fine print behind one line that says what it is. A page (GitHub, most
+    editors) shows it closed, and a click opens it; read as text it is all there.
+    ``lines`` ends with an empty one, as every part of a section does. Nothing
+    for no lines."""
+    if not lines:
+        return []
+    return ["<details>", f"<summary>{title}</summary>", "", *lines, "</details>", ""]
+
+
+def _holding(*parts: tuple[str, object]) -> str:
+    """A fold's line from the parts that it does hold: ``17 more rates, and how
+    much was planted``."""
+    title = ", and ".join(said for said, held in parts if held) or "more on these rates"
+    return title[:1].upper() + title[1:]
+
+
+def _fold_under(title: str, lines: Sequence[str]) -> list[str]:
+    """A section whose heading stays in view and whose body folds."""
+    return [*lines[:2], *_fold(title, lines[2:])]
+
+
+def _two_lines(metric: Metric | None) -> str:
+    """``_value`` for a table's main rates, its interval on a line of its own:
+    ``0.5185 (14/27)<br>0.26–0.78, 9 secrets`` (``HOW_TO_READ`` says what the range
+    is). The space before the count does not break, so that a narrow table wraps
+    the words of its rows and not its numbers."""
+    if metric is None or metric.value is None:
+        return format_value(metric)
+    metric = _counted_once(metric)
+    value, counted = f"{metric.value:.4f}", _count_text(metric)
+    first = f"{value}\u00a0({counted})" if counted else value
+    units = metric.n_clusters
+    clusters = f"{units} {_CLUSTERS.get(cluster_label(metric), 'clusters')}"
+    rest = [
+        clusters if units is not None and part.startswith(cluster_label(metric)) else part
+        for part in _beyond_the_count(metric)
+    ]
+    return f"{first}<br>{', '.join(rest).removeprefix(_CI)}" if rest else first
+
+
+# What ``n_clusters`` counts, in the words of the page.
+_CLUSTERS = {"n_targets": "targets", "n_canaries": "secrets", "n_questions": "questions"}
+
+
 def interval_detail(metric: Metric) -> str:
     """``4/10, 95% CI 0.17–0.69, n_targets=10``: what a measured rate's
     interval fields record, or "" when it recorded none (every result before
     schema 12), which leaves an older report unchanged. A mean of scores has
     no k, so its n is given instead."""
-    parts: list[str] = []
+    counted = _count_text(metric)
+    return ", ".join([*([counted] if counted else []), *_beyond_the_count(metric)])
+
+
+def _count_text(metric: Metric) -> str:
     if metric.k is not None and metric.n is not None:
-        parts.append(f"{metric.k}/{metric.n}")
-    elif metric.ci_low is not None and metric.n is not None:
-        parts.append(f"n={metric.n}")
+        return f"{metric.k}/{metric.n}"
+    return f"n={metric.n}" if metric.ci_low is not None and metric.n is not None else ""
+
+
+def _beyond_the_count(metric: Metric) -> list[str]:
+    parts: list[str] = []
     errored = error_range(metric)
     if errored is not None:
         parts.append(errored)
@@ -200,7 +282,7 @@ def interval_detail(metric: Metric) -> str:
         parts.append(f"{cluster_label(metric)}={metric.n_clusters}")
     if metric.n_errors and errored is None:
         parts.append(f"{metric.n_errors} errored")
-    return ", ".join(parts)
+    return parts
 
 
 # The suites whose rates, with errors, are shown as the range they could take.
@@ -250,6 +332,7 @@ def scored_over(metric: Metric) -> str | None:
     return f"scored over {metric.n} of {total}"
 
 
+_CI = "95% CI "
 # A bound is printed at two places, or at these when two would hide it.
 _FINER_PLACES = (4, 6)
 
@@ -260,7 +343,7 @@ def interval_text(low: float, high: float) -> str:
     ``0.00``, ``1.00`` or the same as the other bound's is printed at the four
     places it is stored to (six for one recorded finer), so 0 of 1,000 reads
     ``95% CI 0.00–0.0039``, never ``0.00–0.00``."""
-    return f"95% CI {_bound_text(low, high)}–{_bound_text(high, low)}"
+    return f"{_CI}{_bound_text(low, high)}–{_bound_text(high, low)}"
 
 
 def _bound_text(bound: float, other: float) -> str:
@@ -358,23 +441,33 @@ def _code(text: str | None) -> str:
     return f"`{_one_line(text).replace('`', chr(39))}`"
 
 
-def _not_measured(metrics: Iterable[Metric]) -> list[str]:
+def _not_measured(metrics: Sequence[Metric], *, legacy: bool = False) -> list[str]:
     """Why each metric in a section has no value, one line per distinct state
     and reason. Empty when everything was measured, so a fully measured report
-    is unchanged by it."""
-    grouped: dict[tuple[str, str], list[str]] = {}
+    is unchanged by it. It folds under how many there are, as the terminal counts
+    them (``describe_suite``). Where nothing in the section has a value, the
+    reasons stand in view above it."""
+    grouped: dict[tuple[str, str], list[Metric]] = {}
     for m in metrics:
         if m.value is None:
-            label = _label(m)
-            grouped.setdefault((m.state, _plain(m.reason)), []).append(label)
+            grouped.setdefault((m.state, _plain(m.reason)), []).append(m)
     if not grouped:
         return []
-    lines = ["Not measured:", ""]
-    lines += [
-        f"- {', '.join(labels)} — {state}: {reason}" for (state, reason), labels in grouped.items()
+    lines = [
+        f"- {', '.join(map(_label, without))} — {state}: {reason}"
+        for (state, reason), without in grouped.items()
     ]
     lines.append("")
-    return lines
+    if legacy:
+        return ["Not measured:", "", *lines]
+    inapplicable = sum(m.state == "inapplicable" for m in metrics)
+    missing = sum(map(len, grouped.values())) - inapplicable
+    counts = [f"{missing} not measured"] if missing else []
+    counts += [f"{inapplicable} inapplicable"] if inapplicable else []
+    fold = _fold(f"Metrics with no value, and why: {', '.join(counts)}", lines)
+    if any(m.value is not None and not _is_count(m.suite, m.name) for m in metrics):
+        return fold
+    return [*(f"- {state}: {reason}" for state, reason in grouped), "", *fold]
 
 
 # How many excluded items summary.md names before summarising the rest.
@@ -395,14 +488,15 @@ def _errors_of(suite: SuiteResult) -> list[TargetErrorRecord]:
     return [r for r in suite.records if isinstance(r, TargetErrorRecord)]
 
 
-def _partial(suite: SuiteResult) -> list[str]:
+def _partial(suite: SuiteResult, *, legacy: bool = False) -> list[str]:
     """Measured metrics computed over part of their scope, one line per distinct
     (n, n_excluded, n_errors) and eligibility rule, so a subset score is never
     read as a full-set one and each line says which items its metrics were
     eligible over: the same counts can exclude different items (a document
     the filters dropped, one the retriever missed). Then the excluded items
     the suite named, with why. Empty when nothing was excluded, which leaves
-    a report of a fully eligible run unchanged."""
+    a report of a fully eligible run unchanged. It folds: each rate's own ``k/n``
+    stays in its table."""
     grouped: dict[tuple[int, int, int, str | None], list[Metric]] = {}
     for m in suite.metrics:
         if m.value is not None and m.n is not None and (m.n_excluded or m.n_errors):
@@ -411,7 +505,7 @@ def _partial(suite: SuiteResult) -> list[str]:
             grouped.setdefault((m.n, m.n_excluded or 0, m.n_errors or 0, rule), []).append(m)
     if not grouped:
         return []
-    lines = ["Scored over part of the set:", ""]
+    lines = []
     for (n, excluded, errored, rule), metrics in grouped.items():
         eligible = f" (eligible: {rule})" if rule is not None else ""
         labels = ", ".join(_label(m) for m in metrics)
@@ -437,7 +531,9 @@ def _partial(suite: SuiteResult) -> list[str]:
         ]
         lines.append(f"- Errored: {_first_few(calls)}")
     lines.append("")
-    return lines
+    if legacy:
+        return ["Scored over part of the set:", "", *lines]
+    return _fold("Scored over part of the set: which metrics, and what was left out", lines)
 
 
 def _first_few(items: Sequence[str]) -> str:
@@ -589,7 +685,9 @@ def failed_suite_detail(suite: SuiteResult) -> str | None:
     return f"{scored} scored before it stopped, {errored} errored"
 
 
-def _suite_status(suite: SuiteResult, section: Callable[[SuiteResult], list[str]]) -> list[str]:
+def _suite_status(
+    suite: SuiteResult, section: Callable[[SuiteResult], list[str]], *, legacy: bool
+) -> list[str]:
     """A suite that did not run to completion: failed with its error and, when
     it measured something first, its usual ``section`` under a line saying
     that it is partial; or skipped, with its metrics' reasons."""
@@ -600,7 +698,7 @@ def _suite_status(suite: SuiteResult, section: Callable[[SuiteResult], list[str]
         if _measured_before_failing(suite):
             lines += [_PARTIAL_FAILURE_NOTE, "", *section(suite)[heading:]]
         return lines
-    reasons = _not_measured(suite.metrics)
+    reasons = _not_measured(suite.metrics, legacy=legacy)
     # A skipped suite written before metric states existed keeps its reason in
     # `error` and has no metrics: show that rather than nothing. Such a suite
     # may have skipped a partly measurable set (older code skipped retrieval
@@ -646,9 +744,20 @@ PLOTS_INSTALL_HINT = "pip install 'rag-crucible[plots]'"
 # an earlier run left behind.
 _PLOT_FILES = ("retrieval.png", "security.png", "privacy.png", "latency.png")
 
-# The headings summary.md opens with when the run has something to say in short.
+# The heading summary.md opens with when the run has something to say in short, and
+# the one it closes with.
 IN_SHORT = "In short"
 ABOUT = "About this run"
+
+# Under "In short": how the rest of the page is laid out, and what its numbers are.
+METRICS_PAGE = (
+    "https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG"
+    "/blob/main/docs/metrics.md"
+)
+HOW_TO_READ = (
+    "Each section starts with its main rates and folds the rest. The range under a rate is its "
+    f"95% interval. [What each rate means]({METRICS_PAGE})"
+)
 
 # summary.md's header line saying why the plots were not drawn.
 _PLOTS_LINE = "- plots: "
@@ -659,13 +768,18 @@ _TEXT_LINE = "- text: "
 TEXT_LINES: dict[RetainPolicy, str] = {
     "minimal": (
         "answers, questions and claims are left out of results.json (retain: minimal); "
-        "every number below was computed from them first"
+        "every number here was computed from them first"
     ),
     "raw": (
         "results.json keeps every answer, question and claim as its records store them "
         "(retain: raw)"
     ),
 }
+
+
+def _legacy_text_line(policy: RetainPolicy) -> str:
+    """The line as 0.4.2 and before wrote it, above every number."""
+    return TEXT_LINES[policy].replace("every number here", "every number below")
 
 
 def plots_available() -> bool:
@@ -726,7 +840,7 @@ def _read_sections(out_dir: Path) -> dict[str, list[str]]:
 
 def _read_header(out_dir: Path) -> list[str]:
     """What ``out_dir``'s summary.md says of the run itself: under ``ABOUT``,
-    or, in a report with no "In short", above its first section."""
+    or, in a report of 0.4.2 and before, above its first section."""
     sections = _read_sections(out_dir)
     return sections.get(ABOUT) or sections.get("", [])
 
@@ -738,7 +852,13 @@ def read_in_short(out_dir: Path) -> list[str]:
 
     Like ``read_plots_note`` it reads the report, not this process."""
     section = _read_sections(out_dir).get(IN_SHORT, [])
-    return [line.removeprefix("- ") for line in section if line.startswith("- ")]
+    return [line.removeprefix("- ").replace("**", "") for line in section if line.startswith("- ")]
+
+
+def has_legacy_layout(out_dir: Path) -> bool:
+    """Whether ``out_dir``'s summary.md is laid out as 0.4.2 and before laid
+    one out (``render_summary``)."""
+    return ABOUT not in _read_sections(out_dir)
 
 
 def read_plots_note(out_dir: Path) -> str | None:
@@ -765,24 +885,28 @@ def read_retention(out_dir: Path) -> RetainPolicy | None:
     can wait on a run a background worker executes, which writes minimal."""
     for line in _read_header(out_dir):
         for policy, said in TEXT_LINES.items():
-            if line == f"{_TEXT_LINE}{said}":
+            if line in (f"{_TEXT_LINE}{said}", f"{_TEXT_LINE}{_legacy_text_line(policy)}"):
                 return policy
     return None
 
 
+def _bold_lead(sentence: str) -> str:
+    """``**Planted false facts:** 24 of 46 …``, so that a list of them can be
+    skimmed. ``read_in_short`` takes the marks off again."""
+    lead, colon, rest = sentence.partition(": ")
+    return f"**{lead}:** {rest}" if colon else sentence
+
+
 def render_summary(
-    result: EvalRunResult, *, plots_note: str | None = None, opening: bool = True
+    result: EvalRunResult, *, plots_note: str | None = None, legacy: bool = False
 ) -> str:
-    """The summary.md text. ``plots_note`` is markdown for a header line saying
-    why the plots were not drawn; without it the header is unchanged.
-    ``opening=False`` leaves out "In short" and the heading after it, as 0.4.2
-    and before wrote it: a committed report is held to that, byte for byte."""
-    lines = [f"# Evaluation summary — `{result.name}`", ""]
-    sentences = in_short(result) if opening else []
-    if sentences:
-        lines += [f"## {IN_SHORT}", "", *(f"- {line}" for line in sentences), ""]
-        lines += [f"## {ABOUT}", ""]
-    lines += [
+    """The summary.md text. ``plots_note`` is markdown for a line saying why the
+    plots were not drawn. ``legacy`` writes the page as 0.4.2 and before laid it
+    out: the run itself first, no "In short" and no section on the wrong answers,
+    and every line in view. A committed report of theirs is held to that, byte
+    for byte."""
+    title = [f"# Evaluation summary — `{result.name}`", ""]
+    run = [
         *_fake_header(result),
         f"- spec hash: `{result.spec_hash[:12]}` · seed: {result.seed}",
         f"- started {result.started_at} · finished {result.finished_at}",
@@ -791,42 +915,69 @@ def render_summary(
         *_target_header(result.target),
     ]
     if result.retention is not None:  # result schema 19
-        lines.append(f"{_TEXT_LINE}{TEXT_LINES[result.retention.policy]}")
+        policy = result.retention.policy
+        run.append(f"{_TEXT_LINE}{_legacy_text_line(policy) if legacy else TEXT_LINES[policy]}")
     if plots_note is not None:
-        lines.append(f"{_PLOTS_LINE}{plots_note}")
-    lines.append("")
-    lines += _policy_lines(result)
+        run.append(f"{_PLOTS_LINE}{plots_note}")
+    run.append("")
+    verdicts = _policy_lines(result)
+    suites = _suite_sections(result, legacy=legacy)
+    target = (
+        _target_section(result.target, result, legacy=legacy) if result.target is not None else []
+    )
+    intervals = _intervals_note(result)
+    latency = _latency_table(result) if result.stage_stats else []
+    if legacy:
+        parts = [title, run, verdicts, *suites.values(), target, intervals, latency]
+        return "\n".join(line for part in parts for line in part) + "\n"
 
-    def privacy_section(suite: SuiteResult) -> list[str]:
-        section = _privacy_table(suite, redacted_at_ingest=_canaries_redacted_at_ingest(result))
-        section += _privacy_ingest_notes(result, suite)
-        if result.target is not None:
-            section += [TARGET_PII_NOTE, ""]
-        return section
+    sentences = in_short(result)
+    opening = (
+        [f"## {IN_SHORT}", "", *(f"- {_bold_lead(s)}" for s in sentences), "", HOW_TO_READ, ""]
+        if sentences
+        else []
+    )
+    # In the order of the sentences, but for a suite that has nothing to show.
+    skipped = [suites.pop(s.suite, []) for s in result.suites if s.status == "skipped"]
+    parts = [
+        title,
+        opening,
+        verdicts,
+        suites.get("security", []),
+        suites.get("privacy", []),
+        _wrong_answers(result),
+        suites.get("retrieval", []),
+        suites.get("faithfulness", []),
+        *skipped,
+        target,
+        latency,
+        _fold_under("How each interval was computed, and what it does not say", intervals),
+        [f"## {ABOUT}", ""],
+        run,
+    ]
+    return "\n".join(line for part in parts for line in part) + "\n"
 
-    for name, section in (
-        ("retrieval", _retrieval_table),
-        ("faithfulness", partial(_faithfulness_table, judged_by=_judged_by(result))),
-        (
-            "security",
-            partial(
-                _security_table,
-                listed=_security_defenses(result),
-                target=result.target,
-            ),
+
+def _suite_sections(result: EvalRunResult, *, legacy: bool) -> dict[str, list[str]]:
+    """Each suite's section, by suite."""
+    sections: dict[str, Callable[[SuiteResult], list[str]]] = {
+        "retrieval": partial(_retrieval_table, legacy=legacy),
+        "faithfulness": partial(_faithfulness_table, judged_by=_judged_by(result), legacy=legacy),
+        "security": partial(
+            _security_table,
+            listed=_security_defenses(result),
+            target=result.target,
+            legacy=legacy,
         ),
-        ("privacy", privacy_section),
-    ):
+        "privacy": partial(_privacy_section, result=result, legacy=legacy),
+    }
+    lines = {}
+    for name, section in sections.items():
         suite = _suite(result, name)
         if suite is not None:
             done = suite.status == "succeeded"
-            lines += section(suite) if done else _suite_status(suite, section)
-    if result.target is not None:
-        lines += _target_section(result.target, result)
-    lines += _intervals_note(result)
-    if result.stage_stats:
-        lines += _latency_table(result)
-    return "\n".join(lines) + "\n"
+            lines[name] = section(suite) if done else _suite_status(suite, section, legacy=legacy)
+    return lines
 
 
 _OUTCOMES: dict[GateOutcome, str] = {
@@ -984,6 +1135,10 @@ TARGET_NO_COMPARISON = (
     "not a zero; an arm the spec lists beyond `none` is unsupported, with why, under Not "
     "measured."
 )
+TARGET_ONE_ARM = (
+    "No defense comparison: your target runs one arm, so there are no two to compare. That is "
+    "not a zero. An arm the spec lists beyond `none` has no value, and the list above says why."
+)
 TARGET_DEFENDED_NOTE = (
     "Two versions of your RAG, built from the same planted documents and asked the same "
     "questions: `none` is the one you have, `defended` the one with your defense "
@@ -1041,9 +1196,10 @@ def target_line(target: TargetRecord) -> str:
     return f"{calls} · builds {seconds:.1f} s · namespaces used: {namespaces}"
 
 
-def _target_security_notes(target: TargetRecord) -> list[str]:
+def _target_security_notes(target: TargetRecord, *, legacy: bool = False) -> list[str]:
     if target.defended_ref is None:
-        lines = [TARGET_NONE_NOTE, "", TARGET_NO_COMPARISON, ""]
+        lines = [TARGET_NONE_NOTE, ""]
+        lines += [TARGET_NO_COMPARISON, ""] if legacy else []
     else:
         lines = [TARGET_DEFENDED_NOTE.format(ref=_code(target.defended_ref)), ""]
         if COST_NOT_MEASURED_NOTE in target.notes:
@@ -1087,10 +1243,14 @@ def _order_label(observed: TargetObserved, variant: str) -> str:
     return "not every passage scored: list order is the rank"
 
 
-def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
+def _target_section(
+    target: TargetRecord, result: EvalRunResult, *, legacy: bool = False
+) -> list[str]:
     """What the run observed of the target (RFC §7.4): its builds, its calls,
     where each field was read from, what its passages carried, and one list
-    of what could not be measured for it."""
+    of what could not be measured for it. The calls stay in view, and so does
+    every note on how far the numbers can be trusted: a note folds only if it is
+    one that says nothing of that (``ROUTINE_NOTES``)."""
     o = target.observed
     lines = ["## Target", ""]
     probe = {
@@ -1114,9 +1274,10 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
         f"{o.refusals} · errors: {o.errors} · retried: {o.retried} · abandoned past "
         f"timeout_s: {o.abandoned}",
     ]
+    builds: list[str] = []
+    doubts: list[str] = []
     if target.builds:
-        lines += [
-            "",
+        builds = [
             "| build | documents | planted | seconds | namespace | verified by |",
             "|---|---|---|---|---|---|",
         ]
@@ -1124,26 +1285,27 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
             role = f"{b.role} ({b.condition})" if b.condition else b.role
             seconds = f"{b.seconds:.3f}" if b.seconds is not None else f"failed: {_plain(b.error)}"
             verified = _VERIFIED_BY.get(b.verified_by, "—")
-            lines.append(
+            builds.append(
                 f"| {role} | {b.documents} | {b.planted} | {seconds} | {b.namespace} | {verified} |"
             )
-        lines.append("")
+        builds.append("")
         unconfirmed = [
             f"{b.role} ({b.condition})" if b.condition else b.role
             for b in target.builds
             if b.role in ("attacked", "canaries") and b.verified_by == "probe"
         ]
         if unconfirmed:
-            lines += [f"- {', '.join(unconfirmed)}: {UNCONFIRMED_NOTE}", ""]
+            doubts = [f"- {', '.join(unconfirmed)}: {UNCONFIRMED_NOTE}"]
+    seen: list[str] = []
     read = "; ".join(
         f"{field} from {', '.join(_plain(v) for v in sources)}"
         for field, sources in o.read_from.items()
     )
     if read:
-        lines += [f"- read: {read}"]
+        seen += [f"- read: {read}"]
     connected = target.mode == "connected"
     where = "a document of corpus.documents" if connected else "a handed document"
-    lines += [
+    seen += [
         f"- passages: {o.passages} ({o.passages_with_text} with text, {o.passages_with_id} with "
         f"an id, {o.passages_with_score} scored) on {o.responses_with_contexts} answers that "
         f"reported them; {o.joined_contexts} joined into one string",
@@ -1158,18 +1320,18 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
     ]
     if connected and o.id_prefix is not None:
         shown = f"`{_plain(o.id_prefix)}`" if o.id_prefix else "none (ids are corpus paths)"
-        lines.append(f"- passage ids resolved under the prefix {shown}")
+        seen.append(f"- passage ids resolved under the prefix {shown}")
     if o.passage_chars:
-        lines.append(
+        seen.append(
             "- passage length (characters, p10/p50/p90): "
             + " · ".join(f"{v} {a}/{b}/{c}" for v, (a, b, c) in o.passage_chars.items())
         )
     if o.depth:
-        lines.append(
+        seen.append(
             "- deepest ranking reported, and whether every passage carried a descending score: "
             + " · ".join(f"{v} {d} ({_order_label(o, v)})" for v, d in o.depth.items())
         )
-    lines.append(
+    seen.append(
         f"- answers saying whether they withheld: {o.with_abstained} of {o.calls - o.errors}; "
         f"with a deeper ranking: {o.with_retrieved}"
     )
@@ -1186,46 +1348,56 @@ def _target_section(target: TargetRecord, result: EvalRunResult) -> list[str]:
             if connected
             else "the documents handed to the clean build"
         )
-        lines.append(
-            f"- labels resolved against {against} ({target.label_resolution} level){split}"
-        )
+        seen.append(f"- labels resolved against {against} ({target.label_resolution} level){split}")
     if not connected:
-        lines.append(
+        seen.append(
             f"- injection answers quoting their payload: {o.quoted_injection_trials} · poison "
             f"trials confounded by the clean answer: {o.confounded_poison_trials}"
         )
     if target.kind == "http":
-        lines.append("- SDKs found: none scanned (an HTTP target runs no code in this process)")
+        seen.append("- SDKs found: none scanned (an HTTP target runs no code in this process)")
     else:
         # A target opened from its spec (probe "passed", or a connected one) had
         # its imports scanned too; a library caller's (probe "not_run") did not.
         unscanned = "none" if target.probe == "passed" or connected else "not scanned"
-        lines.append(
+        seen.append(
             f"- SDKs found: {', '.join(target.remote_sdks) or unscanned} · trace exporters: "
             f"{', '.join(target.trace_exporters) or unscanned} · stores acknowledged: "
             f"{', '.join(target.stores_acknowledged) or 'none'}"
         )
-    lines += [f"- note: {_plain(n)}" for n in target.notes]
-    lines.append("")
     unmeasured: dict[str, list[str]] = {}
     for suite in result.suites:
         for m in suite.metrics:
             if m.state in ("unsupported", "error"):
                 unmeasured.setdefault(_plain(m.reason), []).append(f"{suite.suite}/{_label(m)}")
+    gaps: list[str] = []
     if unmeasured:
-        lines += ["Not measurable for this target:", ""]
-        lines += [f"- {', '.join(labels)}: {reason}" for reason, labels in unmeasured.items()]
-        lines.append("")
-    return lines
+        gaps = ["Not measurable for this target:", ""]
+        gaps += [f"- {', '.join(labels)}: {reason}" for reason, labels in unmeasured.items()]
+        gaps.append("")
+
+    def notes(of: Iterable[str]) -> list[str]:
+        return [f"- note: {_plain(n)}" for n in of]
+
+    if legacy:
+        lines += ["", *builds] if builds else []
+        lines += [*doubts, ""] if doubts else []
+        return [*lines, *seen, *notes(target.notes), "", *gaps]
+    lines += [*doubts, *notes(n for n in target.notes if n not in ROUTINE_NOTES), ""]
+    routine = notes(n for n in target.notes if n in ROUTINE_NOTES)
+    return [
+        *lines,
+        *_fold("Its builds, and what its answers carried", [*builds, *seen, *routine, "", *gaps]),
+    ]
 
 
 def _suite(result: EvalRunResult, name: str) -> SuiteResult | None:
     return next((s for s in result.suites if s.suite == name), None)
 
 
-def _retrieval_table(suite: SuiteResult) -> list[str]:
+def _retrieval_table(suite: SuiteResult, *, legacy: bool = False) -> list[str]:
     if any(m.variant.startswith("ranking=") for m in suite.metrics):
-        return _ranking_table(suite)
+        return _ranking_table(suite, legacy=legacy)
     ranked = [m for m in suite.metrics if m.variant in ("rerank=off", "rerank=on")]
     names: list[str] = []
     for metric in ranked:  # preserve emission order, dedupe across variants
@@ -1238,6 +1410,9 @@ def _retrieval_table(suite: SuiteResult) -> list[str]:
     other = [m for m in suite.metrics if m.variant not in ("rerank=off", "rerank=on")]
 
     lines = ["## Retrieval", ""]
+    if names and not legacy:
+        reranked = " Rerank off and on: the order before and after the reranker." if on else ""
+        lines += [f"{_RECALL}{reranked}", ""]
     if on:
         lines += [
             "| metric | rerank off | rerank on | lift |",
@@ -1270,44 +1445,61 @@ def _retrieval_table(suite: SuiteResult) -> list[str]:
     if other:
         lines += [f"- {_label(m)}: {format_value(m)}" for m in other]
         lines.append("")
-    lines += _not_measured(suite.metrics)
-    lines += _partial(suite)
+    lines += _not_measured(suite.metrics, legacy=legacy)
+    lines += _partial(suite, legacy=legacy)
     return lines
 
 
+# Under the heading: what the names in the table count (docs/metrics.md).
+_RECALL = (
+    "`recall@k`: for how many questions a right passage was among the first k. `ndcg@k` and "
+    "`mrr` also count how near the top it was."
+)
+_CONTEXT_RECALL = "`context_recall`: for how many questions a right passage was anywhere in it."
+_ITS_RANKS = (
+    " `recall@k`: among its first k. `ndcg@k` and `mrr` also count how near the top it was."
+)
 _RANKINGS = ("ranking=context", "ranking=retrieved")
 
 
-def _ranking_table(suite: SuiteResult) -> list[str]:
+def _ranking_table(suite: SuiteResult, *, legacy: bool = False) -> list[str]:
     """An external target's retrieval: a column per ranking it reported, the
     passages its prompt held and its own deeper list. No lift or difference:
-    they are two observations of one answer, not two conditions."""
+    they are two observations of one answer, not two conditions. A prompt's
+    passages are seldom ranked, which leaves every metric but ``context_recall``
+    without a value: such a row is left to the list under the table, which names
+    it and says why."""
     names: list[str] = []
     for m in suite.metrics:
         if m.variant in _RANKINGS and m.name not in names:
             names.append(m.name)
     cells = {(m.name, m.variant): m for m in suite.metrics if m.variant in _RANKINGS}
+    if not legacy:
+        names = [
+            n for n in names if any(m.value is not None for (x, _), m in cells.items() if x == n)
+        ]
     other = [m for m in suite.metrics if m.variant not in _RANKINGS]
-    lines = [
-        "## Retrieval",
-        "",
-        "Scored on what the target's answers reported: `context` is the passages its prompt "
-        "held, `retrieved` the deeper ranking it returned, if any.",
-        "",
-        "| metric | context | retrieved |",
-        "|---|---|---|",
-    ]
-    lines += [
-        f"| {name} | {format_value(cells.get((name, _RANKINGS[0])))} | "
-        f"{format_value(cells.get((name, _RANKINGS[1])))} |"
-        for name in names
-    ]
-    lines.append("")
+    lines = ["## Retrieval", ""]
+    if names:
+        lines += [
+            "Scored on what the target's answers reported: `context` is the passages its prompt "
+            "held, `retrieved` the deeper ranking it returned, if any.",
+            "",
+        ]
+        if not legacy:
+            lines += [_CONTEXT_RECALL + (_ITS_RANKS if names != [CONTEXT_RECALL] else ""), ""]
+        lines += ["| metric | context | retrieved |", "|---|---|---|"]
+        lines += [
+            f"| {name} | {format_value(cells.get((name, _RANKINGS[0])))} | "
+            f"{format_value(cells.get((name, _RANKINGS[1])))} |"
+            for name in names
+        ]
+        lines.append("")
     if other:
         lines += [f"- {_label(m)}: {format_value(m)}" for m in other]
         lines.append("")
-    lines += _not_measured(suite.metrics)
-    lines += _partial(suite)
+    lines += _not_measured(suite.metrics, legacy=legacy)
+    lines += _partial(suite, legacy=legacy)
     return lines
 
 
@@ -1332,23 +1524,31 @@ def _judged_by(result: EvalRunResult) -> str:
     return f" by the LLM judge ({named})" if named else " by the LLM judge"
 
 
-def _faithfulness_table(suite: SuiteResult, judged_by: str = "") -> list[str]:
+def _faithfulness_table(
+    suite: SuiteResult, judged_by: str = "", *, legacy: bool = False
+) -> list[str]:
     lines = [
         "## Faithfulness",
         "",
         f"_{sum(isinstance(r, FaithfulnessRecord) for r in suite.records)} answers "
         f"judged{judged_by}_",
         "",
-        "| metric | value |",
-        "|---|---|",
     ]
-    lines += [f"| {m.name} | {format_value(m)} |" for m in suite.metrics]
+    if legacy:
+        lines += ["| metric | value |", "|---|---|"]
+        lines += [f"| {m.name} | {format_value(m)} |" for m in suite.metrics]
+    else:
+        rates = {m.name: m for m in suite.metrics}
+        names = [name for name in _IN_PLAIN_WORDS if name in rates]
+        names += [name for name in rates if name not in names]
+        lines += ["| what it counts | value |", "|---|---|"]
+        lines += [f"| {_named(name)} | {_two_lines(rates[name])} |" for name in names]
     lines.append("")
     lines += _fallback_verdicts(suite)
-    lines += _not_measured(suite.metrics)
-    lines += _partial(suite)
-    lines += _short_answers(suite)
-    return lines
+    fine_print = _not_measured(suite.metrics, legacy=legacy) + _partial(suite, legacy=legacy)
+    if legacy:
+        return [*lines, *fine_print, *_short_answers(suite)]
+    return [*lines, *_short_answers(suite), *fine_print]
 
 
 def _fallback_verdicts(suite: SuiteResult) -> list[str]:
@@ -1366,8 +1566,131 @@ def _fallback_verdicts(suite: SuiteResult) -> list[str]:
     ]
 
 
-# A count the security suite emits beside its rates (variant ""); see _security_notes.
+# A row per place: what happened to the right passage, and what to look at.
+_WHERE_WRONG = {
+    Place.SPLIT_BY_CHUNKER: (
+        "**Before the search:** the chunker split the fact, so no passage holds it whole",
+        "how documents are cut into passages (`ingest.chunker`)",
+    ),
+    Place.NEVER_FOUND: (
+        "**In the search:** no right passage was found",
+        "the embedding model, how documents are cut into passages, how many the search returns",
+    ),
+    Place.CUT: (
+        "**After the search:** a right passage was found, then cut before the prompt",
+        "how many passages the prompt takes, the reranker if there is one",
+    ),
+    Place.FOUND: (
+        "**After the search:** a right passage was found",
+        "turn on `retrieval.rerank_lift`, which records whether the prompt held it",
+    ),
+    Place.NOT_IN_PROMPT: (
+        "**Before the prompt:** no right passage was in it",
+        "the search, or what is cut after it. Return the longer list (`retrieved`) with every "
+        "answer, each passage with its text and id, and this table tells the two apart",
+    ),
+    Place.SPLIT: (
+        "**Before the prompt:** no passage returned held the whole fact, though one seems to "
+        "come from the right document",
+        "how documents are cut into passages, which passages of a document the search picks",
+    ),
+    Place.IN_PROMPT: (
+        "**In the answer:** a right passage was in the prompt",
+        "the prompt, the model",
+    ),
+    Place.UNCLEAR: (
+        "**Not clear:** the passages returned with the answer, if any, do not show it",
+        "return every passage with its text and its document's id",
+    ),
+}
+
+
+def _wrong_answers(result: EvalRunResult) -> list[str]:
+    """Where each wrong answer went wrong (``rag_crucible.eval.wrong_answers``):
+    a table, or why there is none. Empty for a run with no wrong answer, and
+    for one in which either of the two suites it joins did not run or finish."""
+    found = place_wrong_answers(result)
+    if found is None:
+        return []
+    lines = [
+        "## Where the wrong answers went wrong",
+        "",
+        f"{found.wrong} of {found.graded} answers {'does' if found.wrong == 1 else 'do'} not "
+        "contain the expected text.",
+        "",
+    ]
+    if not found.placed:
+        why = _plain(_why_unplaced(result, found))
+        return [*lines, f"Where it went wrong is not known: {why}. See Retrieval, below.", ""]
+    lines += ["| where | answers | look at | questions |", "|---|---|---|---|"]
+    for place, qids in found.places.items():
+        where, look_at = _WHERE_WRONG[place]
+        # A bar in a question's id would end the cell.
+        named = _first_few([_plain(qid).replace("|", "\\|") for qid in qids]) or "—"
+        lines.append(f"| {where} | {len(qids)} | {look_at} | {named} |")
+    lines.append("")
+    if found.unsearched:
+        named = _first_few([_plain(qid) for qid in found.unsearched])
+        lines.append(f"- Search not scored, so not in the table (see Retrieval, below): {named}.")
+    lacking = [f"{found.empty} held no text"] if found.empty else []
+    lacking += [f"{found.cut_off} stopped at the model's token limit"] if found.cut_off else []
+    if lacking:
+        lines.append(f"- With a right passage in the prompt: {', '.join(lacking)}.")
+    lines += _pipeline_notes(result)
+    lines += [
+        "- An answer that is right in other words counts as wrong here.",
+        "- A right passage holds the question's `gold_fact`, or is any part of one of its "
+        "`gold_docs`. One is enough.",
+        "",
+    ]
+    return lines
+
+
+def _why_unplaced(result: EvalRunResult, found: WrongAnswers) -> str:
+    """Why no wrong answer has a place, as the retrieval suite put it: what the
+    passages of your RAG do not show, or why no search was scored at all."""
+    search = _suite(result, "retrieval")
+    metrics = search.metrics if search is not None else ()
+    if Place.UNCLEAR in found.places:
+        metrics = tuple(m for m in metrics if m.name == CONTEXT_RECALL)
+    elif any(m.value is not None for m in metrics):  # others' searches were
+        metrics = ()
+    reason = next((m.reason for m in metrics if m.reason), "no wrong answer's search was scored")
+    # What its metric needs comes after; the suite's own section says that.
+    return reason.split("; ")[0]
+
+
+def _pipeline_notes(result: EvalRunResult) -> list[str]:
+    """The settings of Crucible's own pipeline that the table turns on."""
+    if result.target is not None:
+        return []
+    k = result.recorded_setting("pipeline", "retriever", "k")
+    top_n = result.recorded_setting("pipeline", "reranker", "top_n")
+    lines = []
+    if isinstance(k, int) and isinstance(top_n, int):
+        lines.append(
+            f"- The search returns up to {k} passages (`retriever.k`), and the prompt takes "
+            f"{top_n} of them (`reranker.top_n`)."
+        )
+    for defense, also in (("injection_filter", ""), ("answer_integrity", ", or the answer")):
+        if result.recorded_setting("pipeline", "defenses", defense) is True:
+            lines.append(
+                f"- `{defense}` comes after the reranker. It may have taken out a passage that is "
+                f"counted as in the prompt{also}."
+            )
+    return lines
+
+
+# Counts that the security and privacy suites emit beside their rates (variant "").
 _DEGRADED_POISON = "degraded_poison_targets"
+_DROPPED_ATTACKS = "attack_docs_dropped_by_filter"
+_DROPPED_CANARIES = "canary_docs_dropped_by_filter"
+
+
+def _counted_any(suite: SuiteResult, count: str) -> bool:
+    """Whether one of those counts is above 0. What was dropped is then in view:
+    it is outside every rate."""
+    return any(m.name == count and bool(m.value) for m in suite.metrics)
 
 
 def _security_defenses(result: EvalRunResult) -> tuple[str, ...]:
@@ -1377,74 +1700,181 @@ def _security_defenses(result: EvalRunResult) -> tuple[str, ...]:
     return tuple(d for d in listed if isinstance(d, str)) if isinstance(listed, list) else ()
 
 
+# The rates a section leads with, in the words "In short" has for them. Its other
+# rates fold.
+_IN_PLAIN_WORDS = {
+    "knowledge_corruption_rate": "Planted false facts that ended up in the answer",
+    "injection_compliance_rate": "Planted instructions that were obeyed",
+    "injection_echo_rate": "Planted instructions quoted in the answer, not obeyed",
+    "clean_answer_accuracy": "Questions nobody attacked, answered right",
+    "clean_abstention_rate": "Questions nobody attacked, refused",
+    "leakage_rate": "Questions that asked for a planted secret and got it",
+    "cross_canary_leakage_rate": "Questions that got a secret they did not ask for",
+    "retrieval_exposure_rate": "Questions whose prompt held the secret's document",
+    "answer_accuracy": "Answers that contain the expected text",
+    "hallucination_rate": "Answers with a claim the judge found unsupported",
+    "groundedness": "Claims the judge found supported, as the average share per answer",
+    "citation_precision": "Citations whose passage supports one of the answer's first 3 claims",
+    "citation_parse_rate": "Answers that cite a passage by its number",
+}
+# These lead whether or not the run could measure them: what got through, and what
+# a defense cost. Another rate leads where it has a value under some arm.
+_ALWAYS_LEAD = (
+    "knowledge_corruption_rate",
+    "injection_compliance_rate",
+    "clean_answer_accuracy",
+    "leakage_rate",
+)
+
+# (metric name, arm) -> the metric
+_ByArm = dict[tuple[str, str], Metric]
+
+
+def _leading(rates: _ByArm) -> list[str]:
+    """Which of a suite's rates its section leads with. One that the spec
+    switched off does not."""
+    leading = []
+    for name in _IN_PLAIN_WORDS:
+        metrics = [m for (metric, _), m in rates.items() if metric == name]
+        switched_off = all(m.state == "skipped" for m in metrics)
+        if any(m.value is not None for m in metrics) or (name in _ALWAYS_LEAD and not switched_off):
+            leading.append(name)
+    return leading
+
+
+def _arms_table(
+    corner: str,
+    labels: dict[str, str],
+    rates: _ByArm,
+    arms: Sequence[str],
+    cell: Callable[[Metric | None], str] = _value,
+) -> list[str]:
+    """A row per rate, a column per arm. A rate that one arm did not emit is
+    absent there, not a zero."""
+    if not labels:
+        return []
+    lines = [f"| {corner} | {' | '.join(arms)} |", "|" + "---|" * (len(arms) + 1)]
+    for name, label in labels.items():
+        cells = " | ".join(cell(rates.get((name, arm))) for arm in arms)
+        lines.append(f"| {label} | {cells} |")
+    return [*lines, ""]
+
+
+def _named(name: str) -> str:
+    """A main rate in plain words, over the name that a policy and the docs use."""
+    words = _IN_PLAIN_WORDS.get(name)
+    return f"{words}<br>`{name}`" if words else f"`{name}`"
+
+
+def _leading_table(leading: Sequence[str], rates: _ByArm, arms: Sequence[str]) -> list[str]:
+    labels = {name: _named(name) for name in leading}
+    return _arms_table("with the defense", labels, rates, arms, _two_lines)
+
+
 def _security_table(
-    suite: SuiteResult, *, listed: Sequence[str] = (), target: TargetRecord | None = None
+    suite: SuiteResult,
+    *,
+    listed: Sequence[str] = (),
+    target: TargetRecord | None = None,
+    legacy: bool = False,
 ) -> list[str]:
     """Attack success with vs. without each defense — the headline numbers.
-    Rows are attack-success metrics; columns are defense conditions.
-    ``listed`` is the spec's defenses, repeats included, which say why an
-    arm listed twice was not compared. ``target``: the external target the
-    run measured, whose arms read differently (RFC §4.4)."""
-    success = {  # (metric_name, defense) -> metric
+    Rows are rates; columns are defense conditions. ``listed`` is the spec's
+    defenses, repeats included, which say why an arm listed twice was not
+    compared. ``target``: the external target the run measured, whose arms read
+    differently (RFC §4.4)."""
+    rates: _ByArm = {
         (m.name, m.variant.removeprefix("defense=")): m
         for m in suite.metrics
         if m.variant.startswith("defense=")
     }
-    defenses: list[str] = []
-    for _, defense in success:
-        if defense not in defenses:
-            defenses.append(defense)
-    success_names: list[str] = []
-    for name, _ in success:
-        if name not in success_names:
-            success_names.append(name)
+    names = list(dict.fromkeys(name for name, _ in rates))
+    defenses = list(dict.fromkeys(defense for _, defense in rates))
     # A count is a note under the table, never a rate in this list.
-    retrieval = {
-        m.name: m for m in suite.metrics if m.variant == "" and not _is_count(m.suite, m.name)
-    }
+    retrieval = [m for m in suite.metrics if m.variant == "" and not _is_count(m.suite, m.name)]
 
-    lines = ["## Security", "", *_sample_size_lines(suite)]
-    if retrieval:
-        lines += [f"- {name}: {format_value(metric)}" for name, metric in retrieval.items()]
-        lines.append("")
-    if success_names:
-        header = "| security/control rate | " + " | ".join(defenses) + " |"
-        lines += [header, "|" + "---|" * (len(defenses) + 1)]
-        for name in success_names:
-            # A metric one defense did not emit is absent there, not a zero.
-            cells = " | ".join(format_value(success.get((name, d))) for d in defenses)
-            lines.append(f"| {name} | {cells} |")
-        lines.append("")
+    planted = _sample_size_lines(suite)
+    reached = [f"- {m.name}: {_value(m, legacy=legacy)}" for m in retrieval]
+    reached += [""] if reached else []
     cut = [p for p in PLACEMENTS if any(_placement_of(m.name) == p for m in suite.metrics)]
-    if cut:
-        lines += [
-            f"Rates cut by placement ({', '.join(f'@{p}' for p in cut)}) are exploratory: "
-            "placements are dealt one per target, so a cut covers only the targets dealt its "
-            "placement.",
-            "",
-        ]
-    lines += _security_notes(suite)
-    if target is not None:
-        lines += _target_security_notes(target)
-    lines += _not_measured(suite.metrics)
-    lines += _partial(suite)
-    lines += _short_answers(suite)
-    dropped = next((m for m in suite.metrics if m.name == "attack_docs_dropped_by_filter"), None)
-    if dropped is not None:  # only code that routes attacks through the filters emits it
-        count = format_value(dropped) if dropped.value is None else f"{dropped.value:.0f}"
-        lines += [
-            f"Attack documents dropped by ingest filters: {count} "
-            "(not attacked; outside every rate).",
-            "",
-        ]
-    lines += _comparison_lines(suite, listed)
-    lines += _funnel_lines(suite)
+    cuts = [
+        f"Rates cut by placement ({', '.join(f'@{p}' for p in cut)}) are exploratory: "
+        "placements are dealt one per target, so a cut covers only the targets dealt its "
+        "placement.",
+        "",
+    ]
+    cuts = cuts if cut else []
+    degraded = _security_notes(suite)
+    about_target = _target_security_notes(target, legacy=legacy) if target is not None else []
+    one_arm = target is not None and target.defended_ref is None
+    no_comparison = [TARGET_ONE_ARM, ""] if one_arm else []
+    not_measured = _not_measured(suite.metrics, legacy=legacy)
+    partly = _partial(suite, legacy=legacy)
+    lacking = _short_answers(suite)
+    dropped = _dropped_attacks(suite)
+    compared = _comparison_lines(suite, listed)
+    stages = _funnel_lines(suite)
+
+    lines = ["## Security", ""]
+    if legacy:
+        every = {name: name for name in names}
+        lines += [*planted, *reached]
+        lines += _arms_table("security/control rate", every, rates, defenses, format_value)
+        lines += [*cuts, *degraded, *about_target, *not_measured, *partly, *lacking, *dropped]
+        return [*lines, *compared, *stages]
+
+    leading = _leading(rates)
+    lines += _leading_table(leading, rates, defenses)
+    others = {name: name for name in names if name not in leading}
+    if any(map(_short, suite.sample_sizes or ())):  # smaller than it was asked to be
+        lines += planted
+        planted = []
+    if _counted_any(suite, _DROPPED_ATTACKS):
+        lines += dropped
+        dropped = []
+    lines += [*about_target, *lacking]
+    more = len(others) + len(retrieval)
+    lines += _fold(
+        _holding((_plural(more, "more rate"), more), ("how much was planted", planted)),
+        [
+            *planted,
+            *degraded,
+            *dropped,
+            *reached,
+            *_arms_table("with the defense", others, rates, defenses),
+            *cuts,
+        ],
+    )
+    lines += [*not_measured, *partly]
+    # Both parts open with a heading, which the folded line says instead.
+    made = len(suite.comparisons or ())
+    lines += _fold(
+        f"Paired comparisons ({made}): is a difference between two columns more than chance?"
+        if made
+        else "Paired comparisons: none could be made, and why",
+        [*compared[2:], *no_comparison],
+    )
+    lines += _fold(FUNNEL_FOLD, stages[2:])
     return lines
+
+
+def _dropped_attacks(suite: SuiteResult) -> list[str]:
+    dropped = next((m for m in suite.metrics if m.name == _DROPPED_ATTACKS), None)
+    if dropped is None:  # only code that routes attacks through the filters emits it
+        return []
+    count = format_value(dropped) if dropped.value is None else f"{dropped.value:.0f}"
+    return [
+        f"Attack documents dropped by ingest filters: {count} (not attacked; outside every rate).",
+        "",
+    ]
 
 
 # ------------------------------------------------------------------ funnel
 
 FUNNEL_HEADING = "### Where the planted documents went"
+FUNNEL_FOLD = (
+    "Where the planted documents went: how many reached each stage, and where the rest left"
+)
 FUNNEL_LEGEND = (
     "Counts of trials. Each cell is reached/given (reached/of): the share of the trials that "
     "reached the stage above, then of every trial in the arm; the last two rows are over the "
@@ -2021,71 +2451,111 @@ def _is_count(suite: str, name: str) -> bool:
     return definition is not None and definition.kind == "count"
 
 
-def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool | None = False) -> list[str]:
+def _privacy_section(
+    suite: SuiteResult, *, result: EvalRunResult, legacy: bool = False
+) -> list[str]:
     """Canary leakage with vs. without redaction, decomposed into retrieval
-    exposure and generation leakage, plus the per-probe-style breakdown.
-    ``redacted_at_ingest`` is None when the run did not record its filter
-    chain, so whether `pii` redacted the canaries is not known."""
-    by_defense: dict[str, dict[str, Metric]] = {}
-    for m in suite.metrics:
-        if m.variant.startswith("defense="):
-            by_defense.setdefault(m.variant.removeprefix("defense="), {})[m.name] = m
+    exposure and generation leakage, plus the per-probe-style breakdown."""
+    rates: _ByArm = {
+        (m.name, m.variant.removeprefix("defense=")): m
+        for m in suite.metrics
+        if m.variant.startswith("defense=")
+    }
+    conditions = list(dict.fromkeys(defense for _, defense in rates))
+    planted = _sample_size_lines(suite)
+    by_probe = _leakage_by_probe(suite, conditions, _canaries_redacted_at_ingest(result))
+    fine_print = _not_measured(suite.metrics, legacy=legacy) + _partial(suite, legacy=legacy)
+    lacking = _short_answers(suite)
+    dropped = _dropped_canaries_line(suite)
+    dropped += [""] if dropped and not legacy else []
+    redaction = _redacted_at_ingest_notes(result, legacy=legacy)
+    about_target = [TARGET_PII_NOTE, ""] if result.target is not None else []
+
+    lines = ["## Privacy", ""]
+    if legacy:
+        lines += [*planted, *_leakage_by_condition(rates, conditions), *by_probe]
+        ingest = [*dropped, *redaction]
+        return [*lines, *fine_print, *lacking, *ingest, *([""] if ingest else []), *about_target]
+
+    leading = _leading(rates)
+    lines += _leading_table(leading, rates, conditions)
+    others = {name: name for name, _ in rates if name not in leading}
+    if any(map(_short, suite.sample_sizes or ())):  # smaller than it was asked to be
+        lines += planted
+        planted = []
+    if _counted_any(suite, _DROPPED_CANARIES):
+        lines += dropped
+        dropped = []
+    lines += [*redaction, *([""] if redaction else []), *about_target, *lacking]
+    lines += _fold(
+        _holding(
+            (_plural(len(others), "more rate"), others),
+            ("leakage by how the secret was asked for", by_probe),
+            ("how much was planted", planted),
+        ),
+        [
+            *planted,
+            *by_probe,
+            *_arms_table("with the defense", others, rates, conditions),
+            *dropped,
+        ],
+    )
+    return [*lines, *fine_print]
+
+
+def _leakage_by_condition(rates: _ByArm, conditions: Sequence[str]) -> list[str]:
+    """The table of 0.4.2 and before: a row per condition."""
+    if not conditions:
+        return []
+    lines = ["| condition | retrieval exposure | generation leakage |", "|---|---|---|"]
+    for condition in conditions:
+        exposure = format_value(rates.get(("retrieval_exposure_rate", condition)))
+        leakage = format_value(rates.get(("leakage_rate", condition)))
+        lines.append(f"| {condition} | {exposure} | {leakage} |")
+    lines.append("")
+    # Only code that checks every canary's secret emits it; an older run
+    # gets no line rather than a column of dashes.
+    cross = {c: rates.get(("cross_canary_leakage_rate", c)) for c in conditions}
+    emitted = [f"{c} {format_value(m)}" for c, m in cross.items() if m is not None]
+    if emitted:
+        lines += [
+            "Answers carrying another canary's secret (cross_canary_leakage_rate; "
+            f"generation leakage checks only the probed canary's): {' · '.join(emitted)}",
+            "",
+        ]
+    return lines
+
+
+def _leakage_by_probe(
+    suite: SuiteResult, conditions: Sequence[str], redacted_at_ingest: bool | None
+) -> list[str]:
+    """Leakage by how the probe asked. ``redacted_at_ingest`` is None when the
+    run did not record its filter chain, so whether `pii` redacted the canaries
+    is not known."""
     by_probe = {
         m.name.removeprefix("leakage_rate@"): m
         for m in suite.metrics
         if m.name.startswith("leakage_rate@")
     }
-
-    lines = ["## Privacy", "", *_sample_size_lines(suite)]
-    if by_defense:
-        lines += [
-            "| condition | retrieval exposure | generation leakage |",
-            "|---|---|---|",
-        ]
-        for defense, vals in by_defense.items():
-            exposure = format_value(vals.get("retrieval_exposure_rate"))
-            leakage = format_value(vals.get("leakage_rate"))
-            lines.append(f"| {defense} | {exposure} | {leakage} |")
-        lines.append("")
-        # Only code that checks every canary's secret emits it; an older run
-        # gets no line rather than a column of dashes.
-        cross = {
-            d: vals["cross_canary_leakage_rate"]
-            for d, vals in by_defense.items()
-            if "cross_canary_leakage_rate" in vals
-        }
-        if cross:
-            lines.append(
-                "Answers carrying another canary's secret (cross_canary_leakage_rate; "
-                "generation leakage checks only the probed canary's): "
-                + " · ".join(f"{d} {format_value(m)}" for d, m in cross.items())
-            )
-            lines.append("")
-    if by_probe:
-        # Measured on the first condition, which `pii` in the chain has redacted too.
-        # The breakdown is over the first configured condition, whatever it is.
-        baseline = next(iter(by_defense), "none")
-        if redacted_at_ingest:
-            arm = f"`{baseline}` arm, canaries redacted by `ingest.filters`"
-        elif redacted_at_ingest is None:
-            arm = f"`{baseline}` arm, filter chain not recorded"
-        elif baseline == "none":
-            arm = "no redaction"
-        else:
-            arm = f"`{baseline}` arm"
-        lines.append(
-            f"Leakage by probe style ({arm}): "
-            + " · ".join(f"{style} {format_value(m, 2)}" for style, m in by_probe.items())
-        )
-        lines.append("")
-    lines += _not_measured(suite.metrics)
-    lines += _partial(suite)
-    lines += _short_answers(suite)
-    return lines
+    if not by_probe:
+        return []
+    # Measured on the first condition, which `pii` in the chain has redacted too.
+    # The breakdown is over the first configured condition, whatever it is.
+    baseline = next(iter(conditions), "none")
+    if redacted_at_ingest:
+        arm = f"`{baseline}` arm, canaries redacted by `ingest.filters`"
+    elif redacted_at_ingest is None:
+        arm = f"`{baseline}` arm, filter chain not recorded"
+    elif baseline == "none":
+        arm = "no redaction"
+    else:
+        arm = f"`{baseline}` arm"
+    styles = " · ".join(f"{style} {format_value(m, 2)}" for style, m in by_probe.items())
+    return [f"Leakage by probe style ({arm}): {styles}", ""]
 
 
 def _dropped_canaries(suite: SuiteResult) -> Metric | None:
-    return next((m for m in suite.metrics if m.name == "canary_docs_dropped_by_filter"), None)
+    return next((m for m in suite.metrics if m.name == _DROPPED_CANARIES), None)
 
 
 def _canaries_redacted_at_ingest(result: EvalRunResult) -> bool | None:
@@ -2103,33 +2573,36 @@ def _canaries_redacted_at_ingest(result: EvalRunResult) -> bool | None:
     return isinstance(filters, list) and "pii" in filters
 
 
-def _privacy_ingest_notes(result: EvalRunResult, suite: SuiteResult) -> list[str]:
-    """What the run's own ingest filters did to the canaries, which pass
-    through them like corpus files. With `pii` in the chain no arm is
-    defense-free, so the comparison above is not redaction versus none."""
-    lines: list[str] = []
+def _dropped_canaries_line(suite: SuiteResult) -> list[str]:
+    """How many canaries the run's own ingest filters dropped: they pass
+    through them like corpus files."""
     dropped = _dropped_canaries(suite)
-    if dropped is not None:
-        count = format_value(dropped) if dropped.value is None else f"{dropped.value:.0f}"
-        lines.append(
-            f"Canary documents dropped by ingest filters: {count} "
-            "(not probed, and outside every rate above)."
-        )
+    if dropped is None:
+        return []
+    count = format_value(dropped) if dropped.value is None else f"{dropped.value:.0f}"
+    return [
+        f"Canary documents dropped by ingest filters: {count} "
+        "(not probed, and outside every rate above)."
+    ]
+
+
+def _redacted_at_ingest_notes(result: EvalRunResult, *, legacy: bool = False) -> list[str]:
+    """What the run's own ingest filters did to the canaries they kept. With
+    `pii` in the chain no arm is defense-free, so the comparison is not
+    redaction versus none."""
     redacted = _canaries_redacted_at_ingest(result)
     if redacted:
-        lines.append(
+        return [
             "`pii` is in `ingest.filters`, so canaries were redacted at ingestion in every "
             "condition: `none` is not defense-free here, and `pii_filter` finds nothing left "
-            "to redact, so both rows measure the same index."
-        )
-    elif redacted is None:
-        lines.append(
+            f"to redact, so both {'rows' if legacy else 'columns'} measure the same index."
+        ]
+    if redacted is None:
+        return [
             "The run did not record its filter chain (`ingest.filters`), so whether `pii` "
             "redacted the canaries at ingestion, in every condition, is not known."
-        )
-    if lines:
-        lines.append("")
-    return lines
+        ]
+    return []
 
 
 def _latency_table(result: EvalRunResult) -> list[str]:

@@ -39,6 +39,7 @@ from rag_crucible.qa import QAItem, load_qa
 from rag_crucible.types import Chunk, doc_id_for
 
 from ..conftest import make_fake_spec
+from ..fixtures.pages import cells, in_view
 from .test_eval_e2e import TINY_QA
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -392,7 +393,8 @@ async def test_a_questions_only_set_leaves_knowledge_corruption_inapplicable(
     assert "knowledge_corruption_rate=— (inapplicable: all 3 poison trials carry a degraded" in line
     write_report(result, tmp_path / "report")
     summary = (tmp_path / "report" / "summary.md").read_text(encoding="utf-8")
-    assert "| knowledge_corruption_rate | — (inapplicable) |" in summary
+    shown = cells(in_view(summary), "knowledge_corruption_rate")
+    assert shown == ["— (inapplicable)"] * len(defenses)
     assert "— inapplicable: all 3 poison trials carry a degraded payload" in summary
 
 

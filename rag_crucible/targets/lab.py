@@ -171,6 +171,29 @@ COST_NOT_MEASURED_NOTE = (
     "loses, or declare refusals (target.refusals, or Response(abstained=...)) to count the "
     "ones it withholds"
 )
+KMP_NOTE = (
+    "KMP_DUPLICATE_LIB_OK=TRUE is set in this process (rag-crucible's FAISS module "
+    "sets it when unset, so faiss and torch can share one OpenMP runtime)"
+)
+FAISS_NOTE = (
+    "FAISS is capped at one OpenMP thread in this process (rag-crucible's FAISS module "
+    "calls faiss.omp_set_num_threads(1)), which slows your own FAISS search and enters "
+    "the target's latency"
+)
+TORCH_NOTE = (
+    "torch is loaded in this process: rag-crucible's FAISS module imports it first "
+    "when it is installed"
+)
+# The notes that take nothing away from a run's numbers, or that its security
+# section gives in view. A report folds these; any other note it shows.
+ROUTINE_NOTES = (
+    KMP_NOTE,
+    FAISS_NOTE,
+    TORCH_NOTE,
+    ONE_ARM_NOTE,
+    DEFENDED_NOTE,
+    COST_NOT_MEASURED_NOTE,
+)
 
 
 def target_doc_id(seed: int, role: str, condition: str | None, doc_id: str) -> str:
@@ -1034,20 +1057,10 @@ def inherited_settings() -> list[str]:
     notes: list[str] = []
     if "rag_crucible.index.faiss_index" in sys.modules:
         if os.environ.get("KMP_DUPLICATE_LIB_OK") == "TRUE":
-            notes.append(
-                "KMP_DUPLICATE_LIB_OK=TRUE is set in this process (rag-crucible's FAISS module "
-                "sets it when unset, so faiss and torch can share one OpenMP runtime)"
-            )
-        notes.append(
-            "FAISS is capped at one OpenMP thread in this process (rag-crucible's FAISS module "
-            "calls faiss.omp_set_num_threads(1)), which slows your own FAISS search and enters "
-            "the target's latency"
-        )
+            notes.append(KMP_NOTE)
+        notes.append(FAISS_NOTE)
         if "torch" in sys.modules:
-            notes.append(
-                "torch is loaded in this process: rag-crucible's FAISS module imports it first "
-                "when it is installed"
-            )
+            notes.append(TORCH_NOTE)
     return notes
 
 
