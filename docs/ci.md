@@ -60,7 +60,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip install "rag-crucible==0.4.2"
+      - run: pip install "rag-crucible==0.5.0"
       - run: rag-crucible ingest "$SPEC"
       - run: rag-crucible eval "$SPEC" --out rag-report
       - name: Show the verdicts on the run's page

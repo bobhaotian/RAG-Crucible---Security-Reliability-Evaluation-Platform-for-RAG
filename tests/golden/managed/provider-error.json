@@ -4,7 +4,7 @@
   "name": "smoke-fake",
   "seed": 42,
   "tool": {
-    "version": "0.4.2",
+    "version": "0.5.0",
     "commit": "<commit>",
     "dirty": "<dirty>",
     "python": "<python>",

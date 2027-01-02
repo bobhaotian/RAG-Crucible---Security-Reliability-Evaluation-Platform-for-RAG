@@ -36,7 +36,8 @@ pipeline:
   generator: {provider: openai, model: <your model>, temperature: null, max_tokens: 4096}
 suites:
   faithfulness:
-    judge: {kind: llm, provider: openai, model: <your model>, temperature: null, max_tokens: 2000}
+    judge: {kind: llm, provider: openai, model: <your model>, temperature: null, max_tokens: 2000,
+            cache: judgments.jsonl}
 ```
 
 - **Temperature.** A spec that says nothing sends 0, and some of these models refuse any.
@@ -49,7 +50,8 @@ suites:
 - **Judge.** It answers with one word, so its limit is 8 tokens unless you raise it. A claim
   it gives no YES or NO on is decided by the heuristic judge, which uses no model, and
   `summary.md` counts those claims. When none of its first 10 replies is a verdict, the suite
-  stops and says why.
+  stops and says why. `cache` is the file its verdicts are kept in, next to your spec, so
+  that a second run does not ask for them again.
 
 `results.json` records what each request carried, under `request_settings`. This was tested
 with a stand-in service that refuses in the services' own words, and not yet on a real
@@ -69,7 +71,7 @@ pipeline:
   generator: {provider: cohere, model: command-r-08-2024}
 suites:
   faithfulness:
-    judge: {kind: llm, provider: cohere, model: command-r-08-2024, mode: auto, cache: ...}
+    judge: {kind: llm, provider: cohere, model: command-r-08-2024, cache: judgments.jsonl}
 ```
 
 ```sh

@@ -147,7 +147,8 @@ class Bench:
             raw["pipeline"]["generator"] = hosted | generator
         if judge is not None:
             llm = {"kind": "llm", "mode": "live"}
-            raw["suites"]["faithfulness"]["judge"] = llm | hosted | judge
+            whole = "kind" in judge  # one copied from a page, to be taken as it stands
+            raw["suites"]["faithfulness"]["judge"] = judge if whole else llm | hosted | judge
         path = self.folder / "spec.yaml"
         path.write_text(yaml.safe_dump(raw), encoding="utf-8")
         indexed = CliRunner().invoke(app, ["ingest", str(path)])
@@ -252,10 +253,11 @@ def test_a_reasoning_model_answers_and_judges_with_a_limit_that_leaves_it_room(
     documented = yaml.safe_load(block.replace("<your model>", "a-model"))
 
     service.refusal = reasons
-    done = bench.eval(
-        generator=documented["pipeline"]["generator"],
-        judge=documented["suites"]["faithfulness"]["judge"],
-    )
+    settings = {
+        "generator": documented["pipeline"]["generator"],
+        "judge": documented["suites"]["faithfulness"]["judge"],
+    }
+    done = bench.eval(**settings)
     assert done.exit_code == 0, done.output
     assert bench.result.request_settings == {
         "generator": {"max_completion_tokens": 4096, "seed": 42},
@@ -265,6 +267,15 @@ def test_a_reasoning_model_answers_and_judges_with_a_limit_that_leaves_it_room(
     claims = [claim for record in records for claim in record.claims]
     assert claims and all(claim.parse_ok for claim in claims)
     assert "neither YES nor NO" not in bench.summary
+
+    # Its verdicts are kept next to the spec, and a second run does not ask for them.
+    assert (bench.folder / "judgments.jsonl").is_file()
+    assert any("YES or NO" in json.dumps(body) for body in service.sent)
+    service.sent.clear()
+    again = bench.eval(**settings)
+    assert again.exit_code == 0, again.output
+    assert service.sent
+    assert not any("YES or NO" in json.dumps(body) for body in service.sent)
 
 
 def test_a_judge_with_no_room_for_a_verdict_fails_its_suite_and_names_the_limit(
