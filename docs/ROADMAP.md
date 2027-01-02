@@ -28,7 +28,7 @@ ahead of everything here.
 
 | Order | Work | Issue |
 |---:|---|---|
-| 1 | A first run people can trust, with the models they use now: a model that refuses `max_tokens` or a temperature runs, and the report opens with what got through. | [#118], [#120] |
+| 1 | A first run people can trust: the report opens with what got through. | [#120] |
 | 2 | The security of a RAG that is already running: the planted documents are written as files, and you load them into a test copy. | [#102] |
 | 3 | Who may read which document: can someone get an answer out of a page they may not open? | [#122] |
 | 4 | Deleted and replaced documents: does it still answer from the old version? | [#123] |
@@ -48,6 +48,7 @@ Open to anyone, at any time:
 | Tested examples for the frameworks, platforms and Python versions people use | [#87] |
 | A gate's result where the team looks: JUnit XML, SARIF and a GitHub Action | [#76] |
 | Your model's result in the defense comparison | [#121] |
+| One run on a reasoning model, to confirm the settings `docs/providers.md` gives for it | [#118] |
 | Running it as a service: a run that died, and the folders the API may read | [#88] |
 
 Planned, in no fixed place: a gate that compares a candidate with its baseline as pairs

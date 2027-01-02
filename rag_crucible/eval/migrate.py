@@ -432,6 +432,18 @@ def _migrate_22_to_23(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_23_to_24(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 23 → 24: a run records what its requests to a hosted model carried
+    (``request_settings``), and its spec may leave a temperature out.
+
+    Nothing to fill in: an older run did not record it, and reads it as ``None``.
+    The step only moves the version, so a build that reads up to 23 refuses a
+    result whose spec says ``temperature: null`` as written by a newer version,
+    rather than failing on a value it does not know.
+    """
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -457,6 +469,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     20: _migrate_20_to_21,
     21: _migrate_21_to_22,
     22: _migrate_22_to_23,
+    23: _migrate_23_to_24,
 }
 
 

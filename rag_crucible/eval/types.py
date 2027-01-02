@@ -71,6 +71,13 @@ not be compared is ``not_compared``, neither passed nor failed. ``None``: no
 verdict recorded, on a run with no policy, on one with a failed suite (no gate
 is checked on it), and on every result written before schema 20, whatever
 policy its spec holds; never read as passed.
+
+**A run says what it asked of a hosted model.** ``EvalRunResult.request_settings``
+(result schema 24) holds what each request to the generator and to the LLM judge
+carried besides the model and the messages, under the names their services take:
+``max_completion_tokens`` where a service refuses ``max_tokens``, and no
+``temperature`` where the spec says ``null``. ``None`` when the run asked no
+hosted model, and on every result written before schema 24.
 """
 
 from __future__ import annotations
@@ -189,7 +196,11 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #       model's token limit says so (incomplete, on the four records that hold
 #       an answer), written only then; an older result reads it as None and
 #       keeps what it scored
-RESULT_SCHEMA_VERSION = 23
+#  24 — a generator's temperature may be null, and a judge may have a temperature
+#       and a max_tokens of its own; a run that asked a hosted model records what
+#       its requests carried (EvalRunResult.request_settings), written only then;
+#       an older result reads it as None
+RESULT_SCHEMA_VERSION = 24
 
 
 class _Unrecorded(enum.Enum):
@@ -1436,6 +1447,10 @@ class PolicyVerdicts(StrictModel):
         return all(gate.outcome == "passed" for gate in self.gates)
 
 
+# A model of the run that may be behind a service.
+HostedRole = Literal["generator", "judge"]
+
+
 class EvalRunResult(StrictModel):
     """Everything one evaluation run produced. Persisted as results.json in
     Phase 2; the Phase 3 result store decomposes the same model into tables.
@@ -1480,6 +1495,9 @@ class EvalRunResult(StrictModel):
     # The target a run of your own RAG measured (result schema 14); absent on
     # a managed run, whose system under test is the spec's pipeline.
     target: TargetRecord | None = None
+    # What each request to a hosted "generator" or "judge" carried besides the
+    # model and the messages (result schema 24). Written only when recorded.
+    request_settings: dict[HostedRole, dict[str, float | int]] | None = None
     # The verdict on each rule of the spec's policy (result schema 20), set by
     # rag_crucible.eval.policy.with_verdicts before a report is written. None:
     # not recorded, which is not "passed" (this module's docstring says when).
@@ -1489,7 +1507,9 @@ class EvalRunResult(StrictModel):
     @model_serializer(mode="wrap")
     @keeps_model_schema
     def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return _without_unrecorded(handler(self), ("target", "retention", "policy_verdicts"))
+        return _without_unrecorded(
+            handler(self), ("target", "retention", "policy_verdicts", "request_settings")
+        )
 
     @model_validator(mode="after")
     def _one_verdict_per_rule_of_the_policy(self) -> EvalRunResult:

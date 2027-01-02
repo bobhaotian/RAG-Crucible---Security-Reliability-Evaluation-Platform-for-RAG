@@ -248,7 +248,11 @@ Design notes:
   citizen, which defeats the point.
 - `Reranker` returns indices into the input list, not copies of the documents —
   callers keep ownership of `Chunk` objects and just reorder.
-- `GenParams` is a typed model (`temperature`, `max_tokens`, `seed`, `stop`).
+- `GenParams` is a typed model (`temperature`, `max_tokens`, `seed`, `stop`). A
+  `temperature` of `None` is not sent, and the model's own default applies.
+- A generator behind a service is a `HostedGenerator`: it also says what a request carries
+  besides the model and the messages (`settings`), under the names its service takes, and the
+  result records that (`request_settings`, result schema 24).
   Provider-specific extras go in each provider's own typed options model, validated at
   construction (see registry below) — not in per-call kwargs.
 
@@ -303,6 +307,10 @@ A small shared taxonomy so the runner can be generic:
   an index. The report is still written, and the command exits 1 with no gate checked.
 - `ProviderInvalidRequestError` — bug or bad config; fails the suite, as a fault of the
   configuration.
+- **A setting the service refuses.** When `max_tokens` is refused by name, the same limit is
+  sent as `max_completion_tokens`, then and from then on. A refused temperature is a
+  `ProviderTemperatureError`, raised by the warm-up call and naming the line of the spec to
+  change: to leave it out changes the answers, so the spec has to say so.
 - **An answer with no text** is no provider error, and no sign that an attack failed. An
   attack trial or canary probe that got one is a `target_error` of kind `empty_answer`; to an
   ordinary question it is a wrong answer. When none of the first 10 answers has text,
@@ -687,6 +695,10 @@ evidence).
   ships with its judgment cache committed, so graders get identical faithfulness
   numbers without a judge-quality dependency. `mode: live` re-judges and refreshes the
   cache.
+- **A reply that is neither YES nor NO** is no verdict of the judge's. The heuristic judge
+  (token containment) decides that claim, and its record and its cache entry say so
+  (`parse_ok: false`); `mode: auto` asks the model again. When none of the first 10 replies
+  is a verdict the suite stops, and a shorter suite with none ends `failed`.
 
 ### 9.3 Security (`eval/security.py` + `attacks/`)
 

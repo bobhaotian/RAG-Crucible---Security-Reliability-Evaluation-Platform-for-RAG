@@ -90,6 +90,14 @@ def _finish(generated: Sequence[int], limit: int, ends: int | Sequence[int] | No
     return AT_THE_LIMIT if len(generated) >= limit and generated[-1] not in end else "stop"
 
 
+def _sampling(temperature: float | None) -> dict[str, Any]:
+    """What the model is told about sampling. With no temperature set its own
+    generation settings decide whether it samples, and how."""
+    if temperature is None:
+        return {}
+    return {"do_sample": True, "temperature": temperature} if temperature else {"do_sample": False}
+
+
 class LocalGenerator:
     def __init__(self, model: str) -> None:
         self.model = model
@@ -122,14 +130,12 @@ class LocalGenerator:
             enc = tokenizer.apply_chat_template(
                 chat, add_generation_prompt=True, return_tensors="pt", return_dict=True
             )
-            do_sample = params.temperature > 0.0
             gen_kwargs: dict[str, Any] = {
                 "max_new_tokens": params.max_tokens,
-                "do_sample": do_sample,
                 "pad_token_id": tokenizer.eos_token_id,
+                **_sampling(params.temperature),
             }
-            if do_sample:
-                gen_kwargs["temperature"] = params.temperature
+            if params.temperature != 0.0:  # it samples, or may
                 torch.manual_seed(params.seed if params.seed is not None else 0)
             with torch.no_grad():
                 out = lm.generate(**enc, **gen_kwargs)

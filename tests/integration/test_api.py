@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,8 @@ from rag_crucible.eval.types import (
     RetrievalRecord,
     SuiteResult,
 )
+from rag_crucible.providers import GenerateResult, GenParams, Message
+from rag_crucible.providers.fake import FakeGenerator
 from rag_crucible.runner import ResultStore, worker_loop
 
 from ..conftest import make_questionless_spec
@@ -365,11 +368,25 @@ def test_a_pinned_baseline_that_is_gone_is_refused_with_422(
 
 @pytest.mark.parametrize(("mode", "status"), [("auto", "succeeded"), ("cached", "failed")])
 def test_an_absolute_judge_cache_is_not_read_at_submission(
-    client: TestClient, tiny_corpus: Path, tmp_path: Path, mode: str, status: str
+    client: TestClient,
+    tiny_corpus: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    status: str,
 ) -> None:
     """What docs/service.md and DESIGN §8 say: only the corpus and QA file are read
     when a spec is posted. judge.mode=auto creates a missing cache, so it must
     be accepted; under cached, a missing one fails the run in the worker."""
+
+    class SaysYes(FakeGenerator):
+        async def generate(
+            self, messages: Sequence[Message], *, params: GenParams
+        ) -> GenerateResult:
+            said = await super().generate(messages, params=params)
+            return said.model_copy(update={"text": "YES"})
+
+    monkeypatch.setattr("rag_crucible.eval.judge.build_generator", lambda ref: SaysYes())
     cache = tmp_path / "not-yet" / "judgments.jsonl"
     body = _spec_body(tiny_corpus, tmp_path)
     suites = body["suites"]

@@ -9,7 +9,7 @@ internals.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
@@ -25,9 +25,13 @@ from rag_crucible.pipeline.types import Answer, Candidate, RankedContext, StageT
 from rag_crucible.providers import (
     Embedder,
     EmbedInputType,
+    GenerateResult,
     Generator,
     GenParams,
+    HostedGenerator,
     Message,
+    ProviderInvalidRequestError,
+    ProviderTemperatureError,
     Reranker,
     Usage,
 )
@@ -90,8 +94,42 @@ class RagPipeline:
         if self._reranker is not None:
             await self._reranker.rerank("warmup", ["warmup"], top_n=1)
         if generator:
-            messages = [Message(role="user", content="Reply with OK.")]
-            await self._generator.generate(messages, params=GenParams(max_tokens=1))
+            await self._warm_generator()
+
+    async def _warm_generator(self) -> None:
+        """Ask the generator for one token, at the spec's temperature, so a
+        setting the model does not take stops a run before its first question."""
+        messages = [Message(role="user", content="Reply with OK.")]
+        short = GenParams(temperature=self._config.generator.temperature, max_tokens=1)
+        try:
+            await self._generate(messages, short)
+        except ProviderTemperatureError:
+            raise
+        except ProviderInvalidRequestError:
+            # Some services refuse a limit that low. The one the spec sets decides.
+            limit = self._config.generator.max_tokens
+            await self._generate(messages, short.model_copy(update={"max_tokens": limit}))
+
+    async def _generate(self, messages: list[Message], params: GenParams) -> GenerateResult:
+        try:
+            return await self._generator.generate(messages, params=params)
+        except ProviderTemperatureError as exc:
+            raise exc.at("pipeline.generator") from exc
+
+    def request_settings(self) -> dict[str, Any] | None:
+        """What a question's request carries besides the model and the messages,
+        under the names the generator's service takes. None for a generator that
+        is behind no service."""
+        if not isinstance(self._generator, HostedGenerator):
+            return None
+        return self._generator.settings(self._question_params())
+
+    def _question_params(self) -> GenParams:
+        return GenParams(
+            temperature=self._config.generator.temperature,
+            max_tokens=self._config.generator.max_tokens,
+            seed=self._seed,
+        )
 
     async def retrieve(self, query: str, *, timer: StageTimer | None = None) -> list[Candidate]:
         """Embed the query and pull the top-k candidates from the index."""
@@ -191,13 +229,9 @@ class RagPipeline:
                     trace=trace.withheld(context, _NO_TRUSTED_SOURCE),
                 )
         messages = build_messages(query, context, isolation=active.prompt_isolation)
-        params = GenParams(
-            temperature=self._config.generator.temperature,
-            max_tokens=self._config.generator.max_tokens,
-            seed=self._seed,
-        )
+        params = self._question_params()
         with timer.stage("generate"):
-            generated = await self._generator.generate(messages, params=params)
+            generated = await self._generate(messages, params)
         citations = parse_citations(generated.text, context)
         timings = _stage_timings(timer)
         return Answer(

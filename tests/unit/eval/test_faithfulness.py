@@ -326,6 +326,7 @@ class _FakeAskPipeline:
 
 class _FakeJudge:
     name = "fake-judge"
+    no_verdict = None
 
     def __init__(self, fail_on_call: set[int] | None = None) -> None:
         self.fail_on_call = fail_on_call or set()
@@ -519,3 +520,27 @@ async def test_a_cached_judgment_does_not_reset_the_judge_breaker() -> None:
     assert result.status == "failed"
     assert result.error is not None and "judge circuit breaker tripped after 10" in result.error
     assert len(pipeline.calls) == 10
+
+
+async def test_a_suite_whose_judge_gave_no_verdict_of_its_own_fails_and_keeps_its_answers() -> None:
+    """Fewer replies than stop it, and not one YES or NO: every verdict here is
+    the heuristic judge's, so none of the rates is the judge's."""
+
+    class _Silent(_FakeJudge):
+        no_verdict = "none of the judge's 3 replies was YES or NO: why"  # type: ignore[assignment]
+
+        async def supports(self, claim: str, context: str) -> JudgeVerdict:
+            return JudgeVerdict(supported=True, parse_ok=False, cached=False)
+
+    items = [QAItem(qid=f"q{i}", question=f"q{i}", answer="14 hours") for i in range(3)]
+    result = await run_faithfulness_suite(
+        _FakeAskPipeline({}),  # type: ignore[arg-type]
+        items,
+        _faithfulness_config(3),
+        _Silent(),
+        seed=1,
+        collector=TimingCollector(),
+    )
+    assert (result.status, result.error) == ("failed", _Silent.no_verdict)
+    records = [r for r in result.records if isinstance(r, FaithfulnessRecord)]
+    assert len(records) == 3 and not any(c.parse_ok for r in records for c in r.claims)

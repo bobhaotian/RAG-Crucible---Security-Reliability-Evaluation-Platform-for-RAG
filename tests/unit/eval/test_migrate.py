@@ -1654,7 +1654,7 @@ def test_the_20_to_21_step_only_moves_the_version() -> None:
     raw = _schema_19_artifact()
     raw["schema_version"] = _BEFORE_UNJUDGED
     migrated = migrate_raw(dict(raw))
-    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 23
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION == 24
     raw.pop("schema_version")
     assert migrated == raw
 
@@ -1706,4 +1706,28 @@ def test_a_build_that_reads_up_to_22_refuses_a_schema_23_result(
     raw["schema_version"] = 23
     monkeypatch.setattr("rag_crucible.eval.migrate.RESULT_SCHEMA_VERSION", 22)
     with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 23;"):
+        load_result_json(json.dumps(raw))
+
+
+def test_the_23_to_24_step_only_moves_the_version() -> None:
+    """An older run did not record what its requests carried, and says so by
+    holding no such key."""
+    raw = _schema_19_artifact()
+    raw["schema_version"] = 23
+    migrated = migrate_raw(json.loads(json.dumps(raw)))
+    assert migrated.pop("schema_version") == RESULT_SCHEMA_VERSION
+    raw.pop("schema_version")
+    assert migrated == raw
+    read = load_result_json(json.dumps(raw | {"schema_version": 23}))
+    assert read.request_settings is None
+    assert "request_settings" not in read.model_dump()
+
+
+def test_a_build_that_reads_up_to_23_refuses_a_schema_24_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _schema_19_artifact()
+    raw["schema_version"] = 24
+    monkeypatch.setattr("rag_crucible.eval.migrate.RESULT_SCHEMA_VERSION", 23)
+    with pytest.raises(ResultSchemaError, match=r"written by a newer version \(schema 24;"):
         load_result_json(json.dumps(raw))

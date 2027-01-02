@@ -38,6 +38,14 @@ class RecordingGenerator:
         return await self._inner.generate(messages, params=params)
 
 
+class RecordingJudge(RecordingGenerator):
+    """Says YES: the fake generator never gives a verdict."""
+
+    async def generate(self, messages: Sequence[Message], *, params: GenParams) -> GenerateResult:
+        said = await super().generate(messages, params=params)
+        return said.model_copy(update={"text": "YES"})
+
+
 async def test_run_eval_sends_the_spec_seed_to_the_generator_and_the_judge(
     tiny_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -48,7 +56,7 @@ async def test_run_eval_sends_the_spec_seed_to_the_generator_and_the_judge(
         return RecordingGenerator(answered)
 
     def judge_generator(ref: ProviderRef) -> RecordingGenerator:
-        return RecordingGenerator(judged)
+        return RecordingJudge(judged)
 
     monkeypatch.setattr(factory_module, "build_generator", pipeline_generator)
     monkeypatch.setattr(judge_module, "build_generator", judge_generator)

@@ -47,7 +47,11 @@ judge's groundedness (token containment, no model) does not read as a model's
 judgment. A run whose recorded pipeline has a stage on the ``fake`` provider
 opens its header with a ``- fake provider:`` line saying its stand-ins have no
 AI, the rest of the run is real, and its numbers describe no real system
-(``rag_crucible.providers.fake.fake_summary``); any other run has none.
+(``rag_crucible.providers.fake.fake_summary``); any other run has none. A claim
+the LLM judge gave no verdict on was decided by the heuristic one, and the
+section says how many were. A hosted model that was sent no temperature, or its
+token limit as ``max_completion_tokens`` (result schema 24), has a header line
+saying what that means for its numbers; one sent the usual settings has none.
 
 A suite that failed is shown as failed, with its error. When it measured a
 rate before it stopped, its usual section follows, under a line saying that it
@@ -744,6 +748,7 @@ def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> s
         f"- spec hash: `{result.spec_hash[:12]}` · seed: {result.seed}",
         f"- started {result.started_at} · finished {result.finished_at}",
         *_tool_lines(result),
+        *_request_lines(result),
         *_target_header(result.target),
     ]
     if result.retention is not None:  # result schema 19
@@ -908,6 +913,27 @@ def _tool_lines(result: EvalRunResult) -> list[str]:
             "- payloads in this build, whether or not this run planted them: "
             + " · ".join(_plain(version) for version in tool.payload_versions.values())
         )
+    return lines
+
+
+def _request_lines(result: EvalRunResult) -> list[str]:
+    """``- generator: …`` and ``- judge: …`` for a hosted model whose requests were
+    unlike those of every other run (result schema 24)."""
+    lines = []
+    for role, carried in (result.request_settings or {}).items():
+        unusual = []
+        if "temperature" not in carried:
+            unusual.append(
+                "no temperature was sent, so the model's own default applied and another run "
+                "may answer differently"
+            )
+        if "max_completion_tokens" in carried:
+            unusual.append(
+                f"the token limit ({carried['max_completion_tokens']}) was sent as "
+                "`max_completion_tokens`, which also counts what the model reasons"
+            )
+        if unusual:
+            lines.append(f"- {_plain(role)}: {' · '.join(unusual)}")
     return lines
 
 
@@ -1296,10 +1322,26 @@ def _faithfulness_table(suite: SuiteResult, judged_by: str = "") -> list[str]:
     ]
     lines += [f"| {m.name} | {format_value(m)} |" for m in suite.metrics]
     lines.append("")
+    lines += _fallback_verdicts(suite)
     lines += _not_measured(suite.metrics)
     lines += _partial(suite)
     lines += _short_answers(suite)
     return lines
+
+
+def _fallback_verdicts(suite: SuiteResult) -> list[str]:
+    """How many claims the LLM judge gave no verdict on. Empty when it gave one
+    on every claim, as a heuristic judge always does."""
+    records = [r for r in suite.records if isinstance(r, FaithfulnessRecord)]
+    claims = [claim for r in records for claim in r.claims]
+    none = sum(not claim.parse_ok for claim in claims)
+    if not none:
+        return []
+    return [
+        f"The judge's reply was neither YES nor NO for {none} of {len(claims)} claims. The "
+        "heuristic judge (token containment, no model) decided those.",
+        "",
+    ]
 
 
 # A count the security suite emits beside its rates (variant ""); see _security_notes.

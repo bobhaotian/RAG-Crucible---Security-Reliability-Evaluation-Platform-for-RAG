@@ -6,6 +6,11 @@ Ollama, LM Studio, …) by pointing ``OPENAI_BASE_URL`` at it. There is no
 standard rerank endpoint, so the registry raises ``CapabilityNotSupported``
 for the rerank stage rather than pretending — the fix is one YAML line.
 
+Models behind this API do not all take the same settings. The token limit goes as
+``max_tokens``, which every compatible server knows, until the service refuses it
+by name, as OpenAI's reasoning models do; then it goes as ``max_completion_tokens``.
+A temperature the service refuses is an error that says how to leave it out.
+
 The httpx transport is injectable so request/response translation is tested
 without network; the registry builds a real client from ``OPENAI_API_KEY`` /
 ``OPENAI_BASE_URL``.
@@ -13,12 +18,15 @@ without network; the registry builds a real client from ``OPENAI_API_KEY`` /
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from rag_crucible.extras import install_hint
 from rag_crucible.providers.base import (
+    AT_THE_LIMIT,
     EmbedInputType,
     EmbedResult,
     GenerateResult,
@@ -33,6 +41,7 @@ from rag_crucible.providers.errors import (
     ProviderError,
     ProviderInvalidRequestError,
     ProviderRateLimitError,
+    ProviderTemperatureError,
     ProviderTransientError,
 )
 from rag_crucible.providers.retry import with_retries
@@ -93,6 +102,40 @@ def _translate_status(status: int, body: str) -> ProviderError:
     return exc
 
 
+_MAX_TOKENS, _MAX_COMPLETION_TOKENS = "max_tokens", "max_completion_tokens"
+# How services word what they refuse. OpenAI: "Unsupported parameter: 'max_tokens'
+# is not supported with this model. Use 'max_completion_tokens' instead." Only the
+# name counts: after "Invalid max_tokens value" the other name could be ignored,
+# and the request go out with no limit at all.
+_REFUSES_MAX_TOKENS = re.compile(
+    r"\bmax_tokens\W+is (?:not supported|unsupported|deprecated)\b", re.IGNORECASE
+)
+# OpenAI: "'temperature' is not supported with this model" and "'temperature' does
+# not support 0.0 with this model". Claude models: "`temperature` is deprecated for
+# this model". Kimi models: "invalid temperature: only 1 is allowed for this model".
+# LiteLLM: "O-series models don't support temperature=0.0".
+_REFUSES_TEMPERATURE = re.compile(
+    r"\btemperature\W+(?:is (?:not supported|unsupported|deprecated)|does not support)\b"
+    r"|(?:\binvalid|\bnot support|n't support)\W+temperature\b",
+    re.IGNORECASE,
+)
+# What OpenAI's reasoning models answer, as a 400, when the limit leaves them no
+# room for a word. Others return an empty answer that stopped at the limit.
+_NO_ROOM = re.compile(
+    r"could not finish the message because max_tokens or model output limit was reached",
+    re.IGNORECASE,
+)
+
+
+def _wording(body: str | None) -> str:
+    """An error body to look for those words in. A JSON one is read first, since
+    some gateways write its quotes as escapes (``\\u0027``)."""
+    try:
+        return json.dumps(json.loads(body or ""), ensure_ascii=False)
+    except ValueError:
+        return body or ""
+
+
 class _OpenAIBase:
     def __init__(
         self,
@@ -144,18 +187,44 @@ class OpenAIEmbedder(_OpenAIBase):
 
 
 class OpenAIGenerator(_OpenAIBase):
+    # What this service takes the token limit as; changed once it refuses the first.
+    _limit = _MAX_TOKENS
+
+    def settings(self, params: GenParams) -> dict[str, Any]:
+        settings: dict[str, Any] = {}
+        if params.temperature is not None:
+            settings["temperature"] = params.temperature
+        settings[self._limit] = params.max_tokens
+        if params.seed is not None:
+            settings["seed"] = params.seed  # best-effort determinism, per the API
+        if params.stop:
+            settings["stop"] = list(params.stop)
+        return settings
+
     async def generate(self, messages: Sequence[Message], *, params: GenParams) -> GenerateResult:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
-            "temperature": params.temperature,
-            "max_tokens": params.max_tokens,
+            **self.settings(params),
         }
-        if params.seed is not None:
-            payload["seed"] = params.seed  # best-effort determinism, per the API
-        if params.stop:
-            payload["stop"] = list(params.stop)
-        data = await self._post("/chat/completions", payload)
+        try:
+            data = await self._post("/chat/completions", payload)
+        except ProviderInvalidRequestError as exc:
+            said = _wording(exc.body)
+            if _MAX_TOKENS in payload and _REFUSES_MAX_TOKENS.search(said):
+                self._limit = _MAX_COMPLETION_TOKENS
+                return await self.generate(messages, params=params)
+            if params.temperature is not None and _REFUSES_TEMPERATURE.search(said):
+                raise ProviderTemperatureError(self.model, params.temperature, exc) from exc
+            if _NO_ROOM.search(said):
+                usage = Usage(
+                    input_tokens=sum(estimate_tokens(m.content) for m in messages),
+                    output_tokens=params.max_tokens,
+                )
+                return GenerateResult(
+                    text="", model=self.model, finish_reason=AT_THE_LIMIT, usage=usage
+                )
+            raise
         choice = data["choices"][0]
         text = str(choice["message"]["content"] or "").strip()
         usage_data = data.get("usage", {})

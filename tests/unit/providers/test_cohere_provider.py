@@ -124,6 +124,25 @@ class _StatusError(Exception):
         super().__init__(f"http {status_code}")
 
 
+async def test_generate_passes_the_temperature_and_omits_it_when_there_is_none() -> None:
+    client = FakeCohereClient()
+    generator = CohereGenerator("command-r-08-2024", client=client)
+    messages = [Message(role="user", content="hi")]
+
+    await generator.generate(messages, params=GenParams(max_tokens=64))
+    assert client.calls["chat"] == {
+        "model": "command-r-08-2024",
+        "messages": [{"role": "user", "content": "hi"}],
+        "temperature": 0.0,
+        "max_tokens": 64,
+    }
+
+    params = GenParams(temperature=None, max_tokens=64)
+    await generator.generate(messages, params=params)
+    assert "temperature" not in client.calls["chat"]
+    assert generator.settings(params) == {"max_tokens": 64}
+
+
 async def test_generate_passes_the_seed_and_omits_it_when_unset() -> None:
     client = FakeCohereClient()
     generator = CohereGenerator("command-r-08-2024", client=client)

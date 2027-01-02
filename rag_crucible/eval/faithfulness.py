@@ -164,9 +164,12 @@ async def run_faithfulness_suite(
     metrics = _aggregate(
         records, ask_errors=ask_errors, judge_errors=judge_errors, gradable_ids=gradable_ids
     )
-    # A breaker stopped the suite, none of its answers had any text, or every
-    # call failed: it fails, and keeps what it recorded.
-    stopped = ask_breaker.message or judge_breaker.message or ask_breaker.silence
+    # A breaker stopped the suite, none of its answers had any text, no verdict
+    # was the judge's own, or every call failed: it fails, and keeps what it
+    # recorded.
+    stopped = (
+        ask_breaker.message or judge_breaker.message or ask_breaker.silence or judge.no_verdict
+    )
     all_ask_failed = bool(ask_errors) and not records
     error = stopped or (ask_errors[0].message if all_ask_failed else None)
     status: Literal["succeeded", "failed"] = "succeeded" if error is None else "failed"
@@ -319,7 +322,11 @@ async def _run_external(
     gradable_ids = {item.qid for item in sample if item.answer is not None}
     metrics = _aggregate_external(answered, errors, gradable_ids)
     return SuiteResult(
-        suite=SUITE, metrics=tuple(metrics), records=(*(r for r, _ in answered), *errors)
+        suite=SUITE,
+        status="succeeded" if judge.no_verdict is None else "failed",
+        error=judge.no_verdict,
+        metrics=tuple(metrics),
+        records=(*(r for r, _ in answered), *errors),
     )
 
 

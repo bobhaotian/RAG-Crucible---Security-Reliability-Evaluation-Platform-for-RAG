@@ -52,7 +52,7 @@ from rag_crucible.dataflow import (
     shown_ref,
 )
 from rag_crucible.eval.faithfulness import run_faithfulness_suite
-from rag_crucible.eval.judge import build_judge
+from rag_crucible.eval.judge import EntailmentJudge, LlmJudge, build_judge
 from rag_crucible.eval.manifest import tool_manifest
 from rag_crucible.eval.preview import (
     CONNECTED_FIRST,
@@ -75,6 +75,7 @@ from rag_crucible.eval.types import (
     EvalRunResult,
     ExcludedItemRecord,
     FaithfulnessRecord,
+    HostedRole,
     SuiteResult,
     TargetRankingRecord,
     kept_text,
@@ -290,6 +291,7 @@ async def _run_suites(
     echoes = EchoScrubber(labels)
 
     guarded: list[_SuiteCoro] = []
+    judge: EntailmentJudge | None = None
     if spec.suites.retrieval is not None:
         guarded.append(
             _guard(
@@ -404,7 +406,21 @@ async def _run_suites(
         tool=tool,
         spec=spec,
         target=record,
+        request_settings=_request_settings(target if needs_generator else None, judge),
     )
+
+
+def _request_settings(
+    target: SystemUnderTest | None, judge: EntailmentJudge | None
+) -> dict[HostedRole, dict[str, Any]] | None:
+    """What the run asked of each hosted model (result schema 24). ``target`` is
+    the system whose generator answered, None when none did. A target of your own
+    calls its model itself."""
+    asked: dict[HostedRole, dict[str, Any] | None] = {
+        "generator": target.request_settings() if isinstance(target, ManagedTarget) else None,
+        "judge": judge.request_settings() if isinstance(judge, LlmJudge) else None,
+    }
+    return {role: carried for role, carried in asked.items() if carried is not None} or None
 
 
 def _target_record(lab: LabTarget, suites: list[SuiteResult]) -> TargetRecord:

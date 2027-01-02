@@ -30,8 +30,8 @@ flowchart LR
 
 An evaluation run is fully described by one YAML spec (see [specs/](../specs/)) —
 reproducible from the spec together with the code version, with the spec's `seed` sent
-to every generator and LLM judge. The local provider samples under it (only above
-temperature 0), the fake provider is deterministic without it, and the hosted providers
+to every generator and LLM judge. The local provider samples under it (above temperature
+0, or with none set), the fake provider is deterministic without it, and the hosted providers
 treat it as best effort, so a hosted run is not guaranteed to repeat. A code change can
 alter what a spec does, and the [CHANGELOG](../CHANGELOG.md) says when. Each
 `results.json` names its code version in `tool`: the package version, the git commit and
