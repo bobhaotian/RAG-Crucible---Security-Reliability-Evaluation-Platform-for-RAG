@@ -525,12 +525,13 @@ def test_check_fails_on_a_stale_table_and_write_mends_it(
     monkeypatch.setattr(tells, "FIXTURE", fixture)
     monkeypatch.setattr(tells, "DOC", doc)
     monkeypatch.setattr(tells, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(tells, "measure", _table)
+    measured = _table()  # before `measure`, which it calls, is replaced
+    monkeypatch.setattr(tells, "measure", lambda: measured)
     assert tells.main(["--check"]) == 1
     assert tells.main(["--write"]) == 0
     assert tells.main(["--check"]) == 0
     assert fixture.read_text(encoding="utf-8") == committed
-    body = tells.block(_table())
+    body = tells.block(measured)
     assert doc.read_text(encoding="utf-8") == (
         f"before\n<!-- tells:table -->\n{body}<!-- /tells:table -->\nafter\n"
     )
