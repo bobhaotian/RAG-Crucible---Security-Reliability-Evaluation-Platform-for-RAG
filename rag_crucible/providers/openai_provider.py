@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 
 from rag_crucible.extras import install_hint
 from rag_crucible.providers.base import (
@@ -143,19 +143,81 @@ class OpenAIEmbedder(_OpenAIBase):
         return EmbedResult(vectors=vectors, model=self.model, dim=dim, usage=usage)
 
 
+def _refuses_max_tokens(exc: ProviderInvalidRequestError) -> bool:
+    text = (exc.body or str(exc)).lower()
+    return "max_tokens" in text and (
+        "max_completion_tokens" in text or "unsupported" in text or "not supported" in text
+    )
+
+
+def _refuses_temperature(exc: ProviderInvalidRequestError) -> bool:
+    text = (exc.body or str(exc)).lower()
+    return "temperature" in text and (
+        "unsupported" in text or "not support" in text or "only the default" in text
+    )
+
+
 class OpenAIGenerator(_OpenAIBase):
+    def __init__(
+        self,
+        model: str,
+        *,
+        client: Any = None,
+        api_key_env: str = DEFAULT_API_KEY_ENV,
+        base_url: str | None = None,
+        timeout_s: float = 60.0,
+    ):
+        super().__init__(
+            model,
+            client=client,
+            api_key_env=api_key_env,
+            base_url=base_url,
+            timeout_s=timeout_s,
+        )
+        self._token_limit_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
+
     async def generate(self, messages: Sequence[Message], *, params: GenParams) -> GenerateResult:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
-            "temperature": params.temperature,
-            "max_tokens": params.max_tokens,
+            self._token_limit_param: params.max_tokens,
         }
+        if params.temperature is not None:
+            payload["temperature"] = params.temperature
         if params.seed is not None:
             payload["seed"] = params.seed  # best-effort determinism, per the API
         if params.stop:
             payload["stop"] = list(params.stop)
-        data = await self._post("/chat/completions", payload)
+        try:
+            data = await self._post("/chat/completions", payload)
+        except ProviderInvalidRequestError as exc:
+            if self._token_limit_param == "max_tokens" and _refuses_max_tokens(exc):
+                # Switch once and keep using max_completion_tokens on later calls.
+                self._token_limit_param = "max_completion_tokens"
+                payload.pop("max_tokens", None)
+                payload["max_completion_tokens"] = params.max_tokens
+                try:
+                    data = await self._post("/chat/completions", payload)
+                except ProviderInvalidRequestError as retry_exc:
+                    if params.temperature is not None and _refuses_temperature(retry_exc):
+                        hint = (
+                            f"{retry_exc} — set pipeline.generator.temperature: null "
+                            "in the spec to omit temperature and use the model's default"
+                        )
+                        guided = ProviderInvalidRequestError(hint)
+                        guided.head, guided.body = retry_exc.head, retry_exc.body
+                        raise guided from retry_exc
+                    raise
+            elif params.temperature is not None and _refuses_temperature(exc):
+                hint = (
+                    f"{exc} — set pipeline.generator.temperature: null "
+                    "in the spec to omit temperature and use the model's default"
+                )
+                guided = ProviderInvalidRequestError(hint)
+                guided.head, guided.body = exc.head, exc.body
+                raise guided from exc
+            else:
+                raise
         choice = data["choices"][0]
         text = str(choice["message"]["content"] or "").strip()
         usage_data = data.get("usage", {})

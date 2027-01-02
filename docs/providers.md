@@ -27,6 +27,22 @@ pipeline:
   generator: {provider: openai, model: <your model>, max_tokens: 4096}
 ```
 
+For OpenAI-compatible reasoning models that reject `max_tokens`, the `openai` provider switches
+to `max_completion_tokens` once the server refuses `max_tokens` and keeps sending it for the rest
+of the run. Servers that only know `max_tokens` continue receiving `max_tokens`.
+
+If a model refuses `temperature`, it is never dropped silently (since the model's default changes
+its answers): the error names the setting to change. Set `temperature: null` to omit it:
+
+```yaml
+pipeline:
+  generator:
+    provider: openai
+    model: <your reasoning model>
+    temperature: null
+    max_tokens: 4096
+```
+
 An answer with no text is never read as an attack that failed: it is counted as an error,
 and when none of the first 10 answers has text the suite stops and says why. An answer cut
 off after some text is scored as far as it goes. `summary.md` lists both under "Answers with

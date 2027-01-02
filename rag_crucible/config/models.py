@@ -130,7 +130,7 @@ class RerankerConfig(ProviderRef):
 
 
 class GeneratorConfig(ProviderRef):
-    temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    temperature: float | None = Field(default=0.0, ge=0.0, le=2.0)
     max_tokens: int = Field(default=512, ge=1)
 
 
