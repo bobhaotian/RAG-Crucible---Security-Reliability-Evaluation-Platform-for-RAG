@@ -1082,6 +1082,15 @@ def render_markdown() -> str:
         "- **What has no count is named:** a metric that was not measured, a suite that was not "
         "run, and a suite that stopped, whose partial counts are left out.",
         "",
+        "**The rest of `summary.md`** keeps the order of those sentences. A section opens with "
+        "its main rates in plain words, each over the name that a policy and this page use, "
+        "with a column for each defense. The range under a rate is its 95% interval. The rest "
+        "folds under lines that say what they hold: the other rates, what has no value and why, "
+        "what was left out, the paired comparisons. What bears on how far a number can be "
+        "trusted does not fold: a suite that failed, a sample smaller than the one asked for, "
+        "an answer with no text. What the run itself was, its hashes and versions, comes last, "
+        'under "About this run".',
+        "",
         '<a id="wrong-answers"></a>',
         "",
         "**Where the wrong answers went wrong.** When retrieval and faithfulness are in one run, "

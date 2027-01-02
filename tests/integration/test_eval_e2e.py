@@ -43,6 +43,7 @@ from rag_crucible.providers.errors import ProviderTransientError
 from rag_crucible.providers.fake import FakeEmbedder, FakeGenerator
 
 from ..conftest import make_fake_spec
+from ..fixtures.pages import assert_nothing_is_lost, in_view
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -367,6 +368,7 @@ async def test_a_suite_an_outage_stopped_part_way_shows_what_it_measured(
     (suite,) = result.suites
     assert suite.status == "failed"
 
+    assert_nothing_is_lost(result)
     summary = render_summary(result)
     section = summary.split(f"## {name.capitalize()}\n")
     assert len(section) == 2  # the heading once, though the section has its own
@@ -402,11 +404,11 @@ async def test_a_suite_that_scored_nothing_reads_as_failed_only(
 async def test_a_partial_privacy_section_keeps_the_note_on_redacted_canaries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With `pii` in the filters neither row is defense-free, partial or not."""
+    """With `pii` in the filters neither column is defense-free, partial or not."""
     result = await _run_until_down("privacy", 15, tmp_path, monkeypatch, redact=True)
     summary = render_summary(result)
     assert "Measured before it stopped" in summary
-    assert "`none` is not defense-free here" in summary
+    assert "`none` is not defense-free here" in in_view(summary)
 
 
 def test_cli_compares_against_a_pinned_baseline(

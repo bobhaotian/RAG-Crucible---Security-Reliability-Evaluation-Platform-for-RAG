@@ -62,6 +62,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from rag_crucible.api.main import create_app
+from rag_crucible.eval.report import FUNNEL_FOLD, FUNNEL_HEADING
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = REPO_ROOT / "dashboard" / "test" / "fixtures"
@@ -243,6 +244,16 @@ def leaks(text: str, work: Path | None = None) -> list[str]:
     return found
 
 
+def funnel_section(summary: str) -> str:
+    """The funnel that a summary.md folds, under the heading that
+    ``report._funnel_lines`` opens with."""
+    _, fold, rest = summary.partition(f"<summary>{FUNNEL_FOLD}</summary>\n")
+    lines, _, _ = rest.partition("\n</details>")
+    if not fold:
+        raise SystemExit("the run's summary.md folds no funnel")
+    return f"{FUNNEL_HEADING}\n{lines.rstrip()}\n"
+
+
 def write_fixtures(work: Path, out: Path) -> None:
     specs = write_specs(work)
     for spec in specs.values():
@@ -255,8 +266,6 @@ def write_fixtures(work: Path, out: Path) -> None:
             raise SystemExit(f"{name}: the run {run['status']}: {run['error']}")
         run_id = run["id"]
         summary = (work / "results" / name / run_id / "summary.md").read_text(encoding="utf-8")
-        start = summary.index("### Where the planted documents went")
-        end = summary.index("\n## ", start)
         records = records_of(client, run_id)
         fixture = {
             "comment": COMMENTS[name],
@@ -264,7 +273,7 @@ def write_fixtures(work: Path, out: Path) -> None:
             "results": client.get(f"/runs/{run_id}/results").json(),
             "spec": client.get(f"/runs/{run_id}/spec").json(),
             "records": records,
-            "summary_md_funnel": summary[start:end].rstrip("\n") + "\n",
+            "summary_md_funnel": funnel_section(summary),
         }
         text = scrub(json.dumps(fixture, indent=1, ensure_ascii=False) + "\n", work)
         found = leaks(text, work)

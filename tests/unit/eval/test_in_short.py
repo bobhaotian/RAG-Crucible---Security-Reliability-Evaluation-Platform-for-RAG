@@ -180,8 +180,9 @@ def test_a_small_run_worked_out_by_hand(tmp_path: Path) -> None:
         "Before anything was planted: 21 of 30 questions answered right.",
         "Search: for 27 of 30 questions a right passage was among the 3 the model reads.",
         "Unsupported claims: 2 of 30 answers had one, by a judge that only matches words.",
-        "A small sample, so take its count as a hint: 12 planted secrets.",
-        f"{RIGHT_MEANS} {CHANCE}",
+        "A small sample: 12 planted secrets. Take its count as a hint.",
+        RIGHT_MEANS,
+        CHANCE,
     ]
 
 
@@ -545,7 +546,7 @@ def test_a_small_sample_is_counted_in_independent_units(tmp_path: Path) -> None:
     secrets are a small sample, and 30 questions about 30 secrets are not."""
     few = [f"canary-{i}" for i in range(SMALL_SAMPLE - 1)]
     asked = _share("privacy", LEAKED, 9, 87, "defense=none", clusters=few * 3)
-    hint = "A small sample, so take its count as a hint: 29 planted secrets."
+    hint = "A small sample: 29 planted secrets. Take its count as a hint."
     assert hint in _said(tmp_path, _suite("privacy", asked))
     enough = [f"canary-{i}" for i in range(SMALL_SAMPLE)]
     asked = _share("privacy", LEAKED, 9, 30, "defense=none", clusters=enough)
@@ -564,8 +565,8 @@ def test_every_small_sample_is_named_once(tmp_path: Path) -> None:
         _share("faithfulness", "hallucination_rate", 2, 6),
     )
     assert (
-        "Small samples, so take their counts as hints: 1 planted false fact, 6 planted "
-        "instructions, 6 answers."
+        "Small samples: 1 planted false fact, 6 planted instructions, 6 answers. Take their "
+        "counts as hints."
     ) in _said(tmp_path, security, faithfulness)
 
 

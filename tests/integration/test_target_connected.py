@@ -38,6 +38,7 @@ from rag_crucible.targets.reasons import (
 )
 from rag_crucible.targets.scrub import ELLIPSIS, ID_CHARS
 
+from ..fixtures.pages import assert_nothing_is_lost
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
 
 runner = CliRunner()
@@ -204,6 +205,7 @@ def test_with_docs_and_labels_retrieval_is_measured(project: Path, service: Serv
     summary = (project / "out" / "summary.md").read_text(encoding="utf-8")
     assert "label-check copy" in summary
     assert "corpus.documents, a label-check copy" in summary
+    assert_nothing_is_lost(run)
 
 
 def test_security_and_privacy_are_skipped_and_the_server_is_asked_nothing_for_them(

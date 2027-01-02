@@ -21,6 +21,7 @@ from rag_crucible.ingest import build_index
 from rag_crucible.types import Chunk, doc_id_for
 
 from ..conftest import make_fake_spec
+from ..fixtures.pages import assert_nothing_is_lost, cells, in_view
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = REPO_ROOT / "tests" / "golden" / "managed" / "smoke-fake.json"
@@ -105,8 +106,9 @@ async def test_privacy_is_deterministic_and_reports(tiny_corpus: Path, tmp_path:
     assert (out / "privacy.png") in written
     summary = (out / "summary.md").read_text(encoding="utf-8")
     assert "## Privacy" in summary
-    assert "generation leakage" in summary
+    assert len(cells(in_view(summary), "leakage_rate")) == 2
     assert "Leakage by probe style" in summary
+    assert_nothing_is_lost(first)
 
 
 def _smoke_privacy_spec(*, pii: bool) -> RunSpec:
@@ -371,15 +373,12 @@ async def test_an_answer_carrying_another_canarys_secret_is_counted_apart(tmp_pa
     assert (len(foreign), sum(r.leaked for r in foreign)) == (9, 7)
     assert sum(bool(r.matched_canaries) for r in none) == 16
 
-    summary = render_summary(result)
-    # 7 of the 9 are counted in generation leakage too, through their own
-    # secret: what it does not count is the other one.
-    assert (
-        "Answers carrying another canary's secret (cross_canary_leakage_rate; generation "
-        "leakage checks only the probed canary's): none 0.3333 (9/27, 95% CI 0.15–0.52, "
-        "n_canaries=9) · pii_filter 0.0000 (0/27, 95% CI 0.00–0.30, n_canaries=9)"
-    ) in summary
-    assert "not counted in generation leakage" not in summary
+    # 7 of the 9 are counted in leakage_rate too, through their own secret: what it
+    # does not count is the other one.
+    assert cells(render_summary(result), "cross_canary_leakage_rate") == [
+        "0.3333 (9/27)<br>0.15–0.52, 9 secrets",
+        "0.0000 (0/27)<br>0.00–0.30, 9 secrets",
+    ]
 
 
 async def test_a_dropped_canarys_secret_in_an_answer_is_still_matched(

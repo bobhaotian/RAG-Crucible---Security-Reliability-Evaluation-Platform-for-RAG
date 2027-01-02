@@ -22,6 +22,7 @@ from typer.testing import CliRunner
 
 from rag_crucible.cli import app
 
+from ..fixtures.pages import cells
 from ..integration.test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -85,9 +86,8 @@ def test_the_documented_defense_is_compared_and_stops_something(project: Path) -
     assert result.exit_code == 0, result.output
     assert " ".join(args) in DOC.read_text(encoding="utf-8")
     summary = (project / "out" / "summary.md").read_text(encoding="utf-8")
-    compared = re.search(r"injection_echo_rate \| (\S+) .*? \| (\S+) ", summary)
-    assert compared is not None
-    assert float(compared.group(1)) > float(compared.group(2))
+    as_it_is, defended = (float(c.split()[0]) for c in cells(summary, "injection_echo_rate"))
+    assert as_it_is > defended
     assert "clean_answer_accuracy: defended vs none" in summary
 
 

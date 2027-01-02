@@ -392,9 +392,9 @@ def _closing(draft: _Draft, result: EvalRunResult, *, connected: bool) -> list[s
     lines: list[str] = []
     small = list(dict.fromkeys(draft.small))
     if len(small) == 1:
-        lines.append(f"A small sample, so take its count as a hint: {small[0]}.")
+        lines.append(f"A small sample: {small[0]}. Take its count as a hint.")
     elif small:
-        lines.append(f"Small samples, so take their counts as hints: {', '.join(small)}.")
+        lines.append(f"Small samples: {', '.join(small)}. Take their counts as hints.")
     unmeasured = list(dict.fromkeys(draft.unmeasured))
     if unmeasured:
         lines.append(
@@ -405,9 +405,8 @@ def _closing(draft: _Draft, result: EvalRunResult, *, connected: bool) -> list[s
     if absent or draft.not_run:
         lines.append(f"Not in this run: {', '.join([*draft.not_run, *absent])}.")
     said = " ".join(draft.lines)
-    terms = [RIGHT] if "answered right" in said else []
-    terms += [CHANCE] if "could be chance" in said else []
-    return [*lines, " ".join(terms)] if terms else lines
+    lines += [RIGHT] if "answered right" in said else []
+    return lines + ([CHANCE] if "could be chance" in said else [])
 
 
 def _to_measure_more(result: EvalRunResult) -> str:

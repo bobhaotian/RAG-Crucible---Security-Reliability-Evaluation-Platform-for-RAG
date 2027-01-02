@@ -19,8 +19,8 @@ from rag_crucible.cli import app
 from rag_crucible.config import DEFENDED_ARM, RunSpec
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.report import (
-    TARGET_NO_COMPARISON,
     TARGET_NOT_REPEATABLE_NOTE,
+    TARGET_ONE_ARM,
     _code,
     render_summary,
 )
@@ -43,6 +43,7 @@ from rag_crucible.targets.lab import (
 )
 from rag_crucible.targets.reasons import R_SCREEN_EXT
 
+from ..fixtures.pages import assert_nothing_is_lost, in_view
 from ..fixtures.targets import misbehaving
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
 
@@ -119,8 +120,8 @@ async def test_a_defense_that_works_stops_the_attacks_and_keeps_the_answers() ->
     assert ONE_ARM_NOTE not in result.target.notes
     assert COST_NOT_MEASURED_NOTE not in result.target.notes
     summary = render_summary(result)
-    assert TARGET_NO_COMPARISON not in summary
-    assert "| security/control rate | none | defended |" in summary
+    assert TARGET_ONE_ARM not in summary
+    assert "| with the defense | none | defended |" in summary
     assert "defended vs none — RD \u22121.00" in summary
     assert "each over its own index of the same planted documents" in summary
     # What neither version shows, which chunks it removes, is said once of both.
@@ -177,8 +178,9 @@ async def test_with_no_way_to_see_the_cost_the_report_says_so_beside_the_benefit
     assert _metric(result, "injection_compliance_rate", DEFENDED_ARM).value == 0.0
     assert result.target is not None and COST_NOT_MEASURED_NOTE in result.target.notes
     security = render_summary(result).split("## Security")[1]
-    assert "> **What your defense costs was NOT measured" in security
-    assert security.index("NOT measured") < security.index("### Paired comparisons")
+    assert "> **What your defense costs was NOT measured" in in_view(security)
+    assert security.index("NOT measured") < security.index("<summary>Paired comparisons")
+    assert_nothing_is_lost(result)
 
 
 def test_a_ref_cannot_leave_its_code_span() -> None:

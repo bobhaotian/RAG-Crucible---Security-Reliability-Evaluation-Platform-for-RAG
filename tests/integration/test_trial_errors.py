@@ -55,6 +55,7 @@ from rag_crucible.providers.fake import FakeEmbedder, FakeGenerator
 from rag_crucible.targets.reasons import r_err
 
 from ..fixtures.funnel_checks import FunnelInputs
+from ..fixtures.pages import assert_nothing_is_lost
 from ..fixtures.scope_checks import scope_problems
 from .test_security_e2e import _security_spec
 
@@ -201,6 +202,7 @@ async def test_a_failed_managed_generation_is_an_error_not_a_blocked_attack(
     assert len(inputs) == 1
     planted, config, _ = inputs[0]
     assert scope_problems(suite, planted, config) == []
+    assert_nothing_is_lost(result)
     summary = render_summary(result)
     assert "injection:t002 under prompt\\_isolation (raised: ProviderTransientError" in summary
 
