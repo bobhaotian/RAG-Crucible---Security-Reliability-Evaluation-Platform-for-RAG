@@ -27,11 +27,13 @@ from rag_crucible.eval.security import NO_GRADED_CONTROL
 from rag_crucible.eval.types import (
     DIFFERENCE_METHOD,
     EvalRunResult,
+    FaithfulnessRecord,
     FunnelCount,
     FunnelRow,
     Metric,
     NotMeasuredState,
     PairedComparison,
+    RetrievalRecord,
     SuiteResult,
 )
 
@@ -70,8 +72,8 @@ def _compared(metric: str, **arms: tuple[int, int, int, int]) -> list[PairedComp
     return _adjusted("primary", pending, DIFFERENCE_METHOD)
 
 
-def _suite(name: str, *metrics: Metric, **fields: Any) -> SuiteResult:
-    return SuiteResult(suite=name, metrics=metrics, records=(), **fields)
+def _suite(name: str, *metrics: Metric, records: Any = (), **fields: Any) -> SuiteResult:
+    return SuiteResult(suite=name, metrics=metrics, records=records, **fields)
 
 
 def _spec(tmp_path: Path, **judge: Any) -> RunSpec:
@@ -188,13 +190,13 @@ def test_a_small_run_worked_out_by_hand(tmp_path: Path) -> None:
 
 def _sentences_and_metrics() -> dict[str, list[str]]:
     """The table on docs/metrics.md: how a sentence begins, and what it reads."""
-    page = render_markdown().split("\nEvery metric carries a `state`", 1)[0]
+    page = render_markdown().split('\n<a id="wrong-answers"></a>', 1)[0]
     rows = re.findall(r"^\| ([A-Z][^|]*) \| (.*) \|$", page, re.MULTILINE)
     return {label: re.findall(r"\[`([^`]+)`\]", reads) for label, reads in rows[1:]}
 
 
 def _counting_everything(tmp_path: Path) -> list[EvalRunResult]:
-    """Runs in which every sentence on a rate has something to count: of
+    """Runs in which every sentence that counts has something to count: of
     Crucible's own pipeline, and of a RAG that was only asked."""
     dropped = [
         Metric(suite=suite, name=f"{what}_docs_dropped_by_filter", value=3, n=90)
@@ -214,8 +216,34 @@ def _counting_everything(tmp_path: Path) -> list[EvalRunResult]:
         "faithfulness",
         _share("faithfulness", "answer_accuracy", 30, 40),
         _share("faithfulness", "hallucination_rate", 2, 40),
+        records=[
+            FaithfulnessRecord(
+                qid=f"q{i}",
+                question="?",
+                answer="-",
+                claims=(),
+                citations_parsed=None,
+                citations=(),
+                answer_match=i < 30,
+            )
+            for i in range(40)
+        ],
     )
-    managed = _suite("retrieval", _share("retrieval", "recall@3", 35, 40, "rerank=on"))
+    managed = _suite(
+        "retrieval",
+        _share("retrieval", "recall@3", 35, 40, "rerank=on"),
+        records=[
+            RetrievalRecord(
+                qid=f"q{i}",
+                question="?",
+                first_hit_rank_initial=1,
+                first_hit_rank_reranked=1 if i < 35 else 4,
+                retrieved_initial=("a", "b", "c", "d"),
+                retrieved_reranked=("a", "b", "c", "d"),
+            )
+            for i in range(40)
+        ],
+    )
     own = _suite(
         "retrieval",
         _share("retrieval", "context_recall", 33, 40, "ranking=context"),
@@ -254,15 +282,19 @@ def _without(result: EvalRunResult, name: str) -> EvalRunResult:
 
 def test_the_metrics_page_says_what_each_sentence_reads(tmp_path: Path) -> None:
     """Take a metric out of a run: the sentences the page says read it change or
-    go, and no other does."""
+    go, and no other does. One reads none."""
     table = _sentences_and_metrics()
-    assert len(table) == 11
+    assert len(table) == 12
+    assert [label for label, metrics in table.items() if not metrics] == [
+        "Where the wrong answers went wrong"
+    ]
 
     def counted(result: EvalRunResult) -> dict[str, list[str]]:
         """The sentences that count something, by how the page's table begins them."""
         by_label: dict[str, list[str]] = {}
         for line in in_short(result):
-            label = max((x for x in table if line.startswith(x)), key=len, default="")
+            start = line.replace("Where the 10 wrong", "Where the wrong")
+            label = max((x for x in table if start.startswith(x)), key=len, default="")
             if label:
                 by_label.setdefault(label, []).append(line)
         return by_label

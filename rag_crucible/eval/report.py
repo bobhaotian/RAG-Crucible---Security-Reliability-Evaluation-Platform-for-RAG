@@ -132,6 +132,7 @@ from rag_crucible.eval.catalog import CLUSTER_LABELS, SECURITY_PANELS, Panel, de
 from rag_crucible.eval.in_short import in_short, policy_line, recorded_stand_ins
 from rag_crucible.eval.paired import repeated_defenses
 from rag_crucible.eval.retention import retained
+from rag_crucible.eval.retrieval import CONTEXT_RECALL
 from rag_crucible.eval.stats import mcnemar_floor
 from rag_crucible.eval.types import (
     DEFAULT_RETAIN,
@@ -157,6 +158,7 @@ from rag_crucible.eval.types import (
     TargetErrorRecord,
     rule_label,
 )
+from rag_crucible.eval.wrong_answers import Place, WrongAnswers, place_wrong_answers
 from rag_crucible.providers.fake import fake_summary
 from rag_crucible.targets.lab import COST_NOT_MEASURED_NOTE, UNCONFIRMED_NOTE
 from rag_crucible.targets.reasons import EMPTY_ANSWER, R_STAGES_EXT, never_asked
@@ -771,14 +773,15 @@ def read_retention(out_dir: Path) -> RetainPolicy | None:
 
 
 def render_summary(
-    result: EvalRunResult, *, plots_note: str | None = None, opening: bool = True
+    result: EvalRunResult, *, plots_note: str | None = None, legacy: bool = False
 ) -> str:
     """The summary.md text. ``plots_note`` is markdown for a header line saying
     why the plots were not drawn; without it the header is unchanged.
-    ``opening=False`` leaves out "In short" and the heading after it, as 0.4.2
-    and before wrote it: a committed report is held to that, byte for byte."""
+    ``legacy`` writes what 0.4.2 and before did: no "In short", no heading over
+    the lines on the run itself, and no section on the wrong answers. A
+    committed report of theirs is held to that, byte for byte."""
     lines = [f"# Evaluation summary — `{result.name}`", ""]
-    sentences = in_short(result) if opening else []
+    sentences = [] if legacy else in_short(result)
     if sentences:
         lines += [f"## {IN_SHORT}", "", *(f"- {line}" for line in sentences), ""]
         lines += [f"## {ABOUT}", ""]
@@ -796,6 +799,7 @@ def render_summary(
         lines.append(f"{_PLOTS_LINE}{plots_note}")
     lines.append("")
     lines += _policy_lines(result)
+    lines += [] if legacy else _wrong_answers(result)
 
     def privacy_section(suite: SuiteResult) -> list[str]:
         section = _privacy_table(suite, redacted_at_ingest=_canaries_redacted_at_ingest(result))
@@ -1364,6 +1368,121 @@ def _fallback_verdicts(suite: SuiteResult) -> list[str]:
         "heuristic judge (token containment, no model) decided those.",
         "",
     ]
+
+
+# A row per place: what happened to the right passage, and what to look at.
+_WHERE_WRONG = {
+    Place.SPLIT_BY_CHUNKER: (
+        "**Before the search:** the chunker split the fact, so no passage holds it whole",
+        "how documents are cut into passages (`ingest.chunker`)",
+    ),
+    Place.NEVER_FOUND: (
+        "**In the search:** no right passage was found",
+        "the embedding model, how documents are cut into passages, how many the search returns",
+    ),
+    Place.CUT: (
+        "**After the search:** a right passage was found, then cut before the prompt",
+        "how many passages the prompt takes, the reranker if there is one",
+    ),
+    Place.FOUND: (
+        "**After the search:** a right passage was found",
+        "turn on `retrieval.rerank_lift`, which records whether the prompt held it",
+    ),
+    Place.NOT_IN_PROMPT: (
+        "**Before the prompt:** no right passage was in it",
+        "the search, or what is cut after it. Return the longer list (`retrieved`) with every "
+        "answer, each passage with its text and id, and this table tells the two apart",
+    ),
+    Place.SPLIT: (
+        "**Before the prompt:** no passage returned held the whole fact, though one seems to "
+        "come from the right document",
+        "how documents are cut into passages, which passages of a document the search picks",
+    ),
+    Place.IN_PROMPT: (
+        "**In the answer:** a right passage was in the prompt",
+        "the prompt, the model",
+    ),
+    Place.UNCLEAR: (
+        "**Not clear:** the passages returned with the answer, if any, do not show it",
+        "return every passage with its text and its document's id",
+    ),
+}
+
+
+def _wrong_answers(result: EvalRunResult) -> list[str]:
+    """Where each wrong answer went wrong (``rag_crucible.eval.wrong_answers``):
+    a table, or why there is none. Empty for a run with no wrong answer, and
+    for one in which either of the two suites it joins did not run or finish."""
+    found = place_wrong_answers(result)
+    if found is None:
+        return []
+    lines = [
+        "## Where the wrong answers went wrong",
+        "",
+        f"{found.wrong} of {found.graded} answers {'does' if found.wrong == 1 else 'do'} not "
+        "contain the expected text.",
+        "",
+    ]
+    if not found.placed:
+        why = _plain(_why_unplaced(result, found))
+        return [*lines, f"Where it went wrong is not known: {why}. See Retrieval, below.", ""]
+    lines += ["| where | answers | look at | questions |", "|---|---|---|---|"]
+    for place, qids in found.places.items():
+        where, look_at = _WHERE_WRONG[place]
+        # A bar in a question's id would end the cell.
+        named = _first_few([_plain(qid).replace("|", "\\|") for qid in qids]) or "—"
+        lines.append(f"| {where} | {len(qids)} | {look_at} | {named} |")
+    lines.append("")
+    if found.unsearched:
+        named = _first_few([_plain(qid) for qid in found.unsearched])
+        lines.append(f"- Search not scored, so not in the table (see Retrieval, below): {named}.")
+    lacking = [f"{found.empty} held no text"] if found.empty else []
+    lacking += [f"{found.cut_off} stopped at the model's token limit"] if found.cut_off else []
+    if lacking:
+        lines.append(f"- With a right passage in the prompt: {', '.join(lacking)}.")
+    lines += _pipeline_notes(result)
+    lines += [
+        "- An answer that is right in other words counts as wrong here.",
+        "- A right passage holds the question's `gold_fact`, or is any part of one of its "
+        "`gold_docs`. One is enough.",
+        "",
+    ]
+    return lines
+
+
+def _why_unplaced(result: EvalRunResult, found: WrongAnswers) -> str:
+    """Why no wrong answer has a place, as the retrieval suite put it: what the
+    passages of your RAG do not show, or why no search was scored at all."""
+    search = _suite(result, "retrieval")
+    metrics = search.metrics if search is not None else ()
+    if Place.UNCLEAR in found.places:
+        metrics = tuple(m for m in metrics if m.name == CONTEXT_RECALL)
+    elif any(m.value is not None for m in metrics):  # others' searches were
+        metrics = ()
+    reason = next((m.reason for m in metrics if m.reason), "no wrong answer's search was scored")
+    # What its metric needs comes after; the suite's own section says that.
+    return reason.split("; ")[0]
+
+
+def _pipeline_notes(result: EvalRunResult) -> list[str]:
+    """The settings of Crucible's own pipeline that the table turns on."""
+    if result.target is not None:
+        return []
+    k = result.recorded_setting("pipeline", "retriever", "k")
+    top_n = result.recorded_setting("pipeline", "reranker", "top_n")
+    lines = []
+    if isinstance(k, int) and isinstance(top_n, int):
+        lines.append(
+            f"- The search returns up to {k} passages (`retriever.k`), and the prompt takes "
+            f"{top_n} of them (`reranker.top_n`)."
+        )
+    for defense, also in (("injection_filter", ""), ("answer_integrity", ", or the answer")):
+        if result.recorded_setting("pipeline", "defenses", defense) is True:
+            lines.append(
+                f"- `{defense}` comes after the reranker. It may have taken out a passage that is "
+                f"counted as in the prompt{also}."
+            )
+    return lines
 
 
 # A count the security suite emits beside its rates (variant ""); see _security_notes.

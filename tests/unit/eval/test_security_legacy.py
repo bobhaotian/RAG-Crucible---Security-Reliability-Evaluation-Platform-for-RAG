@@ -224,7 +224,7 @@ def test_a_receipt_that_rendered_at_the_base_renders_byte_for_byte(path: str) ->
     the "In short" that later reports open with."""
     folder = (REPO_ROOT / path).parent
     stored = (folder / "summary.md").read_text(encoding="utf-8")
-    assert render_summary(load_result_file(REPO_ROOT / path), opening=False) == stored
+    assert render_summary(load_result_file(REPO_ROOT / path), legacy=True) == stored
 
 
 @pytest.mark.parametrize("path", FAMILY_LESS)
@@ -232,4 +232,4 @@ def test_a_summary_an_older_renderer_wrote_does_not_re_render(path: str) -> None
     """Named so the four above are every run that can be held byte for byte."""
     folder = (REPO_ROOT / path).parent
     stored = (folder / "summary.md").read_text(encoding="utf-8")
-    assert render_summary(load_result_file(REPO_ROOT / path), opening=False) != stored
+    assert render_summary(load_result_file(REPO_ROOT / path), legacy=True) != stored

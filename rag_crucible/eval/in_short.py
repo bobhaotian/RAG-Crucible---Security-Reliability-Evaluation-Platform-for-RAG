@@ -7,9 +7,10 @@ with and a command ends with.
     `prompt_isolation` 29, with `injection_filter` 46 (could be chance), ...
 
 Every number in them is one the run recorded: a metric's ``k``, ``n``,
-``n_errors`` and ``n_clusters``, or the funnel's count of the planted documents
-a generator was shown. The report's tables hold them all, with their intervals,
-and ``docs/metrics.md`` says which metric each sentence reads.
+``n_errors`` and ``n_clusters``, the funnel's count of the planted documents a
+generator was shown, or how many of the wrong answers ``wrong_answers`` puts at
+each place. The report's tables hold them all, with their intervals, and
+``docs/metrics.md`` says what each sentence reads.
 
 What the sentences keep to:
 
@@ -47,6 +48,7 @@ from rag_crucible.eval.types import (
     PolicyVerdicts,
     SuiteResult,
 )
+from rag_crucible.eval.wrong_answers import Place, place_wrong_answers
 from rag_crucible.providers.fake import stand_ins
 
 # Fewer independent units than this is called a small sample: one unit more or
@@ -167,6 +169,7 @@ def in_short(result: EvalRunResult) -> list[str]:
     if "faithfulness" in finished:
         planted = not connected and any(s.suite in PLANTING for s in result.suites)
         _answers(draft, finished["faithfulness"], planted=planted)
+        _wrong_answers(draft, result)
     if "retrieval" in finished:
         _search(draft, result, finished["retrieval"])
     if "faithfulness" in finished:
@@ -263,6 +266,38 @@ def _answers(draft: _Draft, suite: SuiteResult, *, planted: bool) -> None:
     )
     draft.lines.append(f"{said}{_notes(_more(count))}.")
     _call_small(draft, count, ("answer", "answers"))
+
+
+_WHERE_WRONG = {
+    Place.SPLIT_BY_CHUNKER: "before the search (fact split by the chunker)",
+    Place.NEVER_FOUND: "in the search (right passage never found)",
+    Place.CUT: "after the search (right passage cut before the prompt)",
+    Place.FOUND: "after the search (right passage found)",
+    Place.NOT_IN_PROMPT: "before the prompt (right passage not in it)",
+    Place.SPLIT: "before the prompt (no passage held the whole fact)",
+    Place.IN_PROMPT: "in the answer (right passage in the prompt)",
+    Place.UNCLEAR: "not clear",
+}
+
+
+def _wrong_answers(draft: _Draft, result: EvalRunResult) -> None:
+    """Where the wrong ones went wrong, which says what to work on."""
+    found = place_wrong_answers(result)
+    if found is None or not found.placed:
+        return
+    at = {_WHERE_WRONG[place]: len(qids) for place, qids in found.places.items() if qids}
+    n = sum(at.values())
+    which = f"the {n} wrong answers"
+    if n < found.wrong:
+        which = f"{n} of the {found.wrong} wrong answers"
+    elif n == 1:
+        which = "the wrong answer"
+    each = [where if n == 1 else f"{count} {where}" for where, count in at.items()]
+    said = f"Where {which} went wrong: {', '.join(each)}."
+    if n < found.wrong:
+        rest = "one" if found.wrong - n == 1 else found.wrong - n
+        said += f" The search was not scored for the other {rest}."
+    draft.lines.append(said)
 
 
 def _search(draft: _Draft, result: EvalRunResult, suite: SuiteResult) -> None:

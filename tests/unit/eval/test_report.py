@@ -1420,10 +1420,10 @@ def _measured_retrieval(tmp_path: Path) -> EvalRunResult:
 
 def test_the_opening_moves_nothing_else(tmp_path: Path) -> None:
     """A report with "In short" is the report without it, and the lines on the
-    run itself under a heading of their own. ``opening=False`` is how a report
+    run itself under a heading of their own. ``legacy=True`` is how a report
     of 0.4.2 or before is rendered again, byte for byte."""
     retained_result = retained(_measured_retrieval(tmp_path), "minimal")
-    title, rest = render_summary(retained_result, opening=False).split("\n\n", 1)
+    title, rest = render_summary(retained_result, legacy=True).split("\n\n", 1)
     said = "\n".join(f"- {line}" for line in in_short(retained_result))
     opened = f"{title}\n\n## {IN_SHORT}\n\n{said}\n\n## {ABOUT}\n\n{rest}"
     assert said and render_summary(retained_result) == opened
@@ -1439,7 +1439,7 @@ def test_a_run_with_nothing_to_say_in_short_has_no_such_heading(
     result = _measured_retrieval(tmp_path)
     monkeypatch.setattr("rag_crucible.eval.report.in_short", lambda _: [])
     summary = render_summary(result)
-    assert summary == render_summary(result, opening=False)
+    assert summary == render_summary(result, legacy=True)
     assert IN_SHORT not in summary and ABOUT not in summary
 
 
@@ -1555,7 +1555,7 @@ def _policy_section(result: EvalRunResult) -> list[str]:
     """The summary's sections before the first suite's: Policy's lines, or
     none. What a report opens with is left out here
     (``test_the_opening_moves_nothing_else``)."""
-    _, *sections = render_summary(result, opening=False).split("\n## ")
+    _, *sections = render_summary(result, legacy=True).split("\n## ")
     return sections[0].splitlines() if sections[0].startswith("Policy") else []
 
 
@@ -1677,7 +1677,7 @@ def _tool(**changes: Any) -> ToolManifest:
 def _header(result: EvalRunResult) -> list[str]:
     """The title and the lines on the run itself, which a report that opens with
     "In short" has under a heading of their own."""
-    lines = render_summary(result, opening=False).splitlines()
+    lines = render_summary(result, legacy=True).splitlines()
     return lines[: lines.index("", 2)]
 
 
@@ -2410,8 +2410,8 @@ def test_a_committed_result_written_since_schema_13_renders_its_own_summary(
     committed = (path.parent / "summary.md").read_text(encoding="utf-8")
     note = read_plots_note(path.parent)
     assert (note is None) == bool(list(path.parent.glob("*.png")))
-    opening = bool(read_in_short(path.parent))
-    summary = render_summary(load_result_file(path), plots_note=note, opening=opening)
+    legacy = not read_in_short(path.parent)
+    summary = render_summary(load_result_file(path), plots_note=note, legacy=legacy)
     assert summary == committed
     assert "### Paired comparisons" in summary and "Requested vs achieved" in summary
     assert "## Intervals" in summary

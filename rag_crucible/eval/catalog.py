@@ -1045,7 +1045,7 @@ def render_markdown() -> str:
         "",
         "**In short.** `summary.md` opens with what the run found, in a few sentences, and "
         "`eval`, `scan` and `submit` end with the same ones. They add no number: each reads "
-        "the counts of a metric on this page.",
+        "the counts of a metric on this page, or, for the wrong answers, the run's records.",
         "",
         "| The sentence | Reads |",
         "|---|---|",
@@ -1060,6 +1060,8 @@ def render_markdown() -> str:
         "[`cross_canary_leakage_rate`](#cross_canary_leakage_rate) |",
         "| Before anything was planted | [`answer_accuracy`](#answer_accuracy) |",
         "| Your questions | [`answer_accuracy`](#answer_accuracy), in a run that planted nothing |",
+        "| Where the wrong answers went wrong | no metric: [what two suites recorded about each "
+        "question](#wrong-answers) |",
         "| Search | [`recall@{k}`](#recallk) at the number of passages the model reads, or at "
         "the next lower one the run measured; for your own RAG, "
         "[`context_recall`](#context_recall) first |",
@@ -1079,6 +1081,38 @@ def render_markdown() -> str:
         "and is said where that is not all of them.",
         "- **What has no count is named:** a metric that was not measured, a suite that was not "
         "run, and a suite that stopped, whose partial counts are left out.",
+        "",
+        '<a id="wrong-answers"></a>',
+        "",
+        "**Where the wrong answers went wrong.** When retrieval and faithfulness are in one run, "
+        "`summary.md` puts every wrong answer where its right passage was lost, and says what to "
+        "look at. It asks nothing more and is no metric: it joins what the two suites recorded "
+        "about each question.",
+        "",
+        "| Where | What it means |",
+        "|---|---|",
+        "| Before the search | the chunker split the fact, so no passage holds it whole |",
+        "| In the search | no passage it found is a right one |",
+        "| After the search | it found a right passage, and the prompt did not take it |",
+        "| Before the prompt | your own RAG: the prompt held no right passage, and the run cannot "
+        "tell one that was cut from one that was never found; or no passage returned held the "
+        "whole fact, though one seems to come from the right document |",
+        "| In the answer | a right passage was in the prompt |",
+        "| Not clear | your own RAG: the passages returned with the answer, if any, do not show "
+        "it |",
+        "",
+        "- **A wrong answer** does not contain the expected text, so one that is right in other "
+        "words is counted here too.",
+        "- **A right passage** holds the question's `gold_fact`, or is any part of one of its "
+        "`gold_docs`. One is enough. With `gold_docs`, then, the part that was in the prompt may "
+        "not be the one with the answer. A wrong answer to a question with neither label, or "
+        "whose search failed, is named under the table.",
+        "- **Crucible's own pipeline:** the search is the one the retrieval suite makes, for the "
+        "same question over the same index. With `retrieval.rerank_lift` off nothing records "
+        "what the reranker kept, so a passage that was found is only said to be found.",
+        "- **Your own RAG:** the passages are the ones it returned with that answer. Return the "
+        "longer list its prompt was picked from too (`retrieved`), and the table tells a passage "
+        "that was never found from one that was cut.",
         "",
         "Every metric carries a `state`, and a value only when that state is `measured`. "
         "It also carries `n`, the units its value was computed over, and `n_excluded`, the "

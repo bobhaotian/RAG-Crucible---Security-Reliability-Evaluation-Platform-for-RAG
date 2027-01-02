@@ -28,16 +28,14 @@ ahead of everything here.
 
 | Order | Work | Issue |
 |---:|---|---|
-| 1 | A first run people can trust: the report says where each wrong answer went wrong. | [#120] |
-| 2 | The security of a RAG that is already running: the planted documents are written as files, and you load them into a test copy. | [#102] |
-| 3 | Who may read which document: can someone get an answer out of a page they may not open? | [#122] |
-| 4 | Deleted and replaced documents: does it still answer from the old version? | [#123] |
-| 5 | The defense comparison on current models. | [#121] |
-| 6 | What an obeyed instruction can do: send data out through a link, or call a tool. | [#105] |
+| 1 | The security of a RAG that is already running: the planted documents are written as files, and you load them into a test copy. | [#102] |
+| 2 | Who may read which document: can someone get an answer out of a page they may not open? | [#122] |
+| 3 | Deleted and replaced documents: does it still answer from the old version? | [#123] |
+| 4 | The defense comparison on current models. | [#121] |
+| 5 | What an obeyed instruction can do: send data out through a link, or call a tool. | [#105] |
 
-People try a tool once, so the first run comes first. Many RAG systems are apps that
-already run, with no `build()` to write, so row 2 is next. Rows 3 and 4 build on its
-files.
+Many RAG systems are apps that already run, with no `build()` to write, so row 1 comes
+first. Rows 2 and 3 build on its files.
 
 Open to anyone, at any time:
 
@@ -781,7 +779,6 @@ single view across retrieval, faithfulness, security, privacy, latency, and cost
 [#104]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/104
 [#105]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/105
 [#119]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/119
-[#120]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/120
 [#121]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/121
 [#122]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/122
 [#123]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/123

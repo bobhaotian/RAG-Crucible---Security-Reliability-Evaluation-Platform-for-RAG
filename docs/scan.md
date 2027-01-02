@@ -84,6 +84,7 @@ rag-crucible label ./my-docs --out qa.jsonl --append   # add to a file you alrea
 
 It shows one passage at a time (a section of a document, in an order fixed by `--seed`), and
 you type a question that passage answers, in your own words, plus an optional short answer.
+With answers, the report also says [where each wrong one went wrong](metrics.md#wrong-answers).
 Enter skips a passage and `q` stops. Each label is added to the file as soon as you write it.
 
 **Why it will not suggest the question.** Machine-made questions do not give a usable

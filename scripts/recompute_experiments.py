@@ -1168,11 +1168,11 @@ def receipt_problems(
         summary = (file.parent / "summary.md").read_text(encoding="utf-8")
         # Whether the plots were drawn is the writer's machine's doing, and
         # whether it opens with "In short" the writer's version's. The summary
-        # says both itself; the pins hold those lines with the rest.
+        # shows both itself; the pins hold those lines with the rest.
         rendered = render_summary(
             result,
             plots_note=read_plots_note(file.parent),
-            opening=bool(read_in_short(file.parent)),
+            legacy=not read_in_short(file.parent),
         )
         if rendered != summary:
             problems.append(f"{path}: summary.md is not what this build renders from it")
