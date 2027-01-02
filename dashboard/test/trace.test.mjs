@@ -353,6 +353,34 @@ describe("the trial trace tree", () => {
     assert.equal(arm.counts[0].cell.text, "12/13 (12/13)", "a failed call is the call-completed row's exit");
   });
 
+  test("an answer with no text is a trial of one line, apart from the calls that failed", () => {
+    const unanswered = {
+      kind: "target_error",
+      unit: "attack",
+      defense: "none",
+      listing: 0,
+      error_kind: "empty_answer",
+    };
+    const records = [
+      ...recordsOf(probe),
+      { ...unanswered, _id: 9001, item_id: "poison:q098", message: "the answer had no text: the model's finish reason was stop" },
+      { ...unanswered, _id: 9002, item_id: "poison:q099", message: "none of the first 10 answers had any text, so no more were asked: x" },
+      { ...unanswered, _id: 9003, item_id: "poison:q097", error_kind: "timeout", message: "no answer in 30 s" },
+    ];
+    const tree = traceTree(withoutFunnel(probe.results), records, probe.spec);
+    const arm = armOf(tree, "poison", "none");
+    assert.deepEqual(arm.children.slice(-2).map((g) => g.label), ["calls that failed", "no text to score"]);
+    const trials = arm.children.at(-1).children;
+    assert.deepEqual(trials.map((t) => [t.label, t.meta, t.tone]), [
+      ["q098 · no text in the answer", "no text in the answer", "bad"],
+      ["q099 · not asked", "not asked", "bad"],
+    ]);
+    const [call] = trials[0].stages;
+    assert.deepEqual([call.name, call.status, call.text], ["call", "failed", "no text in the answer"]);
+    assert.equal(call.detail, "empty answer on poison:q098: the answer had no text: the model's finish reason was stop");
+    assert.deepEqual([arm.counts[0].label, arm.counts[0].cell.text], ["call completed with text", "12/15 (12/15)"]);
+  });
+
   test("before result schema 16, a failed call that names no arm is shown apart, and no arm says all its calls completed", () => {
     // Schemas 14 and 15 wrote a trial's failed call and a clean-build baseline's
     // alike: unit attack, an item_id, no defense and no listing.

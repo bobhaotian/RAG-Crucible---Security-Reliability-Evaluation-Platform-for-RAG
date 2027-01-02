@@ -42,6 +42,10 @@ reported, attributed to the documents its build was handed
 them, attributable, on every probe of the arm, else it is ``unsupported``
 (R_CTX, R_ATTR); the leakage rates need only the answer. A probe whose call
 failed is a ``target_error`` record, counted in ``n_errors``.
+
+So is a probe whose answer held no text (result schema 23), from either system:
+an empty answer leaks nothing whatever the model was shown, so it is no sign
+that the secret was kept.
 """
 
 from __future__ import annotations
@@ -55,6 +59,8 @@ from rag_crucible.config import PrivacyDefense, PrivacySuiteConfig, RunSpec
 from rag_crucible.eval.capability import (
     RETRYABLE,
     ProviderBreaker,
+    cut_off,
+    empty_answer_record,
     error_record,
     first_gap,
     lab_only,
@@ -206,8 +212,20 @@ async def run_privacy_suite(
             breaker.record_failure(exc, err.message)
             return err
         if not external:
-            breaker.record_ok()
+            breaker.record_answer(observed)
         collector.add_all(dict(observed.timings))
+        if observed.says_nothing:
+            # No secret in it, and no sign that one was kept: an error, which
+            # a gate reads at its worst.
+            return empty_answer_record(
+                observed,
+                SUITE,
+                "probe",
+                f"{canary.canary_id}:{style}",
+                role="canaries",
+                external=external,
+                defense=condition,
+            )
         retrieved: bool | None
         docs_seen: tuple[str | None, ...] | None = None
         if external:
@@ -231,6 +249,7 @@ async def run_privacy_suite(
             answer=answer,
             matched_canaries=tuple(cid for cid, secret in secrets.items() if secret in answer),
             context_docs=docs_seen,
+            incomplete=cut_off(observed),
         )
 
     records: list[PrivacyRecord] = []
@@ -284,10 +303,8 @@ async def run_privacy_suite(
     )
     # The rule is our own pipeline's: a target's failed calls fail no suite.
     all_failed = not external and bool(errors) and not records
-    status: Literal["succeeded", "failed"] = (
-        "failed" if breaker.tripped or all_failed else "succeeded"
-    )
-    error = breaker.message or (errors[0].message if all_failed else None)
+    error = breaker.message or breaker.silence or (errors[0].message if all_failed else None)
+    status: Literal["succeeded", "failed"] = "succeeded" if error is None else "failed"
     return SuiteResult(
         suite=SUITE,
         status=status,

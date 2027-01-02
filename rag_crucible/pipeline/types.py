@@ -47,6 +47,9 @@ class Answer(StrictModel):
     timings: StageTimings
     abstained: bool = False
     abstention_reason: str | None = None
+    # Why the model stopped (GenerateResult.finish_reason); None on a withheld
+    # answer, which no model wrote.
+    finish_reason: str | None = None
     # What the pipeline did to each chunk of the vector top-k. None when it
     # could not be recorded consistently (a repeated chunk id): the answer is
     # served as it would be without it.

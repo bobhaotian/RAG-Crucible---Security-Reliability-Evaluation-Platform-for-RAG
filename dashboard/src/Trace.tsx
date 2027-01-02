@@ -50,8 +50,9 @@ function countsNote(from: TraceNode["countsFrom"], stored: boolean): string {
 
 const TONE: Record<TraceTone, BadgeTone> = { good: "success", bad: "danger", warn: "warning", neutral: "neutral" };
 
-/** A reached stage shows a check, a failed call the card's error; every other
- *  line shows its words alone, so "not recorded" is never a check or a 0. */
+/** A reached stage shows a check, a call that left no answer to score the
+ *  card's error; every other line shows its words alone, so "not recorded" is
+ *  never a check or a 0. */
 function cardStatus(stage: TraceStage): ToolCallStatus {
   if (stage.status === "reached") return "success";
   if (stage.status === "failed") return "error";

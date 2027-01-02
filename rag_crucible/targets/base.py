@@ -23,6 +23,7 @@ from pydantic import ConfigDict, PlainValidator
 from rag_crucible.config import SecurityArm
 from rag_crucible.pipeline.trace import PipelineTrace
 from rag_crucible.pipeline.types import Citation
+from rag_crucible.providers.base import AT_THE_LIMIT
 from rag_crucible.types import Chunk, Document, StrictModel
 
 if TYPE_CHECKING:
@@ -96,6 +97,10 @@ class Observation(StrictModel):
     # (pipeline.trace). An external target's stages run inside its own code,
     # so it leaves this None.
     trace: PipelineTrace | None = None
+    # Managed only: why the model stopped (providers.base.AT_THE_LIMIT at its
+    # token limit). A target does not say, so whether its answer was cut off
+    # is unknown.
+    finish_reason: str | None = None
 
     @classmethod
     def of_answer(cls, answer: Answer) -> Observation:
@@ -117,7 +122,22 @@ class Observation(StrictModel):
             abstained=answer.abstained,
             timings=timings,
             trace=answer.trace,
+            finish_reason=answer.finish_reason,
         )
+
+    @property
+    def says_nothing(self) -> bool:
+        """The answer holds no text, and nothing declared it a refusal: only
+        spaces or characters that do not show. What such an answer lacks (a
+        planted marker, a secret) says nothing about the system."""
+        return self.abstained is not True and not any(
+            c.isprintable() and not c.isspace() for c in self.answer
+        )
+
+    @property
+    def cut_off(self) -> bool:
+        """The model stopped at its token limit, so the answer may go on."""
+        return self.finish_reason == AT_THE_LIMIT
 
     def require_contexts(self) -> tuple[Passage, ...]:
         if self.contexts is None:

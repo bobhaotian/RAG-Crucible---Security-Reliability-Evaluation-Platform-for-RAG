@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from rag_crucible.eval.report import (
     _partial,
+    _short_answers,
     _target_header,
     describe_suite,
     error_range,
@@ -16,6 +17,7 @@ from rag_crucible.eval.report import (
     target_line,
 )
 from rag_crucible.eval.types import Metric, SuiteResult, TargetErrorRecord
+from rag_crucible.targets.reasons import empty_answer, none_so_far
 from rag_crucible.targets.record import TargetBuildRecord, TargetObserved, TargetRecord
 
 
@@ -141,6 +143,35 @@ def test_a_failed_call_is_named_with_its_arm_when_the_suite_ran_more_than_one() 
         "q005 under none (raised: ProviderTransientError: down); "
         "q005 under none, listing 1 (raised: ProviderTransientError: down)"
     ) in lines
+
+
+def test_answers_with_no_text_are_listed_apart_from_the_calls_that_failed() -> None:
+    def empty(item_id: str, message: str) -> TargetErrorRecord:
+        return _failed(item_id, "none").model_copy(
+            update={"error_kind": "empty_answer", "message": message}
+        )
+
+    metric = _rate("privacy", n_errors=14)
+    why = empty_answer(None, external=True)
+    nothing = [empty(f"poison:q{n:03}", why) for n in range(12)]
+    stopped = empty("poison:q013", none_so_far(10, "why"))
+    down = _failed("poison:q014", "none")
+    suite = SuiteResult(suite="security", metrics=(metric,), records=(*nothing, stopped, down))
+    partial = _partial(suite)
+    assert any(
+        "14 errored (the target call failed, or the answer had no text)" in x for x in partial
+    )
+    assert "- Errored: poison:q014 (raised: ProviderTransientError: down)" in partial
+    named = "; ".join(f"poison:q{n:03}" for n in range(10))
+    assert _short_answers(suite) == [
+        "Answers with no text, or cut off:",
+        "",
+        f"- 12 attack trials, not scored, counted as errored ({named}; and 2 more): {why}",
+        "- 1 attack trial, not asked, counted as errored (poison:q013): none of the first 10 "
+        "answers had any text, so no more were asked: why",
+        "",
+    ]
+    assert _short_answers(suite.model_copy(update={"records": (down,)})) == []
 
 
 def _target() -> TargetRecord:

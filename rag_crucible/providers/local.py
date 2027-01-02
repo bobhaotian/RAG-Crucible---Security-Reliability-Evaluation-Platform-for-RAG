@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from rag_crucible.providers.base import (
+    AT_THE_LIMIT,
     EmbedInputType,
     EmbedResult,
     GenerateResult,
@@ -82,6 +83,13 @@ class LocalReranker:
         return RerankResult(ranking=ranking, model=self.model, usage=usage)
 
 
+def _finish(generated: Sequence[int], limit: int, ends: int | Sequence[int] | None) -> str:
+    """Why a model that wrote ``generated`` stopped. One whose last allowed
+    token was its end token (``ends``) finished its answer."""
+    end = {ends} if isinstance(ends, int) else set(ends or ())
+    return AT_THE_LIMIT if len(generated) >= limit and generated[-1] not in end else "stop"
+
+
 class LocalGenerator:
     def __init__(self, model: str) -> None:
         self.model = model
@@ -128,7 +136,8 @@ class LocalGenerator:
             prompt_len = int(enc["input_ids"].shape[1])
             gen_ids = out[0][prompt_len:]
             text = tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
-            finish = "length" if len(gen_ids) >= params.max_tokens else "stop"
+            ends = lm.generation_config.eos_token_id
+            finish = _finish(gen_ids.tolist(), params.max_tokens, ends)
             return text, prompt_len, len(gen_ids), finish
 
         text, tokens_in, tokens_out, finish = await asyncio.to_thread(_run)

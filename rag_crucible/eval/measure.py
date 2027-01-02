@@ -41,7 +41,9 @@ An external target's rate also counts the units whose target call failed
 ``error`` (R_ERR) rather than the empty sample's, and its reason says every
 call in its scope failed only when it set no unit aside: one with
 ``n_excluded`` says every call it could score failed, beside the units it
-set aside, whose calls may have completed. So does a managed rate, whose
+set aside, whose calls may have completed. An attack trial or a canary probe
+whose answer held no text is counted with them (result schema 23), and the
+reason says which it was. So does a managed rate, whose
 units a retryable provider error fails one by one (the security suite's since
 B1f, every suite's since result schema 21); any other provider error fails its
 suite. The mean of per-cluster rates is not used: it would move every rate
@@ -63,7 +65,7 @@ from rag_crucible.eval.stats import (
     wilson,
 )
 from rag_crucible.eval.types import Metric, NotMeasuredState
-from rag_crucible.targets.reasons import r_err
+from rag_crucible.targets.reasons import r_err, says_empty
 
 
 def rate(
@@ -80,16 +82,17 @@ def rate(
     """The mean of ``values``, scores in [0, 1], over ``n = len(values)``
     units, ``excluded`` more having been set aside as ineligible; ``empty``
     when there are none. ``clusters`` names each unit's cluster, aligned
-    with ``values``. ``errors``: the failed calls in the metric's scope, each
-    by its message: an external target's, or a managed security suite's;
-    None for any other managed metric, which counts none."""
+    with ``values``. ``errors``: the units in the metric's scope with no answer
+    to score, each by its message: a call that failed, or an attack trial or a
+    canary probe whose answer held no text. None counts none."""
     if clusters is not None and len(clusters) != len(values):
         raise ValueError(f"{suite}/{name}: {len(clusters)} clusters for {len(values)} units")
     n_errors = None if errors is None else len(errors)
     if not values:
         state, reason = empty
         if errors:
-            state, reason = "error", r_err(len(errors), errors[0], excluded)
+            empties = sum(says_empty(message) for message in errors)
+            state, reason = "error", r_err(len(errors), errors[0], excluded, empties)
         return not_measured(
             suite,
             name,

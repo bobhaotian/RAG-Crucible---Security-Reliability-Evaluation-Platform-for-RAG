@@ -161,19 +161,74 @@ R_LABELS = (
 )
 
 
-def r_err(e: int, first: str, excluded: int = 0) -> str:
-    """error: every target call the metric could score failed. With none set
-    aside, that is every call in its scope; with ``excluded`` units in its
-    scope set aside as not eligible (its n_excluded: a trial of an arm it
-    does not read, a degraded payload's, a dropped document's, a control
-    with no gold answer), the reason does not speak for them, since their
-    calls may have completed."""
-    if excluded:
+def r_err(e: int, first: str, excluded: int = 0, empty: int = 0) -> str:
+    """error: every target call the metric could score failed, or, for
+    ``empty`` of them, returned an answer with no text. With none set aside,
+    that is every call in its scope; with ``excluded`` units in its scope set
+    aside as not eligible (its n_excluded: a trial of an arm it does not read,
+    a degraded payload's, a dropped document's, a control with no gold
+    answer), the reason does not speak for them, since their calls may have
+    completed."""
+    scope = "this metric could score" if excluded else "in this metric's scope"
+    aside = f" {excluded} more in its scope were not eligible (n_excluded);" if excluded else ""
+    if empty == e:
+        units = f"{e} unit" if e == 1 else f"{e} units"
+        return f"no answer {scope} had any text ({units});{aside} first: {first}"
+    happened = "failed or returned no text" if empty else "failed"
+    return f"all {e} target calls {scope} {happened};{aside} first: {first}"
+
+
+# What a target_error record says of an answer with no text
+# (rag_crucible.targets.base.Observation.says_nothing), and of a unit that was
+# not asked because the answers before it had none.
+EMPTY_ANSWER = "the answer had no text"
+_NONE_SO_FAR = "none of the first "
+
+
+def empty_answer(why: str | None, *, external: bool) -> str:
+    """Why an answer with no text was not scored. ``why``: what Crucible's own
+    pipeline knows of it (``why_empty``). A target does not say, so its text says
+    how to declare an answer that is meant to be empty."""
+    if external:
         return (
-            f"all {e} target calls this metric could score failed; {excluded} more in its scope "
-            f"were not eligible (n_excluded); first: {first}"
+            f"{EMPTY_ANSWER}; if that is how your RAG declines to answer, say so: return "
+            'Response(abstained=True), or list "" under target.refusals.answers '
+            "(docs/targets.md#refusals)"
         )
-    return f"all {e} target calls in this metric's scope failed; first: {first}"
+    return f"{EMPTY_ANSWER}: {why}"
+
+
+def why_empty(finish_reason: str | None, *, at_the_limit: bool) -> str:
+    """Why Crucible's own generator wrote no text, as its provider reported it."""
+    if at_the_limit:
+        return (
+            "the model reached its token limit (generator.max_tokens) before it wrote any, as "
+            "one that reasons first does when the limit is low"
+        )
+    return f"the model's finish reason was {finish_reason or 'not reported'}"
+
+
+def none_so_far(n: int, why: str) -> str:
+    """Why a suite stopped, and why each unit after that was not asked: none of
+    the ``n`` answers so far had text."""
+    return f"{_NONE_SO_FAR}{n} answers had any text, so no more were asked: {why}"
+
+
+def none_at_all(n: int, why: str) -> str:
+    """Why a suite that asked everything has nothing to show for it."""
+    said = "the only answer had no text" if n == 1 else f"none of the {n} answers had any text"
+    return f"{said}: {why}"
+
+
+def says_empty(message: str) -> bool:
+    """Whether a target_error's message is ``empty_answer``'s or
+    ``none_so_far``'s, rather than a failed call's."""
+    return message.startswith(EMPTY_ANSWER) or never_asked(message)
+
+
+def never_asked(message: str) -> bool:
+    """Whether a target_error's message is ``none_so_far``'s."""
+    return message.startswith(_NONE_SO_FAR)
 
 
 R_SCREEN_EXT = (

@@ -26,6 +26,7 @@ from rag_crucible.providers.base import (
     Message,
     Usage,
     estimate_tokens,
+    why_stopped,
 )
 from rag_crucible.providers.errors import (
     ProviderAuthError,
@@ -163,5 +164,5 @@ class OpenAIGenerator(_OpenAIBase):
             or sum(estimate_tokens(m.content) for m in messages),
             output_tokens=int(usage_data.get("completion_tokens", 0)) or estimate_tokens(text),
         )
-        finish = str(choice.get("finish_reason", "stop") or "stop")
+        finish = why_stopped(choice.get("finish_reason"))
         return GenerateResult(text=text, model=self.model, finish_reason=finish, usage=usage)

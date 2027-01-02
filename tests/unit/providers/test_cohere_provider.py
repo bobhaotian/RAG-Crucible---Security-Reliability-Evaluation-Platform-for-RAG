@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from rag_crucible.providers import EmbedInputType, GenParams, Message
+from rag_crucible.providers import AT_THE_LIMIT, EmbedInputType, GenParams, Message
 from rag_crucible.providers.cohere_provider import (
     CohereEmbedder,
     CohereGenerator,
@@ -76,6 +76,20 @@ async def test_generate_extracts_text_and_usage() -> None:
     assert result.finish_reason == "complete"
     assert result.usage.input_tokens == 11 and result.usage.output_tokens == 3
     assert client.calls["chat"]["messages"] == [{"role": "user", "content": "hi"}]
+
+
+async def test_a_model_stopped_at_its_limit_before_any_text_says_so() -> None:
+    class Cut(FakeCohereClient):
+        async def chat(self, **kwargs: Any) -> Any:
+            return SimpleNamespace(
+                message=SimpleNamespace(content=[]), finish_reason="MAX_TOKENS", usage=None
+            )
+
+    generator = CohereGenerator("command-r-08-2024", client=Cut())
+    result = await generator.generate(
+        [Message(role="user", content="hi")], params=GenParams(max_tokens=16)
+    )
+    assert (result.text, result.finish_reason) == ("", AT_THE_LIMIT)
 
 
 async def test_vendor_errors_translate_to_taxonomy() -> None:

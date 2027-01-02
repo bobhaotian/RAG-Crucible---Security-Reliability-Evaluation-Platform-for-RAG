@@ -75,8 +75,22 @@ class RerankResult(StrictModel):
 class GenerateResult(StrictModel):
     text: str
     model: str
+    # Why the model stopped: AT_THE_LIMIT when it reached ``params.max_tokens``,
+    # whatever the provider calls that; otherwise the provider's own word.
     finish_reason: str = "stop"
     usage: Usage
+
+
+AT_THE_LIMIT = "length"
+# What a provider says of it, lower-cased: the OpenAI API's word and Cohere's.
+_SAID_AT_THE_LIMIT = frozenset({"length", "max_tokens"})
+
+
+def why_stopped(said: object) -> str:
+    """``GenerateResult.finish_reason`` for what a provider said, "stop" when
+    it said nothing."""
+    word = str(said or "stop")
+    return AT_THE_LIMIT if word.lower() in _SAID_AT_THE_LIMIT else word
 
 
 @runtime_checkable

@@ -282,6 +282,11 @@ def test_a_failed_call_beside_documents_that_missed_the_defenses_is_counted_not_
     assert security.no_reach_reason(2).endswith(
         "2 more calls failed, so where their documents went was not observed (n_errors)"
     )
+    # Calls that completed with no text are not failed calls.
+    for empty, happened in ((2, "gave no text"), (1, "failed or gave no text")):
+        reason = security.no_reach_reason(2, empty)
+        assert "defenses in a call of this arm whose answer had text: in each" in reason
+        assert f"; 2 more calls {happened}, so where their documents went" in reason
 
 
 def test_an_arm_whose_every_call_failed_reads_error_in_that_arm_alone() -> None:

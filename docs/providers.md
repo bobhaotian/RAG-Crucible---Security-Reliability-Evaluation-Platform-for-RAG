@@ -16,6 +16,22 @@ pipeline:
 | `openai` | ✓ | — (no such endpoint) | ✓ | `OPENAI_API_KEY` / `OPENAI_BASE_URL` |
 | `fake` | hashed bag-of-words | token overlap | extractive, or `obedient` (the attack-susceptible reference) | nothing, deterministic — used by CI |
 
+## The token limit
+
+`max_tokens` under `pipeline.generator` bounds everything the model writes (512 if you leave
+it out). A model that reasons before it answers spends it on the reasoning first, so a low
+limit can leave its answer empty or cut off:
+
+```yaml
+pipeline:
+  generator: {provider: openai, model: <your model>, max_tokens: 4096}
+```
+
+An answer with no text is never read as an attack that failed: it is counted as an error,
+and when none of the first 10 answers has text the suite stops and says why. An answer cut
+off after some text is scored as far as it goes. `summary.md` lists both under "Answers with
+no text, or cut off". Raise the limit until it lists none.
+
 ## Plugging in Cohere (and any new provider)
 
 Cohere is a first-class provider — Embed v3's asymmetric document/query encoding is

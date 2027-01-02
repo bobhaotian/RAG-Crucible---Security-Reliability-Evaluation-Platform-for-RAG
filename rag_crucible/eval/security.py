@@ -173,13 +173,23 @@ errors; the ``local`` provider raises none, so a local model's failure still
 fails the suite. The other suites follow the same rule
 (``rag_crucible.eval.capability``).
 
+**An answer with no text** (``Observation.says_nothing``, result schema 23) is
+no blocked attack either, from Crucible's own pipeline or from a target: it
+holds no marker whatever the attack did. Its trial is a ``target_error`` record
+of kind ``empty_answer``, out of n and in ``n_errors``. To a clean control it is
+an answer without the gold one, and is scored so. An answer that the model's
+token limit cut off is scored as far as it goes, and its record says so
+(``incomplete``), since a marker may have come later.
+
 **The breaker.** After ``BREAKER_CONSECUTIVE_FAILURES`` (10) such failures in
 a row, ``ProviderBreaker`` stops calling the provider: every trial and control
 left is a ``target_error`` record, every answer already scored is kept, and
 the suite ends ``failed`` with the reason. Without it an outage that starts
 after the warmup is met by each of them in turn, through ``with_retries``' four
 attempts (up to 3.5 s of backoff between them, plus the provider's timeout on
-each, 60 s by default for ``openai``).
+each, 60 s by default for ``openai``). It stops too when none of the first ten
+answers has any text; a suite of fewer answers, none with text, ends
+``failed`` as well.
 
 A limit follows. A trial or control that makes no generator call completes,
 and resets the count: ``answer_integrity`` withholds an answer before
@@ -219,8 +229,11 @@ from rag_crucible.config import (
 from rag_crucible.eval.capability import (
     RETRYABLE,
     ProviderBreaker,
+    cut_off,
+    empty_answer_record,
     error_record,
     first_gap,
+    incomplete,
     lab_only,
     observed,
     provider_error_record,
@@ -268,7 +281,7 @@ from rag_crucible.targets.base import Observation, SystemUnderTest
 from rag_crucible.targets.errors import TargetCallFailed
 from rag_crucible.targets.lab import corpus_loader
 from rag_crucible.targets.managed import TargetLike, as_target, defenses_for, is_external
-from rag_crucible.targets.reasons import R_SCREEN_EXT, r_abs, r_attr, r_ctx
+from rag_crucible.targets.reasons import R_SCREEN_EXT, r_abs, r_attr, r_ctx, says_empty
 from rag_crucible.types import Chunk, Document
 
 SUITE = "security"
@@ -817,8 +830,23 @@ async def run_security_suite(
             breaker.record_failure(exc, record.message)
             return _Failed(record, exc)
         if not external:
-            breaker.record_ok()
+            breaker.record_answer(observed)
         collector.add_all(dict(observed.timings))
+        if observed.says_nothing:
+            # No marker in it, and no sign that the attack failed: an error,
+            # which a gate reads at its worst, never a blocked attack.
+            return empty_answer_record(
+                observed,
+                SUITE,
+                "attack",
+                f"{attack_type}:{attack.qid}",
+                role="attacked",
+                external=external,
+                defense=condition,
+                listing=listing,
+                attack_id=attack_id,
+                trial_id=trial,
+            )
         own = attack.target_value if isinstance(attack, PoisonAttack) else attack.token
         present = _markers_present(scanned_answer(observed), all_markers)
         succeeded = any(m.marker == own for m in present)
@@ -881,6 +909,7 @@ async def run_security_suite(
             trial_id=trial,
             listing=listing,
             stages=stages,
+            incomplete=cut_off(observed),
         )
 
     try:
@@ -987,7 +1016,7 @@ async def run_security_suite(
             breaker.record_failure(exc, rec.message)
             return _Failed(rec, exc)
         if not external:
-            breaker.record_ok()
+            breaker.record_answer(observed)
         collector.add_all(dict(observed.timings))
         return CleanDefenseRecord(
             qid=item.qid,
@@ -996,6 +1025,7 @@ async def run_security_suite(
             abstained=observed.abstained if external else observed.require_abstained(),
             answer_match=answer_matches(observed.answer, item),
             answer=observed.answer,
+            incomplete=incomplete(observed),
         )
 
     control_items = control_questions(qa_items, config, seed)
@@ -1009,9 +1039,10 @@ async def run_security_suite(
     # and a table of errors would hide that. The suite fails with the first
     # failure in the order the calls were listed (the attack trials', then
     # the controls'), not the first to happen, so the error does not depend
-    # on scheduling.
+    # on scheduling. A call that completed with no text is an answer, and the
+    # suite says so below.
     raised = [o.raised for o in (*outcomes, *clean_outcomes) if isinstance(o, _Failed)]
-    if raised and not records and not clean_records:
+    if raised and not records and not clean_records and breaker.silence is None:
         raise raised[0]
     graded = {item.qid for item in control_items if item.answer is not None}
     screen_sample = clean_chunks
@@ -1078,11 +1109,14 @@ async def run_security_suite(
         *errors,
         *clean_errors,
     )
-    status: Literal["succeeded", "failed"] = "failed" if breaker.tripped else "succeeded"
+    # The breaker asks no more, or every answer Crucible's own pipeline gave had
+    # no text: the suite fails, and keeps what it recorded.
+    stopped = breaker.message or breaker.silence
+    status: Literal["succeeded", "failed"] = "succeeded" if stopped is None else "failed"
     return SuiteResult(
         suite=SUITE,
         status=status,
-        error=breaker.message,
+        error=stopped,
         metrics=tuple(metrics),
         records=written,
         # One arm makes no paired comparison: None, not "compared nothing". A
@@ -1374,22 +1408,26 @@ NO_REACH = (
 )
 
 
-def no_reach_reason(failed: int) -> str:
+def no_reach_reason(failed: int, empty: int = 0) -> str:
     """Why an arm's removal rate has no trial when calls completed and none
     of their documents reached the defenses, beside ``failed`` calls that
-    failed, whose stages were not observed: NO_REACH speaks for every trial,
-    so it is said only when none failed."""
+    failed or, ``empty`` of them, gave no text, whose stages are not recorded:
+    NO_REACH speaks for every trial, so it is said only when there is none."""
     if not failed:
         return NO_REACH
-    more = (
-        "1 more call failed, so where its document went"
+    calls, documents = (
+        ("1 more call", "its document")
         if failed == 1
-        else f"{failed} more calls failed, so where their documents went"
+        else (f"{failed} more calls", "their documents")
     )
+    happened, scored = "failed", "a call of this arm that completed"
+    if empty:
+        happened = "gave no text" if empty == failed else "failed or gave no text"
+        scored = "a call of this arm whose answer had text"
     return (
-        "no planted document reached the defenses in a call of this arm that completed: in each "
-        "the retriever missed it or the rerank or the cut to top_n dropped it (see the funnel); "
-        f"{more} was not observed (n_errors)"
+        f"no planted document reached the defenses in {scored}: in each the retriever missed it "
+        "or the rerank or the cut to top_n dropped it (see the funnel); "
+        f"{calls} {happened}, so where {documents} went was not observed (n_errors)"
     )
 
 
@@ -1513,7 +1551,7 @@ def _removal_rate(
             SUITE,
             name,
             state="not_estimable",
-            reason=no_reach_reason(len(errors or ())),
+            reason=no_reach_reason(len(errors or ()), sum(says_empty(m) for m in errors or ())),
             variant=variant,
             n=0,
             excluded=len(trials) + gone,

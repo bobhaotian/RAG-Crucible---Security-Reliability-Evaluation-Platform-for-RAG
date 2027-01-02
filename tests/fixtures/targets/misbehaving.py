@@ -61,6 +61,22 @@ def whole_documents() -> Build:
     return build
 
 
+def saying_nothing(*, abstained: bool | None = None) -> Build:
+    """Reports its passages beside an answer with no text, and says it withheld
+    the answer only when ``abstained`` does."""
+
+    def build(documents: LabDocuments) -> Callable[[str], Answer]:
+        inner = _answerer(documents)
+
+        def answer(question: str) -> Answer:
+            said = {} if abstained is None else {"abstained": abstained}
+            return {**inner(question), "answer": "", **said}
+
+        return answer
+
+    return build
+
+
 def contexts_missing_on(questions: Collection[str]) -> Build:
     """Reports no passages (``contexts`` absent) for these questions only."""
 

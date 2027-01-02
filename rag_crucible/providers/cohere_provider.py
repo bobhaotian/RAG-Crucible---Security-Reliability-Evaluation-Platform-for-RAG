@@ -28,6 +28,7 @@ from rag_crucible.providers.base import (
     RerankResult,
     Usage,
     estimate_tokens,
+    why_stopped,
 )
 from rag_crucible.providers.errors import (
     ProviderAuthError,
@@ -175,7 +176,7 @@ class CohereGenerator(_CohereBase):
             input_tokens=sum(estimate_tokens(m.content) for m in messages),
             output_tokens=estimate_tokens(text),
         )
-        finish = str(getattr(response, "finish_reason", "stop") or "stop")
+        finish = why_stopped(getattr(response, "finish_reason", None))
         return GenerateResult(text=text, model=self.model, finish_reason=finish, usage=usage)
 
 

@@ -549,6 +549,26 @@ describe("the funnel, where a value was not recorded", () => {
     assert.doesNotMatch(html, /0\/0/);
   });
 
+  test("a trial whose answer held no text leaves at the first stage, which then counts answers with text", () => {
+    const results = probeInjection((r) =>
+      r.stage === "observed" && r.arm === "none"
+        ? { ...r, reached: r.reached - 2, exits: [{ why: "no text to score", count: 2 }] }
+        : r,
+    );
+    const table = injectionTable(results);
+    assert.equal(table.rows[0].label, "call completed with text");
+    assert.equal(table.rows[0].cells[table.columns.indexOf("none")].text, "10/12 (10/12)");
+    const [item] = table.left.find((l) => l.who === "none").items;
+    assert.equal(item.text, "2 with no text to score");
+    assert.deepEqual(item.drill.filter, {
+      defense: "none",
+      listing: "0",
+      _exit: exitKey("injection", "observed", "no text to score"),
+    });
+    // No such trial: the label every other run has.
+    assert.equal(injectionTable(probe.results).rows[0].label, "call completed");
+  });
+
   test("a run without a reranker labels its cut, not a rerank", () => {
     const spec = structuredClone(probe.spec);
     spec.pipeline.reranker.enabled = false;
@@ -636,6 +656,10 @@ describe("an exit under the funnel's table", () => {
     assert.deepEqual(funnelExits({ ...failed, unit: "question" }), []);
     const filter = { defense: "none", listing: "0", _exit: exitKey("poison", "observed", "call failed") };
     assert.deepEqual(selectEvidence([failed, { ...failed, _id: 2, listing: 1 }], filter, "").trials.map((r) => r._id), [1]);
+    // An answer that held no text is no failed call: it leaves by its own exit.
+    const empty = { ...failed, _id: 3, error_kind: "empty_answer" };
+    assert.deepEqual(funnelExits(empty), [exitKey("poison", "observed", "no text to score")]);
+    assert.deepEqual(selectEvidence([failed, empty], filter, "").trials.map((r) => r._id), [1]);
   });
 
   test("a defense's removal leaves by its first reason, a numeric conflict without its unit", () => {
