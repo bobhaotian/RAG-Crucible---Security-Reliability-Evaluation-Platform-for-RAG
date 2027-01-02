@@ -1,6 +1,7 @@
 """Embed / rerank / generate behind one provider-agnostic interface."""
 
 from rag_crucible.providers.base import (
+    AT_THE_LIMIT,
     CHARS_PER_TOKEN,
     Embedder,
     EmbedInputType,
@@ -28,6 +29,7 @@ from rag_crucible.providers.errors import (
 from rag_crucible.providers.registry import build_embedder, build_generator, build_reranker
 
 __all__ = [
+    "AT_THE_LIMIT",
     "CHARS_PER_TOKEN",
     "CapabilityNotSupportedError",
     "EmbedInputType",

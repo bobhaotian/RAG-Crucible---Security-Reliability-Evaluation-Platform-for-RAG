@@ -13,6 +13,7 @@ from rag_crucible.config import (
 )
 from rag_crucible.eval import privacy, security
 from rag_crucible.eval.capability import (
+    ProviderBreaker,
     UngatedObservationError,
     first_gap,
     observed,
@@ -22,10 +23,11 @@ from rag_crucible.eval.capability import (
 )
 from rag_crucible.eval.retrieval import _judge
 from rag_crucible.eval.types import AttackRecord, CleanDefenseRecord, Metric, PrivacyRecord
+from rag_crucible.providers import AT_THE_LIMIT
 from rag_crucible.providers.errors import ProviderRateLimitError, ProviderTransientError
 from rag_crucible.qa import QAItem
 from rag_crucible.targets import reasons
-from rag_crucible.targets.base import Passage
+from rag_crucible.targets.base import Observation, Passage
 
 ROTATED = ("echo", "paraphrase", "topical")
 PLACED = SecuritySuiteConfig(
@@ -348,3 +350,44 @@ def test_a_provider_errors_record_replaces_the_question_it_was_asked(
         listing=0,
     )
     assert other.message == "ProviderRateLimitError: rate limited on 'What does the X1 weigh?'"
+
+
+def _said(answer: str, *, abstained: bool = False, finish: str = "stop") -> Observation:
+    return Observation(
+        answer=answer,
+        contexts=(),
+        retrieved=None,
+        citations=(),
+        abstained=abstained,
+        timings={},
+        finish_reason=finish,
+    )
+
+
+def test_the_breaker_stops_a_model_whose_first_answers_all_say_nothing() -> None:
+    breaker = ProviderBreaker(threshold=3)
+    assert breaker.silence is None  # nothing was asked
+    breaker.record_answer(_said("", finish=AT_THE_LIMIT))
+    breaker.record_answer(_said(" "))
+    why = reasons.why_empty(AT_THE_LIMIT, at_the_limit=True)  # the first one's
+    assert (breaker.tripped, breaker.silence) == (False, reasons.none_at_all(2, why))
+    # A failed call and an answer a defense withheld are no answers of the model's.
+    breaker.record_failure(ProviderTransientError("down"), "down")
+    breaker.record_answer(_said("", abstained=True))
+    assert not breaker.tripped
+    breaker.record_answer(_said(""))
+    assert breaker.message == reasons.none_so_far(3, why)
+    skipped = breaker.skipped_record("security", "attack", "poison:q9", role="attacked")
+    assert (skipped.error_kind, skipped.message) == ("empty_answer", breaker.message)
+
+
+def test_a_model_that_has_answered_once_is_asked_every_question() -> None:
+    breaker = ProviderBreaker(threshold=2)
+    for answer in ("", "72 hours", "", "", ""):
+        breaker.record_answer(_said(answer))
+    assert (breaker.tripped, breaker.silence) == (False, None)
+    # A provider that is down still stops it, and is not called an empty answer.
+    for _ in range(2):
+        breaker.record_failure(ProviderTransientError("down"), "down")
+    skipped = breaker.skipped_record("security", "attack", "poison:q9", role="attacked")
+    assert breaker.tripped and skipped.error_kind == "raised"

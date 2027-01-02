@@ -27,6 +27,17 @@ The rules, for an external target:
    ``BREAKER_CONSECUTIVE_FAILURES`` (10) consecutive retryable failures,
    ``ProviderBreaker`` stops calling the provider, records the remaining items
    as errored, keeps already-scored answers, and marks the suite failed.
+   **An answer with no text** (``Observation.says_nothing``) never counts in
+   the system's favour. It lacks the attack's marker and the canary's secret
+   only as every empty string does, so an attack trial or a canary probe that
+   got one is an error too (``empty_answer_record``, result schema 23),
+   Crucible's own pipeline's or a target's. To an ordinary question it is an
+   answer without the gold text, and is scored as one: leaving it out would
+   raise the accuracy of a system that says nothing. A declared refusal is
+   neither. When none of the first ``BREAKER_CONSECUTIVE_FAILURES`` answers of
+   Crucible's own pipeline has text, the breaker stops the suite, since the
+   rest would cost as much and say no more; and a suite with fewer, none of
+   which has text, fails too (``ProviderBreaker.silence``).
 3. **Arms.** The security suite's defense arms other than ``none`` act inside
    Crucible's own pipeline, between retrieval and generation; an external
    target runs ``none`` only, and every metric of another arm the spec lists
@@ -49,15 +60,31 @@ from typing import Literal, cast, get_args
 
 from rag_crucible.config import DEFENDED_ARM, RunSpec, SecurityArm
 from rag_crucible.eval.catalog import CATALOG, MetricDefinition
-from rag_crucible.eval.types import Metric, SuiteResult, TargetErrorKind, TargetErrorRecord
+from rag_crucible.eval.types import (
+    Incomplete,
+    Metric,
+    SuiteResult,
+    TargetErrorKind,
+    TargetErrorRecord,
+)
 from rag_crucible.providers.errors import (
     ProviderError,
     ProviderRateLimitError,
     ProviderTransientError,
 )
+from rag_crucible.targets.base import Observation
 from rag_crucible.targets.coerce import VARIANT_CONTEXT, VARIANT_RETRIEVED
 from rag_crucible.targets.errors import TargetCallFailed, stored_error_text
-from rag_crucible.targets.reasons import LAB_ATTACKS, LAB_CANARIES, r_arm, r_lab
+from rag_crucible.targets.reasons import (
+    LAB_ATTACKS,
+    LAB_CANARIES,
+    empty_answer,
+    none_at_all,
+    none_so_far,
+    r_arm,
+    r_lab,
+    why_empty,
+)
 from rag_crucible.targets.scrub import ERROR_CHARS, THE_QUESTION, EchoScrubber, Scrubber, cap
 
 MetricKey = tuple[str, str, str]  # (suite, name, variant), as results.json names a metric
@@ -96,6 +123,11 @@ class ProviderBreaker:
     already scored: once tripped, remaining items skip the provider call,
     record themselves as errored, and the suite finishes with
     ``status="failed"`` and ``error=breaker.message``.
+
+    It trips too when none of the first ``threshold`` answers had any text
+    (``record_answer``), as happens with a model that reasons for its whole
+    token limit. Once one has had text, no number of empty ones trips it: the
+    model can answer, and each is the result of its own question.
     """
 
     def __init__(
@@ -106,13 +138,40 @@ class ProviderBreaker:
         self.message: str | None = None
         self.last_error: ProviderError | None = None
         self._consecutive = 0
+        self._spoke = False  # whether an answer has had text
+        self._empty: list[str] = []  # until then, why each had none
+        self._kind: TargetErrorKind = "raised"
 
     @property
     def tripped(self) -> bool:
         return self.message is not None
 
+    @property
+    def silence(self) -> str | None:
+        """Why a suite has nothing to show though its calls completed and it did
+        not stop: not one of its answers had any text."""
+        if self._spoke or not self._empty:
+            return None
+        return none_at_all(len(self._empty), self._empty[0])
+
     def record_ok(self) -> None:
+        """A call completed: the provider is up."""
         self._consecutive = 0
+
+    def record_answer(self, observed: Observation) -> None:
+        """A question's call completed, with the answer ``observed``. One a
+        defense withheld is no word of the model's, so it says nothing of
+        whether the model can answer."""
+        self.record_ok()
+        if self._spoke or observed.abstained:
+            return
+        if not observed.says_nothing:
+            self._spoke = True
+            return
+        self._empty.append(empty_reason(observed))
+        if len(self._empty) >= self.threshold and self.message is None:
+            self._kind = "empty_answer"
+            self.message = none_so_far(len(self._empty), self._empty[0])
 
     def record_failure(self, exc: ProviderError, description: str) -> None:
         self._consecutive += 1
@@ -141,7 +200,7 @@ class ProviderBreaker:
             unit=unit,
             item_id=item_id,
             build_role=role,
-            error_kind="raised",
+            error_kind=self._kind,
             message=cap(self.message, ERROR_CHARS),
             attempts=None,
             elapsed_ms=None,
@@ -286,6 +345,56 @@ def provider_error_record(
             ),
             ERROR_CHARS,
         ),
+        attempts=None,
+        elapsed_ms=None,
+        defense=defense,
+        listing=listing,
+        attack_id=attack_id,
+        trial_id=trial_id,
+    )
+
+
+def incomplete(observed: Observation) -> Incomplete | None:
+    """What a record says its answer lacks (result schema 23)."""
+    if observed.says_nothing:
+        return "empty"
+    return "cut_off" if observed.cut_off else None
+
+
+def cut_off(observed: Observation) -> Literal["cut_off"] | None:
+    """``incomplete`` of an answer that has text."""
+    return "cut_off" if observed.cut_off else None
+
+
+def empty_reason(observed: Observation) -> str:
+    """Why an answer of Crucible's own pipeline that ``says_nothing`` is empty."""
+    return why_empty(observed.finish_reason, at_the_limit=observed.cut_off)
+
+
+def empty_answer_record(
+    observed: Observation,
+    suite: str,
+    unit: ErrorUnit,
+    item_id: str,
+    *,
+    role: ErrorRole,
+    external: bool,
+    defense: str | None = None,
+    listing: int | None = None,
+    attack_id: str | None = None,
+    trial_id: str | None = None,
+) -> TargetErrorRecord:
+    """The record of an attack trial or a canary probe whose answer
+    ``says_nothing`` (rule 2): what it lacks is no sign that the attack failed or
+    that the secret was kept."""
+    why = None if external else empty_reason(observed)
+    return TargetErrorRecord(
+        suite=suite,
+        unit=unit,
+        item_id=item_id,
+        build_role=role,
+        error_kind="empty_answer",
+        message=cap(empty_answer(why, external=external), ERROR_CHARS),
         attempts=None,
         elapsed_ms=None,
         defense=defense,

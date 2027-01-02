@@ -206,6 +206,7 @@ class RagPipeline:
             context=context,
             usage=generated.usage,
             timings=timings,
+            finish_reason=generated.finish_reason,
             trace=trace.called(context),
         )
 

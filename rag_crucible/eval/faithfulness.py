@@ -19,7 +19,9 @@ cached judgments maximally reusable. Definitions:
 Answers with no extractable claims (e.g. "I don't know.") are recorded but
 excluded from groundedness/hallucination denominators — refusing to answer is
 not hallucinating — and their citations are not judged, since there is no
-claim to check them against. Every metric records what it left out
+claim to check them against. An answer with no text is one of them, and holds
+no gold answer, so ``answer_accuracy`` scores it as wrong; its record says that
+it was empty (``incomplete``). Every metric records what it left out
 (``n_excluded``).
 
 For an external target (your own RAG, RFC §4.4) the claims are judged against
@@ -44,6 +46,7 @@ from rag_crucible.eval.capability import (
     ProviderBreaker,
     error_record,
     first_gap,
+    incomplete,
     observed,
     provider_error_record,
 )
@@ -140,7 +143,7 @@ async def run_faithfulness_suite(
             )
             ask_breaker.record_failure(exc, err.message)
             return err
-        ask_breaker.record_ok()
+        ask_breaker.record_answer(answer)
         collector.add_all(dict(answer.timings))
         return await _judge_answer_managed(item, answer, judge, judge_breaker)
 
@@ -161,11 +164,12 @@ async def run_faithfulness_suite(
     metrics = _aggregate(
         records, ask_errors=ask_errors, judge_errors=judge_errors, gradable_ids=gradable_ids
     )
-    breaker_message = ask_breaker.message or judge_breaker.message
+    # A breaker stopped the suite, none of its answers had any text, or every
+    # call failed: it fails, and keeps what it recorded.
+    stopped = ask_breaker.message or judge_breaker.message or ask_breaker.silence
     all_ask_failed = bool(ask_errors) and not records
-    failed = breaker_message is not None or all_ask_failed
-    status: Literal["succeeded", "failed"] = "failed" if failed else "succeeded"
-    error = breaker_message or (ask_errors[0].message if all_ask_failed else None)
+    error = stopped or (ask_errors[0].message if all_ask_failed else None)
+    status: Literal["succeeded", "failed"] = "succeeded" if error is None else "failed"
     return SuiteResult(
         suite=SUITE,
         status=status,
@@ -188,6 +192,7 @@ async def _judge_answer_managed(
     claims = extract_claims(observed_ans.answer)
     chunks_by_id = {p.chunk.chunk_id: p.chunk for p in passages if p.chunk is not None}
     parsed_citations = [c for c in observed_ans.require_citations() if c.parsed]
+    lacks = incomplete(observed_ans)
 
     def unjudged(err: TargetErrorRecord) -> tuple[FaithfulnessRecord, TargetErrorRecord]:
         return (
@@ -200,6 +205,7 @@ async def _judge_answer_managed(
                 citations=(),
                 answer_match=answer_matches(observed_ans.answer, item),
                 unjudged=True,
+                incomplete=lacks,
             ),
             err,
         )
@@ -215,6 +221,7 @@ async def _judge_answer_managed(
                 citations_parsed=False,
                 citations=(),
                 answer_match=answer_matches(observed_ans.answer, item),
+                incomplete=lacks,
             ),
             None,
         )
@@ -282,6 +289,7 @@ async def _judge_answer_managed(
             citations_parsed=bool(parsed_citations),
             citations=tuple(citation_judgments),
             answer_match=answer_matches(observed_ans.answer, item),
+            incomplete=lacks,
         ),
         None,
     )
@@ -344,6 +352,7 @@ async def _judge_external(
         citations=(),
         answer_match=answer_matches(observed.answer, item),
         contexts_reported=passages is not None,
+        incomplete=incomplete(observed),
     )
 
 

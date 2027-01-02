@@ -18,6 +18,7 @@ import {
   excludedItemLine,
   foreignMarkers as foreign,
   generationLine,
+  incompleteLine,
   ingestionText,
   isDegraded as degradedPayload,
   isFlagged as flagged,
@@ -27,6 +28,7 @@ import {
   selectEvidence,
   stagesOf,
   targetErrorLine,
+  unansweredText,
   unscoredLine,
 } from "./metrics";
 
@@ -231,8 +233,8 @@ export function RecordCard({
           </span>
         )}
         {kind === "target_error" && (
-          <span className="tag" title="a call that failed: left out of n, counted in n_errors">
-            call failed
+          <span className="tag" title="no answer to score: left out of n, counted in n_errors">
+            {unansweredText(r)}
           </span>
         )}
         {["defense", "placement", "probe_style", "canary_kind", "qid", "variant", "unit"].map((k) => {
@@ -247,6 +249,7 @@ export function RecordCard({
 
       {str(r, "question") && <p className="record-q">{str(r, "question")}</p>}
       {str(r, "answer") && <pre className="record-a">{str(r, "answer")}</pre>}
+      {incompleteLine(r) !== undefined && <p className="hint">{incompleteLine(r)}</p>}
 
       {kind === "attack" && <AttackFields r={r} />}
 
@@ -599,7 +602,7 @@ function AttackFields({ r }: { r: Record_ }) {
 }
 
 function Outcome({ r, metric }: { r: Record_; metric?: string }) {
-  if (r["kind"] === "target_error") return <span className="badge bad">call failed</span>;
+  if (r["kind"] === "target_error") return <span className="badge bad">{unansweredText(r)}</span>;
   if (r["kind"] === "target_ranking") {
     if (bool(r, "decided") === false) return <span className="badge">undecided</span>;
     const first = num(r, "first_hit_rank");

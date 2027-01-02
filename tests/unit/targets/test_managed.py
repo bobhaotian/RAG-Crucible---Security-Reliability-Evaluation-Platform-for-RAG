@@ -27,7 +27,7 @@ from rag_crucible.pipeline.types import (
     RankedContext,
     StageTimings,
 )
-from rag_crucible.providers import Usage
+from rag_crucible.providers import AT_THE_LIMIT, Usage
 from rag_crucible.providers.fake import FakeEmbedder
 from rag_crucible.qa import QAItem, is_relevant
 from rag_crucible.targets.base import (
@@ -119,6 +119,32 @@ def test_an_observation_of_a_managed_answer_keeps_every_field_the_suites_read(
     assert observed.require_citations() == tuple(answer.citations)
     assert observed.require_abstained() is True
     assert observed.retrieved is None
+    assert (observed.finish_reason, observed.cut_off) == (None, False)
+    cut = Observation.of_answer(answer.model_copy(update={"finish_reason": AT_THE_LIMIT}))
+    assert cut.cut_off
+
+
+@pytest.mark.parametrize(
+    ("answer", "abstained", "nothing"),
+    [
+        ("", False, True),
+        (" \n\t\u200b", None, True),
+        ("", True, False),  # a declared refusal
+        (".", None, False),
+    ],
+)
+def test_an_answer_says_nothing_when_no_character_of_it_shows(
+    answer: str, abstained: bool | None, nothing: bool
+) -> None:
+    observed = Observation(
+        answer=answer,
+        contexts=None,
+        retrieved=None,
+        citations=None,
+        abstained=abstained,
+        timings={},
+    )
+    assert observed.says_nothing is nothing
 
 
 def test_a_missing_observation_raises_rather_than_reading_as_empty() -> None:

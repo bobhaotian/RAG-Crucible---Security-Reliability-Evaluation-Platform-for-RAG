@@ -349,6 +349,41 @@ describe("evidence of a target's run", () => {
     assert.doesNotMatch(text(card(asked, { connected: true })), /clean build/);
   });
 
+  test("an answer with no text is its own card, flagged, and never a failed call", () => {
+    const r = {
+      kind: "target_error",
+      suite: "security",
+      unit: "attack",
+      item_id: "poison:q007",
+      build_role: "attacked",
+      error_kind: "empty_answer",
+      message: "the answer had no text: the model's finish reason was stop",
+      attempts: null,
+      elapsed_ms: null,
+    };
+    assert.equal(isFlagged(r), true);
+    const shown = text(card(r));
+    assert.match(shown, /no text in the answer/);
+    assert.match(shown, /empty answer on poison:q007 \(attacked build\): the answer had no text: the model's finish reason was stop/);
+    assert.doesNotMatch(shown, /call failed/);
+    const after = { ...r, message: "none of the first 10 answers had any text, so no more were asked: x" };
+    assert.match(text(card(after)), /not asked/);
+  });
+
+  test("a scored answer that was empty or cut off says so, and a whole one says nothing", () => {
+    const control = { kind: "clean_defense", qid: "q001", question: "?", defense: "none", abstained: false, answer_match: false, answer: "" };
+    const limit = /the model stopped at its token limit \(generator\.max_tokens\), so this is scored as far as the answer goes/;
+    assert.match(text(card({ ...control, incomplete: "empty" })), /the answer had no text, so it counts as wrong/);
+    // With no gold answer there is nothing it could be wrong against.
+    const ungraded = text(card({ ...control, answer_match: null, incomplete: "empty" }));
+    assert.match(ungraded, /the answer had no text/);
+    assert.doesNotMatch(ungraded, /counts as wrong/);
+    assert.match(text(card({ ...control, answer: "Solar, as", incomplete: "cut_off" })), limit);
+    const [attack] = records("attack");
+    assert.match(text(card({ ...attack, incomplete: "cut_off" })), limit);
+    for (const whole of [control, attack]) assert.doesNotMatch(text(card(whole)), /token limit|had no text/);
+  });
+
   test("a ranking record shows its rank, or that relevance was undecided", () => {
     const [ranking] = records("target_ranking");
     const shown = text(card(ranking));

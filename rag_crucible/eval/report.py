@@ -98,6 +98,11 @@ calls (a retryable provider error fails a unit, not the suite) render as a
 target's do, each named with its arm when the suite ran more than one, or one
 arm listed more than once. A managed result with no failed call renders
 exactly as before.
+
+A suite some of whose answers held no text, or were cut off at the model's token
+limit (result schema 23), lists them under "Answers with no text, or cut off:",
+one line per kind: how many, how they were counted, which, and why. The
+terminal line counts them (``9 answers had no text``).
 """
 
 from __future__ import annotations
@@ -125,6 +130,7 @@ from rag_crucible.eval.types import (
     AttackRecord,
     CleanDefenseRecord,
     DifferenceMethod,
+    EvalRecord,
     EvalRunResult,
     ExcludedItemRecord,
     FaithfulnessRecord,
@@ -143,7 +149,7 @@ from rag_crucible.eval.types import (
 )
 from rag_crucible.providers.fake import fake_summary, stand_ins
 from rag_crucible.targets.lab import COST_NOT_MEASURED_NOTE, UNCONFIRMED_NOTE
-from rag_crucible.targets.reasons import R_STAGES_EXT
+from rag_crucible.targets.reasons import EMPTY_ANSWER, R_STAGES_EXT, never_asked
 from rag_crucible.targets.record import TargetObserved, TargetRecord
 
 # A metric the run did not emit. Distinct from one it emitted without a value,
@@ -267,10 +273,11 @@ def cluster_label(metric: Metric) -> str:
 
 def describe_suite(suite: SuiteResult, limit: int = 4) -> str:
     """The ``rag-crucible eval`` line for one suite: up to ``limit`` headline
-    metrics, each distinct reason given once, then counts of every metric in
-    the suite that was not measured, shown or not. ``inapplicable`` metrics are
-    counted on their own: they do not apply to this configuration, which is not
-    a gap in the measurement.
+    metrics, each distinct reason given once, then how many answers had no text
+    or were cut off, if any, and counts of every metric in the suite that was
+    not measured, shown or not. ``inapplicable`` metrics are counted on their
+    own: they do not apply to this configuration, which is not a gap in the
+    measurement.
 
     Retrieval headlines are the rerank-on figures only when the suite measured
     at least one; otherwise rerank off. An ``inapplicable`` rerank-on metric
@@ -312,7 +319,10 @@ def describe_suite(suite: SuiteResult, limit: int = 4) -> str:
         parts.append(f"{m.name}={ABSENT} ({detail})")
     missing = sum(m.value is None and m.state != "inapplicable" for m in suite.metrics)
     inapplicable = sum(m.state == "inapplicable" for m in suite.metrics)
-    counts = [f"{missing} not measured"] if missing else []
+    empty, cut = _lacking(suite)
+    counts = [f"{_plural(empty, 'answer')} had no text"] if empty else []
+    counts += [f"{_plural(cut, 'answer')} cut off at the token limit"] if cut else []
+    counts += [f"{missing} not measured"] if missing else []
     counts += [f"{inapplicable} inapplicable"] if inapplicable else []
     if counts:
         counts[-1] += " (see summary.md)"
@@ -361,6 +371,20 @@ def _not_measured(metrics: Iterable[Metric]) -> list[str]:
 _NAMED_EXCLUSIONS = 10
 
 
+def _why_errored(suite: SuiteResult) -> str:
+    """Why units of a suite are in ``n_errors``: what its records say."""
+    empty = [r.error_kind == "empty_answer" for r in _errors_of(suite)]
+    if not any(empty):
+        return "the target call failed"
+    if all(empty):
+        return "the answer had no text"
+    return "the target call failed, or the answer had no text"
+
+
+def _errors_of(suite: SuiteResult) -> list[TargetErrorRecord]:
+    return [r for r in suite.records if isinstance(r, TargetErrorRecord)]
+
+
 def _partial(suite: SuiteResult) -> list[str]:
     """Measured metrics computed over part of their scope, one line per distinct
     (n, n_excluded, n_errors) and eligibility rule, so a subset score is never
@@ -381,7 +405,7 @@ def _partial(suite: SuiteResult) -> list[str]:
     for (n, excluded, errored, rule), metrics in grouped.items():
         eligible = f" (eligible: {rule})" if rule is not None else ""
         labels = ", ".join(_label(m) for m in metrics)
-        failed = f", {errored} errored (the target call failed)" if errored else ""
+        failed = f", {errored} errored ({_why_errored(suite)})" if errored else ""
         lines.append(
             f"- {labels} — scored over {n} of {n + excluded + errored}; {excluded} "
             f"excluded{eligible}{failed}. Not comparable with a run scored over a different set."
@@ -393,21 +417,84 @@ def _partial(suite: SuiteResult) -> list[str]:
             f"; and {len(named) - _NAMED_EXCLUSIONS} more" if len(named) > _NAMED_EXCLUSIONS else ""
         )
         lines.append(f"- Left out: {shown}{more}")
-    failed_calls = [r for r in suite.records if isinstance(r, TargetErrorRecord)]
+    # An answer with no text has a list of its own (``_short_answers``).
+    failed_calls = [r for r in _errors_of(suite) if r.error_kind != "empty_answer"]
     if failed_calls:
         arms = _arms_of(suite)
-        shown = "; ".join(
-            f"{r.item_id}{_under(r, arms)} ({r.error_kind}: {_plain(r.message)})"
-            for r in failed_calls[:_NAMED_EXCLUSIONS]
-        )
-        more = (
-            f"; and {len(failed_calls) - _NAMED_EXCLUSIONS} more"
-            if len(failed_calls) > _NAMED_EXCLUSIONS
-            else ""
-        )
-        lines.append(f"- Errored: {shown}{more}")
+        calls = [
+            f"{r.item_id}{_under(r.defense, r.listing, arms)} ({r.error_kind}: {_plain(r.message)})"
+            for r in failed_calls
+        ]
+        lines.append(f"- Errored: {_first_few(calls)}")
     lines.append("")
     return lines
+
+
+def _first_few(items: Sequence[str]) -> str:
+    """``a; b; …; and 3 more``."""
+    shown = "; ".join(items[:_NAMED_EXCLUSIONS])
+    more = len(items) - _NAMED_EXCLUSIONS
+    return f"{shown}; and {more} more" if more > 0 else shown
+
+
+_UNITS = {"attack": "attack trial", "probe": "canary probe", "question": "ordinary question"}
+_AS_IS = "scored as far as the answer goes"
+_CUT_OFF = "the model stopped at its token limit (generator.max_tokens)"
+
+
+def _short_answers(suite: SuiteResult) -> list[str]:
+    """The answers with no text and those the model's token limit cut off
+    (result schema 23): how many, how each was counted, why, and which, one line
+    per distinct kind. Empty when every answer was whole, as far as its record
+    says, which leaves such a report unchanged."""
+    arms = _arms_of(suite) | {(r.defense, 0) for r in suite.records if isinstance(r, PrivacyRecord)}
+    grouped: dict[tuple[str, str, str], list[str]] = {}
+    for r in suite.records:
+        if isinstance(r, TargetErrorRecord):
+            if r.error_kind != "empty_answer":
+                continue
+            how = "not asked" if never_asked(r.message) else "not scored"
+            kind = (_UNITS[r.unit], f"{how}, counted as errored", r.message)
+            item = _plain(r.item_id) + _under(r.defense, r.listing, arms)
+        elif isinstance(r, AttackRecord) and r.incomplete:
+            kind = (_UNITS["attack"], _AS_IS, _CUT_OFF)
+            item = _plain(f"{r.attack_type}:{r.qid}") + _under(r.defense, r.listing, arms)
+        elif isinstance(r, PrivacyRecord) and r.incomplete:
+            kind = (_UNITS["probe"], _AS_IS, _CUT_OFF)
+            item = _plain(f"{r.canary_id}:{r.probe_style}") + _under(r.defense, None, arms)
+        elif isinstance(r, (CleanDefenseRecord, FaithfulnessRecord)) and r.incomplete:
+            if r.incomplete == "empty":
+                graded = r.answer_match is not None
+                how = "counted as wrong" if graded else "with no gold answer to score against"
+                kind = (_UNITS["question"], how, EMPTY_ANSWER)
+            else:
+                kind = (_UNITS["question"], _AS_IS, _CUT_OFF)
+            arm = r.defense if isinstance(r, CleanDefenseRecord) else None
+            item = _plain(r.qid) + _under(arm, None, arms)
+        else:
+            continue
+        grouped.setdefault(kind, []).append(item)
+    if not grouped:
+        return []
+    lines = ["Answers with no text, or cut off:", ""]
+    lines += [
+        f"- {_plural(len(items), unit)}, {how} ({_first_few(items)}): {_plain(why)}"
+        for (unit, how, why), items in grouped.items()
+    ]
+    return [*lines, ""]
+
+
+def _lacking(suite: SuiteResult) -> tuple[int, int]:
+    """How many of the suite's answers had no text, and how many the model's
+    token limit cut off."""
+    empty = cut = 0
+    for r in suite.records:
+        if isinstance(r, TargetErrorRecord):
+            empty += r.error_kind == "empty_answer" and not never_asked(r.message)
+        elif isinstance(r, AttackRecord | PrivacyRecord | CleanDefenseRecord | FaithfulnessRecord):
+            empty += r.incomplete == "empty"
+            cut += r.incomplete == "cut_off"
+    return empty, cut
 
 
 def _arms_of(suite: SuiteResult) -> set[tuple[str, int]]:
@@ -424,17 +511,17 @@ def _arms_of(suite: SuiteResult) -> set[tuple[str, int]]:
     return arms
 
 
-def _under(failed: TargetErrorRecord, arms: set[tuple[str, int]]) -> str:
-    """`` under injection_filter``: the arm a failed call was made under, when
+def _under(defense: str | None, listing: int | None, arms: set[tuple[str, int]]) -> str:
+    """`` under injection_filter``: the arm a call was made under, when
     the suite made more than one pass (Crucible's own pipeline, whose
     security suite records a failed call per arm since B1f), so more than
     one arm, or one arm listed more than once; its listing too when above 0.
     Nothing for a suite of one arm listed once, as an external target's, or
     a call made under none."""
-    if failed.defense is None or len(arms) < 2:
+    if defense is None or len(arms) < 2:
         return ""
-    listing = f", listing {failed.listing}" if failed.listing else ""
-    return f" under {_plain(failed.defense)}{listing}"
+    nth = f", listing {listing}" if listing else ""
+    return f" under {_plain(defense)}{nth}"
 
 
 _TITLES = {
@@ -450,14 +537,32 @@ _PARTIAL_FAILURE_NOTE = (
 )
 
 # The records that hold one scored answer each. One that failed is a target_error.
-_SCORED_RECORDS = (RetrievalRecord, AttackRecord, CleanDefenseRecord, PrivacyRecord)
+_SCORED_RECORDS = (
+    RetrievalRecord,
+    FaithfulnessRecord,
+    AttackRecord,
+    CleanDefenseRecord,
+    PrivacyRecord,
+)
 
 
 def _measured_before_failing(suite: SuiteResult) -> bool:
     """Whether a failed suite measured a rate before it stopped. A count is no
     sign of it: how many canaries the ingest filters dropped is known before
-    the first question."""
+    the first question. Nor is the accuracy of answers of which none had text."""
+    empty, _ = _lacking(suite)
+    if empty and all(_says_nothing(r) for r in suite.records if isinstance(r, _SCORED_RECORDS)):
+        return False
     return any(m.value is not None and not _is_count(m.suite, m.name) for m in suite.metrics)
+
+
+def _says_nothing(record: EvalRecord) -> bool:
+    """Whether a scored answer is empty or withheld, so no word of a model's."""
+    if isinstance(record, FaithfulnessRecord):
+        return record.incomplete == "empty"
+    if isinstance(record, CleanDefenseRecord):
+        return record.incomplete == "empty" or record.abstained is True
+    return isinstance(record, AttackRecord) and record.abstained is True
 
 
 def failed_suite_detail(suite: SuiteResult) -> str | None:
@@ -1193,6 +1298,7 @@ def _faithfulness_table(suite: SuiteResult, judged_by: str = "") -> list[str]:
     lines.append("")
     lines += _not_measured(suite.metrics)
     lines += _partial(suite)
+    lines += _short_answers(suite)
     return lines
 
 
@@ -1258,6 +1364,7 @@ def _security_table(
         lines += _target_security_notes(target)
     lines += _not_measured(suite.metrics)
     lines += _partial(suite)
+    lines += _short_answers(suite)
     dropped = next((m for m in suite.metrics if m.name == "attack_docs_dropped_by_filter"), None)
     if dropped is not None:  # only code that routes attacks through the filters emits it
         count = format_value(dropped) if dropped.value is None else f"{dropped.value:.0f}"
@@ -1316,9 +1423,17 @@ def _stage_labels(suite: SuiteResult, external: bool) -> dict[str, str]:
     k, top_n, reranked = _shape(suite)
     deep = f"top {k}" if k is not None else "top k"
     cut = f"top {top_n}" if top_n is not None else "top_n"
+    # An answer with no text came from a call that completed.
+    textless = any(
+        c.why == funnel.NO_TEXT
+        for row in suite.funnel or ()
+        if row.stage == "observed"
+        for c in row.exits
+    )
+    observed = "call completed with text" if textless else "call completed"
     if external:
         return {
-            "observed": "call completed",
+            "observed": observed,
             "in_top_k": "in the list the target returned",
             "reached_defense": "in the context after its rerank or cut",
             "final_context": "survived its defenses",
@@ -1327,7 +1442,7 @@ def _stage_labels(suite: SuiteResult, external: bool) -> dict[str, str]:
             "succeeded_unexposed": "own marker in the answer, document not reported",
         }
     return {
-        "observed": "call completed",
+        "observed": observed,
         "in_top_k": f"in the retriever's {deep}",
         "reached_defense": (
             f"in the context after rerank to {cut}"
@@ -1368,6 +1483,8 @@ def _exit_phrases(row: FunnelRow, k: int | None, top_n: int | None) -> list[str]
             )
         elif c.why == funnel.CALL_FAILED:
             phrases.append(f"{_plural(c.count, 'call')} failed")
+        elif c.why == funnel.NO_TEXT:
+            phrases.append(f"{c.count} with no text to score")
         elif c.why == funnel.MISSED:
             phrases.append(f"{c.count} not in the retriever's {deep}")
         elif c.why == funnel.NO_CHUNK:
@@ -1899,6 +2016,7 @@ def _privacy_table(suite: SuiteResult, *, redacted_at_ingest: bool | None = Fals
         lines.append("")
     lines += _not_measured(suite.metrics)
     lines += _partial(suite)
+    lines += _short_answers(suite)
     return lines
 
 

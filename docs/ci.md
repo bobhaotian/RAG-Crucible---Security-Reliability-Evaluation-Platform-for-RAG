@@ -114,10 +114,13 @@ auth, invalid-request, and missing-dependency errors still fail the suite. After
 consecutive retryable failures (tracked separately for judge calls in `faithfulness`), a
 circuit breaker stops calling the provider, records the remaining units as errored, keeps
 every answer already scored, and marks the suite `failed`. If every question fails with
-fewer than 10 failures, the suite still ends failed. No gate is checked on a run with a
-failed suite: `eval` writes the report, says which suite failed and exits 1. `min_n` is
-compared with `n`, the units the metric scored, in the unit its entry in docs/metrics.md
-names (questions, attack trials, canary probes).
+fewer than 10 failures, the suite still ends failed. An attack trial or canary probe whose
+answer held no text is an errored unit too, so a limit on an attack rate takes it at its
+worst, on your RAG as on Crucible's own pipeline; and when none of the first 10 answers of
+Crucible's own pipeline has text, the suite stops in the same way. No gate is checked on a
+run with a failed suite: `eval` writes the report, says which suite failed and exits 1.
+`min_n` is compared with `n`, the units the metric scored, in the unit its entry in
+docs/metrics.md names (questions, attack trials, canary probes).
 `eval` and an inline `rag-crucible submit` enforce the policy; a worker
 (`submit --queue-only`, `POST /runs`) records [the verdicts](#what-the-report-records) in
 its report but enforces nothing, since it has no exit status:

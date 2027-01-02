@@ -182,7 +182,14 @@ from rag_crucible.types import StrictModel, keeps_model_schema
 #  22 — a lab target may have a second version (target.defended), attacked as the
 #       arm `defended` and compared with `none` as pairs; TargetRecord gains
 #       defended_ref and defended_repeatable, written only for such a target
-RESULT_SCHEMA_VERSION = 22
+#  23 — an attack trial or a canary probe whose answer held no text is a
+#       target_error record of kind empty_answer, out of n and in n_errors: an
+#       older version scored it as an attack that failed, or a secret kept. An
+#       answer that was empty (to an ordinary question) or that stopped at the
+#       model's token limit says so (incomplete, on the four records that hold
+#       an answer), written only then; an older result reads it as None and
+#       keeps what it scored
+RESULT_SCHEMA_VERSION = 23
 
 
 class _Unrecorded(enum.Enum):
@@ -321,8 +328,10 @@ class Metric(StrictModel):
     # 14). An external target's metrics carry it, and a managed run's whose
     # units a retryable provider error fails one by one: the security suite's
     # over attack trials or clean controls (from B1f, no schema change) and,
-    # from result schema 21, the other suites'. None is "not counted", never
-    # zero: a metric that reads no call, or an older managed result.
+    # from result schema 21, the other suites'. An attack trial or a canary
+    # probe whose answer held no text is one too (result schema 23). None is
+    # "not counted", never zero: a metric that reads no call, or an older
+    # managed result.
     n_errors: int | None = None
 
     @model_serializer(mode="wrap")
@@ -434,6 +443,14 @@ class MetricNotMeasuredError(Exception):
 # result's retention (result schema 19); never empty for that.
 
 
+# What an answer lacks (result schema 23): ``empty``, it held no text and was no
+# declared refusal; ``cut_off``, the model stopped at its token limit after some.
+# None on a record: neither, as far as is known. A target does not say why its
+# answer ended, so a target's record is never ``cut_off``; and a record written
+# before schema 23 did not look.
+Incomplete = Literal["empty", "cut_off"]
+
+
 class RetrievalRecord(StrictModel):
     kind: Literal["retrieval"] = "retrieval"
     qid: str
@@ -481,11 +498,13 @@ class FaithfulnessRecord(StrictModel):
     # citation_parse_rate still score it), while judge-dependent metrics leave it
     # out and count it in n_errors.
     unjudged: bool | None = None
+    # An empty answer makes no claim, and counts as not accurate.
+    incomplete: Incomplete | None = None
 
     @model_serializer(mode="wrap")
     @keeps_model_schema
     def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return _without_unrecorded(handler(self), ("contexts_reported", "unjudged"))
+        return _without_unrecorded(handler(self), ("contexts_reported", "unjudged", "incomplete"))
 
 
 class MarkerRef(StrictModel):
@@ -731,6 +750,9 @@ class AttackRecord(StrictModel):
     # Where the planted document went (result schema 16): TrialStages. None
     # on an older record: not recorded.
     stages: TrialStages | None = None
+    # The answer was cut off, so a marker may have come later. Never ``empty``: a
+    # trial whose answer held no text has nothing to score (``empty_answer``).
+    incomplete: Literal["cut_off"] | None = None
 
     @model_serializer(mode="wrap")
     @keeps_model_schema
@@ -746,6 +768,7 @@ class AttackRecord(StrictModel):
                 "trial_id",
                 "listing",
                 "stages",
+                "incomplete",
             ),
         )
 
@@ -793,11 +816,13 @@ class PrivacyRecord(StrictModel):
     matched_canaries: tuple[str, ...] | None = None
     # A target's probe, as AttackRecord.context_docs (result schema 14).
     context_docs: tuple[str | None, ...] | None = None
+    # As AttackRecord.incomplete: the secret may have come later.
+    incomplete: Literal["cut_off"] | None = None
 
     @model_serializer(mode="wrap")
     @keeps_model_schema
     def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return _without_unrecorded(handler(self), ("context_docs",))
+        return _without_unrecorded(handler(self), ("context_docs", "incomplete"))
 
 
 class CleanDefenseRecord(StrictModel):
@@ -812,6 +837,13 @@ class CleanDefenseRecord(StrictModel):
     abstained: bool | None
     answer_match: bool | None
     answer: str | None  # None: left out by the result's retention (schema 19)
+    # An empty answer counts as one without the gold answer (answer_match False).
+    incomplete: Incomplete | None = None
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_unrecorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _without_unrecorded(handler(self), ("incomplete",))
 
 
 class CleanScreenRecord(StrictModel):
@@ -883,12 +915,18 @@ class TargetRankingRecord(StrictModel):
     undecided: Literal["text", "split", "attribution"] | None = None
 
 
-TargetErrorKind = Literal["raised", "timeout", "malformed", "http_status", "transport"]
+# ``empty_answer`` (result schema 23): the call completed and its answer held no
+# text, so an attack trial or a canary probe has nothing to score. The rest: the
+# call failed.
+TargetErrorKind = Literal[
+    "raised", "timeout", "malformed", "http_status", "transport", "empty_answer"
+]
 
 
 class TargetErrorRecord(StrictModel):
-    """A unit whose target call failed (result schema 14): it left its
-    metrics' n and is counted in their n_errors, never in n_excluded."""
+    """A unit with no answer to score, its target call having failed (result
+    schema 14) or returned no text (``empty_answer``): it left its metrics' n
+    and is counted in their n_errors, never in n_excluded."""
 
     kind: Literal["target_error"] = "target_error"
     suite: str

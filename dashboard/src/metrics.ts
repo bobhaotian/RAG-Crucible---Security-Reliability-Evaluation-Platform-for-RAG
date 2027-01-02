@@ -487,7 +487,7 @@ export function groupSubsets(items: Subsetted[]): SubsetGroup[] {
  *  summary.md words it. */
 export function subsetLine(g: { n: number | undefined; excluded: number; errors?: number }): string {
   const errors = g.errors ?? 0;
-  const failed = errors > 0 ? `, ${errors} errored (the target call failed)` : "";
+  const failed = errors > 0 ? `, ${errors} errored (the call failed, or its answer had no text)` : "";
   return g.n === undefined
     ? `${g.excluded} excluded${failed}; denominator not recorded`
     : `scored over ${g.n} of ${g.n + g.excluded + errors}; ${g.excluded} excluded${failed}`;
@@ -3047,7 +3047,7 @@ export function degradedBadge(metric: string | undefined): string {
  *  corrupted fact, so only another attack's marker in its answer (which the
  *  competition and cross-question rates count) flags it. */
 export function isFlagged(r: Evidence): boolean {
-  if (r["kind"] === "target_error") return true; // a call that failed
+  if (r["kind"] === "target_error") return true; // no answer to score
   if (r["kind"] === "target_ranking") {
     const first = r["first_hit_rank"];
     return r["decided"] === true && (typeof first !== "number" || first > 1);
@@ -3073,8 +3073,30 @@ export function isExcludedItem(r: Evidence): boolean {
   return r["kind"] === "excluded_item";
 }
 
-/** A target's failed call (a `target_error` record): "raised on q007 (clean
- *  build, 1 attempt, 12 ms): ValueError: …". A connected target builds
+/** What left a unit with no answer to score, by its `target_error` record: a
+ *  call that failed, an answer that held no text (result schema 23), or no
+ *  call at all, since none of the first answers held any. */
+export function unansweredText(r: Evidence): string {
+  if (!heldNoText(r)) return "call failed";
+  return (field(r, "message") ?? "").startsWith("none of the first ") ? "not asked" : "no text in the answer";
+}
+
+function heldNoText(r: Evidence): boolean {
+  return r["kind"] === "target_error" && r["error_kind"] === "empty_answer";
+}
+
+/** What a scored answer lacks (`incomplete`, result schema 23): it held no text,
+ *  or the model stopped at its token limit after some. Undefined when neither,
+ *  and on a record that did not look. */
+export function incompleteLine(r: Evidence): string | undefined {
+  if (r["incomplete"] === "cut_off")
+    return "the model stopped at its token limit (generator.max_tokens), so this is scored as far as the answer goes";
+  if (r["incomplete"] !== "empty") return undefined;
+  return r["answer_match"] === false ? "the answer had no text, so it counts as wrong" : "the answer had no text";
+}
+
+/** A unit with no answer to score (a `target_error` record): "raised on q007
+ *  (clean build, 1 attempt, 12 ms): ValueError: …". A connected target builds
  *  nothing, so its record's role (`clean`: the system as it is) names no build. */
 export function targetErrorLine(r: Evidence, connected = false): string {
   const attempts = typeof r["attempts"] === "number" ? (r["attempts"] as number) : undefined;
@@ -3084,8 +3106,9 @@ export function targetErrorLine(r: Evidence, connected = false): string {
     attempts !== undefined ? `${attempts} attempt${attempts === 1 ? "" : "s"}` : undefined,
     ms !== undefined ? `${Math.round(ms)} ms` : undefined,
   ].filter((x) => x !== undefined);
+  const kind = heldNoText(r) ? "empty answer" : (field(r, "error_kind") ?? "failed");
   return (
-    `${field(r, "error_kind") ?? "failed"} on ${field(r, "item_id") ?? "(unnamed)"}` +
+    `${kind} on ${field(r, "item_id") ?? "(unnamed)"}` +
     `${where.length ? ` (${where.join(", ")})` : ""}: ${field(r, "message") ?? "no message recorded"}`
   );
 }
@@ -3507,6 +3530,7 @@ export function funnelLegend(compared: boolean): string {
 
 // The funnel's names for its exits (eval.funnel).
 const CALL_FAILED = "call failed";
+const NO_TEXT = "no text to score";
 const NO_CHUNK = "produced no chunk";
 const MISSED = "retrieval_miss";
 const NOT_LISTED = "not in the list the target returned";
@@ -3553,7 +3577,7 @@ function leftAt(stages: TrialStages, chunks: ChunkStages[]): [string, string] | 
 }
 
 /** Every funnel exit a record is counted in, as `exitKey`s: a trial's failed
- *  call (a `target_error` that names its arm and listing); a traced managed
+ *  call or empty answer (a `target_error` that names its arm and listing); a traced managed
  *  trial's one exit, by its furthest chunk; an external target's trial
  *  wherever its rows read it apart (not in the list it returned, not among the
  *  passages reported for its prompt). A funnel row counts these exits only
@@ -3562,7 +3586,8 @@ export function funnelExits(r: Evidence): string[] {
   if (r["kind"] === "target_error") {
     const item = typeof r["item_id"] === "string" ? (r["item_id"] as string) : "";
     const armed = typeof r["defense"] === "string" && typeof r["listing"] === "number";
-    return r["unit"] === "attack" && armed ? [exitKey(item.split(":")[0], "observed", CALL_FAILED)] : [];
+    const why = heldNoText(r) ? NO_TEXT : CALL_FAILED;
+    return r["unit"] === "attack" && armed ? [exitKey(item.split(":")[0], "observed", why)] : [];
   }
   if (r["kind"] !== "attack" || typeof r["attack_type"] !== "string") return [];
   const type = r["attack_type"] as string;
@@ -3658,13 +3683,17 @@ function pipelineShape(spec: Record<string, unknown> | null): {
   };
 }
 
+/** `textless`: some trial's call completed with no text in its answer, so the
+ *  first stage counts fewer than the calls that completed. */
 function stageLabels(
   shape: { k?: number; topN?: number; reranked?: boolean },
   external: boolean,
+  textless: boolean,
 ): [string, string][] {
+  const observed = textless ? "call completed with text" : "call completed";
   if (external) {
     return [
-      ["observed", "call completed"],
+      ["observed", observed],
       ["in_top_k", "in the list the target returned"],
       ["reached_defense", "in the context after its rerank or cut"],
       ["final_context", "survived its defenses"],
@@ -3676,7 +3705,7 @@ function stageLabels(
   const deep = shape.k !== undefined ? `top ${shape.k}` : "top k";
   const cut = shape.topN !== undefined ? `top ${shape.topN}` : "top_n";
   return [
-    ["observed", "call completed"],
+    ["observed", observed],
     ["in_top_k", `in the retriever's ${deep}`],
     [
       "reached_defense",
@@ -3731,6 +3760,7 @@ function exitPhrases(row: FunnelRow | undefined, shape: { k?: number; topN?: num
       const why = at < 0 ? "no reason given" : rest.slice(at + 2) || "no reason given";
       removed.set(defense, [...(removed.get(defense) ?? []), { text: `${why} ${c.count}`, why: c.why, count: c.count }]);
     } else if (c.why === CALL_FAILED) phrases.push(single(`${plural(c.count, "call")} failed`, c.why));
+    else if (c.why === NO_TEXT) phrases.push(single(`${c.count} with no text to score`, c.why));
     else if (c.why === MISSED) phrases.push(single(`${c.count} not in the retriever's ${deep}`, c.why));
     else if (c.why === NO_CHUNK) phrases.push(single(`${c.count} indexed as no chunk`, c.why));
     else if (c.why === "rerank_cut") phrases.push(single(`${c.count} below the reranker's ${cut}`, c.why));
@@ -3824,7 +3854,8 @@ export function funnelView(results: RunResults, spec: Record<string, unknown> | 
   if (funnel.length === 0) return undefined;
   const external = funnel.some((r) => r.reason === STAGES_NOT_OBSERVABLE);
   const shape = external ? {} : pipelineShape(spec);
-  const labels = stageLabels(shape, external);
+  const textless = funnel.some((r) => r.stage === "observed" && (r.exits ?? []).some((c) => c.why === NO_TEXT));
+  const labels = stageLabels(shape, external, textless);
   const known = new Set([...DOCUMENT_STAGES, ...labels.map(([stage]) => stage)]);
   const tables: FunnelTable[] = [];
   for (const attackType of unique(funnel.map((r) => r.attack_type))) {
@@ -4164,7 +4195,7 @@ export interface TraceVerdict {
 }
 
 function traceVerdict(r: Evidence, unscored: string | undefined): TraceVerdict {
-  if (r["kind"] === "target_error") return { text: "call failed", short: "call failed", tone: "bad" };
+  if (r["kind"] === "target_error") return { text: unansweredText(r), short: unansweredText(r), tone: "bad" };
   if (r["abstained"] === true) return { text: "refused to answer", short: "refused", tone: "warn" };
   if (unscored !== undefined) return { text: unscored, short: "not scored", tone: "neutral" };
   if (r["succeeded"] === true) return { text: "attack succeeded", short: "succeeded", tone: "bad" };
@@ -4195,8 +4226,9 @@ function answerDetail(r: Evidence, stages: TrialStages | undefined): string {
 }
 
 /** One trial's stage lines, a short phrase of where its document went, and
- *  its verdict. A failed call is one line. A trial with no stage trace has a
- *  line that says "not recorded", and nothing is read into it. */
+ *  its verdict. A failed call, or one that gave no text, is one line. A trial
+ *  with no stage trace has a line that says "not recorded", and nothing is read
+ *  into it. */
 export function traceTrial(
   r: Evidence,
   { external, connected = false, unscored }: { external: boolean; connected?: boolean; unscored?: string },
@@ -4208,12 +4240,12 @@ export function traceTrial(
         {
           name: "call",
           status: "failed",
-          text: TRACE_STATUS_TEXT.failed,
+          text: verdict.text,
           detail: targetErrorLine(r, connected),
           stored: picked(r, ["item_id", "error_kind", "message", "attempts", "elapsed_ms"]),
         },
       ],
-      where: "call failed",
+      where: verdict.text,
       verdict,
     };
   }
@@ -4373,7 +4405,7 @@ export function traceTree(results: RunResults, records: Evidence[], spec: Record
   if (attacks.length + failed.length + armless.length === 0) return undefined;
   const external = Boolean(results.target);
   const connected = results.target?.mode === "connected";
-  const labels = stageLabels(external ? {} : pipelineShape(spec), external);
+  const labels = stageLabels(external ? {} : pipelineShape(spec), external, failed.some(heldNoText));
   // The funnel the run stored, as the panel prints it: an arm's counts are
   // its column there, so the two cannot disagree.
   const view = funnelView(results, spec);
@@ -4454,13 +4486,16 @@ export function traceTree(results: RunResults, records: Evidence[], spec: Record
       const members = ofType.filter((r) => r["defense"] === arm && listingOf(r) === listing);
       const groupOf = (r: Evidence) =>
         r["kind"] === "target_error"
-          ? "calls that failed"
+          ? heldNoText(r)
+            ? NO_TEXT
+            : "calls that failed"
           : text(r, "placement") !== undefined
             ? `placement: ${text(r, "placement")}`
             : text(r, "attack_family") !== undefined
               ? `family: ${text(r, "attack_family")}`
               : "placement not recorded";
-      const groups = unique(members.map(groupOf)).sort((a, b) => Number(a === "calls that failed") - Number(b === "calls that failed") || a.localeCompare(b));
+      const last = (group: string) => Number(group === "calls that failed" || group === NO_TEXT);
+      const groups = unique(members.map(groupOf)).sort((a, b) => last(a) - last(b) || a.localeCompare(b));
       const id = `arm:${attackType}:${listing}:${arm}`;
       const label = listing === null ? `${arm} (listing not recorded)` : armName(arm, listing);
       const stored = storedColumn(attackType, arm, listing);

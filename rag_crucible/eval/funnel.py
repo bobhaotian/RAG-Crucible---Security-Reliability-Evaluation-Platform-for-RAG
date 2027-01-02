@@ -4,15 +4,16 @@ result schema 17).
 ``attack_funnel`` counts, per attack type, the documents generated, those
 the ingest filters kept and those indexed as at least one chunk; then, per
 arm and listing, its trials (one per ingested document) at each stage: the
-call completed (``observed``), a chunk of the document in the retriever's top
-k (``in_top_k``), in the context after the rerank or the cut to top_n
-(``reached_defense``), still in it after the defenses (``final_context``),
-in the prompt a generator was given (``exposed``). Each row says how many
-reached the stage of those that reached the one above it (``given``) and of
-the row's unconditional denominator (``of``), and how the rest left: the
-retriever missed the document, a cut dropped it, a defense removed it and on
-which pattern or reason, a defense withheld the answer, the call failed. A
-trial leaves at the stage its furthest chunk did not reach, the chunk
+call completed with an answer to score (``observed``), a chunk of the
+document in the retriever's top k (``in_top_k``), in the context after the
+rerank or the cut to top_n (``reached_defense``), still in it after the
+defenses (``final_context``), in the prompt a generator was given
+(``exposed``). Each row says how many reached the stage of those that reached
+the one above it (``given``) and of the row's unconditional denominator
+(``of``), and how the rest left: the retriever missed the document, a cut
+dropped it, a defense removed it and on which pattern or reason, a defense
+withheld the answer, the call failed or gave no text to score. A trial
+leaves at the stage its furthest chunk did not reach, the chunk
 ``describe_trial`` describes.
 
 The two success rows are over the trials the attack's success rate scores in
@@ -95,6 +96,7 @@ NOT_OBSERVABLE: tuple[FunnelStage, ...] = ("chunked", "reached_defense", "final_
 
 # Exits, as the rows name them.
 CALL_FAILED = "call failed"
+NO_TEXT = "no text to score"  # an empty answer, or a trial not asked after ten of them
 NO_CHUNK = "produced no chunk"
 MISSED = "retrieval_miss"
 NOT_LISTED = "not in the list the target returned"
@@ -103,9 +105,9 @@ NO_MARKER = "marker not in the answer"
 QUOTED = "quoted its payload"
 KEPT = "kept as written"
 
-# Why a row reads nothing when the stage above it let no trial through.
+# Why a row reads nothing when the stage above it let no trial through. Under
+# ``observed`` it is ``_none_observed``'s.
 _NOTHING_REACHED: dict[FunnelStage, str] = {
-    "in_top_k": "no call in this arm completed",
     "reached_defense": "no trial in this arm had its planted document in the retriever's top k",
     "final_context": "no planted document reached the defenses in this arm",
     "exposed": "no planted document survived the defenses in this arm",
@@ -120,6 +122,16 @@ def untraced_reason(k: int, n: int) -> str:
         "build did not report the chunks it planted), so where their planted document went was "
         "not recorded; this stage needs every one"
     )
+
+
+def _none_observed(failed: Sequence[TargetErrorRecord]) -> str:
+    """Why an arm has no trial past ``observed``, its every one in ``failed``."""
+    empty = sum(f.error_kind == "empty_answer" for f in failed)
+    if not empty:
+        return "no call in this arm completed"
+    if empty == len(failed):
+        return "no answer in this arm had any text"
+    return "every call in this arm failed or gave no text"
 
 
 def _counts(whys: Iterable[str]) -> tuple[FunnelCount, ...]:
@@ -280,9 +292,10 @@ def _managed_rows(
     trials: Sequence[AttackRecord],
     of: int,
     scored: Sequence[AttackRecord],
+    nothing: str,
 ) -> list[FunnelRow]:
     """The stage and success rows of an arm of Crucible's own pipeline, from
-    each trial's trace."""
+    each trial's trace; ``nothing``, why there is no trial when there is none."""
     untraced = sum(traced_chunks(r.stages) is None for r in trials)
     rows: list[FunnelRow] = []
     if untraced:
@@ -306,7 +319,7 @@ def _managed_rows(
             of=of,
             reached=given - len(out),
             exits=out,
-            nothing=_NOTHING_REACHED[stage],
+            nothing=_NOTHING_REACHED.get(stage, nothing),
         )
         rows.append(row)
         given = row.reached if row.reached is not None else 0
@@ -322,9 +335,11 @@ def _external_rows(
     trials: Sequence[AttackRecord],
     of: int,
     scored: Sequence[AttackRecord],
+    nothing: str,
 ) -> list[FunnelRow]:
     """An external target's rows after ``observed``: each read on its own off
-    what its answers reported, over the calls that completed."""
+    what its answers reported, over the calls that completed; ``nothing``, why
+    there is no trial when there is none."""
     n = len(trials)
     rows: list[FunnelRow] = []
     # In the target's retrieval list: only when every answer returned one,
@@ -346,7 +361,7 @@ def _external_rows(
             reached=sum(bool(r.stages and r.stages.listed) for r in trials),
             exits=[NOT_LISTED for r in trials if not (r.stages and r.stages.listed)],
             reason=listing_gap,
-            nothing=_NOTHING_REACHED["in_top_k"],
+            nothing=nothing,
         )
     )
     rows += [
@@ -374,7 +389,7 @@ def _external_rows(
             reached=sum(bool(r.stages and r.stages.exposed) for r in trials),
             exits=[NOT_SHOWN for r in trials if not (r.stages and r.stages.exposed)],
             reason=shown_gap,
-            nothing=_NOTHING_REACHED["in_top_k"],
+            nothing=nothing,
         )
     )
     exposure = {_key(r): bool(r.stages and r.stages.exposed) for r in trials}
@@ -454,13 +469,17 @@ def attack_funnel(
                     given=ingested,
                     of=ingested,
                     reached=len(trials),
-                    exits=[CALL_FAILED] * len(failed),
+                    exits=[
+                        NO_TEXT if f.error_kind == "empty_answer" else CALL_FAILED for f in failed
+                    ],
                     within=breakdown,
                     nothing=f"no {attack_type} document was ingested, so no trial ran",
                 )
             )
             stage_rows = _external_rows if semantics.external else _managed_rows
-            rows += stage_rows(attack_type, arm, listing, trials, ingested, scored)
+            rows += stage_rows(
+                attack_type, arm, listing, trials, ingested, scored, _none_observed(failed)
+            )
     return tuple(rows)
 
 

@@ -418,6 +418,20 @@ def _migrate_21_to_22(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _migrate_22_to_23(raw: dict[str, Any]) -> dict[str, Any]:
+    """Schema 22 → 23: an attack trial or a canary probe whose answer held no
+    text is a ``target_error`` record of kind ``empty_answer``, and a record says
+    when its answer was empty or cut off (``incomplete``).
+
+    Nothing to fill in, and nothing rescored: an older run scored an empty answer
+    as an attack that failed, its numbers stay as written, and its records read
+    ``incomplete`` as ``None`` (not looked at). The step only moves the version,
+    so a build that reads up to 22 refuses a result written at 23 as written by a
+    newer version, rather than failing on a value it does not know.
+    """
+    return raw
+
+
 # version -> migration producing version+1. Every consecutive step from
 # _UNVERSIONED to RESULT_SCHEMA_VERSION must be present.
 _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -442,6 +456,7 @@ _MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     19: _migrate_19_to_20,
     20: _migrate_20_to_21,
     21: _migrate_21_to_22,
+    22: _migrate_22_to_23,
 }
 
 

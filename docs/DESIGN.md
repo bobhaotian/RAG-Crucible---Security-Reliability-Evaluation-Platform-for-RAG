@@ -303,6 +303,10 @@ A small shared taxonomy so the runner can be generic:
   an index. The report is still written, and the command exits 1 with no gate checked.
 - `ProviderInvalidRequestError` — bug or bad config; fails the suite, as a fault of the
   configuration.
+- **An answer with no text** is no provider error, and no sign that an attack failed. An
+  attack trial or canary probe that got one is a `target_error` of kind `empty_answer`; to an
+  ordinary question it is a wrong answer. When none of the first 10 answers has text,
+  `ProviderBreaker` stops the suite as it does for failures.
 
 Hosted SDK/HTTP exceptions are translated at the provider boundary; nothing outside
 `providers/` ever catches a `cohere.*` or `httpx.*` exception.

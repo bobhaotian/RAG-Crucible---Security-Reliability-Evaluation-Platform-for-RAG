@@ -113,6 +113,7 @@ from rag_crucible.targets.importer import (
 from rag_crucible.targets.isolation import probe_handed, run_probe
 from rag_crucible.targets.lab import LabTarget, lab_target_of
 from rag_crucible.targets.managed import ManagedTarget
+from rag_crucible.targets.reasons import empty_answer
 from rag_crucible.targets.record import TargetRecord
 from rag_crucible.targets.refs import LocatedRef, check_location, locate, mode_of, parse_ref
 from rag_crucible.targets.scrub import SUITE_ERROR_CHARS, EchoScrubber, Scrubber, cap
@@ -1090,7 +1091,7 @@ class _FirstAnswer:
         ``contexts`` and then ``retrieved``; in place of the contexts, when
         there were none, how many metrics need them, said as "answers only"
         only when ``retrieved`` carried no passages either (RFC §3.7). Then the
-        reading table's hints."""
+        reading table's hints, and one for an answer with no text."""
         reading = self.reading
         seconds = self.observation.timings.get("target")
         parts = [
@@ -1112,7 +1113,10 @@ class _FirstAnswer:
             )
         if retrieved is not None:
             parts.append(self._passages("retrieved", retrieved))
-        return [" · ".join(parts), *(f"hint: {hint}" for hint in reading.hints)]
+        hints = list(reading.hints)
+        if self.observation.says_nothing:
+            hints.append(empty_answer(None, external=True))
+        return [" · ".join(parts), *(f"hint: {hint}" for hint in hints)]
 
     def _passages(self, field: str, passages: Sequence[ReadPassage]) -> str:
         """Where ``field`` was read from and what its passages carried."""

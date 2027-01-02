@@ -10,7 +10,7 @@ import pytest
 
 from rag_crucible.eval.capability import provider_error_record
 from rag_crucible.eval.run import _suite_error
-from rag_crucible.providers import EmbedInputType, GenParams, Message
+from rag_crucible.providers import AT_THE_LIMIT, EmbedInputType, GenParams, Message
 from rag_crucible.providers.errors import (
     ProviderAuthError,
     ProviderInvalidRequestError,
@@ -73,6 +73,23 @@ async def test_generate_posts_chat_and_parses_choice() -> None:
     )
     assert result.text == "hello there"
     assert result.usage.input_tokens == 5 and result.usage.output_tokens == 2
+
+
+@pytest.mark.parametrize("content", [None, ""])
+async def test_a_model_that_spends_its_limit_reasoning_says_so(content: str | None) -> None:
+    """Its reply is empty, and ``length`` is why."""
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        choice = {"message": {"content": content}, "finish_reason": "length"}
+        usage = {"prompt_tokens": 5, "completion_tokens": 8}
+        return httpx.Response(200, json={"choices": [choice], "usage": usage})
+
+    generator = OpenAIGenerator("a-model", client=_client(httpx.MockTransport(handler)))
+    result = await generator.generate(
+        [Message(role="user", content="hi")], params=GenParams(max_tokens=8)
+    )
+    assert (result.text, result.finish_reason) == ("", AT_THE_LIMIT)
+    assert result.usage.output_tokens == 8
 
 
 async def test_http_errors_translate(monkeypatch: pytest.MonkeyPatch) -> None:

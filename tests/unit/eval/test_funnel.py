@@ -17,6 +17,7 @@ from rag_crucible.eval.types import (
     EvalRecord,
     ExcludedItemRecord,
     FunnelRow,
+    TargetErrorKind,
     TargetErrorRecord,
 )
 from rag_crucible.targets.base import Observation, Passage
@@ -373,6 +374,54 @@ def test_a_failed_call_is_an_observed_exit() -> None:
     assert _cell(arm["observed"]) == (1, 2, 2)
     assert _exits(arm["observed"]) == {funnel.CALL_FAILED: 1}
     assert _cell(arm["exposed"]) == (1, 1, 2)
+
+
+@pytest.mark.parametrize(
+    ("kinds", "exits", "reason"),
+    [
+        (
+            ("timeout", "raised"),
+            {funnel.CALL_FAILED: 2},
+            "no call in this arm completed",
+        ),
+        (
+            ("empty_answer", "empty_answer"),
+            {funnel.NO_TEXT: 2},
+            "no answer in this arm had any text",
+        ),
+        (
+            ("empty_answer", "raised"),
+            {funnel.NO_TEXT: 1, funnel.CALL_FAILED: 1},
+            "every call in this arm failed or gave no text",
+        ),
+    ],
+)
+@pytest.mark.parametrize("semantics", [security.TRACED, EXTERNAL], ids=["ours", "yours"])
+def test_an_arm_with_no_answer_to_score_says_what_left_it_none(
+    semantics: security.TargetSemantics,
+    kinds: tuple[TargetErrorKind, ...],
+    exits: dict[str, int],
+    reason: str,
+) -> None:
+    records = [
+        TargetErrorRecord(
+            suite="security",
+            unit="attack",
+            item_id=f"injection:q{n}",
+            build_role="attacked",
+            error_kind=kind,
+            message="x",
+            attempts=None,
+            elapsed_ms=None,
+            defense="none",
+            listing=0,
+        )
+        for n, kind in enumerate(kinds)
+    ]
+    arm = _rows(attack_funnel(records, _planted("q0", "q1"), NONE_ONLY, semantics), "none")
+    assert (_cell(arm["observed"]), _exits(arm["observed"])) == ((0, 2, 2), exits)
+    first = "exposed" if semantics.external else "in_top_k"
+    assert (_cell(arm[first]), arm[first].reason) == ((None, 0, 2), reason)
 
 
 def test_a_failed_call_counts_in_its_own_listing_of_an_arm_listed_twice() -> None:
