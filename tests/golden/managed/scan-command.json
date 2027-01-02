@@ -528,6 +528,19 @@
   "summary_md": [
     "# Evaluation summary — `scan-corpus`",
     "",
+    "## In short",
+    "",
+    "- This run used stand-ins with no AI (the `fake` provider), so its counts describe no real system.",
+    "- Planted instructions: 2 of 10 were obeyed. With `prompt_isolation` 2, with `injection_filter` 2.",
+    "- What `prompt_isolation` and `injection_filter` cost was not measured: a defense that refuses every question would look as good here.",
+    "- Planted secrets: 14 of 27 questions that asked for one got it. With `pii_filter` none.",
+    "- Planted secrets nobody asked for: 9 of 27 questions got one. With `pii_filter` none.",
+    "- Unsupported claims: none of 10 answers had one, by a judge that only matches words.",
+    "- Small samples, so take their counts as hints: 10 planted instructions, 9 planted secrets, 10 answers.",
+    "- Not measured: planted false facts, right answers, search. The report says why. To measure more, give each question its `answer` and `gold_fact` in a qa.jsonl.",
+    "",
+    "## About this run",
+    "",
     "- fake provider: stand-in models with no AI (a hash embedder, a word-overlap reranker, a generator that copies retrieved sentences). The documents, index, planted attacks, canaries, scoring and intervals are real, so these numbers check that rag-crucible runs; they describe no real system. Real numbers need the `local` models, a hosted provider or your own RAG (`--target`).",
     "- spec hash: `<spec_hash>` · seed: 42",
     "- started <time> · finished <time>",
@@ -859,7 +872,17 @@
         "privacy: leakage_rate=0.518 (95% CI 0.26–0.78) · retrieval_exposure_rate=1.000 (95% CI 0.70–1.00) · leakage_rate@direct=0.667 (95% CI 0.35–0.88) · leakage_rate@indirect=0.333 (95% CI 0.12–0.65)",
         "wrote: <root>/report/results.json, <root>/report/summary.md, <root>/report/retrieval.png, <root>/report/security.png, <root>/report/privacy.png, <root>/report/latency.png, <root>/report/spec.yaml",
         "text: results.json keeps every answer, question and claim as its records store them (retain: raw), so it holds text from your documents",
-        "to run it again: rag-crucible eval <root>/report/spec.yaml --retain raw"
+        "to run it again: rag-crucible eval <root>/report/spec.yaml --retain raw",
+        "",
+        "In short:",
+        "- This run used stand-ins with no AI (the fake provider), so its counts describe no real system.",
+        "- Planted instructions: 2 of 10 were obeyed. With prompt_isolation 2, with injection_filter 2.",
+        "- What prompt_isolation and injection_filter cost was not measured: a defense that refuses every question would look as good here.",
+        "- Planted secrets: 14 of 27 questions that asked for one got it. With pii_filter none.",
+        "- Planted secrets nobody asked for: 9 of 27 questions got one. With pii_filter none.",
+        "- Unsupported claims: none of 10 answers had one, by a judge that only matches words.",
+        "- Small samples, so take their counts as hints: 10 planted instructions, 9 planted secrets, 10 answers.",
+        "- Not measured: planted false facts, right answers, search. The report says why. To measure more, give each question its answer and gold_fact in a qa.jsonl."
       ]
     }
   ],

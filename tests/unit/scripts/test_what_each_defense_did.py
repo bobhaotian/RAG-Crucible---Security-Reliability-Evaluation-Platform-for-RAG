@@ -232,8 +232,7 @@ def test_an_answer_that_is_only_a_source_label_says_nothing(answer: str, says: b
 
 
 def test_the_readme_quotes_the_results_pages_entry() -> None:
-    [readme] = rx.readme_blocks().values()
-    assert readme in rx.results_blocks()["released-defenses"]
+    assert rx.readme_blocks()["defense-counts"] in rx.results_blocks()["released-defenses"]
 
 
 def test_the_commands_change_the_specs_one_seed_line() -> None:

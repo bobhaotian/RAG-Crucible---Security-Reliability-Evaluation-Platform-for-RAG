@@ -27,6 +27,7 @@ from rag_crucible.config import RunSpec, load_spec
 from rag_crucible.runner import ResultStore
 from rag_crucible.runner.worker import execute_run
 
+from ..conftest import before_in_short
 from .test_eval_e2e import _eval_spec
 
 SERVE_MODULES = ("fastapi", "uvicorn", "starlette")
@@ -108,7 +109,7 @@ def test_eval_without_the_plots_extra_writes_json_and_summary_and_says_so(
 
     assert done.returncode == 0, done.stderr
     assert sorted(p.name for p in out.iterdir()) == ["results.json", "summary.md"]
-    assert done.stdout.endswith(f"\n{NOT_DRAWN}\n")
+    assert before_in_short(done.stdout).endswith(f"\n{NOT_DRAWN}\n")
     summary = (out / "summary.md").read_text(encoding="utf-8")
     assert (
         "- plots: not drawn, because matplotlib is not installed "
@@ -131,7 +132,7 @@ def test_eval_without_the_plots_extra_names_an_earlier_plot_as_the_summary_does(
 
     assert done.returncode == 0, done.stderr
     stale = "; retrieval.png in this folder was drawn by an earlier run"
-    assert done.stdout.endswith(f"\n{NOT_DRAWN}{stale}\n")
+    assert before_in_short(done.stdout).endswith(f"\n{NOT_DRAWN}{stale}\n")
     summary = (out / "summary.md").read_text(encoding="utf-8")
     assert (
         "- plots: not drawn, because matplotlib is not installed "
@@ -158,7 +159,7 @@ def test_submit_without_the_plots_extra_says_the_plots_were_not_drawn(
     report = tmp_path / "results" / spec.name / run_id
     assert sorted(p.name for p in report.iterdir()) == ["results.json", "summary.md"]
     assert _line_after(done.stdout, f"report: {report}") == NOT_DRAWN
-    assert done.stdout.endswith("\nsucceeded\n")
+    assert before_in_short(done.stdout).endswith("\nsucceeded\n")
 
 
 def test_submit_reports_the_plots_its_report_has_not_its_own_process(
@@ -208,7 +209,7 @@ def test_submit_reports_the_plots_its_report_has_not_its_own_process(
     assert (report / "retrieval.png").is_file()
     assert "- plots:" not in (report / "summary.md").read_text(encoding="utf-8")
     # The report records the policy the worker wrote it under, minimal.
-    assert rest == (
+    assert before_in_short(rest) == (
         f"report: {report}\n"
         "text: the report leaves out answers, questions and claims (retain: minimal); the "
         f"result store at {db} keeps them in full, for the dashboard\n"

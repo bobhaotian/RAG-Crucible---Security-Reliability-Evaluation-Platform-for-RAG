@@ -26,15 +26,19 @@ from rag_crucible.config import (
 )
 from rag_crucible.eval import MetricState, with_verdicts
 from rag_crucible.eval.catalog import CATALOG
+from rag_crucible.eval.in_short import in_short
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.report import (
     _SECURITY_UNITS,
+    ABOUT,
+    IN_SHORT,
     TEXT_LINES,
     _bars,
     _security_plot_groups,
     describe_suite,
     failed_suite_detail,
     format_value,
+    read_in_short,
     read_plots_note,
     read_retention,
     render_summary,
@@ -1414,6 +1418,41 @@ def _measured_retrieval(tmp_path: Path) -> EvalRunResult:
     )
 
 
+def test_the_opening_moves_nothing_else(tmp_path: Path) -> None:
+    """A report with "In short" is the report without it, and the lines on the
+    run itself under a heading of their own. ``opening=False`` is how a report
+    of 0.4.2 or before is rendered again, byte for byte."""
+    retained_result = retained(_measured_retrieval(tmp_path), "minimal")
+    title, rest = render_summary(retained_result, opening=False).split("\n\n", 1)
+    said = "\n".join(f"- {line}" for line in in_short(retained_result))
+    opened = f"{title}\n\n## {IN_SHORT}\n\n{said}\n\n## {ABOUT}\n\n{rest}"
+    assert said and render_summary(retained_result) == opened
+    assert rest.startswith("- fake provider: ") and f"## {ABOUT}" not in rest
+
+    write_report(retained_result, tmp_path / "out")
+    assert read_in_short(tmp_path / "out") == in_short(retained_result)
+
+
+def test_a_run_with_nothing_to_say_in_short_has_no_such_heading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _measured_retrieval(tmp_path)
+    monkeypatch.setattr("rag_crucible.eval.report.in_short", lambda _: [])
+    summary = render_summary(result)
+    assert summary == render_summary(result, opening=False)
+    assert IN_SHORT not in summary and ABOUT not in summary
+
+
+def test_only_the_reports_own_opening_is_read_back(tmp_path: Path) -> None:
+    assert read_in_short(tmp_path) == []  # no summary.md
+    (tmp_path / "summary.md").write_text("# T\n\n- a\n\n## Retrieval\n\n- b\n", encoding="utf-8")
+    assert read_in_short(tmp_path) == []  # 0.4.2 and before
+    (tmp_path / "summary.md").write_text(
+        f"# T\n\n## {IN_SHORT}\n\n- one\n- two\n\n## {ABOUT}\n\n- three\n", encoding="utf-8"
+    )
+    assert read_in_short(tmp_path) == ["one", "two"]
+
+
 def test_without_matplotlib_the_report_skips_plots_and_says_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1425,7 +1464,7 @@ def test_without_matplotlib_the_report_skips_plots_and_says_so(
     assert [p.name for p in written] == ["results.json", "summary.md"]
     assert sorted(p.name for p in out.iterdir()) == ["results.json", "summary.md"]
     summary = (out / "summary.md").read_text(encoding="utf-8")
-    header = summary.split("## ", 1)[0]
+    header = summary.split(f"## {ABOUT}\n", 1)[1].split("## ", 1)[0]
     assert header.endswith(
         "- plots: not drawn, because matplotlib is not installed "
         "(`pip install 'rag-crucible[plots]'`)\n\n"
@@ -1480,6 +1519,12 @@ def test_the_plots_note_is_read_from_the_summary_header_only(tmp_path: Path) -> 
         encoding="utf-8",
     )
     assert read_plots_note(tmp_path) == "not drawn, because x"
+    (tmp_path / "summary.md").write_text(
+        f"# T\n\n## {IN_SHORT}\n\n- plots: a sentence\n\n## {ABOUT}\n\n- spec hash: `abc`\n"
+        "- plots: not drawn, because y\n\n## R\n\n- plots: a metric\n",
+        encoding="utf-8",
+    )
+    assert read_plots_note(tmp_path) == "not drawn, because y"
 
 
 def test_a_report_is_written_minimal_by_default_and_says_so(tmp_path: Path) -> None:
@@ -1493,7 +1538,8 @@ def test_a_report_is_written_minimal_by_default_and_says_so(tmp_path: Path) -> N
         written = json.loads((tmp_path / folder / "results.json").read_text(encoding="utf-8"))
         assert written["retention"]["policy"] == policy
         summary = (tmp_path / folder / "summary.md").read_text(encoding="utf-8")
-        assert f"- text: {TEXT_LINES[policy]}" in summary.split("\n## ", 1)[0].splitlines()
+        header = summary.split(f"\n## {ABOUT}\n", 1)[1].split("\n## ", 1)[0]
+        assert f"- text: {TEXT_LINES[policy]}" in header.splitlines()
         assert read_retention(tmp_path / folder) == policy
     assert TEXT_LINES["minimal"] == (
         "answers, questions and claims are left out of results.json (retain: minimal); every "
@@ -1507,8 +1553,9 @@ def test_a_report_is_written_minimal_by_default_and_says_so(tmp_path: Path) -> N
 
 def _policy_section(result: EvalRunResult) -> list[str]:
     """The summary's sections before the first suite's: Policy's lines, or
-    none."""
-    _, *sections = render_summary(result).split("\n## ")
+    none. What a report opens with is left out here
+    (``test_the_opening_moves_nothing_else``)."""
+    _, *sections = render_summary(result, opening=False).split("\n## ")
     return sections[0].splitlines() if sections[0].startswith("Policy") else []
 
 
@@ -1517,7 +1564,7 @@ def _with_policy(result: EvalRunResult, policy: PolicyConfig) -> EvalRunResult:
     return result.model_copy(update={"spec": spec, "spec_identity_json": None})
 
 
-def test_the_report_opens_with_the_verdict_on_each_rule(tmp_path: Path) -> None:
+def test_the_report_gives_the_verdict_on_each_rule_first(tmp_path: Path) -> None:
     """Before any suite, since a failed CI job is what sends someone to it."""
     mrr = {"suite": "retrieval", "metric": "mrr"}
     rules = (
@@ -1596,6 +1643,11 @@ def test_read_retention_reads_the_summary_header_only(tmp_path: Path) -> None:
     )
     assert read_retention(tmp_path) == "minimal"
     (tmp_path / "summary.md").write_text(
+        f"# T\n\n## {IN_SHORT}\n\n- x\n\n## {ABOUT}\n\n- text: {TEXT_LINES['raw']}\n\n## R\n",
+        encoding="utf-8",
+    )
+    assert read_retention(tmp_path) == "raw"
+    (tmp_path / "summary.md").write_text(
         "# Evaluation summary\n\n- text: something else (retain: raw)\n\n## R\n",
         encoding="utf-8",
     )
@@ -1623,7 +1675,9 @@ def _tool(**changes: Any) -> ToolManifest:
 
 
 def _header(result: EvalRunResult) -> list[str]:
-    lines = render_summary(result).splitlines()
+    """The title and the lines on the run itself, which a report that opens with
+    "In short" has under a heading of their own."""
+    lines = render_summary(result, opening=False).splitlines()
     return lines[: lines.index("", 2)]
 
 
@@ -1678,7 +1732,7 @@ def test_only_a_run_with_a_fake_stage_says_what_the_fake_provider_is(tmp_path: P
     """The line names each fake stage the run recorded, the obedient generator
     as what it does, and a run with no fake stage has none."""
     result = _result(tmp_path)
-    lines = render_summary(result).splitlines()
+    lines = _header(result)
     assert lines[2].startswith("- fake provider: stand-in models with no AI (a hash embedder, ")
     assert "they describe no real system" in lines[2]
 
@@ -2350,13 +2404,14 @@ def test_a_committed_result_written_since_schema_13_renders_its_own_summary(
     run wrote: this build renders that file from its results.json, byte for
     byte, and it keeps the sections the older artifacts above may not gain.
     Its header carries a plots note when its plots were not drawn, and only
-    then."""
+    then. One written by 0.4.2 or before has no "In short"."""
     from rag_crucible.eval.migrate import load_result_file
 
     committed = (path.parent / "summary.md").read_text(encoding="utf-8")
     note = read_plots_note(path.parent)
     assert (note is None) == bool(list(path.parent.glob("*.png")))
-    summary = render_summary(load_result_file(path), plots_note=note)
+    opening = bool(read_in_short(path.parent))
+    summary = render_summary(load_result_file(path), plots_note=note, opening=opening)
     assert summary == committed
     assert "### Paired comparisons" in summary and "Requested vs achieved" in summary
     assert "## Intervals" in summary

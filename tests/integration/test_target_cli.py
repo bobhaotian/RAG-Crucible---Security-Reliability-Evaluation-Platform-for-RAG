@@ -25,6 +25,7 @@ from rag_crucible.cli import app
 from rag_crucible.eval.migrate import load_result_json
 from rag_crucible.eval.types import RESULT_SCHEMA_VERSION, EvalRunResult
 
+from ..conftest import before_in_short
 from .test_target_lab import _verbatim
 
 runner = CliRunner()
@@ -603,7 +604,7 @@ def test_submit_of_a_python_target_enforces_its_policy_after_the_report(
 
     assert result.exit_code == 1, result.output
     lines = result.stdout.splitlines()
-    assert lines[-2] == "succeeded"
+    assert before_in_short(result.stdout).endswith("\nsucceeded\n")
     assert lines[-1].startswith("policy FAIL: faithfulness/groundedness: ")
     assert lines[-1].endswith(" is below min_value 2")
     assert "error: 1 configured policy gate(s) failed" in result.stderr.splitlines()

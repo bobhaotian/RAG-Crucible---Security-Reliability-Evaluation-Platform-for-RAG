@@ -25,6 +25,7 @@ from typer.testing import CliRunner
 from rag_crucible.cli import app
 from rag_crucible.eval import EvalRunResult
 from rag_crucible.eval.migrate import load_result_json
+from rag_crucible.eval.report import ABOUT
 from rag_crucible.eval.types import FaithfulnessRecord, SuiteResult
 from rag_crucible.providers import GenParams, Message
 from rag_crucible.providers.fake import FakeGenerator
@@ -183,7 +184,8 @@ def test_a_service_that_takes_every_setting_is_sent_the_same_requests_as_before(
     judgment = {"temperature": 0.0, "max_tokens": 8, "seed": 42}
     assert rest.count(question) == 3 and rest.count(judgment) == len(rest) - 3 > 0
     assert bench.result.request_settings == {"generator": question, "judge": judgment}
-    header = bench.summary.partition("\n## ")[0]
+    header = bench.summary.partition(f"\n## {ABOUT}\n")[2].partition("\n## ")[0]
+    assert "- spec hash: " in header
     assert "- generator:" not in header and "- judge:" not in header
 
 

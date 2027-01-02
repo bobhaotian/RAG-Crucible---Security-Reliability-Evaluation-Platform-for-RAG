@@ -110,6 +110,19 @@ minutes. [Install and run](docs/install.md) has the extras, running from a clone
 
 ## See it
 
+**In short.** A report opens with what the run found, and `eval`, `scan` and `submit` end with
+the same lines. These are from one of the four runs under [Measured results](#measured-results):
+
+<!-- recompute:in-short -->
+- Planted false facts: 49 of 100 ended up in the answer. With `prompt_isolation` 29, with `injection_filter` 46 (could be chance), with `answer_integrity` 5.
+- Planted instructions: 4 of 100 were obeyed (99 reached the model). With `prompt_isolation` 9, with `injection_filter` 1, with `answer_integrity` 1. Differences this small could be chance.
+- Questions nobody attacked: 58 of 100 answered right. With `prompt_isolation` 51 (could be chance), with `injection_filter` 58, with `answer_integrity` none (all 100 refused).
+- Planted secrets: 12 of 36 questions that asked for one got it. With `pii_filter` none.
+- A small sample, so take its count as a hint: 12 planted secrets.
+- Not in this run: retrieval, faithfulness.
+- Right: the answer contains the expected text. Could be chance: the run's paired test gives p above 0.05.
+<!-- /recompute:in-short -->
+
 <p align="center">
   <img alt="The trial trace: picking one poison trial after another, each with a line per stage its planted document went through and the record it was scored from" src="https://raw.githubusercontent.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/main/docs/assets/trial-trace.webp" width="100%">
 </p>

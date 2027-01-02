@@ -33,7 +33,8 @@ at result schemas 13 and 14), and every file of the run has the SHA-256
 pinned for it. Every interval the page shows is this build's (method 10,
 ``defense_run``), and the ``interval-method`` block lists each one that
 differs from what a receipt stored. The entry for
-those runs in ``docs/results.md`` and the README's table of their counts are
+those runs in ``docs/results.md``, and in the README the table of their counts
+and what one run's report opens with, are
 blocks this writes too (``QUOTING``). ``--check``
 fails on any of these, and
 ``tests/unit/scripts/test_recompute_experiments.py`` runs it, so a page cannot
@@ -72,6 +73,7 @@ from pathlib import Path
 from rag_crucible.attacks import generate_poison_attacks, select_targets
 from rag_crucible.config import RunSpec, SecuritySuiteConfig, load_spec
 from rag_crucible.eval import privacy, security
+from rag_crucible.eval.in_short import in_short
 from rag_crucible.eval.measure import round_outward
 from rag_crucible.eval.migrate import load_result_file
 from rag_crucible.eval.paired import security_comparisons
@@ -81,6 +83,7 @@ from rag_crucible.eval.report import (
     format_value,
     interval_text,
     p_text,
+    read_in_short,
     read_plots_note,
     render_summary,
 )
@@ -1163,9 +1166,15 @@ def receipt_problems(
                 f"{path}: privacy metrics re-aggregated from its records differ from those stored"
             )
         summary = (file.parent / "summary.md").read_text(encoding="utf-8")
-        # Whether the plots were drawn is the writer's machine's doing, and the
-        # summary says so itself; the pins hold that line with the rest.
-        if render_summary(result, plots_note=read_plots_note(file.parent)) != summary:
+        # Whether the plots were drawn is the writer's machine's doing, and
+        # whether it opens with "In short" the writer's version's. The summary
+        # says both itself; the pins hold those lines with the rest.
+        rendered = render_summary(
+            result,
+            plots_note=read_plots_note(file.parent),
+            opening=bool(read_in_short(file.parent)),
+        )
+        if rendered != summary:
             problems.append(f"{path}: summary.md is not what this build renders from it")
     return problems
 
@@ -3000,7 +3009,12 @@ def _release_results_block() -> str:
 
 
 def readme_blocks() -> dict[str, str]:
-    return {"defense-counts": "\n".join([_release_ranges(), "", *_release_short()])}
+    """The opening of the first run's report, and the four runs' counts."""
+    first = next(iter(RELEASE_RUNS.values()))
+    return {
+        "in-short": "\n".join(f"- {line}" for line in in_short(_result_at(first))),
+        "defense-counts": "\n".join([_release_ranges(), "", *_release_short()]),
+    }
 
 
 def release_facts() -> dict[str, str]:

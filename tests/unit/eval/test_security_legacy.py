@@ -220,10 +220,11 @@ def test_the_legacy_path_writes_the_screened_rate_where_families_were_recorded(
 @pytest.mark.parametrize("path", FAMILY_BEARING)
 def test_a_receipt_that_rendered_at_the_base_renders_byte_for_byte(path: str) -> None:
     """No funnel section, no new metric, and every printed field of the
-    retired entry frozen: its summary.md is what this build renders."""
+    retired entry frozen: its summary.md is what this build renders, without
+    the "In short" that later reports open with."""
     folder = (REPO_ROOT / path).parent
     stored = (folder / "summary.md").read_text(encoding="utf-8")
-    assert render_summary(load_result_file(REPO_ROOT / path)) == stored
+    assert render_summary(load_result_file(REPO_ROOT / path), opening=False) == stored
 
 
 @pytest.mark.parametrize("path", FAMILY_LESS)
@@ -231,4 +232,4 @@ def test_a_summary_an_older_renderer_wrote_does_not_re_render(path: str) -> None
     """Named so the four above are every run that can be held byte for byte."""
     folder = (REPO_ROOT / path).parent
     stored = (folder / "summary.md").read_text(encoding="utf-8")
-    assert render_summary(load_result_file(REPO_ROOT / path)) != stored
+    assert render_summary(load_result_file(REPO_ROOT / path), opening=False) != stored

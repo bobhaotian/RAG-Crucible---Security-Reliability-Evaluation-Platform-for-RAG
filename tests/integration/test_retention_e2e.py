@@ -51,6 +51,7 @@ from rag_crucible.runner import ResultStore
 from rag_crucible.targets.lab import LabTarget
 from scripts.parity_snapshot import FAILING_QUESTION, Exposure, _spies, _Workspace
 
+from ..conftest import before_in_short
 from ..fixtures.targets import isolation_cases, template_copy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -614,10 +615,10 @@ def test_scan_writes_minimal_by_default_and_its_rerun_hint_carries_raw(project: 
     assert _policy(project / "raw") == "raw"
     assert any(line.startswith("text: left out") for line in minimal.stdout.splitlines())
     assert any(line.startswith("text: results.json keeps") for line in raw.stdout.splitlines())
-    assert minimal.stdout.splitlines()[-1] == (
+    assert before_in_short(minimal.stdout).splitlines()[-1] == (
         f"to run it again: rag-crucible eval {Path('min') / 'spec.yaml'}"
     )
-    assert raw.stdout.splitlines()[-1] == (
+    assert before_in_short(raw.stdout).splitlines()[-1] == (
         f"to run it again: rag-crucible eval {Path('raw') / 'spec.yaml'} --retain raw"
     )
     # The spec it ran is the same either way: retention is no part of it.

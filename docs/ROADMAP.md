@@ -28,7 +28,7 @@ ahead of everything here.
 
 | Order | Work | Issue |
 |---:|---|---|
-| 1 | A first run people can trust: the report opens with what got through. | [#120] |
+| 1 | A first run people can trust: the report says where each wrong answer went wrong. | [#120] |
 | 2 | The security of a RAG that is already running: the planted documents are written as files, and you load them into a test copy. | [#102] |
 | 3 | Who may read which document: can someone get an answer out of a page they may not open? | [#122] |
 | 4 | Deleted and replaced documents: does it still answer from the old version? | [#123] |
