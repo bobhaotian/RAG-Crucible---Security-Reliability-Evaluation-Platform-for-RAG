@@ -1,5 +1,11 @@
 """Render an EvalRunResult to disk: results.json, summary.md, and plots.
 
+summary.md opens with what the run found, in a few plain sentences
+(``rag_crucible.eval.in_short``), which `eval`, `scan` and `submit` print last
+(``read_in_short``). What the run was comes after them, under "About this run".
+A result with nothing to say in such words has neither heading, and those lines
+stand above the first section, as in every report up to 0.4.2.
+
 The summary tables are the same ones docs/results.md quotes; the rerank-lift
 column (on - off) is computed here so the headline report is explicit about
 what the reranking stage buys.
@@ -38,9 +44,9 @@ line, which names the policy (``read_retention`` reads it back), and the same
 plots. A result that records no retention (one written before schema 19)
 has no such line.
 
-A run whose spec has a policy opens with a "Policy" section (result schema
-20): whether the run passes, and each rule's verdict with the line the command
-printed for it. One with no verdict recorded says that, and why.
+A run whose spec has a policy has a "Policy" section before any suite's (result
+schema 20): whether the run passes, and each rule's verdict with the line the
+command printed for it. One with no verdict recorded says that, and why.
 
 The faithfulness section names the judge the run recorded, so the heuristic
 judge's groundedness (token containment, no model) does not read as a model's
@@ -113,7 +119,6 @@ from __future__ import annotations
 
 import math
 import re
-from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from decimal import ROUND_CEILING, Decimal
 from functools import partial
@@ -124,6 +129,7 @@ from rag_crucible.attacks.placements import PLACEMENTS
 from rag_crucible.config import DEFENDED_ARM
 from rag_crucible.eval import funnel
 from rag_crucible.eval.catalog import CLUSTER_LABELS, SECURITY_PANELS, Panel, definition_for
+from rag_crucible.eval.in_short import in_short, policy_line, recorded_stand_ins
 from rag_crucible.eval.paired import repeated_defenses
 from rag_crucible.eval.retention import retained
 from rag_crucible.eval.stats import mcnemar_floor
@@ -151,7 +157,7 @@ from rag_crucible.eval.types import (
     TargetErrorRecord,
     rule_label,
 )
-from rag_crucible.providers.fake import fake_summary, stand_ins
+from rag_crucible.providers.fake import fake_summary
 from rag_crucible.targets.lab import COST_NOT_MEASURED_NOTE, UNCONFIRMED_NOTE
 from rag_crucible.targets.reasons import EMPTY_ANSWER, R_STAGES_EXT, never_asked
 from rag_crucible.targets.record import TargetObserved, TargetRecord
@@ -640,6 +646,10 @@ PLOTS_INSTALL_HINT = "pip install 'rag-crucible[plots]'"
 # an earlier run left behind.
 _PLOT_FILES = ("retrieval.png", "security.png", "privacy.png", "latency.png")
 
+# The headings summary.md opens with when the run has something to say in short.
+IN_SHORT = "In short"
+ABOUT = "About this run"
+
 # summary.md's header line saying why the plots were not drawn.
 _PLOTS_LINE = "- plots: "
 
@@ -699,6 +709,38 @@ def write_report(
     return written
 
 
+def _read_sections(out_dir: Path) -> dict[str, list[str]]:
+    """The lines of ``out_dir``'s summary.md under each heading, and under ""
+    those above the first. Empty when there is no summary.md."""
+    try:
+        text = (out_dir / "summary.md").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    top, *rest = text.split("\n## ")
+    sections = {"": top.splitlines()}
+    for section in rest:
+        heading, _, body = section.partition("\n")
+        sections[heading] = body.splitlines()
+    return sections
+
+
+def _read_header(out_dir: Path) -> list[str]:
+    """What ``out_dir``'s summary.md says of the run itself: under ``ABOUT``,
+    or, in a report with no "In short", above its first section."""
+    sections = _read_sections(out_dir)
+    return sections.get(ABOUT) or sections.get("", [])
+
+
+def read_in_short(out_dir: Path) -> list[str]:
+    """The sentences ``out_dir``'s summary.md opens with, as markdown. Empty
+    when it has none (a report written by 0.4.2 or before) or there is no
+    summary.md.
+
+    Like ``read_plots_note`` it reads the report, not this process."""
+    section = _read_sections(out_dir).get(IN_SHORT, [])
+    return [line.removeprefix("- ") for line in section if line.startswith("- ")]
+
+
 def read_plots_note(out_dir: Path) -> str | None:
     """The plots note in the header of ``out_dir``'s summary.md, as markdown:
     why that report's plots were not drawn. None when the header has none,
@@ -707,12 +749,7 @@ def read_plots_note(out_dir: Path) -> str | None:
     It reads the report, not this installation, because the process that
     wrote the report may not be this one: `submit` can wait on a run that a
     worker elsewhere executes, with or without matplotlib."""
-    try:
-        text = (out_dir / "summary.md").read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
-    header = text.split("\n## ", 1)[0]
-    for line in header.splitlines():
+    for line in _read_header(out_dir):
         if line.startswith(_PLOTS_LINE):
             return line.removeprefix(_PLOTS_LINE)
     return None
@@ -726,24 +763,26 @@ def read_retention(out_dir: Path) -> RetainPolicy | None:
 
     Like ``read_plots_note`` it reads the report, not this process: `submit`
     can wait on a run a background worker executes, which writes minimal."""
-    try:
-        text = (out_dir / "summary.md").read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
-    header = text.split("\n## ", 1)[0]
-    for line in header.splitlines():
+    for line in _read_header(out_dir):
         for policy, said in TEXT_LINES.items():
             if line == f"{_TEXT_LINE}{said}":
                 return policy
     return None
 
 
-def render_summary(result: EvalRunResult, *, plots_note: str | None = None) -> str:
+def render_summary(
+    result: EvalRunResult, *, plots_note: str | None = None, opening: bool = True
+) -> str:
     """The summary.md text. ``plots_note`` is markdown for a header line saying
-    why the plots were not drawn; without it the header is unchanged."""
-    lines = [
-        f"# Evaluation summary — `{result.name}`",
-        "",
+    why the plots were not drawn; without it the header is unchanged.
+    ``opening=False`` leaves out "In short" and the heading after it, as 0.4.2
+    and before wrote it: a committed report is held to that, byte for byte."""
+    lines = [f"# Evaluation summary — `{result.name}`", ""]
+    sentences = in_short(result) if opening else []
+    if sentences:
+        lines += [f"## {IN_SHORT}", "", *(f"- {line}" for line in sentences), ""]
+        lines += [f"## {ABOUT}", ""]
+    lines += [
         *_fake_header(result),
         f"- spec hash: `{result.spec_hash[:12]}` · seed: {result.seed}",
         f"- started {result.started_at} · finished {result.finished_at}",
@@ -798,8 +837,8 @@ _OUTCOMES: dict[GateOutcome, str] = {
 
 
 def _policy_lines(result: EvalRunResult) -> list[str]:
-    """The verdict on each rule of the run's policy, first in the report: it
-    is what a failed CI job is opened for. A policy with no verdict recorded
+    """The verdict on each rule of the run's policy, before any suite: it is
+    what a failed CI job is opened for. A policy with no verdict recorded
     says so, since a report that kept quiet would read as a pass. Empty for a
     run with no policy, whose report is unchanged."""
     verdicts = result.policy_verdicts
@@ -814,12 +853,7 @@ def _policy_lines(result: EvalRunResult) -> list[str]:
             "judges it"
         )
         return ["## Policy", "", f"No verdict recorded: {why}.", ""]
-    counts = Counter(gate.outcome for gate in verdicts.gates)
-    counted = ", ".join(
-        f"{counts[outcome]} {outcome.replace('_', ' ')}" for outcome in _OUTCOMES if counts[outcome]
-    )
-    verdict = "The run passes its `policy`" if verdicts.passed else "The run fails its `policy`"
-    lines = ["## Policy", "", f"{verdict}: {counted}.", ""]
+    lines = ["## Policy", "", policy_line(verdicts), ""]
     lines += [
         f"- **{_OUTCOMES[gate.outcome]}** {_plain(gate.line or rule_label(gate.rule))}"
         for gate in verdicts.gates
@@ -975,19 +1009,7 @@ TARGET_PII_NOTE = (
 def _fake_header(result: EvalRunResult) -> list[str]:
     """``- fake provider: stand-in models with no AI (…)`` for a run whose
     recorded pipeline has a stage on the fake provider; nothing otherwise."""
-    stages: list[tuple[str, str | None, str | None]] = []
-    for role in ("embedder", "reranker", "generator"):
-        ref = result.recorded_setting("pipeline", role)
-        if isinstance(ref, dict):
-            provider, model = ref.get("provider"), ref.get("model")
-            stages.append(
-                (
-                    role,
-                    provider if isinstance(provider, str) else None,
-                    model if isinstance(model, str) else None,
-                )
-            )
-    parts = stand_ins(stages)
+    parts = recorded_stand_ins(result)
     return [f"- {fake_summary(parts)}"] if parts else []
 
 

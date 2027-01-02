@@ -35,6 +35,7 @@ from rag_crucible.runner import ResultStore
 from rag_crucible.runner.worker import INTERRUPTED, execute_or_wait_for_run
 from rag_crucible.scaffold import HTTP_SERVICE_SOURCE, TARGET_TEMPLATE_SOURCE
 
+from ..conftest import before_in_short
 from .test_target_cli import isolated_imports  # noqa: F401  (an autouse fixture)
 
 runner = CliRunner()
@@ -563,7 +564,7 @@ def test_submit_runs_a_python_target_inline_and_stores_it(workdir: Path, tmp_pat
     assert result.exit_code == 0, result.output
     assert "running evaluation inline" in result.output
     assert "probe: passed (" in result.output
-    assert result.stdout.strip().endswith("succeeded")
+    assert before_in_short(result.stdout).endswith("\nsucceeded\n")
 
     store = ResultStore(db)
     (row,) = store.list_runs()

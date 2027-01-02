@@ -117,10 +117,11 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 import yaml
@@ -839,6 +840,21 @@ def _llm_judge(cache: Path, mode: str) -> Callable[[dict[str, Any]], None]:
     return edit
 
 
+def _verdicts_as_a_models() -> AbstractContextManager[object]:
+    """The heuristic judge's verdicts, cached as the model's own. The fake
+    generator never says YES or NO, and a judge that gives no verdict stops its
+    suite, so it cannot write the cache itself."""
+    from rag_crucible.eval.judge import HeuristicJudge, JudgeVerdict, LlmJudge
+
+    async def supports(judge: LlmJudge, claim: str, context: str) -> JudgeVerdict:
+        verdict = await HeuristicJudge().supports(claim, context)
+        assert judge._cache is not None
+        judge._cache.put(judge._key(claim, context), verdict)
+        return verdict
+
+    return patch.object(LlmJudge, "supports", supports)
+
+
 def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[str, Any]:
     """Make ``run`` under ``root`` (an empty directory) and record it.
 
@@ -869,7 +885,8 @@ def snapshot(run: str, root: Path, *, judge_cache: Path | None = None) -> dict[s
             cache = root / "judge-cache.jsonl"
             if judge_cache is None:
                 auto = _smoke(workspace, "auto", _llm_judge(cache, "auto"))
-                asyncio.run(_in_process(auto, root / "auto-report"))
+                with _verdicts_as_a_models():
+                    asyncio.run(_in_process(auto, root / "auto-report"))
             else:
                 shutil.copyfile(judge_cache, cache)
             spec = _smoke(workspace, run, _llm_judge(cache, "cached"))

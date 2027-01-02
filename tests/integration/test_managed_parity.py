@@ -67,6 +67,15 @@ def test_a_managed_run_matches_its_golden(run: str, tmp_path: Path) -> None:
             assert record[key] == expected, (run, key)
 
 
+def test_the_judges_cache_is_recorded_again_as_it_is(tmp_path: Path) -> None:
+    """``--update`` writes the cache before the run that reads it, and gets the
+    committed one while no claim and no context has changed."""
+    snapshots.snapshot("llm-judge-cached", tmp_path)
+    recorded = (tmp_path / "judge-cache.jsonl").read_text(encoding="utf-8").splitlines()
+    committed = snapshots.JUDGE_CACHE.read_text(encoding="utf-8").splitlines()
+    assert sorted(set(recorded)) == committed
+
+
 def test_the_goldens_are_not_vacuous() -> None:
     """Every run reached the suites it was written to reach, and the cached
     judge run was answered from the committed cache."""

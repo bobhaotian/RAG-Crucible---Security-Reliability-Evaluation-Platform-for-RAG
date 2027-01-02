@@ -115,6 +115,7 @@ from rag_crucible.eval.policy import UnreadableResultError
 from rag_crucible.eval.report import (
     describe_suite,
     failed_suite_detail,
+    read_in_short,
     read_plots_note,
     read_retention,
     short_samples,
@@ -780,6 +781,7 @@ def eval_command(
     _say_retention(result, retain, out_dir)
     _say_index_exposure(spec)
     _say_why_no_plots(out_dir)
+    _say_in_short(out_dir)
     _fail_on_a_failed_suite(result)
     _enforce(result.policy_verdicts)
 
@@ -947,6 +949,7 @@ def _eval_target(
     typer.echo("wrote: " + ", ".join(str(p) for p in written))
     _say_retention(result, retain, out_dir)
     _say_why_no_plots(out_dir)
+    _say_in_short(out_dir)
     _fail_on_a_failed_suite(result)
     _enforce(result.policy_verdicts)
 
@@ -1127,6 +1130,17 @@ def _say_why_no_plots(report_dir: Path) -> None:
     note = read_plots_note(report_dir)
     if note is not None:
         typer.echo(f"plots: {note.replace('`', '')}")  # the summary's markdown, as plain text
+
+
+def _say_in_short(report_dir: Path) -> None:
+    """Print the sentences the report opens with, after everything else the
+    command says of a run that went well: the last lines are the ones a
+    terminal leaves in view. An error, or a policy's gates, comes after them."""
+    sentences = read_in_short(report_dir)
+    if sentences:
+        typer.echo("\nIn short:")
+    for line in sentences:
+        typer.echo(f"- {line.replace('`', '')}")
 
 
 _FAKE_PRESET_HINT = (
@@ -1393,6 +1407,7 @@ def _write_scan(
     _say_why_no_plots(out_dir)
     again = "" if retain is Retain.minimal else f" --retain {retain.value}"
     typer.echo(f"to run it again: rag-crucible eval {spec_path}{again}")
+    _say_in_short(out_dir)
     _fail_on_a_failed_suite(result)
 
 
@@ -1966,16 +1981,27 @@ def submit(
     except KeyboardInterrupt:  # Ctrl-C, SIGTERM or SIGHUP: exits 130
         _say_interrupted(store, run_id)
         raise
-    report_dir = submitted_run_results_dir(spec.name, run_id)
+    _say_submitted(store, spec, row, _db_path(db), retain)
+
+
+def _say_submitted(
+    store: ResultStore, spec: RunSpec, row: RunRow, db_path: Path, retain: Retain
+) -> None:
+    """How a submitted run ended: where its report is, its status, what it
+    found, and its policy's gates. Exits 1 for a run that did not succeed, and
+    for a gate that failed."""
+    report_dir = submitted_run_results_dir(spec.name, row.id)
     if report_dir.is_dir():
         typer.echo(f"report: {report_dir}")
         _say_why_no_plots(report_dir)
-    _say_submitted_retention(spec, run_id, report_dir, _db_path(db), retain)
+    _say_submitted_retention(spec, row.id, report_dir, db_path, retain)
+    if row.status == "succeeded":
+        typer.echo("succeeded")
+    _say_in_short(report_dir)
     if row.status != "succeeded":
         typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
         raise typer.Exit(code=1)
-    typer.echo("succeeded")
-    _enforce_stored_policy(store, run_id, spec)
+    _enforce_stored_policy(store, row.id, spec)
 
 
 def _say_interrupted(store: ResultStore, run_id: str) -> None:
@@ -2079,16 +2105,7 @@ def _submit_target(
     except KeyboardInterrupt:  # Ctrl-C, SIGTERM or SIGHUP, or Ctrl-D at a question: exits 130
         _say_interrupted(store, run_id)
         raise
-    report_dir = submitted_run_results_dir(spec.name, run_id)
-    if report_dir.is_dir():
-        typer.echo(f"report: {report_dir}")
-        _say_why_no_plots(report_dir)
-    _say_submitted_retention(spec, run_id, report_dir, _db_path(db), retain)
-    if row.status != "succeeded":
-        typer.echo(f"{row.status}: {row.error or 'run did not complete'}", err=True)
-        raise typer.Exit(code=1)
-    typer.echo("succeeded")
-    _enforce_stored_policy(store, run_id, spec)
+    _say_submitted(store, spec, row, _db_path(db), retain)
 
 
 QUEUED_RAW_REFUSAL = (

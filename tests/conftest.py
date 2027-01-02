@@ -218,6 +218,14 @@ def make_fake_spec(
     )
 
 
+def before_in_short(stdout: str) -> str:
+    """What ``eval``, ``scan`` or ``submit`` printed before the sentences it
+    ends with, the ones its report opens with."""
+    said, heading, _ = stdout.partition("\n\nIn short:\n- ")
+    assert heading, f"no sentences at the end of:\n{stdout}"
+    return f"{said}\n"
+
+
 def make_questionless_spec(corpus_dir: Path, *, name: str = "no-questions") -> RunSpec:
     """Security and privacy with no ``corpus.qa``: valid, but security needs
     questions, so it cannot run."""

@@ -118,6 +118,10 @@ from rag_crucible.targets.scrub import ID_CHARS, cap
 
 SUITE = "retrieval"
 
+# Why the suite is skipped over questions that carry no label at all. The
+# report's opening reads it back (rag_crucible.eval.in_short).
+NO_RETRIEVAL_LABEL = "no question carries a retrieval label (gold_fact or gold_docs)"
+
 
 async def run_retrieval_suite(
     target: TargetLike,
@@ -156,10 +160,7 @@ async def run_retrieval_suite(
                 + (f"; {unlabelled} more carry no retrieval label" if unlabelled else "")
             )
         else:
-            reason = (
-                f"no question carries a retrieval label (gold_fact or gold_docs); "
-                f"{len(qa_items)} question(s) loaded"
-            )
+            reason = f"{NO_RETRIEVAL_LABEL}; {len(qa_items)} question(s) loaded"
         variants = ["rerank=off", "rerank=on"] if rerank else ["rerank=off"]
         unsupported = [
             not_measured(
@@ -441,10 +442,7 @@ def unscored_reason(
             f"{unresolved[0].reason}"
             + (f"; {unlabelled} more carry no retrieval label" if unlabelled else "")
         )
-    return (
-        f"no question carries a retrieval label (gold_fact or gold_docs); "
-        f"{len(qa_items)} question(s) loaded"
-    )
+    return f"{NO_RETRIEVAL_LABEL}; {len(qa_items)} question(s) loaded"
 
 
 async def _run_external(

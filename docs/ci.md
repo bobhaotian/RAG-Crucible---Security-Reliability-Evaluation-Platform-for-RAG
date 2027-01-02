@@ -74,8 +74,8 @@ jobs:
 ```
 
 - **A failed rule fails the `eval` step,** and the last two steps still run: the job's page
-  opens with [the verdict on each rule](#what-the-report-records), and the whole report is an
-  artifact to download. With no report, the run itself failed, and the `eval` step's log says why.
+  shows [the verdict on each rule](#what-the-report-records) before any suite's numbers, and the
+  whole report is an artifact to download. With no report, the run itself failed, and the `eval` step's log says why.
 - **Pin the version,** as above. A new release can change an attack or a template, and with it
   the numbers a threshold was set on.
 - **On a public repository the job's page and the artifact are public.** A report leaves out
@@ -190,7 +190,7 @@ exits 1, after the report is written.
 ## What the report records
 
 The report of a run whose spec has a `policy` holds the verdict on each rule, so what a
-gate said does not live in a CI log alone. `summary.md` opens with it:
+gate said does not live in a CI log alone. `summary.md` has it before any suite's section:
 
 ```markdown
 ## Policy

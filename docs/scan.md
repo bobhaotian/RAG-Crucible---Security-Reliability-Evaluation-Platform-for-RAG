@@ -15,7 +15,9 @@ starting with `#` are skipped, and a question asked twice is refused
 ([format](../datasets/README.md#questionstxt-plain-questions-no-labels)). `scan` indexes the
 folder through the default ingest filters, runs all four suites, and writes `results.json`,
 `summary.md`, the plots and the `spec.yaml` it ran to `results/scan-<folder name>/`
-(`$RAG_CRUCIBLE_RESULTS_DIR/scan-<folder name>/` when that is set), or to `--out`.
+(`$RAG_CRUCIBLE_RESULTS_DIR/scan-<folder name>/` when that is set), or to `--out`. It ends with
+what the run found, in a few sentences, and `summary.md` opens with the same ones
+([what each of them reads](metrics.md)).
 `rag-crucible eval` on that `spec.yaml` runs the same scan again, with the same
 `spec_hash`, while the index is the one that scan built; after a later scan of the folder
 has rebuilt it, run `rag-crucible ingest` on the `spec.yaml` first (see Limits). The run is
