@@ -1,5 +1,6 @@
 # Changelog
 
+- **The roadmap says what comes next.** `docs/ROADMAP.md` opens with the open issues in the order they are worked on, and the ones open to anyone: first a run people can trust with current models (#117, #118, #120), then the security of a RAG that is already running (#102), who may read which document (#122), and deleted documents (#123). Issues only; no milestone or exit gate changes.
 - **Two stop signals at once end a run without a traceback.** When a SIGHUP and a SIGTERM reached `submit` or `worker` before Python had handled either, as can happen on a busy machine, Python printed `OSError: Signal 15 ignored due to race condition` behind a traceback. The run was marked as interrupted all the same. The handler now acts on the first signal and returns at once for any later one; it used to set the later ones to be ignored, and Python reports that for a signal that has already arrived. In the code since 0.2.1, and the cause of a test that failed now and then.
   - **On the way out.** A SIGTERM or SIGHUP that landed in one instant of the clean-up could skip the step that marks the run. It no longer can.
   - **Tests.** Four cases stop the process, send both signals and let it continue, so the two arrive together. One sends the signal at that instant of the clean-up. All five fail on the old code.
