@@ -3,6 +3,7 @@ httpx request/response handling, no network."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from typing import Any
@@ -169,35 +170,18 @@ def _service(
     return OpenAIGenerator("a-model", client=_client(httpx.MockTransport(handler))), sent
 
 
-async def test_a_service_that_takes_every_setting_is_sent_the_usual_request() -> None:
-    generator, sent = _service(lambda body: OK)
-    await generator.generate(HI, params=GenParams(max_tokens=64, seed=7))
-    assert list(sent[0].items()) == [
-        ("model", "a-model"),
-        ("messages", [{"role": "user", "content": "hi"}]),
-        ("temperature", 0.0),
-        ("max_tokens", 64),
-        ("seed", 7),
-    ]
+async def test_two_requests_refused_at_once_are_both_sent_again() -> None:
+    both_sent = asyncio.Barrier(2)
 
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if "max_tokens" not in json.loads(request.content):
+            return OK
+        await both_sent.wait()
+        return NO_MAX_TOKENS
 
-async def test_a_service_that_refuses_max_tokens_is_sent_the_limits_other_name_from_then_on() -> (
-    None
-):
-    generator, sent = _service(lambda body: NO_MAX_TOKENS if "max_tokens" in body else OK)
-    params = GenParams(max_tokens=64, seed=7)
-    for _ in range(2):
-        assert (await generator.generate(HI, params=params)).text == "hello"
-
-    refused, again, next_one = sent
-    assert refused["max_tokens"] == 64
-    limit = refused.pop("max_tokens")
-    assert again == next_one == {**refused, "max_completion_tokens": limit}
-    assert generator.settings(params) == {
-        "temperature": 0.0,
-        "max_completion_tokens": 64,
-        "seed": 7,
-    }
+    generator = OpenAIGenerator("a-model", client=_client(httpx.MockTransport(handler)))
+    asked = (generator.generate(HI, params=GenParams()) for _ in range(2))
+    assert [result.text for result in await asyncio.gather(*asked)] == ["hello", "hello"]
 
 
 async def test_a_refusal_is_read_through_a_gateways_escapes() -> None:
@@ -391,3 +375,83 @@ async def test_an_echo_or_a_secret_the_excerpts_cut_would_split_is_replaced_whol
     suite = _suite_error(exc, EchoScrubber({QUESTION: "[question q005]"}))
     assert suite == record
     assert "gw-" not in record
+
+
+async def test_generate_switches_to_max_completion_tokens_when_max_tokens_is_refused() -> None:
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "max_tokens" in body:
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": (
+                            "Unsupported parameter: 'max_tokens' is not supported with this "
+                            "model. Use 'max_completion_tokens' instead."
+                        )
+                    }
+                },
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    generator = OpenAIGenerator("reasoning-model", client=_client(httpx.MockTransport(handler)))
+    messages = [Message(role="user", content="hi")]
+    first = await generator.generate(messages, params=GenParams(max_tokens=64))
+    second = await generator.generate(messages, params=GenParams(max_tokens=32))
+
+    assert first.text == "ok" and second.text == "ok"
+    assert len(bodies) == 3
+    assert bodies[0]["max_tokens"] == 64
+    assert "max_tokens" not in bodies[1] and bodies[1]["max_completion_tokens"] == 64
+    # Sticky on subsequent calls: max_tokens is not retried again.
+    assert "max_tokens" not in bodies[2] and bodies[2]["max_completion_tokens"] == 32
+
+
+async def test_generate_errors_on_refused_temperature_and_omits_it_when_null() -> None:
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "temperature" in body:
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": (
+                            "Unsupported value: 'temperature' does not support 0.0 with this "
+                            "model. Only the default (1) value is supported."
+                        )
+                    }
+                },
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    generator = OpenAIGenerator("reasoning-model", client=_client(httpx.MockTransport(handler)))
+    messages = [Message(role="user", content="hi")]
+
+    with pytest.raises(ProviderTemperatureError, match=r"does not take temperature 0\.0"):
+        await generator.generate(messages, params=GenParams(temperature=0.0))
+
+    result = await generator.generate(messages, params=GenParams(temperature=None))
+    assert result.text == "ok"
+    assert "temperature" in bodies[0]
+    assert "temperature" not in bodies[1]
+
+
+async def test_generate_keeps_default_payload_for_normal_servers() -> None:
+    seen: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    generator = OpenAIGenerator("gpt-4o-mini", client=_client(httpx.MockTransport(handler)))
+    await generator.generate([Message(role="user", content="hi")], params=GenParams(max_tokens=16))
+
+    assert seen[0]["max_tokens"] == 16
+    assert "max_completion_tokens" not in seen[0]
+    assert seen[0]["temperature"] == 0.0

@@ -47,8 +47,7 @@ Open to anyone, at any time:
 | A real report to open in the browser, with nothing to install | [#119] |
 | Tested examples for the frameworks, platforms and Python versions people use | [#87] |
 | A gate's result where the team looks: JUnit XML, SARIF and a GitHub Action | [#76] |
-| Your model's result in the defense comparison | [#121] |
-| One run on a reasoning model, to confirm the settings `docs/providers.md` gives for it | [#118] |
+| Your model's result in the defense comparison, and above all a reasoning model's: nobody has run one yet | [#121] |
 | Running it as a service: a run that died, and the folders the API may read | [#88] |
 
 Planned, in no fixed place: a gate that compares a candidate with its baseline as pairs
@@ -781,7 +780,6 @@ single view across retrieval, faithfulness, security, privacy, latency, and cost
 [#102]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/102
 [#104]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/104
 [#105]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/105
-[#118]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/118
 [#119]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/119
 [#120]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/120
 [#121]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/121

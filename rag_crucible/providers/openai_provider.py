@@ -18,11 +18,10 @@ without network; the registry builds a real client from ``OPENAI_API_KEY`` /
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 
 from rag_crucible.extras import install_hint
 from rag_crucible.providers.base import (
@@ -102,38 +101,21 @@ def _translate_status(status: int, body: str) -> ProviderError:
     return exc
 
 
-_MAX_TOKENS, _MAX_COMPLETION_TOKENS = "max_tokens", "max_completion_tokens"
-# How services word what they refuse. OpenAI: "Unsupported parameter: 'max_tokens'
-# is not supported with this model. Use 'max_completion_tokens' instead." Only the
-# name counts: after "Invalid max_tokens value" the other name could be ignored,
-# and the request go out with no limit at all.
-_REFUSES_MAX_TOKENS = re.compile(
-    r"\bmax_tokens\W+is (?:not supported|unsupported|deprecated)\b", re.IGNORECASE
-)
-# OpenAI: "'temperature' is not supported with this model" and "'temperature' does
-# not support 0.0 with this model". Claude models: "`temperature` is deprecated for
-# this model". Kimi models: "invalid temperature: only 1 is allowed for this model".
-# LiteLLM: "O-series models don't support temperature=0.0".
-_REFUSES_TEMPERATURE = re.compile(
-    r"\btemperature\W+(?:is (?:not supported|unsupported|deprecated)|does not support)\b"
-    r"|(?:\binvalid|\bnot support|n't support)\W+temperature\b",
+# How services word a refusal. ``\S`` stands for the quotes around a name, which
+# some gateways write as escapes. OpenAI: "'max_tokens' is not supported with this
+# model", "'temperature' does not support 0.0 with this model". Claude models:
+# "`temperature` is deprecated for this model". Kimi models: "invalid temperature:
+# only 1 is allowed for this model". LiteLLM: "don't support temperature=0.0".
+_REFUSED = r"\S{0,8} is (?:not supported|unsupported|deprecated)"
+_MAX_TOKENS_REFUSED = re.compile("max_tokens" + _REFUSED, re.IGNORECASE)
+_TEMPERATURE_REFUSED = re.compile(
+    rf"temperature(?:{_REFUSED}|\S{{0,8}} does not support)"
+    r"|(?:invalid|not support|n\S{1,6}t support) \S{0,8}temperature",
     re.IGNORECASE,
 )
 # What OpenAI's reasoning models answer, as a 400, when the limit leaves them no
 # room for a word. Others return an empty answer that stopped at the limit.
-_NO_ROOM = re.compile(
-    r"could not finish the message because max_tokens or model output limit was reached",
-    re.IGNORECASE,
-)
-
-
-def _wording(body: str | None) -> str:
-    """An error body to look for those words in. A JSON one is read first, since
-    some gateways write its quotes as escapes (``\\u0027``)."""
-    try:
-        return json.dumps(json.loads(body or ""), ensure_ascii=False)
-    except ValueError:
-        return body or ""
+_NO_ROOM = "could not finish the message because max_tokens or model output limit was reached"
 
 
 class _OpenAIBase:
@@ -186,15 +168,25 @@ class OpenAIEmbedder(_OpenAIBase):
         return EmbedResult(vectors=vectors, model=self.model, dim=dim, usage=usage)
 
 
+def _refuses_max_tokens(exc: ProviderInvalidRequestError) -> bool:
+    """Whether the service refuses ``max_tokens`` by name. One that refuses its
+    value does not: it could ignore the other name, and run with no limit."""
+    return _MAX_TOKENS_REFUSED.search(exc.body or str(exc)) is not None
+
+
+def _refuses_temperature(exc: ProviderInvalidRequestError) -> bool:
+    return _TEMPERATURE_REFUSED.search(exc.body or str(exc)) is not None
+
+
 class OpenAIGenerator(_OpenAIBase):
-    # What this service takes the token limit as; changed once it refuses the first.
-    _limit = _MAX_TOKENS
+    # What this service takes the token limit as.
+    _token_limit_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
 
     def settings(self, params: GenParams) -> dict[str, Any]:
         settings: dict[str, Any] = {}
         if params.temperature is not None:
             settings["temperature"] = params.temperature
-        settings[self._limit] = params.max_tokens
+        settings[self._token_limit_param] = params.max_tokens
         if params.seed is not None:
             settings["seed"] = params.seed  # best-effort determinism, per the API
         if params.stop:
@@ -210,13 +202,13 @@ class OpenAIGenerator(_OpenAIBase):
         try:
             data = await self._post("/chat/completions", payload)
         except ProviderInvalidRequestError as exc:
-            said = _wording(exc.body)
-            if _MAX_TOKENS in payload and _REFUSES_MAX_TOKENS.search(said):
-                self._limit = _MAX_COMPLETION_TOKENS
+            if "max_tokens" in payload and _refuses_max_tokens(exc):
+                # Switch once and keep using max_completion_tokens on later calls.
+                self._token_limit_param = "max_completion_tokens"
                 return await self.generate(messages, params=params)
-            if params.temperature is not None and _REFUSES_TEMPERATURE.search(said):
+            if params.temperature is not None and _refuses_temperature(exc):
                 raise ProviderTemperatureError(self.model, params.temperature, exc) from exc
-            if _NO_ROOM.search(said):
+            if _NO_ROOM in (exc.body or "").lower():
                 usage = Usage(
                     input_tokens=sum(estimate_tokens(m.content) for m in messages),
                     output_tokens=params.max_tokens,

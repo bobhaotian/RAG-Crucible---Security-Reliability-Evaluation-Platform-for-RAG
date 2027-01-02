@@ -40,11 +40,12 @@ suites:
 ```
 
 - **Temperature.** A spec that says nothing sends 0, and some of these models refuse any.
-  The run then stops at that model's first call and names the line to change. It never
-  leaves the temperature out by itself, because the model's own default gives other answers.
-  With `null` a second run may answer differently, whatever the seed.
-- **Token limit.** Some services refuse the name `max_tokens`. The same limit is then sent as
-  `max_completion_tokens`, with nothing to set.
+  The run then stops at that model's first call and names the line to change. The
+  temperature is never dropped silently, because the model's own default gives other
+  answers. With `null` a second run may answer differently, whatever the seed.
+- **Token limit.** Once a service refuses `max_tokens` by name, the same limit is sent as
+  `max_completion_tokens` for the rest of the run, with nothing to set. A server that only
+  knows `max_tokens` keeps getting `max_tokens`.
 - **Judge.** It answers with one word, so its limit is 8 tokens unless you raise it. A claim
   it gives no YES or NO on is decided by the heuristic judge, which uses no model, and
   `summary.md` counts those claims. When none of its first 10 replies is a verdict, the suite
@@ -52,7 +53,7 @@ suites:
 
 `results.json` records what each request carried, under `request_settings`. This was tested
 with a stand-in service that refuses in the services' own words, and not yet on a real
-reasoning model. If yours refuses something else, [tell us](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/118).
+reasoning model. If you run one, [tell us how it went](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/121).
 
 ## Plugging in Cohere (and any new provider)
 
