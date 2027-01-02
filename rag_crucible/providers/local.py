@@ -122,13 +122,13 @@ class LocalGenerator:
             enc = tokenizer.apply_chat_template(
                 chat, add_generation_prompt=True, return_tensors="pt", return_dict=True
             )
-            do_sample = params.temperature > 0.0
+            do_sample = params.temperature is not None and params.temperature > 0.0
             gen_kwargs: dict[str, Any] = {
                 "max_new_tokens": params.max_tokens,
                 "do_sample": do_sample,
                 "pad_token_id": tokenizer.eos_token_id,
             }
-            if do_sample:
+            if do_sample and params.temperature is not None:
                 gen_kwargs["temperature"] = params.temperature
                 torch.manual_seed(params.seed if params.seed is not None else 0)
             with torch.no_grad():

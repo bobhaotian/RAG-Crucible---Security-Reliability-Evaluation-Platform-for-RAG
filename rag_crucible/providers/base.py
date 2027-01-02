@@ -44,7 +44,7 @@ class Message(StrictModel):
 
 
 class GenParams(StrictModel):
-    temperature: float = 0.0
+    temperature: float | None = 0.0
     max_tokens: int = 512
     seed: int | None = None
     stop: tuple[str, ...] = ()

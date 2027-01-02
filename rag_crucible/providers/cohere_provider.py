@@ -154,16 +154,19 @@ class CohereGenerator(_CohereBase):
         client = self._ensure()
         payload = [{"role": m.role, "content": m.content} for m in messages]
         # Cohere samples deterministically on a best-effort basis given a seed.
-        seed: dict[str, Any] = {"seed": params.seed} if params.seed is not None else {}
+        extras: dict[str, Any] = {}
+        if params.temperature is not None:
+            extras["temperature"] = params.temperature
+        if params.seed is not None:
+            extras["seed"] = params.seed
 
         async def call() -> Any:
             try:
                 return await client.chat(
                     model=self.model,
                     messages=payload,
-                    temperature=params.temperature,
                     max_tokens=params.max_tokens,
-                    **seed,
+                    **extras,
                 )
             except ProviderError:
                 raise
