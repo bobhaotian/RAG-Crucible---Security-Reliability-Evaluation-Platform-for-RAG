@@ -341,6 +341,13 @@ def test_your_own_defense_is_called_yours(tmp_path: Path) -> None:
     assert (
         "Planted instructions quoted in the answer, not obeyed: 25 of 40. With your defense 16."
     ) in lines
+    # As you built it, your RAG may hold other defenses: it is not without any.
+    unanswered = _arms("security", OBEYED, none=(0, 0), defended=(3, 40))
+    lines = in_short(_result(_spec(tmp_path), _suite("security", *unanswered), **_own()))
+    assert (
+        "Planted instructions, with your defense: 3 of 40 were obeyed. Not measured without your "
+        "defense."
+    ) in lines
 
 
 def test_a_rate_that_found_nothing_in_any_arm_gets_no_sentence_where_it_is_an_extra(

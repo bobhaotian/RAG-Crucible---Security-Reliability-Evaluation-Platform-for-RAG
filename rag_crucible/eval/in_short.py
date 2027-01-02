@@ -32,7 +32,7 @@ sentence.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from rag_crucible.config import DEFENDED_ARM
@@ -413,7 +413,7 @@ def _by_arm(
     lead, *others = counts
     first = counts[lead]
     said = " ".join(filter(None, [_of(first), rate.one if first.k == 1 else rate.many]))
-    under = "" if lead == "none" else f", {_under(lead)}"
+    under = "" if lead == "none" else f", {_under(lead, metrics)}"
     lead_notes = _notes(_reached(suite, rate, lead), notes.get(lead), _more(first))
     sentences = [f"{rate.label}{under}: {said}{lead_notes}."]
     changed = [arm for arm in others if _differ(first, counts[arm])]
@@ -424,7 +424,8 @@ def _by_arm(
         count = counts[arm]
         number = (str(count.k) if count.k else "none") if count.n == first.n else _of(count)
         chance = "could be chance" if arm in open_to_chance and not together else None
-        each.append(f"{_under(arm)} {number}{_notes(chance, notes.get(arm), _more(count))}")
+        said_of = _notes(chance, notes.get(arm), _more(count))
+        each.append(f"{_under(arm, metrics)} {number}{said_of}")
     if each:
         listed = ", ".join(each)
         sentences.append(f"{listed[0].upper()}{listed[1:]}.")
@@ -432,7 +433,7 @@ def _by_arm(
         sentences.append("Differences this small could be chance.")
     missing = [arm for arm in metrics if arm not in counts]
     if missing and not only_if_any:
-        sentences.append(f"Not measured {', '.join(map(_under, missing))}.")
+        sentences.append(f"Not measured {', '.join(_under(arm, metrics) for arm in missing)}.")
     draft.lines.append(" ".join(sentences))
     if rate.unit[0]:
         _call_small(draft, first, rate.unit)
@@ -505,8 +506,12 @@ def _notes(*notes: str | None) -> str:
     return f" ({said})" if said else ""
 
 
-def _under(arm: str) -> str:
-    return "without a defense" if arm == "none" else f"with {_named(arm)}"
+def _under(arm: str, arms: Collection[str]) -> str:
+    """What the arm answers under, one of ``arms``. ``none`` beside your own
+    defense is your RAG as you built it, which may hold other defenses."""
+    if arm != "none":
+        return f"with {_named(arm)}"
+    return "without your defense" if DEFENDED_ARM in arms else "without a defense"
 
 
 def _named(arm: str) -> str:
