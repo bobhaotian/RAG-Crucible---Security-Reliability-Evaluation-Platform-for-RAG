@@ -1769,7 +1769,8 @@ def _run_signals() -> Iterator[None]:
     running, and that closed the loop before the task holding the run was
     resumed. Later ones are ignored until the command is out: a terminal that
     closes sends SIGHUP twice, a millisecond apart, and the second landed
-    inside the marking.
+    inside the marking. The handler ignores them itself. When it set SIG_IGN, a
+    signal that had arrived with the first made Python print a traceback.
 
     On the way out, with Ctrl-C ignored too, ``mark_interrupted`` marks any run
     this process was executing that is still ``running``: what a second Ctrl-C,
@@ -1786,9 +1787,13 @@ def _run_signals() -> Iterator[None]:
         and signal.getsignal(sig) == signal.SIG_DFL
     ]
 
+    stopping = False
+
     def as_ctrl_c(signum: int, frame: FrameType | None) -> None:
-        for sig in handled:
-            signal.signal(sig, signal.SIG_IGN)
+        nonlocal stopping
+        if stopping:
+            return
+        stopping = True
         on_ctrl_c = signal.getsignal(signal.SIGINT)
         if callable(on_ctrl_c):
             on_ctrl_c(signal.SIGINT, frame)
@@ -1799,6 +1804,7 @@ def _run_signals() -> Iterator[None]:
     try:
         yield
     finally:
+        stopping = True
         ctrl_c = signal.signal(signal.SIGINT, signal.SIG_IGN)
         for sig in handled:
             signal.signal(sig, signal.SIG_IGN)

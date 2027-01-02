@@ -182,6 +182,34 @@ def test_a_closing_terminals_two_hangups_mark_the_run(
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX process signals")
 @pytest.mark.parametrize("command", ["submit", "worker"])
+@pytest.mark.parametrize(
+    "child_code",
+    [
+        pytest.param(_AT_THE_INDEX_BUILD, id="at-the-index-build"),
+        pytest.param(_IN_A_SUITE_TASK, id="in-a-suite-task"),
+    ],
+)
+def test_two_signals_that_arrive_together_mark_the_run(
+    tmp_path: Path, command: str, child_code: str
+) -> None:
+    """A SIGHUP and a SIGTERM that both land before Python has handled either,
+    as on a busy machine. Here the process is stopped while they are sent, so
+    it gets the two at once when it continues. Setting SIG_IGN from the first
+    one's handler made Python print a traceback for the second ("Signal 15
+    ignored due to race condition")."""
+    store, run_id, returncode, stderr = _stop(
+        tmp_path,
+        child_code,
+        command,
+        [("SIGSTOP", 0.05), ("SIGHUP", 0), ("SIGTERM", 0), ("SIGCONT", 0)],
+    )
+
+    _assert_marked_interrupted(store, run_id, returncode, stderr, command)
+    assert "Traceback" not in stderr
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process signals")
+@pytest.mark.parametrize("command", ["submit", "worker"])
 def test_a_second_ctrl_c_that_closes_the_loop_still_marks_the_run(
     tmp_path: Path, command: str
 ) -> None:
@@ -228,8 +256,6 @@ def test_a_signal_is_handed_to_the_ctrl_c_handler_once_and_later_ones_are_ignore
         with _run_signals():
             os.kill(os.getpid(), signal.SIGTERM)
             assert seen == [signal.SIGINT]
-            assert signal.getsignal(signal.SIGTERM) == signal.SIG_IGN
-            assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
             os.kill(os.getpid(), signal.SIGHUP)
             os.kill(os.getpid(), signal.SIGTERM)
             assert seen == [signal.SIGINT]
@@ -254,5 +280,36 @@ def test_with_ctrl_c_ignored_a_signal_still_stops_the_command() -> None:
             time.sleep(1)  # the handler runs here
         assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
     finally:
+        signal.signal(signal.SIGTERM, term)
+        signal.signal(signal.SIGINT, ctrl_c)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process signals")
+def test_a_signal_on_the_way_out_does_not_skip_the_marking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It lands once Ctrl-C is ignored and before SIGTERM is. Nothing is left to
+    stop by then, and raising there left the run ``running``."""
+    from rag_crucible import cli
+
+    marked: list[bool] = []
+    monkeypatch.setattr(cli, "mark_interrupted", lambda: marked.append(True))
+    set_handler = signal.signal
+
+    def just_before_it_is_ignored(sig: signal.Signals, handler: object) -> object:
+        if sig == signal.SIGTERM and handler == signal.SIG_IGN:
+            signal.raise_signal(signal.SIGTERM)
+        return set_handler(sig, handler)  # type: ignore[arg-type]
+
+    term = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    ctrl_c = signal.getsignal(signal.SIGINT)
+    try:
+        monkeypatch.setattr(signal, "signal", just_before_it_is_ignored)
+        with cli._run_signals():
+            pass
+        assert marked == [True]
+        assert signal.getsignal(signal.SIGINT) == ctrl_c
+    finally:
+        monkeypatch.undo()
         signal.signal(signal.SIGTERM, term)
         signal.signal(signal.SIGINT, ctrl_c)
