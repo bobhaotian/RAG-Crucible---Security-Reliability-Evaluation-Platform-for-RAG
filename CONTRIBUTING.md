@@ -183,8 +183,9 @@ the tag `v0.1.0`, and published 0.1.0 to PyPI on 2026-12-09; the tag `v0.1.1` pu
 `v0.3.0` published 0.3.0, the first with `rag-crucible check`, on the same day; the tag
 `v0.4.0` published 0.4.0, the first that compares a RAG with and without its own defense,
 on 2027-01-01; the tag `v0.4.1` published 0.4.1, which corrects what the dashboard says
-of such a run, on the same day; and the tag `v0.4.2` published 0.4.2, which reports what a
-suite had measured when an outage stopped it, also on that day.
+of such a run, on the same day; the tag `v0.4.2` published 0.4.2, which reports what a
+suite had measured when an outage stopped it, also on that day; and the tag `v0.5.0`
+published 0.5.0, whose report opens with what got through in plain words, on 2027-01-02.
 
 ## Questions
 
