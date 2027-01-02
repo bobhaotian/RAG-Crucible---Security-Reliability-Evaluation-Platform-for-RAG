@@ -9,7 +9,7 @@
 >
 > **Order of the work set:** 2027-01-02 ([What comes next](#what-comes-next))
 >
-> **Applies to:** the current `0.4.x` codebase
+> **Applies to:** the current `0.5.x` codebase
 
 This document records what RAG-Crucible should improve next, why the order matters,
 and what evidence is required before an item is called complete. Completed work belongs
