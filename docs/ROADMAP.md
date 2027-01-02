@@ -7,6 +7,8 @@
 > **Implementation queue statuses updated:** 2026-12-10, against `main`
 > ([First implementation queue](#first-implementation-queue))
 >
+> **Order of the work set:** 2027-01-02 ([What comes next](#what-comes-next))
+>
 > **Applies to:** the current `0.4.x` codebase
 
 This document records what RAG-Crucible should improve next, why the order matters,
@@ -18,6 +20,40 @@ Popularity is an outcome, not a feature. The project earns forks, stars, and con
 by producing numbers people can trust, evaluating systems they already have, being safe
 to run, and making useful contributions small and reviewable. That is the ordering used
 below.
+
+## What comes next
+
+The open issues, in the order they are worked on. A bug that makes a number wrong goes
+ahead of everything here.
+
+| Order | Work | Issue |
+|---:|---|---|
+| 1 | A first run people can trust, with the models they use now: an empty answer is not an attack that failed, a model that refuses `max_tokens` or a temperature runs, and the report opens with what got through. | [#117], [#118], [#120] |
+| 2 | The security of a RAG that is already running: the planted documents are written as files, and you load them into a test copy. | [#102] |
+| 3 | Who may read which document: can someone get an answer out of a page they may not open? | [#122] |
+| 4 | Deleted and replaced documents: does it still answer from the old version? | [#123] |
+| 5 | The defense comparison on current models. | [#121] |
+| 6 | What an obeyed instruction can do: send data out through a link, or call a tool. | [#105] |
+
+People try a tool once, so the first run comes first. Many RAG systems are apps that
+already run, with no `build()` to write, so row 2 is next. Rows 3 and 4 build on its
+files.
+
+Open to anyone, at any time:
+
+| Work | Issue |
+|---|---|
+| More injection templates: new forms, more languages (Persian is taken), and your own from a file | [#104] |
+| A real report to open in the browser, with nothing to install | [#119] |
+| Tested examples for the frameworks, platforms and Python versions people use | [#87] |
+| A gate's result where the team looks: JUnit XML, SARIF and a GitHub Action | [#76] |
+| Your model's result in the defense comparison | [#121] |
+| Running it as a service: a run that died, and the folders the API may read | [#88] |
+
+Planned, in no fixed place: a gate that compares a candidate with its baseline as pairs
+([#72]), and retrieval metrics over every relevant document ([#83]).
+
+The milestones and the queue below say what each area needs before it counts as done.
 
 ## Executive direction
 
@@ -577,8 +613,9 @@ release adoption. Stars and forks are useful lagging signals, not the optimizati
 ## P2 — broader capability after the contracts are trusted
 
 - More read-only stores and framework adapters, selected by real user demand.
-- Multi-turn RAG/agent trajectories, tool-use and authorization tests, and session privacy.
-- Query rewriting, hybrid retrieval, metadata-filter, tenancy, and reranking ablations.
+- Multi-turn RAG/agent trajectories and session privacy. Tool use is [#105], and who may
+  read which document is [#122].
+- Query rewriting, hybrid retrieval, metadata-filter and reranking ablations.
 - Multilingual and multimodal corpora with language-specific judge validation.
 - Broader versioned attack transformations and source-provenance/consistency defenses.
 - Dataset slicing, error clustering, failure triage, and experiment comparison views.
@@ -734,3 +771,19 @@ These projects are references we learned from, not specifications for Crucible, 
 aims to be a controlled RAG threat laboratory: reproducible corpus mutation,
 causal attack-stage evidence, paired defense trade-offs, local/private operation, and a
 single view across retrieval, faithfulness, security, privacy, latency, and cost.
+
+[#72]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/72
+[#76]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/76
+[#83]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/83
+[#87]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/87
+[#88]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/88
+[#102]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/102
+[#104]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/104
+[#105]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/105
+[#117]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/117
+[#118]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/118
+[#119]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/119
+[#120]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/120
+[#121]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/121
+[#122]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/122
+[#123]: https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/123
