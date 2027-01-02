@@ -67,10 +67,10 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Coroutine, Iterator, Sequence
 from pathlib import Path
 from types import FrameType
-from typing import Annotated, Literal, NoReturn
+from typing import Annotated, Any, Literal, NoReturn, TypeVar
 
 import typer
 import yaml
@@ -1776,6 +1776,8 @@ def _run_signals() -> Iterator[None]:
     this process was executing that is still ``running``: what a second Ctrl-C,
     which does raise inside a task, leaves behind. Embedded callers' custom
     handlers and ignored signals are left alone.
+
+    The event loop inside runs its work through ``_awake``.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
@@ -1814,6 +1816,34 @@ def _run_signals() -> Iterator[None]:
             signal.signal(signal.SIGINT, ctrl_c)
             for sig, handler in previous.items():
                 signal.signal(sig, handler)
+
+
+_T = TypeVar("_T")
+
+# The longest a stop signal waits for the event loop when a thread other than
+# the main one received it.
+_WAKE_EVERY_S = 0.5
+
+
+async def _awake(work: Callable[[], Coroutine[Any, Any, _T]]) -> _T:
+    """``work``, in an event loop that never sleeps longer than
+    ``_WAKE_EVERY_S``.
+
+    Python runs a signal's handler in the main thread, the next time that
+    thread runs. The system may hand the signal to any thread, one of numpy's
+    say. It does so to a process that was stopped when the signal came, as by
+    Ctrl-Z before its terminal closes. Nothing then woke a loop that was waiting
+    for a slow answer, and the run went on until the answer came."""
+
+    async def tick() -> None:
+        while True:
+            await asyncio.sleep(_WAKE_EVERY_S)
+
+    ticking = asyncio.create_task(tick())
+    try:
+        return await work()
+    finally:
+        ticking.cancel()
 
 
 @app.command()
@@ -1927,7 +1957,11 @@ def submit(
     try:
         with _run_signals():
             row = asyncio.run(
-                execute_or_wait_for_run(store, run_id, assume_yes=True, retain=retain.value)
+                _awake(
+                    lambda: execute_or_wait_for_run(
+                        store, run_id, assume_yes=True, retain=retain.value
+                    )
+                )
             )
     except KeyboardInterrupt:  # Ctrl-C, SIGTERM or SIGHUP: exits 130
         _say_interrupted(store, run_id)
@@ -2027,13 +2061,15 @@ def _submit_target(
     try:
         with _run_signals():
             row = asyncio.run(
-                execute_or_wait_for_run(
-                    store,
-                    run_id,
-                    assume_yes=yes or assume_yes_from_env(),
-                    target_acks=acks,
-                    spec_dir=spec_path.parent,
-                    retain=retain.value,
+                _awake(
+                    lambda: execute_or_wait_for_run(
+                        store,
+                        run_id,
+                        assume_yes=yes or assume_yes_from_env(),
+                        target_acks=acks,
+                        spec_dir=spec_path.parent,
+                        retain=retain.value,
+                    )
                 )
             )
     except TargetError as exc:  # not loaded or acknowledged (2); probe, build, first answer (1)
@@ -2135,11 +2171,13 @@ def worker(
     typer.echo("worker started; polling for runs (ctrl-c to stop)" if not once else "draining…")
     with _run_signals():
         processed = asyncio.run(
-            worker_loop(
-                store,
-                drain=once,
-                assume_yes=yes or assume_yes_from_env(),
-                disclose=lambda line: typer.echo(line, err=True),
+            _awake(
+                lambda: worker_loop(
+                    store,
+                    drain=once,
+                    assume_yes=yes or assume_yes_from_env(),
+                    disclose=lambda line: typer.echo(line, err=True),
+                )
             )
         )
     if once:

@@ -46,6 +46,38 @@ app()
 """
 )
 
+# Pause there too, and have the signal reach a thread that does nothing, where
+# the system may put it. The parent says when, by writing the file `go`.
+_IN_AN_IDLE_THREAD = (
+    _AS_FROM_A_TERMINAL
+    + """
+import asyncio
+import sys
+import threading
+import time
+from pathlib import Path
+from rag_crucible.cli import app
+from rag_crucible.runner import worker
+
+ready = Path(sys.argv.pop(1))
+idle = threading.Thread(target=threading.Event().wait, daemon=True)
+idle.start()
+
+def send():
+    while not ready.with_name("go").exists():
+        time.sleep(0.01)
+    signal.pthread_kill(idle.ident, signal.SIGTERM)
+
+async def pause(*args, **kwargs):
+    threading.Thread(target=send, daemon=True).start()
+    ready.touch()
+    await asyncio.sleep(60)
+
+worker.load_or_build_index = pause
+app()
+"""
+)
+
 # Pause inside a suite's own task, in work that does not yield to the event
 # loop: where a run spends its time, and where the signal finds a task that is
 # not the one holding the run.
@@ -103,6 +135,7 @@ def _stop(
             store = ResultStore(db)
             (run,) = store.list_runs()
             assert run.status == "running"
+            (tmp_path / "go").touch()
             for signame, wait in signals:
                 child.send_signal(getattr(signal, signame))
                 time.sleep(wait)
@@ -203,6 +236,19 @@ def test_two_signals_that_arrive_together_mark_the_run(
         command,
         [("SIGSTOP", 0.05), ("SIGHUP", 0), ("SIGTERM", 0), ("SIGCONT", 0)],
     )
+
+    _assert_marked_interrupted(store, run_id, returncode, stderr, command)
+    assert "Traceback" not in stderr
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process signals")
+@pytest.mark.parametrize("command", ["submit", "worker"])
+def test_a_signal_that_another_thread_receives_stops_the_run(tmp_path: Path, command: str) -> None:
+    """The main thread, where Python runs the handler, sleeps in an event loop
+    that has nothing to do for a minute. Linux hands a stopped process's signals
+    to whichever thread runs first, and the test above timed out on that once
+    in a while."""
+    store, run_id, returncode, stderr = _stop(tmp_path, _IN_AN_IDLE_THREAD, command, [])
 
     _assert_marked_interrupted(store, run_id, returncode, stderr, command)
     assert "Traceback" not in stderr
