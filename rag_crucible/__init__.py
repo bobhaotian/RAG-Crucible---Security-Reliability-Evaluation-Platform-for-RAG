@@ -1,3 +1,3 @@
 """rag-crucible: security, faithfulness, and privacy evaluation for RAG pipelines."""
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"
