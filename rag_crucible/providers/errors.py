@@ -37,6 +37,27 @@ class ProviderInvalidRequestError(ProviderError):
     """The request itself is wrong (bug or bad config). Not retryable."""
 
 
+class ProviderTemperatureError(ProviderInvalidRequestError):
+    """The service does not take the temperature a request carried; ``said`` is
+    its refusal. The temperature is never left out for that, since the model's
+    own default gives other answers: the error says what to write instead, once
+    whoever read the temperature from a spec has named its section (``at``)."""
+
+    def __init__(
+        self, model: str, temperature: float, said: ProviderError, section: str | None = None
+    ) -> None:
+        self._refused = (model, temperature, said)
+        head = f"{model} does not take temperature {temperature}. "
+        if section is not None:
+            head += f"To leave the temperature out, write `temperature: null` under `{section}`. "
+        super().__init__(f"{head}{said}")
+        self.head, self.body = head + said.head, said.body
+
+    def at(self, section: str) -> ProviderTemperatureError:
+        """This error, for a temperature set in ``section`` of a spec."""
+        return ProviderTemperatureError(*self._refused, section)
+
+
 class CapabilityNotSupportedError(ProviderError):
     """The selected provider cannot serve this pipeline stage at all
     (e.g. the OpenAI-compatible API has no rerank endpoint). Raised at

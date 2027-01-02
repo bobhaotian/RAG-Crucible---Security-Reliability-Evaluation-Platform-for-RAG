@@ -9,7 +9,7 @@ metrics, records, prompts and judge inputs are unchanged
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TypeAlias, cast
+from typing import Any, TypeAlias, cast
 
 from rag_crucible.config import DEFENDED_ARM, DefensesConfig, RunSpec, SecurityArm
 from rag_crucible.ingest import chunk_documents, embed_into_index, indexed_corpus
@@ -88,6 +88,11 @@ class ManagedTarget:
 
     async def warmup(self, *, generator: bool) -> None:
         await self._pipeline.warmup(generator=generator)
+
+    def request_settings(self) -> dict[str, Any] | None:
+        """What a question's request to a hosted generator carries
+        (``RagPipeline.request_settings``)."""
+        return self._pipeline.request_settings()
 
     async def ask(self, question: str, *, arm: SecurityArm | None = None) -> Observation:
         if arm is None:  # the spec's own serving defenses

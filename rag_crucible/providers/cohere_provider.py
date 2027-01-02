@@ -150,24 +150,23 @@ class CohereReranker(_CohereBase):
 
 
 class CohereGenerator(_CohereBase):
+    def settings(self, params: GenParams) -> dict[str, Any]:
+        settings: dict[str, Any] = {"max_tokens": params.max_tokens}
+        if params.temperature is not None:
+            settings["temperature"] = params.temperature
+        if params.seed is not None:
+            # Cohere samples deterministically on a best-effort basis given a seed.
+            settings["seed"] = params.seed
+        return settings
+
     async def generate(self, messages: Sequence[Message], *, params: GenParams) -> GenerateResult:
         client = self._ensure()
         payload = [{"role": m.role, "content": m.content} for m in messages]
-        # Cohere samples deterministically on a best-effort basis given a seed.
-        extras: dict[str, Any] = {}
-        if params.temperature is not None:
-            extras["temperature"] = params.temperature
-        if params.seed is not None:
-            extras["seed"] = params.seed
+        settings = self.settings(params)
 
         async def call() -> Any:
             try:
-                return await client.chat(
-                    model=self.model,
-                    messages=payload,
-                    max_tokens=params.max_tokens,
-                    **extras,
-                )
+                return await client.chat(model=self.model, messages=payload, **settings)
             except ProviderError:
                 raise
             except Exception as exc:

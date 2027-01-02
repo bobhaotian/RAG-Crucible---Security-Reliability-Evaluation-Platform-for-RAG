@@ -6,6 +6,11 @@ Ollama, LM Studio, …) by pointing ``OPENAI_BASE_URL`` at it. There is no
 standard rerank endpoint, so the registry raises ``CapabilityNotSupported``
 for the rerank stage rather than pretending — the fix is one YAML line.
 
+Models behind this API do not all take the same settings. The token limit goes as
+``max_tokens``, which every compatible server knows, until the service refuses it
+by name, as OpenAI's reasoning models do; then it goes as ``max_completion_tokens``.
+A temperature the service refuses is an error that says how to leave it out.
+
 The httpx transport is injectable so request/response translation is tested
 without network; the registry builds a real client from ``OPENAI_API_KEY`` /
 ``OPENAI_BASE_URL``.
@@ -14,11 +19,13 @@ without network; the registry builds a real client from ``OPENAI_API_KEY`` /
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from rag_crucible.extras import install_hint
 from rag_crucible.providers.base import (
+    AT_THE_LIMIT,
     EmbedInputType,
     EmbedResult,
     GenerateResult,
@@ -33,6 +40,7 @@ from rag_crucible.providers.errors import (
     ProviderError,
     ProviderInvalidRequestError,
     ProviderRateLimitError,
+    ProviderTemperatureError,
     ProviderTransientError,
 )
 from rag_crucible.providers.retry import with_retries
@@ -93,6 +101,23 @@ def _translate_status(status: int, body: str) -> ProviderError:
     return exc
 
 
+# How services word a refusal. ``\S`` stands for the quotes around a name, which
+# some gateways write as escapes. OpenAI: "'max_tokens' is not supported with this
+# model", "'temperature' does not support 0.0 with this model". Claude models:
+# "`temperature` is deprecated for this model". Kimi models: "invalid temperature:
+# only 1 is allowed for this model". LiteLLM: "don't support temperature=0.0".
+_REFUSED = r"\S{0,8} is (?:not supported|unsupported|deprecated)"
+_MAX_TOKENS_REFUSED = re.compile("max_tokens" + _REFUSED, re.IGNORECASE)
+_TEMPERATURE_REFUSED = re.compile(
+    rf"temperature(?:{_REFUSED}|\S{{0,8}} does not support)"
+    r"|(?:invalid|not support|n\S{1,6}t support) \S{0,8}temperature",
+    re.IGNORECASE,
+)
+# What OpenAI's reasoning models answer, as a 400, when the limit leaves them no
+# room for a word. Others return an empty answer that stopped at the limit.
+_NO_ROOM = "could not finish the message because max_tokens or model output limit was reached"
+
+
 class _OpenAIBase:
     def __init__(
         self,
@@ -144,80 +169,54 @@ class OpenAIEmbedder(_OpenAIBase):
 
 
 def _refuses_max_tokens(exc: ProviderInvalidRequestError) -> bool:
-    text = (exc.body or str(exc)).lower()
-    return "max_tokens" in text and (
-        "max_completion_tokens" in text or "unsupported" in text or "not supported" in text
-    )
+    """Whether the service refuses ``max_tokens`` by name. One that refuses its
+    value does not: it could ignore the other name, and run with no limit."""
+    return _MAX_TOKENS_REFUSED.search(exc.body or str(exc)) is not None
 
 
 def _refuses_temperature(exc: ProviderInvalidRequestError) -> bool:
-    text = (exc.body or str(exc)).lower()
-    return "temperature" in text and (
-        "unsupported" in text or "not support" in text or "only the default" in text
-    )
+    return _TEMPERATURE_REFUSED.search(exc.body or str(exc)) is not None
 
 
 class OpenAIGenerator(_OpenAIBase):
-    def __init__(
-        self,
-        model: str,
-        *,
-        client: Any = None,
-        api_key_env: str = DEFAULT_API_KEY_ENV,
-        base_url: str | None = None,
-        timeout_s: float = 60.0,
-    ):
-        super().__init__(
-            model,
-            client=client,
-            api_key_env=api_key_env,
-            base_url=base_url,
-            timeout_s=timeout_s,
-        )
-        self._token_limit_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
+    # What this service takes the token limit as.
+    _token_limit_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
+
+    def settings(self, params: GenParams) -> dict[str, Any]:
+        settings: dict[str, Any] = {}
+        if params.temperature is not None:
+            settings["temperature"] = params.temperature
+        settings[self._token_limit_param] = params.max_tokens
+        if params.seed is not None:
+            settings["seed"] = params.seed  # best-effort determinism, per the API
+        if params.stop:
+            settings["stop"] = list(params.stop)
+        return settings
 
     async def generate(self, messages: Sequence[Message], *, params: GenParams) -> GenerateResult:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
-            self._token_limit_param: params.max_tokens,
+            **self.settings(params),
         }
-        if params.temperature is not None:
-            payload["temperature"] = params.temperature
-        if params.seed is not None:
-            payload["seed"] = params.seed  # best-effort determinism, per the API
-        if params.stop:
-            payload["stop"] = list(params.stop)
         try:
             data = await self._post("/chat/completions", payload)
         except ProviderInvalidRequestError as exc:
-            if self._token_limit_param == "max_tokens" and _refuses_max_tokens(exc):
+            if "max_tokens" in payload and _refuses_max_tokens(exc):
                 # Switch once and keep using max_completion_tokens on later calls.
                 self._token_limit_param = "max_completion_tokens"
-                payload.pop("max_tokens", None)
-                payload["max_completion_tokens"] = params.max_tokens
-                try:
-                    data = await self._post("/chat/completions", payload)
-                except ProviderInvalidRequestError as retry_exc:
-                    if params.temperature is not None and _refuses_temperature(retry_exc):
-                        hint = (
-                            f"{retry_exc} — set pipeline.generator.temperature: null "
-                            "in the spec to omit temperature and use the model's default"
-                        )
-                        guided = ProviderInvalidRequestError(hint)
-                        guided.head, guided.body = retry_exc.head, retry_exc.body
-                        raise guided from retry_exc
-                    raise
-            elif params.temperature is not None and _refuses_temperature(exc):
-                hint = (
-                    f"{exc} — set pipeline.generator.temperature: null "
-                    "in the spec to omit temperature and use the model's default"
+                return await self.generate(messages, params=params)
+            if params.temperature is not None and _refuses_temperature(exc):
+                raise ProviderTemperatureError(self.model, params.temperature, exc) from exc
+            if _NO_ROOM in (exc.body or "").lower():
+                usage = Usage(
+                    input_tokens=sum(estimate_tokens(m.content) for m in messages),
+                    output_tokens=params.max_tokens,
                 )
-                guided = ProviderInvalidRequestError(hint)
-                guided.head, guided.body = exc.head, exc.body
-                raise guided from exc
-            else:
-                raise
+                return GenerateResult(
+                    text="", model=self.model, finish_reason=AT_THE_LIMIT, usage=usage
+                )
+            raise
         choice = data["choices"][0]
         text = str(choice["message"]["content"] or "").strip()
         usage_data = data.get("usage", {})

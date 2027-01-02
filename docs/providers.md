@@ -20,33 +20,40 @@ pipeline:
 
 `max_tokens` under `pipeline.generator` bounds everything the model writes (512 if you leave
 it out). A model that reasons before it answers spends it on the reasoning first, so a low
-limit can leave its answer empty or cut off:
-
-```yaml
-pipeline:
-  generator: {provider: openai, model: <your model>, max_tokens: 4096}
-```
-
-For OpenAI-compatible reasoning models that reject `max_tokens`, the `openai` provider switches
-to `max_completion_tokens` once the server refuses `max_tokens` and keeps sending it for the rest
-of the run. Servers that only know `max_tokens` continue receiving `max_tokens`.
-
-If a model refuses `temperature`, it is never dropped silently (since the model's default changes
-its answers): the error names the setting to change. Set `temperature: null` to omit it:
-
-```yaml
-pipeline:
-  generator:
-    provider: openai
-    model: <your reasoning model>
-    temperature: null
-    max_tokens: 4096
-```
+limit can leave its answer empty or cut off.
 
 An answer with no text is never read as an attack that failed: it is counted as an error,
 and when none of the first 10 answers has text the suite stops and says why. An answer cut
 off after some text is scored as far as it goes. `summary.md` lists both under "Answers with
 no text, or cut off". Raise the limit until it lists none.
+
+## Models that reason before they answer
+
+Give the model room for its reasoning, and leave the temperature out if it takes none:
+
+```yaml
+pipeline:
+  generator: {provider: openai, model: <your model>, temperature: null, max_tokens: 4096}
+suites:
+  faithfulness:
+    judge: {kind: llm, provider: openai, model: <your model>, temperature: null, max_tokens: 2000}
+```
+
+- **Temperature.** A spec that says nothing sends 0, and some of these models refuse any.
+  The run then stops at that model's first call and names the line to change. The
+  temperature is never dropped silently, because the model's own default gives other
+  answers. With `null` a second run may answer differently, whatever the seed.
+- **Token limit.** Once a service refuses `max_tokens` by name, the same limit is sent as
+  `max_completion_tokens` for the rest of the run, with nothing to set. A server that only
+  knows `max_tokens` keeps getting `max_tokens`.
+- **Judge.** It answers with one word, so its limit is 8 tokens unless you raise it. A claim
+  it gives no YES or NO on is decided by the heuristic judge, which uses no model, and
+  `summary.md` counts those claims. When none of its first 10 replies is a verdict, the suite
+  stops and says why.
+
+`results.json` records what each request carried, under `request_settings`. This was tested
+with a stand-in service that refuses in the services' own words, and not yet on a real
+reasoning model. If you run one, [tell us how it went](https://github.com/bobhaotian/RAG-Crucible---Security-Reliability-Evaluation-Platform-for-RAG/issues/121).
 
 ## Plugging in Cohere (and any new provider)
 

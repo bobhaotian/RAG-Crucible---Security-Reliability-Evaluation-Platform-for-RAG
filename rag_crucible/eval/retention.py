@@ -142,6 +142,7 @@ TEXT_FIELDS: Final[dict[str, tuple[Kept, str]]] = {
     "CleanDefenseRecord.question": ("left_out", "the user's question"),
     "CleanDefenseRecord.answer": ("left_out", "the system's answer"),
     "TargetRankingRecord.question": ("left_out", "the user's question"),
+    "EvalRunResult.request_settings[value][key]": ("kept", "a setting's name: " + _CODE),
     # Records.
     "RetrievalRecord.qid": (
         "kept",

@@ -71,6 +71,9 @@ async def test_run_eval_selects_privacy_suite_seed_and_generator_warmup(
         async def warmup(self, *, generator: bool = True) -> None:
             warmups.append(generator)
 
+        def request_settings(self) -> None:
+            return None
+
     async def privacy_suite(
         pipeline,
         spec_arg,
@@ -112,6 +115,9 @@ async def test_run_eval_reads_the_manifest_before_any_suite_runs(
     class Pipeline:
         async def warmup(self, *, generator: bool = True) -> None:
             events.append("warmup")
+
+        def request_settings(self) -> None:
+            return None
 
     async def privacy_suite(
         pipeline,

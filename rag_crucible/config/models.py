@@ -130,6 +130,9 @@ class RerankerConfig(ProviderRef):
 
 
 class GeneratorConfig(ProviderRef):
+    """``temperature: null`` sends none, for a model that takes none: its own
+    default then applies."""
+
     temperature: float | None = Field(default=0.0, ge=0.0, le=2.0)
     max_tokens: int = Field(default=512, ge=1)
 
@@ -191,6 +194,10 @@ class JudgeConfig(StrictConfig):
     modes: ``auto`` reads the cache and judges+persists misses, ``cached`` is
     read-only (miss = error, full reproducibility), ``live`` always re-judges
     and refreshes entries.
+
+    ``temperature`` and ``max_tokens`` are an LLM judge's, whose answer is one
+    word. A model that reasons first needs a higher limit, and one that takes no
+    temperature needs ``temperature: null``.
     """
 
     kind: Literal["llm", "heuristic"] = "llm"
@@ -198,6 +205,19 @@ class JudgeConfig(StrictConfig):
     model: str | None = None
     mode: Literal["auto", "cached", "live"] = "auto"
     cache: Path | None = None
+    temperature: float | None = Field(default=0.0, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=8, ge=1)
+
+    @model_serializer(mode="wrap")
+    @keeps_model_schema
+    def _omit_usual(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """A judge with the usual settings dumps exactly as it did before a spec
+        could set them, so its canonical JSON and spec_hash are unchanged."""
+        dumped: dict[str, Any] = handler(self)
+        for name in ("temperature", "max_tokens"):
+            if getattr(self, name) == type(self).model_fields[name].default:
+                dumped.pop(name, None)
+        return dumped
 
     @model_validator(mode="after")
     def _llm_requirements(self) -> JudgeConfig:

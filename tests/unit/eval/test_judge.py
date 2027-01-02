@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,8 +14,17 @@ from rag_crucible.eval.judge import (
     JudgeCache,
     JudgeCacheMissError,
     LlmJudge,
+    NoVerdictError,
 )
-from rag_crucible.providers import GenerateResult, GenParams, Message, Usage
+from rag_crucible.providers import (
+    AT_THE_LIMIT,
+    GenerateResult,
+    GenParams,
+    Message,
+    ProviderInvalidRequestError,
+    ProviderTemperatureError,
+    Usage,
+)
 
 CONTEXT = "The AT-300 has a battery life of 14 hours. It weighs 30 kg."
 
@@ -46,6 +57,16 @@ async def test_llm_judge_parses_yes_no() -> None:
     assert (await yes.supports("claim", CONTEXT)).supported
     verdict = await no.supports("claim", CONTEXT)
     assert not verdict.supported and verdict.parse_ok
+
+
+@pytest.mark.parametrize(
+    ("reply", "supported"),
+    [("**YES**", True), ('"Yes."', True), ("_yes_", True), ("`NO`", False), ("\n- No.", False)],
+)
+async def test_llm_judge_reads_a_verdict_through_its_markup(reply: str, supported: bool) -> None:
+    judge = LlmJudge(StubGenerator(reply), model="m", mode="live", cache=None)
+    verdict = await judge.supports("claim", CONTEXT)
+    assert (verdict.supported, verdict.parse_ok) == (supported, True)
 
 
 async def test_llm_judge_unparseable_falls_back_to_heuristic_flagged() -> None:
@@ -119,7 +140,8 @@ async def test_live_mode_rejudges_and_refreshes(tmp_path: Path) -> None:
     assert flipped.calls == 1
     assert not verdict.supported
     # last write wins on reload
-    assert JudgeCache(cache_path).get(second._key("claim", CONTEXT)) is False
+    refreshed = JudgeCache(cache_path).get(second._key("claim", CONTEXT))
+    assert refreshed is not None and not refreshed.supported
 
 
 async def test_cache_key_separates_models_and_inputs(tmp_path: Path) -> None:
@@ -163,3 +185,123 @@ async def test_the_seed_is_not_part_of_the_cache_key(tmp_path: Path) -> None:
 
     assert verdict.cached and verdict.supported
     assert later.params == []
+
+
+# ------------------------------------------- a reply that holds no verdict
+#
+# The heuristic judge decides such a claim. That was cached as the model's own
+# verdict, and nothing said how many claims it decided.
+
+SUPPORTED = "The AT-300 battery life is 14 hours."
+
+
+async def test_a_verdict_that_is_not_the_models_says_so_in_the_cache(tmp_path: Path) -> None:
+    path = tmp_path / "judgments.jsonl"
+
+    async def ask(reply: str, mode: str) -> tuple[bool, bool, bool]:
+        judge = LlmJudge(StubGenerator(reply), model="m", mode=mode, cache=JudgeCache(path))
+        verdict = await judge.supports(SUPPORTED, CONTEXT)
+        return verdict.supported, verdict.parse_ok, verdict.cached
+
+    def entries() -> list[dict[str, Any]]:
+        return [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+
+    assert await ask("Let me think.", "auto") == (True, False, False)
+    assert [(e["supported"], e["parse_ok"]) for e in entries()] == [(True, False)]
+    # `cached` asks no model, so it gives what the first run gave, and as that.
+    assert await ask("unused", "cached") == (True, False, True)
+    # `auto` asks again, and keeps the model's own verdict once it has one.
+    assert await ask("NO", "auto") == (False, True, False)
+    assert await ask("unused", "auto") == (False, True, True)
+    # The model's own is written as it always was.
+    assert list(entries()[-1]) == ["key", "supported"]
+
+
+async def test_a_judge_that_never_gives_a_verdict_stops_after_ten_replies() -> None:
+    generator = StubGenerator("Let me think.")
+    judge = LlmJudge(generator, model="m", mode="live", cache=None)
+    assert judge.no_verdict is None  # not asked yet
+    for asked in range(1, 10):
+        assert not (await judge.supports(f"claim {asked}", CONTEXT)).parse_ok
+    with pytest.raises(NoVerdictError) as raised:
+        await judge.supports("claim 10", CONTEXT)
+    assert str(raised.value) == judge.no_verdict
+    assert judge.no_verdict == (
+        "none of the judge's 10 replies was YES or NO: choose another model as the judge, or "
+        "`kind: heuristic`"
+    )
+    assert generator.calls == 10
+
+
+async def test_a_judge_that_gave_one_verdict_is_never_stopped_for_the_others() -> None:
+    generator = StubGenerator("YES")
+    judge = LlmJudge(generator, model="m", mode="live", cache=None)
+    await judge.supports("claim", CONTEXT)
+    generator.reply = "Let me think."
+    for asked in range(20):
+        assert not (await judge.supports(f"claim {asked}", CONTEXT)).parse_ok
+    assert judge.no_verdict is None
+
+
+async def test_a_judge_cut_off_before_its_verdict_names_the_limit() -> None:
+    class CutOff(StubGenerator):
+        async def generate(
+            self, messages: Sequence[Message], *, params: GenParams
+        ) -> GenerateResult:
+            result = await super().generate(messages, params=params)
+            return result.model_copy(update={"finish_reason": AT_THE_LIMIT})
+
+    judge = LlmJudge(CutOff(""), model="m", mode="live", cache=None)
+    await judge.supports("claim", CONTEXT)
+    assert judge.no_verdict == (
+        "the judge's only reply was not YES or NO: the model reached its token limit "
+        "(judge.max_tokens) first, as one that reasons before it answers does when the limit "
+        "is low"
+    )
+
+
+async def test_an_llm_judge_sends_the_settings_its_spec_gives_it() -> None:
+    usual, changed = RecordingGenerator("YES"), RecordingGenerator("YES")
+    await LlmJudge(usual, model="m", mode="live", cache=None).supports("c", CONTEXT)
+    reasoning = LlmJudge(
+        changed, model="m", mode="live", cache=None, temperature=None, max_tokens=2000
+    )
+    await reasoning.supports("c", CONTEXT)
+    assert usual.params == [GenParams(temperature=0.0, max_tokens=8)]
+    assert changed.params == [GenParams(temperature=None, max_tokens=2000)]
+
+
+async def test_a_refused_temperature_names_the_judges_place_in_the_spec() -> None:
+    class Refusing(StubGenerator):
+        async def generate(
+            self, messages: Sequence[Message], *, params: GenParams
+        ) -> GenerateResult:
+            said = ProviderInvalidRequestError("rejected the request (400): no temperature here")
+            raise ProviderTemperatureError("m", 0.0, said)
+
+    judge = LlmJudge(Refusing(""), model="m", mode="live", cache=None)
+    with pytest.raises(
+        ProviderTemperatureError,
+        match=r"^m does not take temperature 0\.0\. To leave the temperature out, write "
+        r"`temperature: null` under `suites\.faithfulness\.judge`\. rejected the request",
+    ):
+        await judge.supports("c", CONTEXT)
+
+
+async def test_a_judge_says_what_it_sent_only_once_it_sent_it(tmp_path: Path) -> None:
+    class Hosted(StubGenerator):
+        def settings(self, params: GenParams) -> dict[str, Any]:
+            return {"limit": params.max_tokens}
+
+    cache = JudgeCache(tmp_path / "judgments.jsonl")
+    judge = LlmJudge(Hosted("YES"), model="m", mode="auto", cache=cache)
+    assert judge.request_settings() is None
+    await judge.supports("c", CONTEXT)
+    assert judge.request_settings() == {"limit": 8}
+
+    replayed = LlmJudge(Hosted("YES"), model="m", mode="auto", cache=cache)
+    assert (await replayed.supports("c", CONTEXT)).cached
+    assert replayed.request_settings() is None  # the cache answered
+    local = LlmJudge(StubGenerator("YES"), model="m", mode="live", cache=None)
+    await local.supports("c", CONTEXT)
+    assert local.request_settings() is None  # behind no service

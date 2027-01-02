@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -604,3 +605,42 @@ def test_suites_require_qa_labels() -> None:
     raw["suites"] = {"retrieval": {}}
     with pytest.raises(ValidationError, match=r"corpus\.qa"):
         RunSpec.model_validate(raw)
+
+
+def _judged_by(**judge: object) -> RunSpec:
+    llm = {"kind": "llm", "provider": "openai", "model": "m", "mode": "live"}
+    suites = {"faithfulness": {"judge": llm | judge}}
+    return RunSpec.model_validate({**_minimal_spec_dict(), "suites": suites})
+
+
+def test_a_judge_with_the_usual_settings_dumps_as_before_a_spec_could_set_them() -> None:
+    """So the spec_hash of every spec and result that names a judge holds."""
+    usual = _judged_by()
+    assert usual.canonical_json() == _judged_by(temperature=0, max_tokens=8).canonical_json()
+    dumped = json.loads(usual.canonical_json())["suites"]["faithfulness"]["judge"]
+    assert list(dumped) == ["cache", "kind", "mode", "model", "provider"]
+
+    changed = _judged_by(temperature=None, max_tokens=2000)
+    dumped = json.loads(changed.canonical_json())["suites"]["faithfulness"]["judge"]
+    assert (dumped["temperature"], dumped["max_tokens"]) == (None, 2000)
+    assert changed.spec_hash() != usual.spec_hash()
+    assert RunSpec.model_validate_json(changed.canonical_json()) == changed
+
+
+def test_a_generators_temperature_may_be_left_out_and_says_so() -> None:
+    raw = _minimal_spec_dict()
+    pipeline = raw["pipeline"]
+    assert isinstance(pipeline, dict)
+
+    def spec(temperature: object) -> RunSpec:
+        generator = {**pipeline["generator"], "temperature": temperature}
+        return RunSpec.model_validate({**raw, "pipeline": {**pipeline, "generator": generator}})
+
+    none = spec(None)
+    assert none.managed_pipeline.generator.temperature is None
+    assert json.loads(none.canonical_json())["pipeline"]["generator"]["temperature"] is None
+    assert RunSpec.model_validate_json(none.canonical_json()) == none
+    assert none.spec_hash() != spec(0.0).spec_hash()
+    for refused in (-0.1, 2.1, "none"):
+        with pytest.raises(ValidationError, match="temperature"):
+            spec(refused)

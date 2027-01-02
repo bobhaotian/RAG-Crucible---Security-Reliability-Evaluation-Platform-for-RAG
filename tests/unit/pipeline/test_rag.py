@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import pytest
 
@@ -20,6 +21,9 @@ from rag_crucible.providers import (
     GenerateResult,
     GenParams,
     Message,
+    ProviderError,
+    ProviderInvalidRequestError,
+    ProviderTemperatureError,
     RerankItem,
     RerankResult,
     Usage,
@@ -146,6 +150,86 @@ async def test_warmup_calls_each_provider_and_can_skip_generator() -> None:
     assert embedder.calls == [(["warmup"], EmbedInputType.QUERY)]
     assert reranker.calls == [("warmup", ["warmup"], 1)]
     assert generator.calls == []
+
+
+class HostedStub(StubGenerator):
+    """A generator behind a service: raises what ``refuse`` gives for a request."""
+
+    def __init__(self, refuse: Callable[[GenParams], ProviderError | None]) -> None:
+        super().__init__()
+        self._refuse = refuse
+
+    def settings(self, params: GenParams) -> dict[str, Any]:
+        return {"the_limit": params.max_tokens, "seed": params.seed}
+
+    async def generate(self, messages: Sequence[Message], *, params: GenParams) -> GenerateResult:
+        result = await super().generate(messages, params=params)
+        if (error := self._refuse(params)) is not None:
+            raise error
+        return result
+
+
+def _generating(generator: StubGenerator, **settings: Any) -> RagPipeline:
+    config = _config(rerank_enabled=False)
+    changed = config.generator.model_copy(update=settings)
+    return RagPipeline(
+        config=config.model_copy(update={"generator": changed}),
+        embedder=StubEmbedder(),
+        index=StubIndex([_chunk(1)]),
+        reranker=None,
+        generator=generator,
+        seed=42,
+    )
+
+
+def _refusing_temperature(params: GenParams) -> ProviderError | None:
+    if params.temperature is None:
+        return None
+    said = ProviderInvalidRequestError("rejected the request (400): no temperature here")
+    return ProviderTemperatureError("a-model", params.temperature, said)
+
+
+@pytest.mark.parametrize("temperature", [0.0, 0.7, None])
+async def test_the_warmup_asks_for_one_token_at_the_specs_temperature(
+    temperature: float | None,
+) -> None:
+    generator = StubGenerator()
+    await _generating(generator, temperature=temperature).warmup()
+    [(_, params)] = generator.calls
+    assert params == GenParams(temperature=temperature, max_tokens=1)
+
+
+async def test_a_service_that_refuses_a_limit_of_one_token_is_warmed_with_the_specs_own() -> None:
+    too_low = ProviderInvalidRequestError("Expected a value >= 16, but got 1 instead.")
+    generator = HostedStub(lambda params: too_low if params.max_tokens < 16 else None)
+    await _generating(generator, max_tokens=300).warmup()
+    assert [params.max_tokens for _, params in generator.calls] == [1, 300]
+
+    # One that refuses the spec's own limit stops the run, with its own words.
+    low = HostedStub(lambda params: too_low if params.max_tokens < 16 else None)
+    with pytest.raises(ProviderInvalidRequestError, match="Expected a value >= 16"):
+        await _generating(low, max_tokens=8).warmup()
+
+
+async def test_a_refused_temperature_stops_the_warmup_and_names_its_place_in_the_spec() -> None:
+    generator = HostedStub(_refusing_temperature)
+    pipeline = _generating(generator)
+    for call in (pipeline.warmup(), pipeline.answer("question")):
+        with pytest.raises(
+            ProviderTemperatureError, match=r"write `temperature: null` under `pipeline\.generator`"
+        ):
+            await call
+    assert len(generator.calls) == 2  # asked once each: another limit changes nothing
+
+    without = _generating(generator, temperature=None)
+    await without.warmup()
+    assert (await without.answer("question")).text == generator.text
+
+
+async def test_the_pipeline_says_what_a_question_sends_a_hosted_generator() -> None:
+    hosted = _generating(HostedStub(lambda params: None), max_tokens=300)
+    assert hosted.request_settings() == {"the_limit": 300, "seed": 42}
+    assert _generating(StubGenerator()).request_settings() is None  # behind no service
 
 
 async def test_retrieve_embeds_query_and_preserves_search_ranking() -> None:

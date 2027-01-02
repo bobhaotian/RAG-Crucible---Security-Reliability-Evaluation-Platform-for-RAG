@@ -159,7 +159,7 @@ async def test_the_template_runs_every_suite_as_a_lab_target(
     lab = LabTarget(spec, build, code_sha256=code_sha256(located.file))
     result = await run_eval(spec, target=lab)
 
-    assert result.schema_version == RESULT_SCHEMA_VERSION == 23
+    assert result.schema_version == RESULT_SCHEMA_VERSION == 24
     assert {s.suite: s.status for s in result.suites} == {
         "retrieval": "succeeded",
         "faithfulness": "succeeded",
@@ -303,6 +303,7 @@ async def test_a_claim_is_judged_against_the_passages_in_the_order_given(
 
     class Spy:
         name = "spy"
+        no_verdict = None
 
         async def supports(self, claim: str, context: str) -> JudgeVerdict:
             judged.append((claim, context))
@@ -315,6 +316,26 @@ async def test_a_claim_is_judged_against_the_passages_in_the_order_given(
     for record in records:
         for claim in record.claims:
             assert (claim.claim, given[record.question]) in judged, record.qid
+
+
+async def test_a_judge_with_no_verdict_of_its_own_fails_the_suite_and_keeps_its_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every verdict is the heuristic judge's, so no rate here is the judge's."""
+
+    class Silent:
+        name = "silent"
+        no_verdict = "none of the judge's 9 replies was YES or NO: why"
+
+        async def supports(self, claim: str, context: str) -> JudgeVerdict:
+            return JudgeVerdict(supported=True, parse_ok=False, cached=False)
+
+    monkeypatch.setattr(run_module, "build_judge", lambda *_a, **_k: Silent())
+    result = await _run(_raw(faithfulness=FAITHFULNESS), misbehaving.reordered_unscored())
+    [suite] = result.suites
+    assert (suite.status, suite.error) == ("failed", Silent.no_verdict)
+    assert _records(result, "faithfulness", FaithfulnessRecord)
+    assert result.request_settings is None  # a target calls its model itself
 
 
 async def test_two_failed_calls_leave_n_and_show_the_range(tmp_path: Path) -> None:

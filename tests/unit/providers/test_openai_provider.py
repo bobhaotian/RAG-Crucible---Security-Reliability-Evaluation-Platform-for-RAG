@@ -3,7 +3,10 @@ httpx request/response handling, no network."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Callable
+from typing import Any
 
 import httpx
 import pytest
@@ -14,9 +17,11 @@ from rag_crucible.providers import AT_THE_LIMIT, EmbedInputType, GenParams, Mess
 from rag_crucible.providers.errors import (
     ProviderAuthError,
     ProviderInvalidRequestError,
+    ProviderTemperatureError,
     ProviderTransientError,
 )
 from rag_crucible.providers.openai_provider import OpenAIEmbedder, OpenAIGenerator
+from rag_crucible.targets.errors import stored_error_text
 from rag_crucible.targets.scrub import THE_QUESTION, EchoScrubber, cap
 
 
@@ -127,6 +132,148 @@ async def test_generate_sends_the_seed_and_omits_it_when_unset() -> None:
 
     assert bodies[0]["seed"] == 42
     assert "seed" not in bodies[1]
+
+
+# ------------------------------------- a service that refuses a setting
+#
+# The messages are the services' own, as users of other tools have reported them.
+
+HI = [Message(role="user", content="hi")]
+OK = httpx.Response(
+    200, json={"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]}
+)
+
+
+def _error(message: str, **fields: str) -> httpx.Response:
+    error = {"message": message, "type": "invalid_request_error", **fields}
+    return httpx.Response(400, json={"error": error})
+
+
+NO_MAX_TOKENS = _error(
+    "Unsupported parameter: 'max_tokens' is not supported with this model. "
+    "Use 'max_completion_tokens' instead.",
+    param="max_tokens",
+    code="unsupported_parameter",
+)
+
+
+def _service(
+    reply: Callable[[dict[str, Any]], httpx.Response],
+) -> tuple[OpenAIGenerator, list[dict[str, Any]]]:
+    """A generator on a service that answers as ``reply`` has it, and what it was sent."""
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return reply(sent[-1])
+
+    return OpenAIGenerator("a-model", client=_client(httpx.MockTransport(handler))), sent
+
+
+async def test_two_requests_refused_at_once_are_both_sent_again() -> None:
+    both_sent = asyncio.Barrier(2)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if "max_tokens" not in json.loads(request.content):
+            return OK
+        await both_sent.wait()
+        return NO_MAX_TOKENS
+
+    generator = OpenAIGenerator("a-model", client=_client(httpx.MockTransport(handler)))
+    asked = (generator.generate(HI, params=GenParams()) for _ in range(2))
+    assert [result.text for result in await asyncio.gather(*asked)] == ["hello", "hello"]
+
+
+async def test_a_refusal_is_read_through_a_gateways_escapes() -> None:
+    """Some gateways write the quotes of a JSON body as escapes."""
+    escaped = json.dumps(NO_MAX_TOKENS.json()).replace("'", "\\u0027")
+    assert "\\u0027max_tokens\\u0027" in escaped
+    generator, sent = _service(
+        lambda body: httpx.Response(400, text=escaped) if "max_tokens" in body else OK
+    )
+    assert (await generator.generate(HI, params=GenParams())).text == "hello"
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # A value refused, not the name: a server that ignores the other name
+        # would then run with no limit.
+        "Invalid max_tokens value, the valid range of max_tokens is [1, 8192]",
+        "'max_tokens' or 'max_completion_tokens' is too large: 99999. This model's maximum "
+        "context length is 4096 tokens and your request has 100 input tokens",
+        "max_tokens is too large: 99999. This model supports at most 16384 completion tokens",
+        "The model `a-model` does not exist or you do not have access to it.",
+    ],
+)
+async def test_any_other_refusal_is_raised_and_the_limit_keeps_its_name(message: str) -> None:
+    generator, sent = _service(lambda body: _error(message))
+    with pytest.raises(
+        ProviderInvalidRequestError, match=r"rejected the request \(400\)"
+    ) as raised:
+        await generator.generate(HI, params=GenParams())
+    assert not isinstance(raised.value, ProviderTemperatureError)
+    assert len(sent) == 1
+    assert "max_tokens" in generator.settings(GenParams())
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Unsupported value: 'temperature' does not support 0.0 with this model. Only the default "
+        "(1) value is supported.",
+        "Unsupported parameter: 'temperature' is not supported with this model.",
+        "`temperature` is deprecated for this model.",
+        "invalid temperature: only 1 is allowed for this model",
+        "litellm.UnsupportedParamsError: O-series models don't support temperature=0.0. Only "
+        "temperature=1 is supported.",
+    ],
+)
+async def test_a_refused_temperature_is_an_error_that_says_what_to_write(message: str) -> None:
+    """It is never left out unasked: the model's own default gives other answers."""
+    generator, sent = _service(lambda body: _error(message) if "temperature" in body else OK)
+    with pytest.raises(ProviderTemperatureError) as raised:
+        await generator.generate(HI, params=GenParams())
+    assert len(sent) == 1
+
+    error = raised.value.at("pipeline.generator")
+    opening = (
+        "a-model does not take temperature 0.0. To leave the temperature out, write "
+        "`temperature: null` under `pipeline.generator`. openai rejected the request (400): "
+    )
+    assert str(error).startswith(opening + '{"error":{"message":"')
+    assert message[:60] in str(error)
+    # A suite that stores it stores the same words.
+    assert stored_error_text(error, EchoScrubber({})) == f"ProviderTemperatureError: {error}"
+
+    result = await generator.generate(HI, params=GenParams(temperature=None))
+    assert result.text == "hello"
+    assert "temperature" not in sent[-1]
+
+
+async def test_an_error_that_echoes_a_question_about_temperature_is_not_a_refusal_of_one() -> None:
+    echo = (
+        "Invalid content: 'What temperature does the AT-300 support, and is it supported below 0?'"
+    )
+    generator, _ = _service(lambda body: _error(echo))
+    with pytest.raises(ProviderInvalidRequestError) as raised:
+        await generator.generate(HI, params=GenParams())
+    assert not isinstance(raised.value, ProviderTemperatureError)
+
+
+async def test_a_limit_with_no_room_for_a_word_is_an_empty_answer_cut_off_there() -> None:
+    """OpenAI's reasoning models say so with an error, where others return an
+    empty answer: the same thing happened."""
+    generator, _ = _service(
+        lambda body: _error(
+            "Could not finish the message because max_tokens or model output limit was reached. "
+            "Please try again with higher max_tokens."
+        )
+    )
+    result = await generator.generate(HI, params=GenParams(max_tokens=16))
+    assert (result.text, result.finish_reason) == ("", AT_THE_LIMIT)
+    assert result.usage.output_tokens == 16
 
 
 async def test_an_error_body_is_kept_as_an_excerpt_of_300_characters(
@@ -286,9 +433,7 @@ async def test_generate_errors_on_refused_temperature_and_omits_it_when_null() -
     generator = OpenAIGenerator("reasoning-model", client=_client(httpx.MockTransport(handler)))
     messages = [Message(role="user", content="hi")]
 
-    with pytest.raises(
-        ProviderInvalidRequestError, match=r"pipeline\.generator\.temperature: null"
-    ):
+    with pytest.raises(ProviderTemperatureError, match=r"does not take temperature 0\.0"):
         await generator.generate(messages, params=GenParams(temperature=0.0))
 
     result = await generator.generate(messages, params=GenParams(temperature=None))

@@ -9,6 +9,7 @@ from rag_crucible.providers.base import (
     GenerateResult,
     Generator,
     GenParams,
+    HostedGenerator,
     Message,
     Reranker,
     RerankItem,
@@ -24,6 +25,7 @@ from rag_crucible.providers.errors import (
     ProviderInvalidRequestError,
     ProviderNotImplementedError,
     ProviderRateLimitError,
+    ProviderTemperatureError,
     ProviderTransientError,
 )
 from rag_crucible.providers.registry import build_embedder, build_generator, build_reranker
@@ -38,6 +40,7 @@ __all__ = [
     "GenParams",
     "GenerateResult",
     "Generator",
+    "HostedGenerator",
     "Message",
     "ProviderAuthError",
     "ProviderDependencyError",
@@ -45,6 +48,7 @@ __all__ = [
     "ProviderInvalidRequestError",
     "ProviderNotImplementedError",
     "ProviderRateLimitError",
+    "ProviderTemperatureError",
     "ProviderTransientError",
     "RerankItem",
     "RerankResult",

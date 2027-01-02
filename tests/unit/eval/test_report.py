@@ -41,7 +41,14 @@ from rag_crucible.eval.report import (
     write_report,
 )
 from rag_crucible.eval.retention import retained
-from rag_crucible.eval.types import EvalRunResult, Metric, SuiteResult, ToolManifest
+from rag_crucible.eval.types import (
+    ClaimJudgment,
+    EvalRunResult,
+    FaithfulnessRecord,
+    Metric,
+    SuiteResult,
+    ToolManifest,
+)
 from rag_crucible.pipeline.trace import ExitStage
 from rag_crucible.providers.fake import OBEDIENT_STAND_IN, STAND_INS, fake_summary
 
@@ -1048,6 +1055,60 @@ def test_the_faithfulness_section_names_the_judge_that_judged_it(tmp_path: Path)
     # copy made with `model_copy`, which skips validation).
     copied = heuristic.model_copy(update={"spec": llm.spec})
     assert heuristic_line in render_summary(copied)
+
+
+def test_the_faithfulness_section_counts_the_claims_its_judge_gave_no_verdict_on(
+    tmp_path: Path,
+) -> None:
+    def summary(*parsed: bool) -> str:
+        claims = tuple(
+            ClaimJudgment(claim=f"claim {i}", supported=True, parse_ok=ok, cached=False)
+            for i, ok in enumerate(parsed)
+        )
+        record = FaithfulnessRecord(
+            qid="q1",
+            question="q",
+            answer="a",
+            claims=claims,
+            citations_parsed=False,
+            citations=(),
+            answer_match=None,
+        )
+        metric = Metric(suite="faithfulness", name="groundedness", value=0.5)
+        suite = _suite("faithfulness", metric).model_copy(update={"records": (record,)})
+        return render_summary(_result(tmp_path, suite))
+
+    assert (
+        "The judge's reply was neither YES nor NO for 2 of 3 claims. The heuristic judge (token "
+        "containment, no model) decided those."
+    ) in summary(True, False, False)
+    assert "neither YES nor NO" not in summary(True, True)
+
+
+def test_the_header_says_when_a_hosted_model_was_not_sent_the_usual_settings(
+    tmp_path: Path,
+) -> None:
+    def header(settings: dict[str, dict[str, float | int]] | None) -> list[str]:
+        raw = _result(tmp_path).model_dump(mode="json") | {"request_settings": settings}
+        return _header(EvalRunResult.model_validate(raw))
+
+    plain = header(None)
+    usual: dict[str, float | int] = {"temperature": 0.0, "max_tokens": 512, "seed": 42}
+    assert header({"generator": usual, "judge": usual}) == plain
+
+    reasoning: dict[str, float | int] = {"max_completion_tokens": 4096, "seed": 42}
+    added = [line for line in header({"generator": reasoning, "judge": usual}) if line not in plain]
+    assert added == [
+        "- generator: no temperature was sent, so the model's own default applied and another "
+        "run may answer differently · the token limit (4096) was sent as "
+        "`max_completion_tokens`, which also counts what the model reasons"
+    ]
+    renamed: dict[str, float | int] = {"temperature": 0.0, "max_completion_tokens": 8}
+    added = [line for line in header({"generator": usual, "judge": renamed}) if line not in plain]
+    assert added == [
+        "- judge: the token limit (8) was sent as `max_completion_tokens`, which also counts "
+        "what the model reasons"
+    ]
 
 
 def test_a_failed_suite_shows_its_error_in_place_of_empty_tables(tmp_path: Path) -> None:

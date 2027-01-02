@@ -4,7 +4,7 @@ import pytest
 
 from rag_crucible.providers import AT_THE_LIMIT, Usage, estimate_tokens
 from rag_crucible.providers.base import why_stopped
-from rag_crucible.providers.local import _finish
+from rag_crucible.providers.local import _finish, _sampling
 
 
 def test_usage_adds_input_and_output_tokens() -> None:
@@ -44,3 +44,9 @@ def test_a_local_model_whose_last_allowed_token_is_its_end_finished() -> None:
     assert _finish([5, 6, 9], 3, [8, 9]) == "stop"  # as a model with two end tokens
     assert _finish([5, 6, 9], 3, None) == AT_THE_LIMIT
     assert _finish([5, 9], 3, 9) == "stop"
+
+
+def test_a_local_model_with_no_temperature_set_keeps_its_own_way_of_sampling() -> None:
+    assert _sampling(0.0) == {"do_sample": False}
+    assert _sampling(0.7) == {"do_sample": True, "temperature": 0.7}
+    assert _sampling(None) == {}

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from rag_crucible.types import StrictModel
 
@@ -44,6 +44,7 @@ class Message(StrictModel):
 
 
 class GenParams(StrictModel):
+    # None: the request carries none, and the model's own default applies.
     temperature: float | None = 0.0
     max_tokens: int = 512
     seed: int | None = None
@@ -108,6 +109,16 @@ class Generator(Protocol):
     async def generate(
         self, messages: Sequence[Message], *, params: GenParams
     ) -> GenerateResult: ...
+
+
+@runtime_checkable
+class HostedGenerator(Generator, Protocol):
+    """A generator behind a service, which says what it asks that service for."""
+
+    def settings(self, params: GenParams) -> dict[str, Any]:
+        """What a request with ``params`` carries besides the model and the
+        messages, under the names the service takes."""
+        ...
 
 
 # Tokenizer-free token estimate used by providers that don't report real usage

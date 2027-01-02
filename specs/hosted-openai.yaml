@@ -34,7 +34,7 @@ pipeline:
     model: cross-encoder/ms-marco-MiniLM-L-6-v2
     enabled: true
     top_n: 5
-  generator:
+  generator:                      # a model that reasons first: see docs/providers.md
     provider: openai
     model: gpt-4o-mini
     temperature: 0.0
